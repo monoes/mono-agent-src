@@ -403,6 +403,13 @@ func (d Deps) installer() autostart.Installer {
 func shQuote(s string) string { return shQuoteFor(runtime.GOOS, s) }
 
 func shQuoteFor(goos, s string) string {
+	if s == "" {
+		// an empty argument must stay one
+		if goos == "windows" {
+			return `""`
+		}
+		return "''"
+	}
 	if goos == "windows" {
 		if !strings.ContainsAny(s, " \t&()^%!") {
 			return s
