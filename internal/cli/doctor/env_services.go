@@ -50,6 +50,7 @@ func addServiceHooks(env *health.Env, d EnvDeps) {
 		return health.BridgeInfo{Addr: extensioncli.BridgeAddr(st, addr), URL: addr, Status: st.Status, PID: st.PID, Version: st.Version, UptimeSec: st.UptimeSec,
 			Owner: bridgeOwner(st.PID, daemonPID, processCommand(st.PID), unit)}, true
 	}
+	env.BridgeRefusal = extension.PortRefusal
 	env.ClientPairing = func(_ context.Context, baseURL string) string {
 		state, _ := extension.CheckPairing(baseURL) // read-only GET of /monoagent/auth
 		return string(state)

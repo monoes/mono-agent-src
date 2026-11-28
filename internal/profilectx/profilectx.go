@@ -50,8 +50,9 @@ type Section struct {
 
 // Extension is the browser extension bridge's state.
 type Extension struct {
-	Status   string `json:"status"` // connected | waiting | unpaired | offline
+	Status   string `json:"status"` // connected | waiting | unpaired | offline | not_checked
 	Browsers int    `json:"browsers"`
+	Note     string `json:"note,omitempty"` // why it was not checked
 }
 
 // Context is everything Block renders.
@@ -248,6 +249,9 @@ func orgsSection(folder string, n int) Section {
 // probeExtension asks the local bridge addresses in parallel and reports
 // the first that answers.
 func probeExtension() Extension {
+	if err := extension.PortRefusal(); err != nil {
+		return Extension{Status: "not_checked", Note: err.Error()}
+	}
 	addrs := []string{"http://127.0.0.1:" + extension.DefaultExtensionPort, "http://127.0.0.1:" + extension.FallbackExtensionPort}
 	if p := extension.PortOverride(); p != "" {
 		addrs = []string{"http://127.0.0.1:" + p}
@@ -299,6 +303,9 @@ func (c *Context) Block() string {
 	fmt.Fprintf(&b, "- Browser extension: %s", c.Extension.Status)
 	if c.Extension.Browsers > 0 {
 		fmt.Fprintf(&b, " (%d browser(s))", c.Extension.Browsers)
+	}
+	if c.Extension.Note != "" {
+		fmt.Fprintf(&b, " (%s)", c.Extension.Note)
 	}
 	b.WriteString("\n")
 	return b.String()

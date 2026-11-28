@@ -314,6 +314,10 @@ export function CoderConfirmMission(arg1, arg2, arg3) {
   return window['go']['main']['App']['CoderConfirmMission'](arg1, arg2, arg3);
 }
 
+export function CoderFolderAdded(arg1) {
+  return window['go']['main']['App']['CoderFolderAdded'](arg1);
+}
+
 export function CoderWorkspaceDefault(arg1) {
   return window['go']['main']['App']['CoderWorkspaceDefault'](arg1);
 }

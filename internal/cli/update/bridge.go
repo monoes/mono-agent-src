@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/health"
 )
 
@@ -56,6 +57,9 @@ func (d Deps) bridgeAfterUpdate(ctx context.Context, newVersion string, skipBeca
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := extension.PortRefusal(); err != nil {
+		return &BridgeUpdate{Action: "skipped", Message: "The extension bridge was not checked or restarted: " + err.Error()}
 	}
 	b, ok := d.Bridge(ctx)
 	if !ok || !health.DaemonVersionStale(b.Version, newVersion) || b.DaemonOwned {

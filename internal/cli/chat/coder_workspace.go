@@ -334,7 +334,7 @@ func newCoderWorkspaceCmd(cfg *Deps) *cobra.Command {
 	defaultCmd.Flags().StringVar(&defaultRuntime, "runtime", monomind.DefaultCoderRuntime, "Runtime whose setup files the folder gets")
 	clicore.WithJSONErrors(cfg.JSONOutput, defaultCmd)
 
-	cmd.AddCommand(newCmd, rootCmd, listCmd, defaultCmd)
+	cmd.AddCommand(newCmd, rootCmd, listCmd, defaultCmd, newCoderFolderAddedCmd(cfg))
 	return cmd
 }
 

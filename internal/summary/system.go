@@ -42,10 +42,12 @@ type OrgServeStatus struct {
 }
 
 type ServicesSection struct {
-	Daemon   DaemonStatus   `json:"daemon"`
-	Bridge   *BridgeStatus  `json:"bridge"` // null when no bridge answers
-	OrgServe OrgServeStatus `json:"org_serve"`
-	Error    string         `json:"error,omitempty"`
+	Daemon DaemonStatus  `json:"daemon"`
+	Bridge *BridgeStatus `json:"bridge"` // null when no bridge answers, or none was asked
+	// BridgeSkipped is why no bridge was asked (a refused port).
+	BridgeSkipped string         `json:"bridge_skipped,omitempty"`
+	OrgServe      OrgServeStatus `json:"org_serve"`
+	Error         string         `json:"error,omitempty"`
 }
 
 type SelectorCounts struct {
@@ -131,7 +133,10 @@ func servicesSection(o Options) *ServicesSection {
 			s.Daemon = *d
 		}
 	}
-	if o.Bridge != nil {
+	if o.BridgeSkipped != nil {
+		s.BridgeSkipped = o.BridgeSkipped()
+	}
+	if o.Bridge != nil && s.BridgeSkipped == "" {
 		if b, err := o.Bridge(); err == nil {
 			s.Bridge = b
 		}

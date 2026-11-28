@@ -18,7 +18,7 @@ const escapeOf = ch => {
 }
 
 // visible is text with each unseen character written as a marked escape.
-const visible = text => text.split(unseen).map((part, i) => (i % 2
+export const visible = text => text.split(unseen).map((part, i) => (i % 2
   ? <span key={i} data-testid="approval-escape" style={{ color: '#fbbf24', border: '1px solid #fbbf24', borderRadius: 2 }}>{escapeOf(part)}</span>
   : part))
 

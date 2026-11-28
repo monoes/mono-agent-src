@@ -125,11 +125,17 @@ func TestProbeAddrsPortEnvIsOperatorOnly(t *testing.T) {
 		t.Fatalf("operator listen: %s", got)
 	}
 	extension.SetPortEnvPolicy(func() bool { return false })
-	if got := ProbeAddrs(); len(got) != 2 || got[0] != "http://127.0.0.1:"+extension.DefaultExtensionPort {
-		t.Fatalf("non-operator probes %v, want the default ports", got)
+	// refused, not redirected to the default ports
+	if got := ProbeAddrs(); len(got) != 0 {
+		t.Fatalf("non-operator probes %v, want nothing", got)
 	}
-	if got := ListenAddr(); got != "127.0.0.1:"+extension.DefaultExtensionPort {
-		t.Fatalf("non-operator listen: %s", got)
+	// without waiting for a bridge, and without touching the checker
+	if err := EnsureConnected(nil, time.Hour, Hints{}); !errors.Is(err, extension.ErrPortRefused) {
+		t.Fatalf("EnsureConnected: %v", err)
+	}
+	t.Setenv(extension.ExtensionPortEnv, extension.DefaultExtensionPort)
+	if got := ProbeAddrs(); len(got) != 2 || got[0] != "http://127.0.0.1:"+extension.DefaultExtensionPort {
+		t.Fatalf("a non-operator naming the default port probes %v, want the default ports", got)
 	}
 }
 

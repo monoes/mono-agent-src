@@ -201,6 +201,16 @@ func (a *App) CoderWorkspaceDefault(runtimeID string) string {
 	return a.jsonResult(args...)
 }
 
+// CoderFolderAdded returns what coder setups added to cwd, a folder of the
+// user's own: {folder, at, target, added, inside, git, hidden, exclude,
+// shared, gitignore}; at is "" when nothing was added.
+func (a *App) CoderFolderAdded(cwd string) string {
+	if err := a.signedOut(); err != nil {
+		return loginRequiredJSON(err)
+	}
+	return a.jsonResult("coder", "workspace", "added", "--cwd="+cwd)
+}
+
 // CoderWorkspaceList returns the folders coder conversations used, newest
 // first.
 func (a *App) CoderWorkspaceList() string {

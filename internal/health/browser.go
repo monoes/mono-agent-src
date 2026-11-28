@@ -107,7 +107,23 @@ func checkExtension(ctx context.Context, env *Env) Result {
 	return res
 }
 
+// bridgeNotChecked is the skipped result of a check that may not ask a bridge,
+// with the reason in the summary: a skipped check prints nothing else.
+func bridgeNotChecked(env *Env) (Result, bool) {
+	if env.BridgeRefusal == nil {
+		return Result{}, false
+	}
+	err := env.BridgeRefusal()
+	if err == nil {
+		return Result{}, false
+	}
+	return Result{Status: StatusSkip, Summary: "not checked: " + err.Error()}, true
+}
+
 func checkBridge(ctx context.Context, env *Env) Result {
+	if res, skip := bridgeNotChecked(env); skip {
+		return res
+	}
 	if env.Bridge == nil {
 		return Result{Status: StatusSkip, Summary: "not available"}
 	}
@@ -191,6 +207,11 @@ func isDaemonOwned(ctx context.Context, env *Env, b BridgeInfo) bool {
 // is not this fix's to touch — it returns the same instruction checkBridge
 // already showed instead of guessing at how to reach that process.
 func fixBridgeRestart(ctx context.Context, env *Env, progress func(string)) error {
+	if env.BridgeRefusal != nil {
+		if err := env.BridgeRefusal(); err != nil {
+			return err
+		}
+	}
 	if env.Bridge == nil {
 		return fmt.Errorf("restarting the bridge is not available here")
 	}
@@ -242,6 +263,11 @@ func bridgeServiceUnit(ctx context.Context, env *Env, b BridgeInfo) string {
 // Re-resolve ownership when clicked: the bridge may have changed since the
 // Settings check. The machine hook only restarts a verified owning service.
 func fixBridgeServiceRestart(ctx context.Context, env *Env, progress func(string)) error {
+	if env.BridgeRefusal != nil {
+		if err := env.BridgeRefusal(); err != nil {
+			return err
+		}
+	}
 	if env.RestartBridge == nil || env.Bridge == nil {
 		return fmt.Errorf("restarting the bridge service is not available here")
 	}
@@ -313,6 +339,9 @@ func skewed(a, b string) bool {
 }
 
 func checkPaired(ctx context.Context, env *Env) Result {
+	if res, skip := bridgeNotChecked(env); skip {
+		return res
+	}
 	b, ok := env.Bridge(ctx)
 	if !ok {
 		return Result{Status: StatusSkip, Summary: "bridge not running"}

@@ -118,6 +118,9 @@ func newExtensionUnbindCmd(cfg *Deps) *cobra.Command {
 }
 
 func runExtensionBrowsers(ctx context.Context, cfg *Deps, out io.Writer) error {
+	if err := portRefused(); err != nil {
+		return err
+	}
 	report := browsersReport{Browsers: []browserRow{}}
 	_, base, ok := findRunningBridge()
 	if !ok {
@@ -347,6 +350,9 @@ type bindingBridge interface {
 // others: every failure is reported together. A browser that is not connected
 // keeps its binding in its extension until it connects and is unbound by hand.
 func UnbindProfile(ctx context.Context, profileID string) (int, error) {
+	if err := extension.PortRefusal(); err != nil {
+		return 0, err // not "nothing to do": no bridge was asked
+	}
 	_, base, ok := findRunningBridgeCtx(ctx)
 	if !ok {
 		return 0, nil

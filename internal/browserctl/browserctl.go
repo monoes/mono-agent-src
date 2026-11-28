@@ -51,6 +51,9 @@ const DefaultTimeout = 30 * time.Second
 // FindBridge returns a sender for the bridge already running at the
 // MONOAGENT_EXTENSION_PORT port, else at 9222 or its 9323 fallback.
 func FindBridge() (Sender, error) {
+	if err := extension.PortRefusal(); err != nil {
+		return nil, err
+	}
 	addrs := bridge.ProbeAddrs()
 	base, ok := extension.PickBridge(addrs)
 	if !ok {

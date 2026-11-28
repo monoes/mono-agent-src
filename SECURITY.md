@@ -1223,7 +1223,10 @@ against an agent running as you:
   stale bridge onto the new binary. When several addresses are candidates
   (9222 and 9323) all are probed and the one that proves wins, so a squatter
   cannot hide the real bridge. `MONOAGENT_EXTENSION_PORT` is honoured only for
-  the operator's own terminal (`operator` installs that check when it is linked,
+  the operator's own terminal; any other process that names a port besides 9222
+  and 9323 is refused and neither binds nor dials a bridge
+  (`extension.PortRefusal`), rather than using the default ports in its place
+  (`operator` installs that check when it is linked,
   which the command line, the daemon and the desktop app all do; the app has
   only the marker half, since the in-turn check is registered by the command
   line alone). A binary that does not link `operator` at all honours the

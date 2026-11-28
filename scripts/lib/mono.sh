@@ -80,8 +80,9 @@ mono_in_private_net() {
 
 # mono_private_operator_env: for a script that runs a PRIVATE bridge on its own port
 # (MONOAGENT_EXTENSION_PORT). The variable is honoured only for the operator's own
-# terminal, so a script run from an agent's shell would fall back to the default
-# ports (the real bridge). So: every marker is cleared, and the script re-runs
+# terminal: from an agent's shell the CLI refuses it and reaches no bridge at all
+# (and a command run without it would use the real one). So: every marker is
+# cleared, and the script re-runs
 # itself in a private network namespace (loopback only). The namespace is entered
 # with root mapping just to bring `lo` up; the script itself then runs as the
 # current user (Chromium refuses to run as root). Call first:
@@ -118,7 +119,7 @@ mono_require_private_net() {
     echo "SKIP: no network namespaces here (no unshare): this stack would reach the real extension bridge from a marked shell, so it does not run" >&2
     exit 0
   fi
-  echo "refusing: run this e2e stack from a private network namespace so a marked shell cannot fall back to the real bridge on 9222/9323:" >&2
+  echo "refusing: run this e2e stack from a private network namespace so nothing in it can reach the real bridge on 9222/9323:" >&2
   echo "  $(mono_private_shell_recipe)   (then run setup.sh, regress-*.sh, teardown.sh there)" >&2
   exit 97
 }
