@@ -192,3 +192,16 @@ func TestApp_CoderStopBackground_ShellsOut(t *testing.T) {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
 }
+
+// The app asks the CLI what a setup added to a folder; the path is one value.
+func TestApp_CoderFolderAddedShellsOut(t *testing.T) {
+	bin, argsLog := chatFakeCLI(t, fakeChatReply{match: "coder workspace added", stdout: `{"folder":"/w/my app","at":"2026-11-28T10:00:00Z","added":["CLAUDE.md"]}`})
+	a, _ := newCLIChatApp(t, bin)
+	a.selectForTest("work")
+	if got := a.CoderFolderAdded("/w/my app"); !strings.Contains(got, `"added":["CLAUDE.md"]`) {
+		t.Errorf("CoderFolderAdded = %s", got)
+	}
+	if calls := readArgsLog(t, argsLog); len(calls) != 1 || calls[0] != "--profile work --json coder workspace added --cwd=/w/my app" {
+		t.Errorf("calls = %q", calls)
+	}
+}

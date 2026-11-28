@@ -81,7 +81,8 @@ func readIgnoreFile(path string) *ignoreFile {
 // git work tree its rules go to .git/info/exclude, so they still ignore what
 // they ignored, and the file is cut back to its old length. Any other change,
 // or a file that is not a plain file, is left completely alone and reported on
-// w: it may be the user's. The result names what was done, for the notice.
+// w: it may be the user's. The result is what became of the file ("" when the
+// setup did not touch it, else one of the ignore… states).
 func keepGitignore(ctx context.Context, w io.Writer, dir string, old *ignoreFile, isRepo bool) string {
 	if old == nil {
 		return ""
@@ -92,7 +93,7 @@ func keepGitignore(ctx context.Context, w io.Writer, dir string, old *ignoreFile
 	}
 	leftAlone := func(why string) string {
 		fmt.Fprintf(w, "note: .gitignore changed while the folder was set up and was left as it is (%s); check it\n", why)
-		return ""
+		return ignoreChanged
 	}
 	if err != nil {
 		return leftAlone("it cannot be read: " + err.Error())
@@ -104,20 +105,19 @@ func keepGitignore(ctx context.Context, w io.Writer, dir string, old *ignoreFile
 	if info, err := os.Lstat(old.path); err != nil || !old.info.Mode().IsRegular() || !info.Mode().IsRegular() {
 		return leftAlone("it is not a plain file")
 	}
-	const left = "ignore rules at the end of .gitignore"
 	if !isRepo {
-		return left
+		return ignoreLeft
 	}
 	moved := excludePatterns(strings.Join(rules, "\n"), repoPrefix(ctx, dir))
 	if err := appendInfoExclude(ctx, dir, moved); err != nil {
 		fmt.Fprintf(w, "note: could not move the new .gitignore lines to .git/info/exclude: %v\n", err)
-		return left
+		return ignoreLeft
 	}
 	if err := cutBack(old.path, now, int64(len(old.content))); err != nil {
 		fmt.Fprintf(w, "note: .gitignore was left as it is: %v\n", err)
-		return left
+		return ignoreLeft
 	}
-	return "ignore rules (to .git/info/exclude, your .gitignore is as it was)"
+	return ignoreMoved
 }
 
 // cutBack truncates the plain file at path to size, only while it still holds

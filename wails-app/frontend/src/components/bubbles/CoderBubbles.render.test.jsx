@@ -30,6 +30,7 @@ const { api, chatAccess, listeners, mockConfirm, openStartApi, navigateMock, sta
     pickCoderFolder: vi.fn(),
     openPathWithOS: vi.fn(),
     getProfiles: vi.fn(),
+    coderFolderAdded: vi.fn(),
   },
 }))
 vi.mock('../../services/api.js', () => ({
@@ -100,6 +101,15 @@ describe('coder bubbles', () => {
     await waitFor(() => expect(overlay()).toBeNull())
     expect(bubble('c1')).toBeInTheDocument()
     expect(api.stopChatTurn).not.toHaveBeenCalled()
+  })
+
+  it("shows in the chat what the setup added to its folder (#1755)", async () => {
+    api.coderFolderAdded.mockResolvedValue({ folder: '/w/mine', at: '2026-11-28T10:00:00Z', target: 'claude', added: ['CLAUDE.md'], inside: [], git: true, hidden: true, exclude: '/w/mine/.git/info/exclude' })
+    render(<Harness open={{ ...conv, cwd: '/w/mine' }} />)
+    await waitFor(() => expect(overlay()).toBeInTheDocument())
+    const notice = await within(overlay()).findByTestId('folder-setup-notice')
+    expect(notice).toHaveTextContent('change how Claude Code behaves in this folder')
+    expect(api.coderFolderAdded).toHaveBeenCalledWith('/w/mine')
   })
 
   it("names a chat in a profile's own folder by the profile, not by its id (#477)", async () => {

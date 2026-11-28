@@ -2423,6 +2423,7 @@ monoagentcli coder enable --yes-i-understand              # off until enabled; t
 monoagentcli coder set --workspace-root ~/monoagent-coder --max-turns 200 --timeout 60m --budget-usd 5
 monoagentcli --profile work coder workspace root --json                  # the coder root itself, set up as a shared working folder
 monoagentcli --profile work coder workspace new --json                   # or a fresh random test folder inside it
+monoagentcli --profile work coder workspace added --cwd ~/code/app --json  # what setups added to a folder of your own: {folder, at, target, added, inside, git, hidden, exclude, shared, gitignore}; the app shows it in the chat
 monoagentcli --profile work chat history create --runtime codex --mode coder --effort high --coder-root   # or --cwd <any folder>, --new-workspace; runtime defaults to claude
 monoagentcli --profile work chat --conversation <conv> --turn <id> -- "make the tests pass"
 monoagentcli --profile work chat --mode coder --cwd ~/code/app -- "…"   # one unjournaled turn

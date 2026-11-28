@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Minimize2, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { api, notify } from '../../services/api.js'
 import { CoderHeader, CoderBadge } from '../chat/CoderHeader.jsx'
+import { FolderSetupNotice } from '../chat/FolderSetupNotice.jsx'
 import { ChatModeChip } from '../chat/ChatModeSelector.jsx'
 import { useChatMode } from '../chat/useChatMode.js'
 import { OpenStartForm } from '../chat/OpenStartForm.jsx'
@@ -413,6 +414,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
         </div>
         )}
         {!lite && (bubble.cwd || chatMode.state || chatMode.error) && <CoderHeader cwd={bubble.cwd} chatMode={chatMode} openEnded={{ runExists, unboundWarning: unbound.warning, unboundUnknown: unbound.unknown, conversationId: bubble.conversationId, onStopped: onRunStopped, onShowBoss: { navigate: onNavigate, before: collapse, show: !!activeBoss(orbitSessions) || !!openRun } }} />}
+        {!lite && bubble.cwd && <FolderSetupNotice cwd={bubble.cwd} conversationId={bubble.conversationId || ''} />}
         {openRun?.firstTurnFailed && <OpenRunNotice reason={openRun.reason} onDismiss={() => setOpenRun(null)} navigate={onNavigate} beforeShowBoss={collapse} />}
         {!lite && view.task && <TaskHeaderCard key={view.task.taskId} task={view.task} onNavigate={onNavigate} />}
         {!lite && <ChatResetBar onClear={startFresh} onCompact={compact}

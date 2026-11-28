@@ -37,7 +37,8 @@ func untrackedTop(ctx context.Context, dir string) (names map[string]bool, ok bo
 // file the setup reports it created inside a folder that was already there, is
 // listed in .git/info/exclude (local to this clone, shared by its work trees).
 // The block the setup appends to an existing .gitignore is moved there too
-// (keepGitignore). w is told what was added.
+// (keepGitignore). w is told what was added, and it is recorded for the app
+// (recordFolderSetup).
 func initOwnFolder(ctx context.Context, w io.Writer, dir, target string) (*monomind.WorkspaceInit, error) {
 	before, isRepo := untrackedTop(ctx, dir)
 	filesBefore := untrackedFiles(ctx, dir)
@@ -50,7 +51,8 @@ func initOwnFolder(ctx context.Context, w io.Writer, dir, target string) (*monom
 	ignore := readIgnoreFile(filepath.Join(dir, ".gitignore"))
 	res, err := initWorkspace(ctx, "", dir, target)
 	// also after a failed setup: it may have written before it failed
-	appended := keepGitignore(ctx, w, dir, ignore, isRepo)
+	ignoreState := keepGitignore(ctx, w, dir, ignore, isRepo)
+	setup := folderSetup{Folder: dir, Target: target, Git: isRepo, Gitignore: ignoreState}
 	if err != nil {
 		return res, err
 	}
@@ -59,13 +61,18 @@ func initOwnFolder(ctx context.Context, w io.Writer, dir, target string) (*monom
 		for _, e := range entries {
 			if !existing[e.Name()] {
 				added = append(added, e.Name())
+				if e.IsDir() {
+					setup.Added = append(setup.Added, e.Name()+"/")
+				} else {
+					setup.Added = append(setup.Added, e.Name())
+				}
 			}
 		}
 	}
 	sort.Strings(added)
-	var lines []string
 	inside := map[string]int{} // new files per top-level folder that was already there
 	if isRepo {
+		var lines []string
 		after, _ := untrackedTop(ctx, dir)
 		prefix := repoPrefix(ctx, dir)
 		// anchored at the work tree's top, so a folder below it needs its path in front
@@ -75,20 +82,40 @@ func initOwnFolder(ctx context.Context, w io.Writer, dir, target string) (*monom
 			}
 		}
 		for _, f := range createdInside(res, existing, filesBefore, untrackedFiles(ctx, dir)) {
-			top, _, _ := strings.Cut(f, "/")
-			inside[top]++
+			setup.Inside = append(setup.Inside, f)
 			lines = append(lines, "/"+escapeIgnore(prefix+f))
 		}
-		if err := appendInfoExclude(ctx, dir, lines); err != nil {
-			fmt.Fprintf(w, "note: could not add the new files to .git/info/exclude: %v\n", err)
+		excluded := appendInfoExclude(ctx, dir, lines)
+		if excluded != nil {
+			fmt.Fprintf(w, "note: could not add the new files to .git/info/exclude: %v\n", excluded)
 		}
+		setup.Hidden = excluded == nil && (len(lines) > 0 || ignoreState == ignoreMoved)
+		setup.Exclude, _ = excludePath(ctx, dir)
+		setup.Shared = sharedExclude(ctx, dir)
+	} else {
+		// no git to ask what is new: the setup's own report of it
+		setup.Inside = reportedInside(res, dir, existing)
+	}
+	for _, f := range setup.Inside {
+		top, _, _ := strings.Cut(f, "/")
+		inside[top]++
+	}
+	what := "file"
+	if !isRepo {
+		what = "item" // a reported folder counts once
 	}
 	for top, n := range inside {
-		added = append(added, fmt.Sprintf("%d new file(s) inside %s", n, top))
+		added = append(added, fmt.Sprintf("%d new %s(s) inside %s", n, what, top))
 	}
 	sort.Strings(added[len(added)-len(inside):])
-	if appended != "" {
-		added = append(added, appended)
+	switch ignoreState {
+	case ignoreMoved:
+		added = append(added, "ignore rules (to .git/info/exclude, your .gitignore is as it was)")
+	case ignoreLeft:
+		added = append(added, "ignore rules at the end of .gitignore")
+	}
+	if err := recordFolderSetup(setup); err != nil {
+		fmt.Fprintf(w, "note: could not record what was added, so the app will not show it: %v\n", err)
 	}
 	if len(added) == 0 {
 		return res, nil
@@ -96,12 +123,49 @@ func initOwnFolder(ctx context.Context, w io.Writer, dir, target string) (*monom
 	fmt.Fprintf(w, "monoagent added %s to %s so coder turns can run there", strings.Join(added, ", "), dir)
 	if isRepo {
 		fmt.Fprint(w, " (kept out of git status through .git/info/exclude)")
-		if sharedExclude(ctx, dir) {
+		if setup.Shared {
 			fmt.Fprint(w, "; this repository's other work trees share that file, so the same paths are hidden from git status there too")
 		}
 	}
 	fmt.Fprintln(w)
 	return res, nil
+}
+
+// reportedInside lists what the setup reports it created, and is there, below a
+// top-level entry that existed before: a created folder stands for its content.
+func reportedInside(res *monomind.WorkspaceInit, dir string, existing map[string]bool) []string {
+	if res == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range res.Created {
+		c = path.Clean(c)
+		top, _, nested := strings.Cut(c, "/")
+		if !nested || !existing[top] || !filepath.IsLocal(filepath.FromSlash(c)) {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(c)))
+		if err != nil {
+			continue
+		}
+		if fi.IsDir() {
+			c += "/"
+		}
+		out = append(out, c)
+	}
+	sort.Strings(out) // a folder sorts before what is in it
+	kept := out[:0]
+	folder := ""
+	for _, c := range out {
+		if folder != "" && strings.HasPrefix(c, folder) || len(kept) > 0 && kept[len(kept)-1] == c {
+			continue
+		}
+		if strings.HasSuffix(c, "/") {
+			folder = c
+		}
+		kept = append(kept, c)
+	}
+	return kept
 }
 
 // excludePatterns rewrites the lines of a .gitignore found at prefix below the
@@ -196,17 +260,26 @@ func repoPrefix(ctx context.Context, dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func appendInfoExclude(ctx context.Context, dir string, lines []string) error {
-	if len(lines) == 0 {
-		return nil
-	}
+// excludePath is the info/exclude file of dir's repository.
+func excludePath(ctx context.Context, dir string) (string, error) {
 	out, err := gitsafe.Command(ctx, "-C", dir, "rev-parse", "--git-path", "info/exclude").Output()
 	if err != nil {
-		return err
+		return "", err
 	}
 	p := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(dir, p)
+	}
+	return filepath.Clean(p), nil
+}
+
+func appendInfoExclude(ctx context.Context, dir string, lines []string) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	p, err := excludePath(ctx, dir)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err

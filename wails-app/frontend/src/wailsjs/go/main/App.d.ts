@@ -162,6 +162,8 @@ export function CoderStopBackground(arg1:string,arg2:string):Promise<string>;
 
 export function CoderConfirmMission(arg1:string,arg2:string,arg3:string):Promise<string>;
 
+export function CoderFolderAdded(arg1:string):Promise<string>;
+
 export function CoderWorkspaceDefault(arg1:string):Promise<string>;
 
 export function CoderWorkspaceList():Promise<string>;

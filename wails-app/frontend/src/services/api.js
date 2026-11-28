@@ -424,6 +424,8 @@ export const api = {
   coderSetPeercredBinding: (on) => GoApp.CoderSetPeercredBinding(!!on).then(parseStreamResult),
   coderSetAppAccess:   (on) => GoApp.CoderSetAppAccess(!!on).then(parseStreamResult),
   coderWorkspaceRoot: (runtimeID = '') => GoApp.CoderWorkspaceRoot(runtimeID).then(parseStreamResult),
+  // What coder setups added to a folder of the user's own ({at: ''} when nothing).
+  coderFolderAdded: (cwd) => GoApp.CoderFolderAdded(cwd).then(parseStreamResult),
   coderWorkspaceList: () => GoApp.CoderWorkspaceList().then(parseStreamResult),
   // Sandbox fallback setting: `monoagentcli sandbox fallback`; a bad value rejects with the CLI's message.
   sandboxFallbackGet: () => GoApp.SandboxFallbackGet().then(parseStreamResult),
