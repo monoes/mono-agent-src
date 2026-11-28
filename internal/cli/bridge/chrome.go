@@ -165,6 +165,10 @@ type Hints struct {
 // If Chrome is already running, it waits for the extension connection without spawning extra instances.
 // If Chrome is not running, it launches Chrome once and waits up to timeout for the extension to connect.
 func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
+	// no bridge will ever connect for this process: no wait, no browser launch
+	if err := extension.PortRefusal(); err != nil {
+		return err
+	}
 	if bridge.IsConnected() {
 		return nil
 	}

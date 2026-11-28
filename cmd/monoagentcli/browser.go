@@ -254,7 +254,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	case errors.As(err, &blankTab):
 		return browserCLIError{error: errInvalidInput("%s", blankTab.Error()), code: "tab_blank"}
 	case errors.Is(err, browserctl.ErrNoBridge), errors.Is(err, extension.ErrNoExtension), errors.Is(err, extension.ErrBrowserGone),
-		errors.Is(err, extension.ErrRelayUnauthorized), errors.As(err, &nb):
+		errors.Is(err, extension.ErrRelayUnauthorized), errors.Is(err, extension.ErrPortRefused), errors.As(err, &nb):
 		return errAuthConnection("%v", err)
 	case errors.Is(err, browserctl.ErrNoTab), errors.As(err, &bnf), errors.Is(err, browserctl.ErrSubmitNotFound):
 		return errNotFound("%v", err)

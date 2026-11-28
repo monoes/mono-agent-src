@@ -31,8 +31,8 @@ PROFILE=a2ui-test
 die() { echo "a2ui-testkit: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "$1 is not installed"; }
 
-# own_terminal refuses an agent shell: there the CLI refuses button presses and ignores the bridge port
-# override, so the test bridge would take the default port, which belongs to your live bridge.
+# own_terminal refuses an agent shell: there the CLI refuses button presses and refuses the bridge port
+# override, so no test bridge would start.
 own_terminal() { [ -z "${CLAUDECODE:-}${AI_AGENT:-}" ] || die "this shell belongs to an agent; run '$cmd' in your own terminal"; }
 
 # testenv runs a command in the test world. The Go and npm caches stay where they are.

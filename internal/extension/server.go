@@ -193,6 +193,9 @@ const ExtensionPortEnv = "MONOAGENT_EXTENSION_PORT"
 
 // resolveListenAddr applies ExtensionPortEnv to addr, replacing its port.
 func resolveListenAddr(addr string) (string, error) {
+	if err := PortRefusal(); err != nil {
+		return "", err
+	}
 	raw := PortOverride()
 	if raw == "" {
 		return addr, nil

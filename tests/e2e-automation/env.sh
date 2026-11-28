@@ -25,7 +25,8 @@ export E2E_PASSWORD='S3cr3t-Pa55word!'
 export E2E_SITE="http://crm.e2e.test:$E2E_FIXTURE_PORT"
 
 # The port override is honoured only for the operator's own terminal; from a marked
-# shell the CLI would fall back to the real bridge on 9222/9323. This stack starts
+# shell the CLI refuses it, and anything run without it would reach the real bridge
+# on 9222/9323. This stack starts
 # daemons that later scripts reach, so it needs ONE private network namespace for
 # the whole run (see mono_require_private_net), not one per script.
 # shellcheck source=../../scripts/lib/mono.sh

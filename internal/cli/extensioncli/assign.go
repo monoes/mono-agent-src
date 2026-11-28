@@ -149,6 +149,9 @@ func runExtensionAssign(ctx context.Context, cfg *Deps, out io.Writer, profileID
 
 // bridgeBrowsers connects to the running bridge and lists its browsers.
 func bridgeBrowsers() (*extension.RemoteSender, []extension.ConnInfo, error) {
+	if err := portRefused(); err != nil {
+		return nil, nil, err
+	}
 	_, base, ok := findRunningBridge()
 	if !ok {
 		return nil, nil, clicore.NotFound("%s", noBridgeHint)

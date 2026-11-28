@@ -117,6 +117,11 @@ func waitForRelay(addrs []string, timeout time.Duration) browserpkg.ExtensionBri
 // the fixed extension port and silently leave IsConnected() reporting
 // false, since there is no Rod/Chromium fallback to degrade to.
 func setupExtensionBridge(logger zerolog.Logger, waitForConnection time.Duration) browserpkg.ExtensionBridge {
+	if extension.PortRefusal() != nil {
+		// no probe and no bridge of our own: every use of this one fails, and
+		// ensureExtensionConnected says why
+		return &extension.RemoteBridge{Sender: extension.NewRemoteSender("http://127.0.0.1:0")}
+	}
 	probeAddrs := extensionProbeAddrs()
 	if addr, ok := extension.PickBridge(probeAddrs); ok {
 		fmt.Fprintln(os.Stderr, "  Reusing existing extension connection (shared with another monoagentcli process)")

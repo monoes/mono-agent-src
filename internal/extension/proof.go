@@ -112,19 +112,51 @@ var warnPortOnce sync.Once
 // this process is not the operator's own terminal. Only the operator may
 // point the bridge client at another port: an agent or an in-turn process
 // that could set the variable would send its relay (and so the pairing
-// token) to a listener of its own choosing.
+// token) to a listener of its own choosing. Such a process naming a default
+// port is told it is ignored; naming any other one is refused (PortRefusal).
 func PortOverride() string {
-	p := strings.TrimSpace(os.Getenv(ExtensionPortEnv))
+	p := portEnv()
 	if p == "" {
 		return ""
 	}
 	if !OperatorProcess() {
-		warnPortOnce.Do(func() {
-			fmt.Fprintf(os.Stderr, "warning: ignoring %s=%s: only the operator's own terminal may point the extension bridge at another port; using the default ports\n", ExtensionPortEnv, p)
-		})
+		if isDefaultPort(p) {
+			warnPortOnce.Do(func() {
+				fmt.Fprintf(os.Stderr, "warning: ignoring %s=%s: only the operator's own terminal may point the extension bridge at another port; using the default ports\n", ExtensionPortEnv, p)
+			})
+		}
 		return ""
 	}
 	return p
+}
+
+func portEnv() string { return strings.TrimSpace(os.Getenv(ExtensionPortEnv)) }
+
+func isDefaultPort(p string) bool { return p == DefaultExtensionPort || p == FallbackExtensionPort }
+
+// ErrPortRefused matches every PortRefusal.
+var ErrPortRefused = errors.New("the extension bridge port is refused")
+
+type portRefusedError struct{ port string }
+
+func (e *portRefusedError) Error() string {
+	return fmt.Sprintf("%s=%s is refused: only the operator's own terminal may point the extension bridge at another port, "+
+		"and this process (an agent's or a run's) does not use ports %s and %s in its place. Run this in your own terminal",
+		ExtensionPortEnv, e.port, DefaultExtensionPort, FallbackExtensionPort)
+}
+func (e *portRefusedError) Is(t error) bool { return t == ErrPortRefused }
+
+// PortRefusal is non-nil when this process asked for a bridge port other than
+// the default ones and may not choose it. It asked for another bridge, so it
+// neither binds nor dials any: falling back to the default ports would reach
+// the user's live bridge. Every bind and every request to a bridge checks it
+// (resolveListenAddr, newBridgeClient); commands check it first, to say so.
+func PortRefusal() error {
+	p := portEnv()
+	if p == "" || isDefaultPort(p) || OperatorProcess() {
+		return nil
+	}
+	return &portRefusedError{port: p}
 }
 
 // verifyBridge asks baseURL's status with a fresh nonce and checks the proof
@@ -248,5 +280,19 @@ func newBridgeClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     bridgeTransport{},
 	}
+}
+
+// bridgeTransport sends nothing for a process whose port was refused.
+type bridgeTransport struct{}
+
+func (bridgeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := PortRefusal(); err != nil {
+		if r.Body != nil {
+			r.Body.Close()
+		}
+		return nil, err
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

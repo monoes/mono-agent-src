@@ -222,6 +222,9 @@ type Env struct {
 	ExtensionInstalled func() (found, checked bool)
 	ExtensionDir       func() string
 	Bridge             func(ctx context.Context) (BridgeInfo, bool)
+	// BridgeRefusal says why this process may not ask any bridge
+	// (extension.PortRefusal): the bridge checks are then skipped with it.
+	BridgeRefusal func() error
 	// ClientPairing asks the bridge at baseURL whether it accepts this app's
 	// pairing token: ClientPairingOK, ClientPairingMismatch, or "unknown"
 	// (an older bridge, or no answer). It only asks; it never pairs.

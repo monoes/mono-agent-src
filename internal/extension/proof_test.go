@@ -1,8 +1,10 @@
 package extension
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/rs/zerolog"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -215,10 +218,10 @@ func TestProof_ServerAnswersOnlyAWellFormedNonceAndNeverTheToken(t *testing.T) {
 
 func TestPortOverride_IgnoredWithAWarningUnlessOperator(t *testing.T) {
 	t.Cleanup(func() { SetPortEnvPolicy(nil) })
-	t.Setenv(ExtensionPortEnv, "9400")
+	t.Setenv(ExtensionPortEnv, FallbackExtensionPort) // a default port: ignored, as before
 	SetPortEnvPolicy(func() bool { return true })
-	if got := PortOverride(); got != "9400" {
-		t.Fatalf("the operator's override = %q, want 9400", got)
+	if got := PortOverride(); got != FallbackExtensionPort {
+		t.Fatalf("the operator's override = %q", got)
 	}
 	SetPortEnvPolicy(func() bool { return false })
 	warnPortOnce = sync.Once{}
@@ -235,8 +238,67 @@ func TestPortOverride_IgnoredWithAWarningUnlessOperator(t *testing.T) {
 	if !strings.Contains(string(msg), "ignoring "+ExtensionPortEnv) {
 		t.Errorf("no warning on stderr: %q", msg)
 	}
+	if err := PortRefusal(); err != nil {
+		t.Errorf("a default port is refused: %v", err)
+	}
 	if addr, err := resolveListenAddr("127.0.0.1:9222"); err != nil || addr != "127.0.0.1:9222" {
 		t.Errorf("a non-operator's bind = %q, %v: the override must not apply", addr, err)
+	}
+}
+
+// A process that may not choose the port and names a custom one gets no bridge
+// at all: nothing is bound and nothing is sent, so it cannot reach the user's
+// bridge on the default ports in place of the one it asked for.
+func TestPortRefusal(t *testing.T) {
+	t.Cleanup(func() { SetPortEnvPolicy(nil) })
+	for _, c := range []struct {
+		env      string
+		operator bool
+		refused  bool
+	}{
+		{"", false, false}, {"  ", false, false}, {"9222", false, false}, {" 9323 ", false, false},
+		{"9431", true, false}, {"junk", true, false},
+		{"9431", false, true}, {"1", false, true}, {"junk", false, true},
+	} {
+		t.Setenv(ExtensionPortEnv, c.env)
+		SetPortEnvPolicy(func() bool { return c.operator })
+		err := PortRefusal()
+		if (err != nil) != c.refused || errors.Is(err, ErrPortRefused) != c.refused {
+			t.Errorf("env %q operator %v: %v, want refused=%v", c.env, c.operator, err, c.refused)
+		}
+		if c.refused && (!strings.Contains(err.Error(), c.env) || !strings.Contains(err.Error(), "your own terminal")) {
+			t.Errorf("unclear refusal: %v", err)
+		}
+	}
+
+	if _, err := CurrentToken(); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer ts.Close()
+	t.Setenv(ExtensionPortEnv, "9431")
+	SetPortEnvPolicy(func() bool { return false })
+	senders := map[string]func() error{
+		"FetchStatus":       func() error { _, err := FetchStatus(ts.URL); return err },
+		"RequestPairingURL": func() error { _, err := RequestPairingURL(ts.URL); return err },
+		"relay": func() error {
+			_, err := NewRemoteSender(ts.URL).SendCommand(&Command{Type: CmdCreateTab}, time.Second)
+			return err
+		},
+		"bind": func() error { _, err := listenCandidates("127.0.0.1:9222"); return err },
+		"serve": func() error {
+			srv := NewServer("127.0.0.1:0", zerolog.Nop())
+			return srv.Start(context.Background())
+		},
+	}
+	for name, send := range senders {
+		if err := send(); !errors.Is(err, ErrPortRefused) {
+			t.Errorf("%s: %v, want the refusal", name, err)
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d request(s) reached a listener", n)
 	}
 }
 
