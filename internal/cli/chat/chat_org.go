@@ -208,7 +208,7 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 		}},
 		Remember: journal.rememberWorker,
 		Mission:  mission,
-		Missions: missionRun(mission, db.DB, journal.turnID),
+		Missions: withAcceptanceChecks(missionRun(mission, db.DB, journal.turnID), cfg),
 		// nil unless the engine is built with the open-ended mode (merges are then gated)
 		DoomsdayFor: cfg.doomsdayFor(db.DB),
 		UI:          uiConfig(db.DB, cfg.ProfileID(), journal.conversationID),

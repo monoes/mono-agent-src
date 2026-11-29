@@ -210,7 +210,7 @@ func buildVerifierBrief(se tasks.Session, d tasks.SessionTaskDetail, name, execu
 	}
 	b.WriteString("\n## How to check\n\nYou are read only and you run no acceptance command yourself: the app ran each command of the acceptance in a sandboxed throwaway copy of the work " +
 		"(no network, a time limit, an output cap), and its results are at the end of this brief under \"What the app ran\". For each acceptance criterion: if it is a command, judge it by that result " +
-		"(a command with no result there, or one that ended in error or timeout, was not checked); if it is a file or an output, look at it with your read tools; if it is a test name, find the test, read it, " +
+		"(a command with no result there, one marked not run, or one that ended in error or timeout, was not checked; the app runs commands without a shell, so a command that uses shell syntax such as a pipe, &&, a redirection or $ is not run, and its result says so); if it is a file or an output, look at it with your read tools; if it is a test name, find the test, read it, " +
 		"and say whether a command the app ran covers it; if it starts with \"rubric:\", judge the work against the rubric by reading it. Look at the diff or the commit named above with read tools " +
 		"(`git diff`, `git log`, `git show`, `cat`, `rg`). Change no file, and do not repair what you find wrong: report it. A criterion you could not check counts as not met.\n\n")
 	b.WriteString("## Record your verdict\n\n")

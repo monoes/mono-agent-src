@@ -55,6 +55,9 @@ type hostInfo struct {
 	// Pursuit is the switch-on state of the pursuit loop (the host flag, the judge pin, the per-wake cap): pins and
 	// dollars only. `task session pursuit status` reads it from here.
 	Pursuit *coderhost.PursuitHostInfo `json:"pursuit,omitempty"`
+	// Acceptance is the host's probe of the sandbox for mission acceptance commands (chat_mission_checks.go): a hint for
+	// turns, never a confinement.
+	Acceptance *acceptanceSandbox `json:"acceptanceSandbox,omitempty"`
 }
 
 // lockHostProcessAtStart is the host's own access list at the start of `coder host run`. A variable only so a test can
@@ -372,6 +375,8 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 			self, _ := os.Executable() // "" when unknown; see monoagentInvocation
 			h.SteerCommand = func(profileID string) string { return monoagentInvocation(self, profileID, cfg.DBPath()) }
 			info.Pursuit = &pursuitInfo
+			sandbox := startAcceptanceProbe(cmd.Context(), acceptanceScratch(cfg), logf)
+			info.Acceptance = sandbox.status()
 			if pursuitInfo.Reason != "" {
 				logf("coder host: %s", pursuitInfo.Reason)
 			}
@@ -412,7 +417,7 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 			published := make(chan struct{})
 			go func() {
 				defer close(published)
-				publishBindingStatus(ctx, &info, infoPath, binding, h.Held)
+				publishBindingStatus(ctx, &info, infoPath, binding, h.Held, sandbox.status)
 			}()
 			logf("coder host %s started (pid %d)", info.Instance, info.PID)
 			err = h.Run(ctx)
@@ -470,9 +475,9 @@ func hostStatus(cfg *Deps) map[string]any {
 // bindingPublishEvery is how often the binding services' state is compared with what was last published.
 var bindingPublishEvery = 2 * time.Second
 
-// publishBindingStatus rewrites the host info file (atomically) whenever the binding services' state or the held sessions
-// (held, nil for none) change, until ctx is done.
-func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, binding *coderhost.BindingHost, held func() map[string]string) {
+// publishBindingStatus rewrites the host info file (atomically) whenever the binding services' state, the held sessions
+// (held, nil for none) or the acceptance sandbox probe (sandbox, nil for none) change, until ctx is done.
+func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, binding *coderhost.BindingHost, held func() map[string]string, sandbox func() *acceptanceSandbox) {
 	last := ""
 	t := time.NewTicker(bindingPublishEvery)
 	defer t.Stop()
@@ -487,12 +492,16 @@ func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, 
 		if held != nil {
 			heldNow = held()
 		}
-		cur, _ := json.Marshal([]any{now, heldNow})
-		if string(cur) == last || (last == "" && len(now) == 0 && len(heldNow) == 0) {
+		var sb *acceptanceSandbox
+		if sandbox != nil {
+			sb = sandbox()
+		}
+		cur, _ := json.Marshal([]any{now, heldNow, sb})
+		if string(cur) == last || (last == "" && len(now) == 0 && len(heldNow) == 0 && sameSandbox(sb, info.Acceptance)) {
 			continue
 		}
 		last = string(cur)
-		info.Binding, info.Held = now, heldNow
+		info.Binding, info.Held, info.Acceptance = now, heldNow, sb
 		raw, err := json.Marshal(info)
 		if err != nil {
 			continue

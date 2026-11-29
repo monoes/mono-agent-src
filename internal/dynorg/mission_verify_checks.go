@@ -31,7 +31,7 @@ type AcceptanceRunner interface {
 // CheckResult is what one acceptance command measured.
 type CheckResult struct {
 	Command  string
-	Result   string // pass, fail, error, timeout, oversize, tainted
+	Result   string // pass, fail, error, timeout, oversize, tainted, or not-run (Detail says why, e.g. it uses shell syntax)
 	ExitCode int
 	Output   string // trimmed stdout and stderr
 	Detail   string
@@ -150,7 +150,11 @@ func checkResultsSection(cmds []string, res []CheckResult) string {
 			body.WriteString("   result: not run\n")
 			continue
 		}
-		fmt.Fprintf(&body, "   result: %s, exit code %d\n", r.Result, r.ExitCode)
+		if r.Result == "not-run" {
+			body.WriteString("   result: not run\n")
+		} else {
+			fmt.Fprintf(&body, "   result: %s, exit code %d\n", r.Result, r.ExitCode)
+		}
 		if d := strings.TrimSpace(r.Detail); d != "" {
 			fmt.Fprintf(&body, "   detail: %s\n", boundText(oneLine(d), 300))
 		}

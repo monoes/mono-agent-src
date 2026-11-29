@@ -217,6 +217,19 @@ func TestVerifierWithoutASandboxBlocksTheTaskAndRunsNothing(t *testing.T) {
 			if tk := r.task(a.ID); !tk.Blocked || tk.Verified || tk.Status != tasks.StatusReview {
 				t.Fatalf("task %+v: want blocked in Review", tk)
 			}
+			if f != nil && !strings.Contains(err.Error(), "no systemd user manager") {
+				t.Fatalf("the block does not carry the sandbox's reason: %v", err)
+			}
+			d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+			note := ""
+			for _, e := range d.Events {
+				if e.Kind == "blocked" {
+					note = e.Note
+				}
+			}
+			if !strings.Contains(note, "sandbox") || (f != nil && !strings.Contains(note, "no systemd user manager")) {
+				t.Fatalf("the task's block note lacks the reason: %q", note)
+			}
 			if len(r.ex.vruns[a.ID]) != 0 || (f != nil && f.calls() != 0) {
 				t.Fatalf("something ran: %d verifier runs", len(r.ex.vruns[a.ID]))
 			}
@@ -293,5 +306,16 @@ func TestEveryCommandTheVerifierBriefNamesPassesTheReadGate(t *testing.T) {
 				t.Errorf("the brief tells the verifier to run %q, which the read gate refuses", s)
 			}
 		}
+	}
+}
+
+func TestACommandThatWasNotRunSaysWhyInTheBrief(t *testing.T) {
+	out := checkResultsSection([]string{"go build ./... && go test ./..."}, []CheckResult{{Command: "go build ./... && go test ./...", Result: "not-run", Detail: "not run: it uses shell syntax"}})
+	if !strings.Contains(out, "result: not run\n") || !strings.Contains(out, "detail: not run: it uses shell syntax") || strings.Contains(out, "exit code") {
+		t.Fatalf("section:\n%s", out)
+	}
+	se := tasks.Session{ID: 1, Title: "m", Goal: "g"}
+	if b := buildVerifierBrief(se, detailWith("done"), "v1-t1", "m1-t1", "", false, ""); !strings.Contains(b, "uses shell syntax") {
+		t.Fatalf("the brief does not say shell commands are not run:\n%s", b)
 	}
 }
