@@ -16,9 +16,9 @@ import (
 // afterFirstTurnCheck is a seam for tests: it runs between the look at the boss's turns and the insert that holds the same bound.
 var afterFirstTurnCheck = func() {}
 
-// bossRole is the boss's division of labour. The mission prompt it also carries lets a lead "plan and run its tasks yourself" when
-// one plan can carry the goal; for the boss of an open-ended run that is wrong, so the role overrides it: the boss directs,
-// planners plan, doers do.
+// bossRole is the boss's division of labour. The mission prompt lets a lead "plan and run its tasks yourself" when one plan can
+// carry the goal; for the boss of an open-ended run that is wrong, so the role overrides it: the boss directs, planners plan,
+// doers do. Its turns carry the role in their system prompt (bossSystemPrompt) in place of the mission prompt.
 const bossRole = "YOUR ROLE: you direct; you do not do the work. Do not edit or write files, run build, test or project commands, or carry out any task of the goal yourself, " +
 	"and do not plan the tasks yourself: the mission prompt's shortcut of planning and running one plan of tasks yourself does NOT apply to you. " +
 	"Use every phase of the mission: UNDERSTAND the goal and the charter, then start planners (mission_session_spawn, kind direction, or kind research for reading only) to plan, " +

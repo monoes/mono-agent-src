@@ -70,6 +70,7 @@ var turnEntryTable = map[string]map[string]string{
 		"internal/coderhost/ask_ancestor.go":        "an ask to a lead: a host channel, run only as the host launches it",
 		"internal/coderhost/ask_reply.go":           "the reply to an ask: a host channel",
 		"internal/coderhost/checkin.go":             "a check-in: a host channel",
+		"internal/coderhost/checkin_boss.go":        "the boss's wake: a check-in (checkin- turn id, no issuer), queued only for the boss of a running run and run only as the host launches it, after the run state and the run's budget are read again (bossWakeStillAllowed)",
 		"internal/coderhost/children_control.go":    "a master's send to its child: a host channel (a master's descendants only)",
 		"internal/coderhost/children.go":            "a master's first message to a new child: a host channel",
 		"internal/coderhost/concurrency.go":         "the host's per-chat concurrency",

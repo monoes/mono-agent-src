@@ -222,7 +222,7 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	opts.SystemPrompt += dynorg.LeadPrompt(limits, settings.appAccess()) + dynorg.LeadExtras(settings.OrgRouter)
 	opts.Tools = append(opts.Tools, dynorg.MissionPlanToolSpecs(cond.Mission())...)
 	opts.Tools = append(opts.Tools, dynorg.MissionRunToolSpecs(ctx, cond.Mission())...)
-	opts.SystemPrompt += dynorg.MissionPrompt(cond.Mission())
+	opts.SystemPrompt += missionSystemPrompt(ctx, db.DB, cfg.ProfileID(), journal.conversationID, cond.Mission())
 	opts.Tools = append(opts.Tools, dynorg.UIToolSpecs()...)
 	opts.SystemPrompt += a2ui.PromptSnippet()
 	if cond.Isolated() {
