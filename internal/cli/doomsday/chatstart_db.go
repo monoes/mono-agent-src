@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/daemonhb"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -38,15 +39,23 @@ func (s DBChatStart) MakeBoss(ctx context.Context, chat, goal string) (BossRef, 
 	return makeBoss(ctx, db, s.Profile(), strings.TrimSpace(chat), goal)
 }
 
-// SetBossBudget sets the exact budget, 0 included: a reused boss must not keep the ceiling of an earlier attempt.
+// SetBossBudget sets the exact budget, 0 included: a reused boss must not keep the ceiling of an earlier attempt. The run's
+// budget is the boss session's (tasks.RunBudget: it counts the boss, its sessions and the judge), and the same amount is the
+// cap of the boss's coder session, so its turns run under what is left of it.
 func (s DBChatStart) SetBossBudget(ctx context.Context, session int64, usd float64) error {
 	db, closeDB, err := s.Open()
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	_, err = tasks.NewStore(db).UpdateSession(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &usd}, bossActor)
-	return err
+	se, err := tasks.NewStore(db).UpdateSession(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &usd}, bossActor)
+	if err != nil {
+		return err
+	}
+	if se.ConversationID == "" {
+		return errors.New("the boss session has no conversation, so its turns cannot be capped")
+	}
+	return coderhost.NewStore(db).SetBudget(s.Profile(), se.ConversationID, usd)
 }
 
 // EndBoss stops the boss session and archives it, by the store's own guarded paths (no raw write). A session that is already

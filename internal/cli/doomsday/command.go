@@ -258,6 +258,11 @@ func (d Deps) newStart() *cobra.Command {
 			if chat != "" {
 				return d.startFromChat(cmd, e, ch, canon, ack, chat)
 			}
+			if boss != 0 { // the run's budget is the boss's: it is set before the run exists, as the start from a chat does
+				if err := d.setBossBudget(cmd.Context(), boss, ch); err != nil {
+					return err
+				}
+			}
 			entry, err := e.Enter(cmd.Context(), canon, canon.Hash, ack)
 			if err != nil {
 				return err

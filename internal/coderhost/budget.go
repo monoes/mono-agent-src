@@ -94,8 +94,18 @@ func (s *Store) spentIn(q querier, profileID, conversationID string) (float64, e
 // TurnCap is the spend cap the session's next turn runs under: capped is false for a session
 // with no budget; a capped session with (almost) nothing left gets errBudgetUsedUp. The budget, the spend
 // and the carve are read in one snapshot, so a carve, a raise or a settle that commits meanwhile cannot give
-// a cap that no state of the rows ever had.
+// a cap that no state of the rows ever had. A session in the tree of an open-ended run is also held to the
+// run's budget (runTurnCap).
 func (s *Store) TurnCap(profileID, conversationID string) (capUSD float64, capped bool, err error) {
+	capUSD, capped, err = s.sessionTurnCap(profileID, conversationID)
+	if err != nil {
+		return capUSD, capped, err
+	}
+	return s.runTurnCap(profileID, conversationID, capUSD, capped)
+}
+
+// sessionTurnCap is TurnCap for the session's own budget alone.
+func (s *Store) sessionTurnCap(profileID, conversationID string) (capUSD float64, capped bool, err error) {
 	// A session with no budget has no cap to agree with anything: it is answered without a transaction. (The
 	// budget is read again in the snapshot below, so a budget set meanwhile is not mixed with older rows.)
 	if budget, err := s.Budget(profileID, conversationID); err != nil || budget <= 0 {

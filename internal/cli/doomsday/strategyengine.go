@@ -17,7 +17,9 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/judge"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/sstore"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
+	"github.com/monoes/mono-agent/internal/missionpursuit/judgecost"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // The production construction of the strategy layer over a wiring. Nothing here starts anything by itself: the host is
@@ -50,6 +52,7 @@ func (m runnerJudgeModel) Pin() string { return m.pin.String() }
 func (m runnerJudgeModel) Complete(ctx context.Context, req judge.Request) ([]byte, error) {
 	cwd, err := m.workspace()
 	if err != nil {
+		judgecost.Report(ctx, 0, true) // no turn was started: nothing was spent
 		return nil, err
 	}
 	// The reply is bounded while it streams: past the cap the turn is cancelled, so an oversized answer is never held
@@ -67,6 +70,11 @@ func (m runnerJudgeModel) Complete(ctx context.Context, req judge.Request) ([]by
 			cancel()
 		}
 	})
+	if res != nil && res.HasCostUSD {
+		judgecost.Report(ctx, res.CostUSD, true)
+	} else {
+		judgecost.Report(ctx, 0, false) // a turn ran (or tried to) and the runtime said nothing: the run is charged the cap
+	}
 	if over {
 		return nil, judge.ErrReplyTooLong
 	}
@@ -87,6 +95,8 @@ type StrategyExtras struct {
 	// JudgeExec is monomind.Exec; tests give a fake.
 	JudgeExec func(ctx context.Context, opts monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error)
 	Clock     epoch.Clock
+	// JudgeStopPoll is how often a judge call in flight looks whether its run is still running (0: judgeStopPoll).
+	JudgeStopPoll time.Duration
 	// Similar is the memory and knowledge lookup of the novelty gate. Nil is the production default today: the corpus is
 	// then unreachable and the gate accepts at most one unchecked proposal per epoch (Q4), still ledgered.
 	Similar SimilarFunc
@@ -119,8 +129,9 @@ func (w Wiring) StrategyHostDeps(ctx context.Context, x StrategyExtras) (Strateg
 			if run.Judge.String() == "" {
 				return nil
 			}
-			return runnerJudgeModel{pin: run.Judge, exec: exec, timeout: 3 * time.Minute, budgetUSD: 0.5,
+			inner := runnerJudgeModel{pin: run.Judge, exec: exec, timeout: 3 * time.Minute, budgetUSD: judgecost.PerCallCapUSD,
 				workspace: func() (string, error) { return monomind.SandboxWorkspaceDir("doomsday-judge") }}
+			return runBudgetJudge{inner: inner, db: w.DB, profile: w.Profile, run: run, poll: x.JudgeStopPoll}
 		},
 		// The judge may equal the boss (Q2), never the finish verifier.
 		RefuseFor: func(run StrategyRun) func(string) bool {
@@ -211,4 +222,105 @@ func (w Wiring) BossStrategyWith(ctx context.Context, x StrategyExtras, session 
 	so := &ops.StrategyOps{E: o.Enforcer, Sink: h.Sink()}
 	return so.Handle(ctx, ops.StrategyRequest{Profile: w.Profile, CharterID: act.ID, Hash: act.Hash, Generation: act.Generation, Op: op,
 		CallID: hex.EncodeToString(id[:]), Caller: ops.Caller{Session: session}, Addressed: session, Args: args})
+}
+
+// The strategy judge is part of the run's budget, like the boss and its sessions (tasks.RunBudget). Each call:
+//   - starts only while the run's budget has something left, and is asked to stay under the lower of that and its own
+//     per-call cap (judgecost.PerCallCapUSD);
+//   - is charged to the boss session's spend when it ends, at the cost the runtime reported, else at the cap it ran under;
+//   - ends when the run's generation stops running (Stop, a finish, any end), not only when the host process does.
+
+// judgeStopPoll is how often a judge call in flight looks at its run's state.
+const judgeStopPoll = 2 * time.Second
+
+// errJudgeRunEnded is the cause of a judge call cancelled because its run stopped running.
+var errJudgeRunEnded = errors.New("the run stopped running, so the judge call was cancelled")
+
+// runBudgetJudge is the judge model of a run: the runner's model under the run's budget and the run's lifetime.
+type runBudgetJudge struct {
+	inner   runnerJudgeModel
+	db      *sql.DB
+	profile string
+	run     StrategyRun
+	poll    time.Duration
+}
+
+func (m runBudgetJudge) Pin() string { return m.inner.Pin() }
+
+func (m runBudgetJudge) Complete(ctx context.Context, req judge.Request) ([]byte, error) {
+	if !m.run.HasBoss || m.run.Boss == 0 {
+		return nil, errors.New("the run has no boss session to count the judge's calls on, so the judge was not called")
+	}
+	ts := tasks.NewStore(m.db)
+	rb, ok, err := ts.RunBudgetOf(ctx, m.profile, m.run.Boss)
+	if err != nil {
+		return nil, fmt.Errorf("the run's budget could not be read, so the judge was not called: %w", err)
+	}
+	if !ok || rb.CharterID != m.run.CharterID || rb.Generation != m.run.Generation {
+		return nil, errors.New("the boss session is not that of the open run, so the judge was not called")
+	}
+	capUSD := m.inner.budgetUSD
+	if rb.Bounded() {
+		if rb.Spent() {
+			return nil, &tasks.RunBudgetError{RunBudget: rb}
+		}
+		capUSD = min(capUSD, rb.LeftUSD())
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stopWatch := m.watchRun(ctx, cancel)
+	defer stopWatch()
+	cost := capUSD // unknown is never free: a call that reports nothing is charged the cap it ran under
+	ctx = judgecost.With(ctx, func(usd float64, known bool) {
+		if known {
+			cost = usd
+		}
+	})
+	defer func() {
+		if cost <= 0 {
+			return
+		}
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer ccancel()
+		_, _ = ts.AddSessionSpend(cctx, m.profile, m.run.Boss, cost, "the strategy judge's call", bossActor)
+	}()
+	inner := m.inner
+	inner.budgetUSD = capUSD
+	out, err := inner.Complete(ctx, req)
+	if cause := context.Cause(ctx); errors.Is(cause, errJudgeRunEnded) {
+		return nil, cause
+	}
+	return out, err
+}
+
+// watchRun cancels ctx once the run's generation is no longer running, and returns the function that ends the watch.
+func (m runBudgetJudge) watchRun(ctx context.Context, cancel context.CancelCauseFunc) func() {
+	poll := m.poll
+	if poll <= 0 {
+		poll = judgeStopPoll
+	}
+	done := make(chan struct{})
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		t := time.NewTicker(poll)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				var n int
+				err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_runs WHERE profile = ? AND charter_id = ? AND generation = ? AND state = 'running'`,
+					m.profile, m.run.CharterID, m.run.Generation).Scan(&n)
+				if err == nil && n == 0 {
+					cancel(errJudgeRunEnded)
+					return
+				}
+			}
+		}
+	}()
+	return func() { close(done); <-ended }
 }

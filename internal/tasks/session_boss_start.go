@@ -6,7 +6,7 @@ import (
 )
 
 // ApprovalCharter is the approval basis of the boss session of an open-ended run: the operator's start of the run started it
-// when it bound it as the run's boss, so the charter she confirmed stands for its plan and it needs no tasks of its own.
+// when it bound it as the run's boss, so the charter the person confirmed stands for its plan and it needs no tasks of its own.
 // Only StartBossSession writes it.
 const ApprovalCharter = "charter"
 
