@@ -84,3 +84,27 @@ func TestAStalledMissionItemDoesNotHoldTheRestart(t *testing.T) {
 		t.Fatalf("a stalled mission blocks the restart: err=%v stops=%d", err, *stopped)
 	}
 }
+
+// A blocked task waits for the person's drop, keep or unblock, not for the host: its item does not hold a restart.
+func TestABlockedTaskItemDoesNotHoldTheRestart(t *testing.T) {
+	cfg, stopped := staleHostFixture(t)
+	for _, st := range []string{
+		`INSERT INTO task_sessions (id, profile_id, conversation_id, title, state, kind, created_by, created_at, updated_at) VALUES (5, 'default', 'c1', 't', 'running', 'mission', 'you', 'x', 'x')`,
+		`INSERT INTO tasks (id, profile_id, title, status, position, created_at, updated_at, session_id, blocked) VALUES (9, 'default', 'a', 'review', 1, 'x', 'x', 5, 1)`,
+		`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at) VALUES ('default','c1','blocked_task',9,'x')`,
+	} {
+		execOn(t, cfg, st)
+	}
+	db, err := cfg.OpenDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := coderhost.NewStore(db.DB).OpenPersonItems("default")
+	db.Close()
+	if err != nil || len(items) != 1 || items[0].Kind != coderhost.ItemBlockedTask {
+		t.Fatalf("setup: the blocked-task item is not open: %+v %v", items, err)
+	}
+	if err := ensureCurrentHost(cfg); err != nil || *stopped != 1 {
+		t.Fatalf("a blocked task blocks the restart: err=%v stops=%d", err, *stopped)
+	}
+}
