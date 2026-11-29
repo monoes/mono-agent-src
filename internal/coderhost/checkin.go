@@ -46,6 +46,8 @@ type snapshot struct {
 	// Rewake counts the wake-ups of a stuck mission lead with nothing changed since (checkin_rewake.go). It is kept
 	// here so a host restart neither resets nor loses it, and is not part of the change signal.
 	Rewake int `json:"rewake,omitempty"`
+	// Boss is the tree of an open-ended run's boss (checkin_boss.go), with its count of wakes that found nothing new.
+	Boss *bossFact `json:"boss,omitempty"`
 }
 
 // checkinPass looks at every master once. It never runs a turn: it queues a send.
@@ -55,6 +57,13 @@ func (h *Host) checkinPass(now time.Time) {
 		h.logf("coder host: check-in: %v", err)
 		return
 	}
+	// A boss's conversation is checked in on by the boss's own rules while its run is running, and not at all after. When
+	// that does not read, the others are still looked at; a check-in queued meanwhile for a boss is read again before it
+	// runs (checkinStillAllowed).
+	bosses, err := h.Store.bossRows("")
+	if err != nil {
+		h.logf("coder host: check-in: the bosses do not read: %v", err)
+	}
 	kids := map[string][]Session{}
 	for _, x := range sessions {
 		if x.Parent != "" && x.State != StateStopped && hostID.MatchString(x.ConversationID) {
@@ -63,6 +72,12 @@ func (h *Host) checkinPass(now time.Time) {
 	}
 	for _, m := range sessions {
 		children := kids[m.ProfileID+"\x00"+m.ConversationID]
+		if boss, ok := bosses[m.ProfileID+"\x00"+m.ConversationID]; ok {
+			if boss != 0 {
+				h.bossCheckin(now, m, children, boss)
+			}
+			continue
+		}
 		if m.Role == "child" || (len(children) > 0 && m.Role != "master") {
 			continue
 		}
@@ -304,6 +319,18 @@ func digestText(reason string, s snapshot) string {
 	} else {
 		fmt.Fprintf(&b, "[CHECK-IN] Progress check (%s). The sessions you coordinate, as the host sees them now:\n", reason)
 	}
+	childLines(&b, s)
+	b.WriteString(missionLine(s.Mission))
+	if len(s.Children) == 0 {
+		b.WriteString("Read mission_status and move the open tasks forward. Do not redo finished work. This message was written by the host, not by the person.")
+		return b.String()
+	}
+	b.WriteString("Review them and give each the direction it needs. Do not redo finished work. This message was written by the host, not by the person or by any of these sessions.")
+	return b.String()
+}
+
+// childLines writes one line per child: its state, its last turn's status and what is queued for it.
+func childLines(b *strings.Builder, s snapshot) {
 	for _, c := range s.Children {
 		last := "no turn yet"
 		switch c.Status {
@@ -313,19 +340,12 @@ func digestText(reason string, s snapshot) string {
 		default:
 			last = "unknown"
 		}
-		fmt.Fprintf(&b, "- %s: %s; last turn %s; %d message(s) queued", c.ID, c.State, last, c.Queued)
+		fmt.Fprintf(b, "- %s: %s; last turn %s; %d message(s) queued", c.ID, c.State, last, c.Queued)
 		if c.Silent {
-			fmt.Fprintf(&b, "; no activity for %d min", c.SilentMi)
+			fmt.Fprintf(b, "; no activity for %d min", c.SilentMi)
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString(missionLine(s.Mission))
-	if len(s.Children) == 0 {
-		b.WriteString("Read mission_status and move the open tasks forward. Do not redo finished work. This message was written by the host, not by the person.")
-		return b.String()
-	}
-	b.WriteString("Review them and give each the direction it needs. Do not redo finished work. This message was written by the host, not by the person or by any of these sessions.")
-	return b.String()
 }
 
 // withinActiveHours says whether now falls in "HH:MM-HH:MM" (local time; a window

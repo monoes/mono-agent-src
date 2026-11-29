@@ -1,0 +1,39 @@
+package chat
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/monoes/mono-agent/internal/dynorg"
+	"github.com/monoes/mono-agent/internal/tasks"
+)
+
+// A boss's turn carries its role in the system prompt, in place of the mission prompt and its lead-only waiting rules; a
+// mission lead's prompt is the mission prompt, unchanged.
+func TestABossTurnGetsTheBossPromptAndALeadTheMissionPrompt(t *testing.T) {
+	r := newSteerRig(t, true)
+	ctx := context.Background()
+	lead := &dynorg.MissionConfig{Store: tasks.NewStore(r.db), ProfileID: "default", ConversationID: r.front.ID, Access: "coding", Confirmed: true}
+	if got, want := missionSystemPrompt(ctx, r.db, "default", r.front.ID, lead), dynorg.MissionPrompt(lead); got != want || want == "" {
+		t.Fatalf("a mission lead's prompt changed (empty %v)", want == "")
+	}
+	boss := &dynorg.MissionConfig{Store: tasks.NewStore(r.db), ProfileID: "default", ConversationID: r.bossCon.ID, Access: "coding", Confirmed: true}
+	p := missionSystemPrompt(ctx, r.db, "default", r.bossCon.ID, boss)
+	for _, must := range []string{bossRole, "session_boss_approve_plan", "session_boss_grant_budget", "session_boss_answer_ask",
+		"mission_session_spawn", "session_boss_strategy_propose", "session_boss_finish_begin", "the host wakes you"} {
+		if !strings.Contains(p, must) {
+			t.Errorf("the boss's prompt lacks %q", must)
+		}
+	}
+	for _, lead := range []string{"Never approve anything, never raise a budget", "WAIT FOR APPROVAL", "only the operator closes the mission", "You only ever see the session of this conversation"} {
+		if strings.Contains(p, lead) {
+			t.Errorf("the boss's prompt carries the lead-only rule %q", lead)
+		}
+	}
+	// an unstamped boss conversation (between `boss new` and the start) is a boss's too
+	u := newSteerRig(t, false)
+	if !strings.Contains(missionSystemPrompt(ctx, u.db, "default", u.bossCon.ID, nil), bossRole) {
+		t.Error("an unstamped boss conversation got the mission prompt")
+	}
+}

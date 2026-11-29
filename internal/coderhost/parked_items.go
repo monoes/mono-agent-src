@@ -40,6 +40,7 @@ var itemKinds = map[string]itemKind{
 	ItemAncestorQuestion: {open: (*Store).openAncestorQuestionItems},
 	ItemBlockedTask:      {open: (*Store).openBlockedTaskItems},
 	ItemStalledMission:   {open: (*Store).openStalledItems},
+	ItemBossPaused:       {open: (*Store).openBossPausedItems},
 }
 
 // PersonItem is a request waiting for the person.

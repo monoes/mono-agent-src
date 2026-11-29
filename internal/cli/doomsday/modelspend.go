@@ -37,6 +37,9 @@ type ModelSpend struct {
 	RunBudgetMicro    int64 `json:"run_budget_micro"`
 	RunCommittedMicro int64 `json:"run_committed_micro"`
 	RunBudgetSpent    bool  `json:"run_budget_spent"`
+	// BossPaused: the host stopped waking the boss after coderhost.MaxBossIdleWakes wake-ups in a row found nothing new in
+	// its run (a person item of kind coderhost.ItemBossPaused). Like RunBudgetSpent it says the run waits.
+	BossPaused bool `json:"boss_paused,omitempty"`
 }
 
 const maxSpendSessions = 2000
@@ -89,6 +92,9 @@ func (w Wiring) ModelSpendOf(ctx context.Context) (*ModelSpend, error) {
 			ms.RunBudgetMicro, ms.RunCommittedMicro = int64(math.Round(rb.BudgetUSD*1e6)), int64(math.Round(rb.CommittedUSD()*1e6))
 			ms.RunBudgetSpent = rb.Spent() || rb.Over()
 		}
+		if ms.BossPaused, err = coderhost.NewStore(w.DB).BossWakePaused(w.Profile, m.id); err != nil {
+			return nil, err
+		}
 		break
 	}
 	for _, m := range members {
@@ -125,6 +131,10 @@ func sessionMicro(db *sql.DB, profile, conv string) (int64, error) {
 func writeModelSpend(w io.Writer, ms *ModelSpend) {
 	if ms == nil {
 		return
+	}
+	if ms.BossPaused {
+		fmt.Fprintf(w, "the boss is paused: %d wake-ups in a row found nothing new in its run, so the host stopped waking it; it is woken again when a session below it moves or when you steer it (press Stop to end the run)\n",
+			coderhost.MaxBossIdleWakes)
 	}
 	fmt.Fprintf(w, "model turns (informational, not enforced, not authenticated): %d micro in %d sessions: boss %d, planners %d, doers %d\n",
 		ms.TotalMicro, ms.Sessions, ms.BossMicro, ms.PlannerMicro, ms.DoerMicro)

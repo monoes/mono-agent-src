@@ -75,6 +75,7 @@ var knownPersonSites = map[string]int{
 	"internal/coderhost/ask_ancestor.go:publishAsk:enqueueOn":                      1,
 	"internal/coderhost/ask_reply.go:closeAndDeliver:enqueueOn":                    1,
 	"internal/coderhost/checkin.go:checkinOne:EnqueueWithCheckin":                  1,
+	"internal/coderhost/checkin_boss.go:bossCheckin:EnqueueWithCheckin":            1, // the boss's wake: a host-made check-in, only for the boss of a running run
 	"internal/coderhost/children.go:spawnWith:Enqueue":                             1,
 	"internal/coderhost/children_control.go:ControlChild:Enqueue":                  1,
 	"internal/coderhost/children_control.go:SendToChild:Enqueue":                   1,

@@ -755,6 +755,11 @@ func (h *Host) checkinIfDue() {
 // allowed it to be queued: it can have waited, and the settings can have changed.
 // It returns why not, or "".
 func (h *Host) checkinStillAllowed(x Session, now time.Time) string {
+	if boss, isBoss, err := h.Store.bossOf(x.ProfileID, x.ConversationID); err != nil {
+		return readFailed + "whether the session is a boss's does not read: " + err.Error()
+	} else if isBoss {
+		return h.bossWakeStillAllowed(x, boss, now)
+	}
 	kids, err := h.liveChildren(x.ProfileID, x.ConversationID)
 	if err != nil {
 		return readFailed + "the session's children do not read: " + err.Error()
