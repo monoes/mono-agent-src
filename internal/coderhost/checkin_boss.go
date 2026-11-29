@@ -3,7 +3,6 @@ package coderhost
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -25,28 +24,30 @@ import (
 // wake is not queued while the run's budget is used up (the run waits). The check-in settings of an attended chat
 // (interval, triggers, the streak limit) do not apply to the boss: the run's own limits bound it.
 //
-// A wake that finds nothing changed in the boss's tree since the last one counts (bossFact.Idle, kept in the check-in
-// snapshot so a host restart keeps it). After MaxBossIdleWakes such wakes in a row the host stops waking the boss and
-// tells the person (ItemBossPaused). Any change in the tree, or a turn of the person's, resets the count.
+// A wake that started a turn and was followed by no progress in the boss's tree counts (bossFact.Idle, kept in the
+// check-in snapshot so a host restart keeps it); progress is what the boss cannot make cheaply itself (bossProgress). After
+// MaxBossIdleWakes such wakes in a row the host stops waking the boss and tells the person (ItemBossPaused). Progress, or a
+// turn of the person's, resets the count.
 
 // BossWakeInterval is the boss's timer.
 const BossWakeInterval = 30 * time.Minute
 
-// MaxBossIdleWakes is how many wakes in a row may find nothing new before the boss is paused.
+// MaxBossIdleWakes is how many wake-ups in a row may be followed by no progress before the boss is paused.
 const MaxBossIdleWakes = 3
 
-// ItemBossPaused is a running run whose boss the host stopped waking after MaxBossIdleWakes wakes with nothing new.
+// ItemBossPaused is a running run whose boss the host stopped waking after MaxBossIdleWakes wakes with no progress.
 // ref_id is the boss's task session. It is open while that session and its run run, the boss's count stands at
-// MaxBossIdleWakes and no person has written to the boss since; it closes by itself when the tree moves.
+// MaxBossIdleWakes and no person has written to the boss since; it closes by itself when the tree makes progress.
 const ItemBossPaused = "boss_paused"
 
 // bossFact is what the host knows of the boss's tree at a look: numbers, states and ids from its own rows.
 type bossFact struct {
-	Session int64    `json:"session"`
-	Tree    string   `json:"tree"`              // digest of the task sessions below the boss: their states and task counts
-	Ledger  string   `json:"ledger"`            // digest of the run's strategy directions and epochs
-	Waiting []string `json:"waiting,omitempty"` // requests waiting for the boss: plan:<session>, budget:<request>, ask:<ask>
-	Idle    int      `json:"idle,omitempty"`    // wakes in a row that found nothing new
+	Session int64              `json:"session"`
+	Nodes   map[int64]bossNode `json:"nodes,omitempty"`   // the task sessions below the boss
+	Waiting []string           `json:"waiting,omitempty"` // requests waiting for the boss: plan:<session>, budget:<request>, ask:<ask>
+	Person  []string           `json:"person,omitempty"`  // requests below the boss the charter keeps for the person (forThePerson)
+	Idle    int                `json:"idle,omitempty"`    // wakes in a row that started a turn and were followed by no progress
+	Pending string             `json:"pending,omitempty"` // the turn of the last wake, queued with no progress: it counts once it started
 }
 
 // bossCTE is the task sessions below a boss (parameters: profile, boss session, profile).
@@ -56,11 +57,21 @@ const bossCTE = `WITH RECURSIVE tree(id) AS (SELECT id FROM task_sessions WHERE 
 // bossRows maps every conversation `boss new` made (tasks.BossAnyConversationSQL) to the id of its stamped task session
 // while that session runs in the profile's running run, else to 0.
 func (s *Store) bossRows(where string, args ...any) (map[string]int64, error) {
-	rows, err := s.db.Query(`SELECT c.profile_id, c.id, COALESCE((SELECT s.id FROM task_sessions s
+	return s.bossMap(`SELECT c.profile_id, c.id, COALESCE((SELECT s.id FROM task_sessions s
 		JOIN doomsday_runs r ON r.profile = s.profile_id AND r.charter_id = s.doomsday_charter_id AND r.generation = s.doomsday_generation AND r.state = 'running'
 		WHERE s.profile_id = c.profile_id AND s.conversation_id = c.id AND s.kind = 'mission' AND s.doomsday_charter_id <> '' AND s.archived_at = ''
 		AND s.state = 'running' AND COALESCE(s.parent_session_id, 0) = 0 ORDER BY s.id DESC LIMIT 1), 0)
 		FROM ai_chat_conversations c WHERE `+tasks.BossAnyConversationSQL("c")+where, args...)
+}
+
+// bossConversations maps every conversation `boss new` made to 0, without asking whether its run is running: what a
+// check-in pass leaves alone when bossRows does not read.
+func (s *Store) bossConversations() (map[string]int64, error) {
+	return s.bossMap(`SELECT c.profile_id, c.id, 0 FROM ai_chat_conversations c WHERE ` + tasks.BossAnyConversationSQL("c"))
+}
+
+func (s *Store) bossMap(query string, args ...any) (map[string]int64, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -89,61 +100,52 @@ func (s *Store) bossOf(profileID, conversationID string) (session int64, isBoss 
 
 // bossTree reads the boss's tree for a look.
 func (s *Store) bossTree(profileID string, boss int64) (bossFact, error) {
-	f := bossFact{Session: boss}
-	tree := sha256.New()
-	rows, err := s.db.Query(bossCTE+`SELECT s.id, s.state, s.archived_at <> '', COALESCE((SELECT GROUP_CONCAT(x, ',') FROM
-		(SELECT status || '/' || verified || '/' || blocked || '=' || COUNT(*) AS x FROM tasks WHERE session_id = s.id GROUP BY status, verified, blocked ORDER BY 1)), '')
+	f := bossFact{Session: boss, Nodes: map[int64]bossNode{}}
+	rows, err := s.db.Query(bossCTE+`SELECT s.id, s.state,
+		(SELECT COUNT(*) FROM tasks WHERE session_id = s.id AND status = 'done'),
+		(SELECT COUNT(*) FROM tasks WHERE session_id = s.id AND verified = 1),
+		(SELECT COUNT(*) FROM tasks WHERE session_id = s.id AND status = 'review')
 		FROM task_sessions s WHERE s.id IN tree ORDER BY s.id`, profileID, boss, profileID)
 	if err != nil {
 		return f, err
 	}
 	for rows.Next() {
 		var id int64
-		var state, counts string
-		var archived bool
-		if err := rows.Scan(&id, &state, &archived, &counts); err != nil {
+		var n bossNode
+		if err := rows.Scan(&id, &n.State, &n.Done, &n.Verified, &n.Review); err != nil {
 			rows.Close()
 			return f, err
 		}
-		fmt.Fprintf(tree, "%d:%s:%v:%s\n", id, state, archived, counts)
+		f.Nodes[id] = n
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return f, err
 	}
-	f.Tree = hex.EncodeToString(tree.Sum(nil)[:12])
-	for _, q := range []struct{ kind, query string }{
+	tree := []any{profileID, boss, profileID, profileID}
+	for _, q := range []struct {
+		kind, query string
+		args        []any
+	}{
 		{"plan", bossCTE + `SELECT DISTINCT t.id FROM coder_session_person_items i JOIN task_sessions t ON t.id = i.ref_id AND t.profile_id = i.profile_id
-			WHERE i.profile_id = ? AND i.kind = '` + ItemPlanApproval + `' AND t.state = 'draft' AND t.archived_at = '' AND t.id IN tree ORDER BY t.id`},
-		{"budget", bossCTE + `SELECT id FROM coder_budget_requests WHERE profile_id = ? AND status = 'open' AND session_id IN tree ORDER BY id`},
+			WHERE i.profile_id = ? AND i.kind = '` + ItemPlanApproval + `' AND t.state = 'draft' AND t.archived_at = '' AND t.id IN tree ORDER BY t.id`, tree},
+		{"budget", bossCTE + `SELECT id FROM coder_budget_requests WHERE profile_id = ? AND status = 'open' AND session_id IN tree ORDER BY id`, tree},
+		{"ask", `SELECT id FROM coder_session_asks WHERE profile_id = ? AND ancestor_session = ? AND status = 'open' ORDER BY id`, []any{profileID, boss}},
 	} {
-		ids, err := s.int64s(q.query, profileID, boss, profileID, profileID)
+		ids, err := s.int64s(q.query, q.args...)
 		if err != nil {
 			return f, err
 		}
 		for _, id := range ids {
-			f.Waiting = append(f.Waiting, q.kind+":"+strconv.FormatInt(id, 10))
+			w := q.kind + ":" + strconv.FormatInt(id, 10)
+			if s.forThePerson(profileID, q.kind, id) {
+				f.Person = append(f.Person, w)
+			} else {
+				f.Waiting = append(f.Waiting, w)
+			}
 		}
 	}
-	asks, err := s.int64s(`SELECT id FROM coder_session_asks WHERE profile_id = ? AND ancestor_session = ? AND status = 'open' ORDER BY id`, profileID, boss)
-	if err != nil {
-		return f, err
-	}
-	for _, id := range asks {
-		f.Waiting = append(f.Waiting, "ask:"+strconv.FormatInt(id, 10))
-	}
-	var ledger string
-	err = s.db.QueryRow(`SELECT COALESCE((SELECT GROUP_CONCAT(x, ',') FROM (SELECT d.direction_id || ':' || d.state AS x FROM doomsday_strategy_directions d
-		WHERE d.profile = b.profile_id AND d.generation = b.doomsday_generation ORDER BY 1)), '') || '|' ||
-		COALESCE((SELECT GROUP_CONCAT(x, ',') FROM (SELECT e.epoch_seq || ':' || e.state AS x FROM doomsday_strategy_epochs e
-		WHERE e.profile = b.profile_id AND e.generation = b.doomsday_generation ORDER BY e.epoch_seq)), '')
-		FROM task_sessions b WHERE b.profile_id = ? AND b.id = ?`, profileID, boss).Scan(&ledger)
-	if err != nil {
-		return f, err
-	}
-	sum := sha256.Sum256([]byte(ledger))
-	f.Ledger = hex.EncodeToString(sum[:12])
 	return f, nil
 }
 
@@ -204,9 +206,6 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if !m.Unattended || m.State != StateIdle || m.TurnID != "" || h.Store.PendingFor(m.ProfileID, m.ConversationID) > 0 {
 		return
 	}
-	if h.Store.bossWakeBlocked(m.ProfileID, boss) != "" {
-		return
-	}
 	settings, err := h.Store.GetSettings(m.ProfileID, m.ConversationID)
 	if err != nil {
 		h.logf("coder host: boss check-in for %s: settings: %v", m.ConversationID, err)
@@ -247,12 +246,34 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if lastTurnEnd.IsZero() || now.Sub(last) < MinCheckinGap || now.Sub(lastTurnEnd) < MinCheckinGap || !withinActiveHours(settings.ActiveHours, now) {
 		return
 	}
-	moved := streak == 0 || bossMoved(before, cur)
-	if !moved {
-		cur.Boss.Idle = before.Boss.Idle
+	// The last wake, queued with no progress, counts only if its turn started: a wake refused at its launch is no wake-up.
+	idle := before.Boss.Idle
+	if p := before.Boss.Pending; p != "" {
+		started, err := h.Store.turnStarted(m.ProfileID, m.ConversationID, p)
+		if err != nil {
+			h.logf("coder host: boss check-in for %s: %v", m.ConversationID, err)
+			return
+		}
+		if started {
+			idle++
+		}
 	}
-	if before.Boss.Idle >= MaxBossIdleWakes && cur.Boss.Idle == 0 {
-		h.Store.dropBossPaused(m.ProfileID, m.ConversationID)
+	progress := streak == 0 // a turn of the person's
+	if !progress {
+		if progress, err = h.Store.bossProgress(m.ProfileID, m.ConversationID, before.Boss, cur.Boss); err != nil {
+			h.logf("coder host: boss check-in for %s: %v", m.ConversationID, err)
+			return
+		}
+	}
+	if progress {
+		idle = 0
+	}
+	cur.Boss.Idle = idle
+	if before.Boss.Idle >= MaxBossIdleWakes && idle == 0 {
+		h.Store.dropBossPaused(m.ProfileID, m.ConversationID) // also while the run waits for its budget below
+	}
+	if h.Store.bossWakeBlocked(m.ProfileID, boss) != "" {
+		return
 	}
 	events := bossEvents(before, cur)
 	if lastFailed || before.EnqFail {
@@ -266,16 +287,13 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if len(events) == 0 && !due {
 		return
 	}
-	if cur.Boss.Idle >= MaxBossIdleWakes {
+	if idle >= MaxBossIdleWakes {
 		// Woken as often as it may be with nothing new: it is not woken again until its tree moves, and the person is told.
 		if err := addPersonItem(h.Store.db, m.ProfileID, m.ConversationID, ItemBossPaused, "", boss, h.Store.stamp()); err != nil {
 			h.logf("coder host: boss check-in for %s: %v", m.ConversationID, err)
 		}
 		save(cur)
 		return
-	}
-	if !moved {
-		cur.Boss.Idle++
 	}
 	if fresh, ok, err := h.Store.GetSession(m.ProfileID, m.ConversationID); err != nil || !ok || !fresh.Unattended ||
 		fresh.State != StateIdle || fresh.TurnID != "" || h.Store.PendingFor(m.ProfileID, m.ConversationID) > 0 {
@@ -290,28 +308,21 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	}
 	turn := make([]byte, 8)
 	_, _ = rand.Read(turn)
+	turnID := CheckinTurnPrefix + hex.EncodeToString(turn)
+	shown := idle
+	if !progress {
+		cur.Boss.Pending, shown = turnID, idle+1
+	}
 	curJSON, _ := json.Marshal(cur)
 	if _, err := h.Store.EnqueueWithCheckin(Command{
 		ProfileID: m.ProfileID, ConversationID: m.ConversationID, Kind: KindSend,
-		TurnID: CheckinTurnPrefix + hex.EncodeToString(turn), Message: bossDigestText(reason, cur) + h.steerLine(m.ProfileID, len(cur.Children)),
+		TurnID: turnID, Message: bossDigestText(reason, cur, shown) + h.steerLine(m.ProfileID, len(cur.Children)),
 	}, Checkin{At: nowStr, Snapshot: string(curJSON)}); err != nil {
 		h.logf("coder host: boss check-in for %s: %v", m.ConversationID, err)
 		retry := before
 		retry.EnqFail = true
 		save(retry)
 	}
-}
-
-// bossMoved says whether anything changed in the boss's tree between two looks.
-func bossMoved(before, now snapshot) bool {
-	sig := func(s snapshot) string {
-		var b strings.Builder
-		for _, c := range s.Children {
-			fmt.Fprintf(&b, "%s:%s:%s:%s;", c.ID, c.State, c.LastTurn, c.Status)
-		}
-		return b.String()
-	}
-	return sig(before) != sig(now) || before.Boss.Tree != now.Boss.Tree || before.Boss.Ledger != now.Boss.Ledger || !slices.Equal(before.Boss.Waiting, now.Boss.Waiting)
 }
 
 // bossEvents names, with their ids, what wakes the boss early: a session below it that finished its turn, failed or
@@ -364,7 +375,8 @@ func waitingWords(w string) string {
 }
 
 // bossDigestText is the boss's wake message: facts from the host's rows only.
-func bossDigestText(reason string, s snapshot) string {
+// idle is the count of wake-ups in a row with no progress, this one included.
+func bossDigestText(reason string, s snapshot, idle int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[CHECK-IN] Boss wake-up (%s).\n", reason)
 	if len(s.Children) == 0 {
@@ -380,8 +392,8 @@ func bossDigestText(reason string, s snapshot) string {
 		}
 		b.WriteString("Waiting for you: " + strings.Join(words, "; ") + ".\n")
 	}
-	if s.Boss.Idle > 0 {
-		fmt.Fprintf(&b, "Wake-ups in a row with nothing new in your run: %d of %d; after that the host stops waking you and tells the person.\n", s.Boss.Idle, MaxBossIdleWakes)
+	if idle > 0 {
+		fmt.Fprintf(&b, "Wake-ups in a row with nothing new in your run: %d of %d; after that the host stops waking you and tells the person.\n", idle, MaxBossIdleWakes)
 	}
 	b.WriteString("Decide what the run needs next and act through your own tools: approve, grant and answer inside the charter, spawn or stop sessions, " +
 		"re-evaluate the directions and record them in the strategy ledger, or finish through the boss finish tools. You direct; you do not do the work. " +
@@ -389,7 +401,7 @@ func bossDigestText(reason string, s snapshot) string {
 	return b.String()
 }
 
-// dropBossPaused removes a boss's pause items once its tree moved, so a later pause is a new item.
+// dropBossPaused removes a boss's pause items once its tree made progress, so a later pause is a new item.
 func (s *Store) dropBossPaused(profileID, conversationID string) {
 	_, _ = s.db.Exec(`DELETE FROM coder_session_person_items WHERE profile_id = ? AND conversation_id = ? AND kind = ?`,
 		profileID, conversationID, ItemBossPaused)

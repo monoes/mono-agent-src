@@ -108,7 +108,9 @@ func TestAFailedMissionReadKeepsTheLastLookAndIsNotAChange(t *testing.T) {
 	if !strings.Contains(before.Snapshot, `"mission"`) {
 		t.Fatalf("baseline lacks the mission: %s", before.Snapshot)
 	}
-	if _, err := st.db.Exec(`ALTER TABLE task_sessions RENAME TO task_sessions_away`); err != nil {
+	// the mission's task counts do not read (task_sessions is left readable: without it a pass cannot tell a boss's
+	// conversation from an attended chat and ends)
+	if _, err := st.db.Exec(`ALTER TABLE tasks RENAME TO tasks_away`); err != nil {
 		t.Fatal(err)
 	}
 	h.checkinPass(t0.Add(16 * time.Minute)) // the read fails: same as before, so only a look
