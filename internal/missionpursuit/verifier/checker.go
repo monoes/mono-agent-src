@@ -87,6 +87,8 @@ type Checker struct {
 	capUSD    float64
 	crit, tot time.Duration
 	run       sync.Mutex
+	// machineOnly: built by NewMachine, with no reviewer; only RunMachine runs.
+	machineOnly bool
 }
 
 var _ Verifier = (*Checker)(nil)
@@ -169,6 +171,9 @@ func isProgram(kind string) bool { return kind == "command" || kind == "output" 
 // rechecks stop at once when ctx ends (the copy finishes in the background and removes its own scratch area); the reviewer
 // call is bounded by its timeout (3 minutes by default) plus a 30 second grace.
 func (k *Checker) Run(ctx context.Context, req Request) (Result, error) {
+	if k.machineOnly {
+		return Result{}, errMachineOnly
+	}
 	res, err := k.run1(ctx, req)
 	// A check that never asked the reviewer cost nothing, and that is KNOWN: the host's meter counts an unknown cost at the cap,
 	// and a failed machine check must not be charged $0.50. An abandoned check stays unknown (the host charges its cap), and a
@@ -192,6 +197,25 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	}
 	if ok, _ := Independent(req.JudgePin, k.cfg.Checker, req.LeadPin); !ok {
 		return end(OutcomeCannotCheck, ReasonPinNotIndependent)
+	}
+	tree, done, err := k.machine(ctx, req, &res)
+	if err != nil {
+		return Result{}, err
+	}
+	if done {
+		return res, nil
+	}
+	return k.conclude(ctx, req, tree, &res)
+}
+
+// machine is the machine layer of a check, shared by Run and RunMachine: the confinement's self test, the sealed snapshot
+// of the folder, the criteria run in the finish sandbox (in the confinement and the process group, with the live folder
+// hidden), and the recheck that the folder did not move. done is true when it concluded the outcome itself (res holds it);
+// otherwise the criteria ran and res holds their results.
+func (k *Checker) machine(ctx context.Context, req Request, res *Result) (tree finish.Tree, done bool, err error) {
+	end := func(o Outcome, r Reason) (finish.Tree, bool, error) {
+		res.Outcome, res.Reason = o, r
+		return finish.Tree{}, true, nil
 	}
 	if !platformOK {
 		return end(OutcomeCannotCheck, ReasonNoContainment)
@@ -238,7 +262,7 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 
 	dir, err := os.MkdirTemp(k.cfg.ScratchBase, "check-")
 	if err != nil {
-		return Result{}, fmt.Errorf("verifier: no scratch area: %w", err)
+		return finish.Tree{}, true, fmt.Errorf("verifier: no scratch area: %w", err)
 	}
 	clean := true
 	defer func() {
@@ -248,7 +272,7 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	}()
 	work := filepath.Join(dir, "work")
 	if err := os.Mkdir(work, 0o700); err != nil {
-		return Result{}, fmt.Errorf("verifier: no scratch area: %w", err)
+		return finish.Tree{}, true, fmt.Errorf("verifier: no scratch area: %w", err)
 	}
 	snap := filepath.Join(dir, "snap")
 	type sealed struct {
@@ -287,7 +311,8 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	if ctx.Err() != nil { // a cancellation that raced the finishing copy is a cancellation, not a refused or moved snapshot
 		return end(OutcomeAbandoned, ReasonCancelled)
 	}
-	before, tree := sl.before, sl.tree
+	before := sl.before
+	tree = sl.tree
 	if sl.err != nil {
 		return end(OutcomeCannotCheck, ReasonSnapshotRefused)
 	}
@@ -310,14 +335,14 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	sb.Place, sb.Scratch = placeBoth(gp, conf), work
 	runCtx, cancel := context.WithTimeout(ctx, k.tot)
 	defer cancel()
-	k.runCriteria(runCtx, sb, conf, snap, tree, req, &res)
+	k.runCriteria(runCtx, sb, conf, snap, tree, req, res)
 	if k.cfg.afterCriteria != nil {
 		k.cfg.afterCriteria()
 	}
 	gp.Close()
 	cancel()
-	if abandoned(ctx, runCtx, &res) {
-		return res, nil
+	if abandoned(ctx, runCtx, res) {
+		return tree, true, nil
 	}
 	if programs > 0 {
 		res.Net = finish.NetEnforced
@@ -349,7 +374,7 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	case <-ctx.Done():
 		return end(OutcomeAbandoned, ReasonCancelled)
 	}
-	return k.conclude(ctx, req, tree, &res)
+	return tree, false, nil
 }
 
 // abandoned marks the result abandoned when the caller cancelled or the run's deadline passed.

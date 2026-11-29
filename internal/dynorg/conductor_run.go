@@ -43,7 +43,19 @@ func (c *Conductor) launch(w *worker, ctx context.Context, cancel context.Cancel
 		defer c.wg.Done()
 		defer close(done)
 		defer cancel()
-		outcome, report, errText := c.run(ctx, w, prompt, resume, first)
+		var outcome, report, errText string
+		if first && w.task != nil && w.task.verifier {
+			var ok bool
+			if prompt, ok = c.verifierChecks(ctx, w, prompt); !ok {
+				outcome, errText = chatevents.AgentFailed, "the acceptance commands could not be run in a sandbox"
+				if ctx.Err() != nil {
+					outcome = chatevents.AgentCancelled
+				}
+			}
+		}
+		if outcome == "" {
+			outcome, report, errText = c.run(ctx, w, prompt, resume, first)
+		}
 		c.commitWorktree(w)
 		c.finish(w, outcome, report, errText)
 	}()

@@ -69,7 +69,7 @@ func TestThePublisherRewritesTheInfoFileWhenTheBindingStateChanges(t *testing.T)
 	info := &hostInfo{PID: 1, Instance: "host-test"}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); publishBindingStatus(ctx, info, infoPath, binding, nil) }()
+	go func() { defer close(done); publishBindingStatus(ctx, info, infoPath, binding, nil, nil) }()
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(infoPath); err == nil {
 		t.Error("the info file was written although nothing changed")
@@ -89,7 +89,10 @@ func TestThePublisherPublishesHeldSessionsAndStatusShowsThemToTheOperatorOnly(t 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	held := func() map[string]string { return map[string]string{"p c1": "it did not exit after SIGKILL"} }
-	go func() { defer close(done); publishBindingStatus(ctx, info, infoPath, &coderhost.BindingHost{}, held) }()
+	go func() {
+		defer close(done)
+		publishBindingStatus(ctx, info, infoPath, &coderhost.BindingHost{}, held, nil)
+	}()
 	var got hostInfo
 	for i := 0; i < 200; i++ {
 		if raw, err := os.ReadFile(infoPath); err == nil && json.Unmarshal(raw, &got) == nil && len(got.Held) > 0 {
