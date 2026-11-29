@@ -38,11 +38,11 @@ func (b BossSource) BossOf(ctx context.Context, act ops.Active) (int64, bool, er
 	return id, true, nil
 }
 
-// BossCandidateSQL is the condition, over task_sessions, of a session the operator may record as the run's boss: an open top-level
-// mission session that is one of the chat's own lead kinds and has no boss yet. The stamp (`start --boss-session`) asks it, and so
+// BossCandidateSQL is the condition, over task_sessions, of a session the operator may record as the run's boss: an open (draft,
+// running or paused, not archived) top-level mission session that is one of the chat's own lead kinds and has no boss yet. The stamp (`start --boss-session`) asks it, and so
 // does any check made before the start: one statement, so the two cannot disagree. (A task, direction or research session is one
 // an agent can make; it is never the boss.)
-const BossCandidateSQL = `COALESCE(parent_session_id, 0) = 0 AND archived_at = '' AND doomsday_charter_id = '' AND kind = 'mission' AND ` + coderhost.LeadSessionSQL
+const BossCandidateSQL = `COALESCE(parent_session_id, 0) = 0 AND archived_at = '' AND state IN ('draft', 'running', 'paused') AND doomsday_charter_id = '' AND kind = 'mission' AND ` + coderhost.LeadSessionSQL
 
 // checkBoss is designateBoss's conditions as a read, before the run exists: the session must be an open top-level lead
 // mission of the profile that no run has stamped. It does not replace designateBoss, which stays the atomic write.

@@ -287,11 +287,11 @@ func TestTheStrategyHostNeverCallsAnyFinishBegin(t *testing.T) {
 
 func TestStrategyGivesUpOnceAfterFiveParkedRoundsAndARestartDoesNotRepeatIt(t *testing.T) {
 	r := newStratRig(t, finishCharterJSON, nil)
-	// an open person item makes every begin attempt of the boss a refusal that is recorded
-	if _, err := r.w.DB.Exec(`INSERT INTO coder_session_questions (id, profile_id, conversation_id, class, status, created_at) VALUES (1,'p1','c','risky_action','open','2026-01-01')`); err != nil {
+	// an open person item of the boss's own chat makes every begin attempt of the boss a refusal that is recorded
+	if _, err := r.w.DB.Exec(`INSERT INTO coder_session_questions (id, profile_id, conversation_id, class, status, created_at) VALUES (1,'p1','conv-boss','risky_action','open','2026-01-01')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.w.DB.Exec(`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at) VALUES ('p1','c','parked_question',1,'2026-01-01')`); err != nil {
+	if _, err := r.w.DB.Exec(`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at) VALUES ('p1','conv-boss','parked_question',1,'2026-01-01')`); err != nil {
 		t.Fatal(err)
 	}
 	r.judge.set(types.CritPlausiblyMet)

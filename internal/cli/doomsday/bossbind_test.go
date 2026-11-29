@@ -258,3 +258,27 @@ func TestOnlyAMissionCanBeBossInTheCheckAndTheStamp(t *testing.T) {
 		}
 	}
 }
+
+// A mission that ended (stopped, done or failed) is not open, so it is no boss: neither the check before the start nor
+// the stamp takes it.
+func TestAnEndedMissionIsNotABoss(t *testing.T) {
+	r := newFinRig(t, finishCharterJSON)
+	ctx := context.Background()
+	var ended []int64
+	for _, st := range []string{"stopped", "done", "failed"} {
+		id := r.topLead(t, "conv-"+st)
+		if _, err := r.w.DB.Exec(`UPDATE task_sessions SET state = ? WHERE id = ?`, st, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.w.checkBoss(ctx, id); err == nil {
+			t.Errorf("a %s mission passed the boss check", st)
+		}
+		ended = append(ended, id)
+	}
+	r.start(t)
+	for _, id := range ended {
+		if err := r.boss(t, id); err == nil {
+			t.Errorf("session %d (ended) was stamped as boss", id)
+		}
+	}
+}

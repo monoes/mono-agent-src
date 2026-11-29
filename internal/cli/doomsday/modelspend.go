@@ -3,12 +3,14 @@ package doomsday
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/coderspend"
+	"github.com/monoes/mono-agent/internal/doomsday/ops"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -76,20 +78,8 @@ func (w Wiring) ModelSpendOf(ctx context.Context) (*ModelSpend, error) {
 		return nil, err
 	}
 	ms := &ModelSpend{}
-	for _, m := range members {
-		if m.parent != 0 {
-			continue
-		}
-		rb, ok, err := tasks.NewStore(w.DB).RunBudgetOf(ctx, w.Profile, m.id)
-		if err != nil {
-			return nil, err
-		}
-		if ok && rb.Bounded() {
-			ms.SessionBudgetsEnforced = true
-			ms.RunBudgetMicro, ms.RunCommittedMicro = int64(math.Round(rb.BudgetUSD*1e6)), int64(math.Round(rb.CommittedUSD()*1e6))
-			ms.RunBudgetSpent = rb.Spent() || rb.Over()
-		}
-		break
+	if err := w.runBudgetOfBoss(ctx, ms); err != nil {
+		return nil, err
 	}
 	for _, m := range members {
 		micro, err := sessionMicro(w.DB, w.Profile, m.conv)
@@ -108,6 +98,35 @@ func (w Wiring) ModelSpendOf(ctx context.Context) (*ModelSpend, error) {
 	}
 	ms.TotalMicro = ms.BossMicro + ms.PlannerMicro + ms.DoerMicro
 	return ms, nil
+}
+
+// runBudgetOfBoss fills the run's budget from the boss of the open run (BossSource.BossOf), the session the run's budget
+// is kept on: another top-level lead of the profile is not it. A run with no recorded boss shows no budget.
+func (w Wiring) runBudgetOfBoss(ctx context.Context, ms *ModelSpend) error {
+	var act ops.Active
+	err := w.DB.QueryRowContext(ctx, `SELECT charter_id, generation FROM doomsday_runs WHERE profile = ? AND state <> 'quiescent' ORDER BY generation DESC LIMIT 1`,
+		w.Profile).Scan(&act.ID, &act.Generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	act.Profile = w.Profile
+	boss, ok, err := (BossSource{Wiring: w}).BossOf(ctx, act)
+	if err != nil || !ok {
+		return err
+	}
+	rb, ok, err := tasks.NewStore(w.DB).RunBudgetOf(ctx, w.Profile, boss)
+	if err != nil {
+		return err
+	}
+	if ok && rb.Bounded() {
+		ms.SessionBudgetsEnforced = true
+		ms.RunBudgetMicro, ms.RunCommittedMicro = int64(math.Round(rb.BudgetUSD*1e6)), int64(math.Round(rb.CommittedUSD()*1e6))
+		ms.RunBudgetSpent = rb.Spent() || rb.Over()
+	}
+	return nil
 }
 
 func sessionMicro(db *sql.DB, profile, conv string) (int64, error) {
