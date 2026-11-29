@@ -103,25 +103,28 @@ func (d Deps) newPersonDropCmd() *cobra.Command {
 			if err != nil {
 				return d.InvalidInput("%v", err)
 			}
-			dropped, repl, err := store.DropTaskAsPerson(cmd.Context(), p.ID, session, it.RefID, proposal, actor)
+			// The lead is told in the drop's own transaction: a drop it cannot be told about is not made.
+			dropped, repl, err := store.DropTaskAsPersonWith(cmd.Context(), p.ID, session, it.RefID, proposal, actor,
+				func(ctx context.Context, x tasks.Queryer, _ tasks.Task, repl *tasks.Task) error {
+					words := "dropped"
+					if repl != nil {
+						words = fmt.Sprintf("dropped; the replacement is task #%d", repl.ID)
+					}
+					if _, err := cs.TellLeadAboutDropTx(ctx, x, proof, it, coderhost.DropApproved, words); err != nil {
+						return fmt.Errorf("the lead could not be told, so nothing was dropped: %w", err)
+					}
+					return nil
+				})
 			if err != nil {
 				return d.taskErr(err)
 			}
-			words := "dropped"
-			if repl != nil {
-				words = fmt.Sprintf("dropped; the replacement is task #%d", repl.ID)
-			}
-			_, terr := cs.TellLeadAboutDrop(cmd.Context(), proof, it, coderhost.DropApproved, words)
 			if d.JSONOutput() {
-				out := map[string]any{"profile": p, "dropped": dropped, "replacement": repl, "leadTold": terr == nil}
+				out := map[string]any{"profile": p, "dropped": dropped, "replacement": repl, "leadTold": true}
 				return d.WriteJSON(cmd.OutOrStdout(), out)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Dropped task #%d.", dropped.ID)
 			if repl != nil {
 				fmt.Fprintf(cmd.OutOrStdout(), " Its replacement is task #%d.", repl.ID)
-			}
-			if terr != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), " The lead could not be told: %v", terr)
 			}
 			fmt.Fprintln(cmd.OutOrStdout())
 			return nil
