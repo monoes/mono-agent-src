@@ -63,22 +63,32 @@ func (w Wiring) checkBoss(ctx context.Context, session int64) error {
 
 // designateBoss stamps the named session as the boss of the entered run. It writes once: a charter that already has a boss
 // is refused, and so is a session that is not an open top-level mission of the profile (a task, direction or research session is
-// one an agent can make, so it is never the boss).
+// one an agent can make, so it is never the boss), and a run that is not running. In the same transaction the boss is started:
+// its draft session runs on the charter (tasks.StartBossSession) and its coder session becomes a master
+// (coderhost.BossMasterTx), so it can create the sessions of its run. Both are reached only from here, under the operator gate.
 func (w Wiring) designateBoss(ctx context.Context, session int64, entry Entry) error {
 	if w.DB == nil {
 		return errors.New("no database to record the boss in")
 	}
-	res, err := w.DB.ExecContext(ctx, `UPDATE task_sessions SET doomsday_charter_id = ?, doomsday_generation = ?
-		WHERE profile_id = ? AND id = ? AND `+BossCandidateSQL+`
-		AND NOT EXISTS (SELECT 1 FROM task_sessions o WHERE o.profile_id = ? AND o.doomsday_charter_id = ?)`,
-		entry.CharterID, entry.Generation, w.Profile, session, w.Profile, entry.CharterID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return fmt.Errorf("session %d is not an open top-level mission session of the profile, or the run already has a boss", session)
-	}
-	return nil
+	_, err := tasks.NewStore(w.DB).StartBossSession(ctx, w.Profile, session, bossActor, func(ctx context.Context, x tasks.Queryer) error {
+		res, err := x.ExecContext(ctx, `UPDATE task_sessions SET doomsday_charter_id = ?, doomsday_generation = ?
+			WHERE profile_id = ? AND id = ? AND `+BossCandidateSQL+`
+			AND NOT EXISTS (SELECT 1 FROM task_sessions o WHERE o.profile_id = ? AND o.doomsday_charter_id = ?)
+			AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = ? AND r.charter_id = ? AND r.generation = ? AND r.state = 'running')`,
+			entry.CharterID, entry.Generation, w.Profile, session, w.Profile, entry.CharterID, w.Profile, entry.CharterID, entry.Generation)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return fmt.Errorf("session %d is not an open top-level mission session of the profile, the run already has a boss, or the run is not running", session)
+		}
+		var conv string
+		if err := x.QueryRowContext(ctx, `SELECT COALESCE(conversation_id, '') FROM task_sessions WHERE id = ?`, session).Scan(&conv); err != nil {
+			return err
+		}
+		return coderhost.NewStore(w.DB).BossMasterTx(ctx, x, w.Profile, conv)
+	})
+	return err
 }
 
 // RootOf walks the parent chain of a session to its top-level session (a cycle or a tree deeper than the charter maximum

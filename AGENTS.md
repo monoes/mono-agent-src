@@ -5372,6 +5372,11 @@ registered it without `--allow-mutations`; the tools still verify the lead's ses
 only to a working roster model of the session's own runtime, never the boss's own session, not once the session's budget is used up, at most 3 times per session, written to that session's decisions ledger;
 it touches no budget or charter line. `doomsday status` / `overview` show `model_spend` (boss, planners, doers): informational, not enforced, not authenticated, apart from the asks-and-grants meter.
 With `coder.box` on, a boss's turn (dynamic org, full access) is refused by the box rule, as every such turn is.
+**The boss's start.** Binding the boss to its run (`designateBoss`, `internal/cli/doomsday/bossbind.go`, reached only from the operator-gated `start`) also starts it, in the
+stamp's transaction and only while the run is `running`: `tasks.StartBossSession` (operator actor only) moves its draft session to `running` with approval basis `charter`
+(no tasks needed), and `coderhost.BossMasterTx` makes its coder session a `master`, so `mission_session_spawn` works from its first turn. Both have that one caller
+(`TestTheBossEntryPointsHaveOneCallerEach`). A `direction` session that `mission_session_spawn` makes gets a dynamic-org conversation in the same insert transaction
+(the host's act, not the operator's switch); research (scoped) and task sessions stay solo. Under `coder.box` such a direction's turn is refused by the box rule, like its parent's.
 **No run, no mode** (`internal/cli/doomsday/runactivity.go`): while the profile has no run that is not quiescent the wired engine is inert. The strategy
 loop's tick is one read-only count (`OpenRunPrecheck`): no host is built (so no pinned connection and no inotify watch), no key or keychain is read, nothing is
 logged or written; the governor and the dispatch gate list the runs and find none. A `doomsday_runs` table that cannot be listed (missing, busy, locked, closed,
