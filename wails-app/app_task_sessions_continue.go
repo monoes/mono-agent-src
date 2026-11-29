@@ -13,7 +13,9 @@ import (
 // continueTaskSession runs only after the CLI accepted the operator's approve
 // or resume. The stored session supplies the conversation; callers cannot name
 // a different chat. Manual sessions without a conversation need no lead turn,
-// and a lead whose turn the CLI already queued for the coder host is not started twice.
+// a lead whose turn the CLI already queued for the coder host is not started twice,
+// and one the mission's pursuit wakes (continuation status "pursuit") is not started
+// at all: the CLI reports any of these as a continuation.
 func (a *App) continueTaskSession(raw string) string {
 	var doc struct {
 		Profile struct {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Dropping a blocked task. A blocked task never settles, so every task that waits on it waits for good. The mission's lead
@@ -109,8 +110,16 @@ func (s *Store) PendingDrop(ctx context.Context, profileID string, sessionID, id
 
 // DropTaskAsPerson is the person's approval of the proposal named eventID: the task is archived with the reason, the
 // replacement (if any) is added, and the task's dependents wait for the replacement instead, or for nothing. The operator
-// only; an agent is refused whatever it holds.
+// only; an agent is refused whatever it holds. The replacement of an integration check stays one (its title keeps the
+// "Integration" prefix the mission's finish looks for), and a replacement is refused when the session is already past its
+// max tasks.
 func (s *Store) DropTaskAsPerson(ctx context.Context, profileID string, sessionID, id, eventID int64, actor Actor) (dropped Task, replacement *Task, err error) {
+	return s.DropTaskAsPersonWith(ctx, profileID, sessionID, id, eventID, actor, nil)
+}
+
+// DropTaskAsPersonWith is DropTaskAsPerson with also run last in the drop's transaction, with the dropped task and its
+// replacement: telling the lead is queued there, so a drop is never left untold. If also fails nothing is dropped.
+func (s *Store) DropTaskAsPersonWith(ctx context.Context, profileID string, sessionID, id, eventID int64, actor Actor, also func(ctx context.Context, x Queryer, dropped Task, replacement *Task) error) (dropped Task, replacement *Task, err error) {
 	if actor.Kind != Human {
 		return Task{}, nil, operatorOnly("approve dropping a task as the person")
 	}
@@ -136,12 +145,19 @@ func (s *Store) DropTaskAsPerson(ctx context.Context, profileID string, sessionI
 		}
 		var to []int64
 		if p.Replacement != nil {
+			if se.Counts.Stored() > se.MaxTasks { // the dropped task leaves the count as the replacement joins it
+				return limit("session #%d is past its %d tasks: the replacement is not added and nothing was dropped; the operator raises its max tasks", sessionID, se.MaxTasks)
+			}
 			notes := cur.Notes
 			if p.Replacement.Notes != "" {
 				notes = p.Replacement.Notes
 			}
+			title := p.Replacement.Title
+			if isIntegrationCheck(cur) && !hasIntegrationPrefix(title) {
+				title = cleanTitle(integrationCheckTitle + ": " + title)
+			}
 			in := SessionTaskInput{Kind: cur.Kind, ParentID: cur.ParentID, SuggestedExecutor: cur.SuggestedExecutor}
-			nid, err := s.insertSessionTask(ctx, x, profileID, se, StatusReady, in, p.Replacement.Title, notes, p.Replacement.Acceptance, SourceAgent, actor)
+			nid, err := s.insertSessionTask(ctx, x, profileID, se, StatusReady, in, title, notes, p.Replacement.Acceptance, SourceAgent, actor)
 			if err != nil {
 				return err
 			}
@@ -181,12 +197,25 @@ func (s *Store) DropTaskAsPerson(ctx context.Context, profileID string, sessionI
 			}
 			replacement = &t
 		}
+		if also != nil {
+			return also(ctx, x, dropped, replacement)
+		}
 		return nil
 	})
 	if err != nil {
 		return Task{}, nil, err
 	}
 	return dropped, replacement, nil
+}
+
+// integrationCheckTitle is the title a mission's integration check starts with: the finish takes a check task whose title
+// starts with "Integration" for it (internal/dynorg).
+const integrationCheckTitle = "Integration check"
+
+func isIntegrationCheck(t Task) bool { return t.Kind == KindCheck && hasIntegrationPrefix(t.Title) }
+
+func hasIntegrationPrefix(title string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(title)), "integration")
 }
 
 // DenyTaskDrop is the person's no to the open proposal: it is closed with the note and the task stays blocked.

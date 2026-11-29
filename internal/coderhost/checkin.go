@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -48,10 +49,19 @@ type snapshot struct {
 	Rewake int `json:"rewake,omitempty"`
 	// Boss is the tree of an open-ended run's boss (checkin_boss.go), with its count of wakes that found nothing new.
 	Boss *bossFact `json:"boss,omitempty"`
+	// Wait says why a stuck lead that was due a retry was not woken (waitBudget: its turn would be refused). It is
+	// not part of the change signal.
+	Wait string `json:"wait,omitempty"`
 }
+
+// waitBudget is snapshot.Wait for a lead whose next turn the budget would refuse.
+const waitBudget = "budget"
 
 // checkinPass looks at every master once. It never runs a turn: it queues a send.
 func (h *Host) checkinPass(now time.Time) {
+	if err := h.Store.RaiseBlockedTaskItems(); err != nil {
+		h.logf("coder host: check-in: raising the blocked tasks' person items: %v", err)
+	}
 	sessions, err := h.Store.ListSessions("")
 	if err != nil {
 		h.logf("coder host: check-in: %v", err)
@@ -155,10 +165,9 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	if now.Sub(last) < MinCheckinGap || (!lastTurnEnd.IsZero() && now.Sub(lastTurnEnd) < MinCheckinGap) || !withinActiveHours(settings.ActiveHours, now) {
 		return
 	}
-	// Enough check-ins in a row with nobody having written to this master: it waits for a person.
-	if streak >= settings.CheckinLimit {
-		return
-	}
+	// Enough check-ins in a row with nobody having written to this master: it waits for a person. A stuck lead that was
+	// woken as often as it may be is still reported first, so a low limit does not hide it.
+	atLimit := streak >= settings.CheckinLimit
 	withMission()
 	var before snapshot
 	_ = json.Unmarshal([]byte(prev.Snapshot), &before)
@@ -181,21 +190,36 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 		!lastTurnEnd.IsZero() && cur.Mission.stuck()
 	rewake := false
 
-	switch {
-	case len(events) > 0:
-	case due && (!settings.SkipIfUnchanged || changed):
-	case stuck && cur.Rewake >= MaxRewakes:
+	if stuck && cur.Rewake >= MaxRewakes {
 		// Woken as often as it may be with nothing moving: it waits for the person, who is told.
 		if err := h.Store.raiseStalled(m.ProfileID, m.ConversationID, cur.Mission.Sess); err != nil {
 			h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
 		}
-		if due && !lastFailed {
+		if due && !lastFailed && !atLimit {
 			if err := remember(); err != nil {
 				h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
 			}
 		}
 		return
+	}
+	if atLimit {
+		return
+	}
+	switch {
+	case len(events) > 0:
+	case due && (!settings.SkipIfUnchanged || changed):
 	case stuck && now.Sub(lastTurnEnd) >= RewakeBackoff[cur.Rewake]:
+		if _, _, err := h.Store.TurnCap(m.ProfileID, m.ConversationID); errors.Is(err, errBudgetUsedUp) {
+			// The turn would be refused: no retry is spent on it. The look records why the lead waits, and the
+			// retry comes once the budget allows a turn again.
+			cur.Wait = waitBudget
+			curJSON, _ = json.Marshal(cur)
+			h.logf("coder host: check-in for %s: the stuck lead is not woken: %v", m.ConversationID, err)
+			if err := remember(); err != nil {
+				h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+			}
+			return
+		}
 		rewake = true
 	case due && !lastFailed:
 		// Nothing changed and the settings say skip: this counts as a look.

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -159,5 +160,68 @@ func TestDropDenyChangesNothing(t *testing.T) {
 	}
 	if got := depsOf(t, db, b.ID); !slices.Equal(got, []int64{a.ID}) {
 		t.Fatalf("a deny rewired b: %v", got)
+	}
+}
+
+// The replacement of an integration check stays the mission's integration check: its title keeps the "Integration"
+// prefix the finish looks for, whatever the lead proposed.
+func TestTheReplacementOfTheIntegrationCheckKeepsItsPrefix(t *testing.T) {
+	s, db, se, a, _, _ := blockedChain(t)
+	if _, err := db.Exec(`UPDATE tasks SET kind = 'check', title = 'Integration check' WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.ProposeTaskDrop(bg, "default", se.ID, a.ID, "the old commands are wrong", &DropReplacement{Title: "run the new checks", Acceptance: "`go test ./...` passes"}, dropLead(se.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, repl, err := s.DropTaskAsPerson(bg, "default", se.ID, a.ID, p.EventID, human)
+	if err != nil || repl == nil {
+		t.Fatalf("approve: %v %v", repl, err)
+	}
+	if repl.Kind != KindCheck || repl.Title != "Integration check: run the new checks" {
+		t.Fatalf("the replacement: kind %q title %q", repl.Kind, repl.Title)
+	}
+}
+
+// A replacement is refused when the session is already past its max tasks (the operator lowered it): nothing is dropped.
+func TestADropsReplacementRespectsMaxTasks(t *testing.T) {
+	s, db, se, a, _, _ := blockedChain(t)
+	p, err := s.ProposeTaskDrop(bg, "default", se.ID, a.ID, "x", &DropReplacement{Title: "a2", Acceptance: "a2 works"}, dropLead(se.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE task_sessions SET max_tasks = 2 WHERE id = ?`, se.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DropTaskAsPerson(bg, "default", se.ID, a.ID, p.EventID, human); !errors.Is(err, ErrLimit) {
+		t.Fatalf("a replacement past max tasks: %v", err)
+	}
+	if n := countWhere(t, db, "tasks", "id = ? AND status = 'review' AND blocked = 1", a.ID); n != 1 {
+		t.Fatal("a refused drop changed the task")
+	}
+	if _, err := db.Exec(`UPDATE task_sessions SET max_tasks = 3 WHERE id = ?`, se.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, repl, err := s.DropTaskAsPerson(bg, "default", se.ID, a.ID, p.EventID, human); err != nil || repl == nil {
+		t.Fatalf("a replacement at max tasks (the dropped task leaves): %v %v", repl, err)
+	}
+}
+
+// What DropTaskAsPersonWith runs is in the drop's transaction: when it fails nothing is dropped.
+func TestADropWhoseLeadCannotBeToldDropsNothing(t *testing.T) {
+	s, db, se, a, b, _ := blockedChain(t)
+	p, err := s.ProposeTaskDrop(bg, "default", se.ID, a.ID, "x", nil, dropLead(se.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("the queue is full")
+	if _, _, err := s.DropTaskAsPersonWith(bg, "default", se.ID, a.ID, p.EventID, human, func(context.Context, Queryer, Task, *Task) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("drop: %v", err)
+	}
+	if n := countWhere(t, db, "tasks", "id = ? AND status = 'review' AND blocked = 1", a.ID); n != 1 {
+		t.Fatal("the drop stood without the lead told")
+	}
+	if got := depsOf(t, db, b.ID); !slices.Equal(got, []int64{a.ID}) {
+		t.Fatalf("b was rewired: %v", got)
 	}
 }

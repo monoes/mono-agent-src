@@ -187,7 +187,7 @@ func TestEveryCommandQueueingSiteIsKnown(t *testing.T) {
 		"parked_deliver.go:deliver":                1, // Enqueue: an answer note (answer- turn id)
 		"person_deny.go:tellDenied":                1, // Enqueue: the lead told a plan was turned down (answer-p-deny- turn id keyed by item and round, no issuer; it approves nothing)
 		"person_plan.go:TellLeadAboutPlan":         1, // Enqueue: the person's own words about a giant plan (answer-p turn id, no issuer; it approves nothing: only the operator's CLI verbs call it)
-		"person_blocked.go:TellLeadAboutDrop":      1, // Enqueue: the person's answer to the lead's proposal to drop a blocked task (answer-p turn id, no issuer; it approves nothing: the drop itself is the tasks store's, and only the operator's CLI verbs call it)
+		"person_blocked.go:tellLeadAboutDropOn":    1, // Enqueue: the person's answer to the lead's proposal to drop a blocked task (answer-p turn id, no issuer; it approves nothing: the drop itself is the tasks store's, and only the operator's CLI verbs call it)
 		"ask_ancestor.go:publishAsk":               1, // enqueueOn (in the ask's transaction): a normal ask to an ancestor lead (ask-q- turn id, no issuer, sealed text, no authority)
 		"send_bounded.go:EnqueueSendBounded":       1, // enqueueOn (in one write transaction with its bounds): the steer's and the boss first turn's send (t- turn id, no issuer; it approves nothing: the text is wrapped as untrusted steering, and only the user's own CLI verbs call it)
 		"store.go:Enqueue":                         1, // enqueueOn: Enqueue is the same insert on the store's own handle

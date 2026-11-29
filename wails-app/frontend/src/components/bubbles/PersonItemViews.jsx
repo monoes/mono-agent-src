@@ -105,7 +105,9 @@ export function PersonItemsInbox() {
           <div className="pi-row" key={it.id} data-kind={it.kind}>
             <span className="pi-row-text">{it.kind === 'blocked_task' && it.taskId > 0
               ? t('personItem.blockedTask', { id: it.taskId, title: it.taskTitle || '' })
-              : t('personItem.otherKind', { kind: it.kind })}</span>
+              : it.kind === 'stalled_mission' && it.refId > 0
+                ? t('personItem.stalledMission', { id: it.refId })
+                : t('personItem.otherKind', { kind: it.kind })}</span>
             {openAgent && (it.conversationId || it.leadConversationId) && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => openAgent({ ...it, conversationId: it.conversationId || it.leadConversationId })}>
                 <ExternalLink size={11} aria-hidden="true" /> {t('personItem.openAgent')}

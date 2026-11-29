@@ -1,6 +1,9 @@
 package task
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/coderhost"
@@ -87,5 +90,105 @@ func TestApproveOfALeadThatIsNoHostSessionQueuesNothing(t *testing.T) {
 	}
 	if n := len(pendingSends(t, db, "conv-chat")); n != 0 {
 		t.Fatalf("%d sends queued", n)
+	}
+}
+
+// runTaskWith is runTask with deps changed by change.
+func runTaskWith(t *testing.T, dbPath string, change func(*Deps), args ...string) (string, error) {
+	t.Helper()
+	d := testDeps(t, dbPath, "default", true)
+	change(&d)
+	cmd := NewCommand(d)
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	cmd.SetArgs(args)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// The lead's next turn is queued through the host start of `coder sessions send`: the queue runs inside it, so a stale
+// host is dealt with first and a host is started once the turn is queued.
+func TestApproveQueuesTheLeadsTurnThroughTheHostStart(t *testing.T) {
+	t.Parallel()
+	db := newTaskTestDB(t)
+	ensureHostSession(t, db, "conv-lead")
+	s := sessionNew(t, db, "--conversation", "conv-lead", "--budget-usd", "10", "--kind", "mission")
+	sessionAdd(t, db, s, "a")
+	calls, queued := 0, false
+	out, err := runTaskWith(t, db, func(d *Deps) {
+		d.SendStartingHost = func(queue func() (bool, error)) (bool, error) {
+			calls++
+			ok, err := queue()
+			queued = ok
+			return ok, err
+		}
+	}, "session", "approve", id(s))
+	if err != nil || calls != 1 || !queued || len(pendingSends(t, db, "conv-lead")) != 1 {
+		t.Fatalf("approve: err=%v calls=%d queued=%v\n%s", err, calls, queued, out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if cont, _ := doc["continuation"].(map[string]any); cont == nil || cont["status"] != "queued" || cont["hostError"] != nil {
+		t.Fatalf("continuation: %v", doc["continuation"])
+	}
+}
+
+// A host that could not be started still leaves the queued turn reported, so the app does not start a second one.
+func TestApproveReportsAHostThatDidNotStart(t *testing.T) {
+	t.Parallel()
+	db := newTaskTestDB(t)
+	ensureHostSession(t, db, "conv-lead")
+	s := sessionNew(t, db, "--conversation", "conv-lead", "--budget-usd", "10", "--kind", "mission")
+	sessionAdd(t, db, s, "a")
+	out, err := runTaskWith(t, db, func(d *Deps) {
+		d.SendStartingHost = func(queue func() (bool, error)) (bool, error) {
+			if _, err := queue(); err != nil {
+				return false, err
+			}
+			return false, errors.New("the coder host did not start")
+		}
+	}, "session", "approve", id(s))
+	var doc map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &doc) != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if cont, _ := doc["continuation"].(map[string]any); cont == nil || cont["status"] != "queued" || cont["hostError"] == nil {
+		t.Fatalf("continuation: %v", doc["continuation"])
+	}
+}
+
+// A lead the mission's pursuit wakes gets no turn from the CLI, and the CLI says so: the app must not start one either.
+func TestResumeOfALeadThePursuitWakesSaysSo(t *testing.T) {
+	t.Parallel()
+	db := newTaskTestDB(t)
+	ensureHostSession(t, db, "conv-lead")
+	s := sessionNew(t, db, "--conversation", "conv-lead", "--budget-usd", "10", "--kind", "mission")
+	sessionAdd(t, db, s, "a")
+	d, err := storage.NewDatabase(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO mission_goals (session_id, state, criteria_hash, proposed_by, created_at, updated_at) VALUES (?, 'proposed', 'h', 'lead', 'x', 'x')`,
+		`INSERT INTO mission_goal_criteria (session_id, pos, kind, spec, expected, hash) VALUES (?, 1, 'rubric', 'ok', '', 'h')`,
+		`UPDATE mission_goals SET state = 'confirmed', confirmed_by = 'you', confirmed_at = 'x' WHERE session_id = ?`,
+		`INSERT INTO mission_pursuit (session_id, enabled, locked_by, created_at, updated_at) VALUES (?, 1, 'you', 'x', 'x')`,
+	} {
+		if _, err := d.DB.Exec(q, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+	var doc map[string]any
+	mustTaskJSON(t, db, "default", &doc, "", "session", "approve", id(s))
+	if cont, _ := doc["continuation"].(map[string]any); cont == nil || cont["status"] != "pursuit" {
+		t.Fatalf("continuation: %v", doc["continuation"])
+	}
+	if n := len(pendingSends(t, db, "conv-lead")); n != 0 {
+		t.Fatalf("%d sends queued for a lead the pursuit wakes", n)
 	}
 }

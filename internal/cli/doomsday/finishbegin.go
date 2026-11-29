@@ -18,7 +18,8 @@ const KindFinishDenied = "denied-attempt"
 // FinishBegin is `finish.begin` (note 13.6 sections 7.1 and 7.2, requirement A3): a boss operation without an approval
 // record; its precondition check is its enforcement function. The preconditions are that the generation is running, that
 // the charter can finish (it has criteria and a pinned verifier that is distinct from the boss and, where the charter
-// names them, from the work roster) and that no person item is open. A refused call writes a `denied-attempt` row and
+// names them, from the work roster) and that no person item of the run's own sessions (the boss and every session below
+// it) is open: an item of another chat of the profile does not hold the run. A refused call writes a `denied-attempt` row and
 // changes nothing.
 //
 // Accepted, it IS the Stop path with cause=finish: the same marker, intent, revocation and unit end, the same outcomes. The
@@ -66,6 +67,9 @@ func (e *FinishEngine) FinishBegin(ctx context.Context) (BeginReport, error) {
 		return deny("the open person items cannot be read, so a finish cannot be shown to be free of them")
 	}
 	items, err := coderhost.NewStore(w.DB).OpenPersonItems(w.Profile)
+	if err == nil {
+		items, err = w.runTreeItems(ctx, *run, items)
+	}
 	if err != nil {
 		return deny("the open person items cannot be read: " + err.Error())
 	}
@@ -82,6 +86,51 @@ func (e *FinishEngine) FinishBegin(ctx context.Context) (BeginReport, error) {
 		rep.Lines = report.Lines() // the run is not quiescent yet: the finish waits for cleanup
 	}
 	return rep, nil
+}
+
+// runTreeItems keeps the items of the run's own session tree: the boss's conversation, those of the task sessions below
+// it at any depth and those of the coder sessions below any of them. A run with no recorded boss keeps every item of the
+// profile, so nothing that might be its own is left out.
+func (w Wiring) runTreeItems(ctx context.Context, run store.Run, items []coderhost.PersonItem) ([]coderhost.PersonItem, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	boss, ok, err := (BossSource{Wiring: w}).BossOf(ctx, ops.Active{ID: run.CharterID, Generation: run.Generation, Profile: w.Profile})
+	if err != nil || !ok {
+		return items, err
+	}
+	rows, err := w.DB.QueryContext(ctx, `WITH RECURSIVE edges(child, parent) AS (
+			SELECT c.conversation_id, p.conversation_id FROM task_sessions c JOIN task_sessions p ON p.id = c.parent_session_id
+			WHERE c.profile_id = ? AND p.profile_id = ? AND COALESCE(c.conversation_id, '') <> ''
+			UNION ALL
+			SELECT conversation_id, parent_conversation_id FROM coder_sessions WHERE profile_id = ? AND COALESCE(parent_conversation_id, '') <> ''),
+		tree(conv) AS (
+			SELECT conversation_id FROM task_sessions WHERE profile_id = ? AND id = ? AND COALESCE(conversation_id, '') <> ''
+			UNION
+			SELECT e.child FROM edges e JOIN tree t ON e.parent = t.conv)
+		SELECT conv FROM tree`, w.Profile, w.Profile, w.Profile, w.Profile, boss)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	in := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		in[c] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []coderhost.PersonItem
+	for _, it := range items {
+		if in[it.ConversationID] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
 }
 
 // ender is Wiring.ender with the end configuration's clock set: EndUnit reads cfg.Clock for its escalation windows, and the

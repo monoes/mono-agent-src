@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -23,6 +24,9 @@ func blockedWithProposal(t *testing.T) (db string, se, a, b, proposal int64) {
 	}
 	defer d.Close()
 	if _, err := d.DB.Exec(`UPDATE tasks SET status = 'review', blocked = 1 WHERE id = ?`, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := coderhost.NewStore(d.DB).RaiseBlockedTaskItems(); err != nil { // the host's check-in pass does this
 		t.Fatal(err)
 	}
 	lead := tasks.Actor{Kind: tasks.Agent, Name: tasks.MissionPlannerName, Session: se, MissionPlanner: true}
@@ -130,4 +134,32 @@ func sessionTask(t *testing.T, db string, se, task int64) tasks.Task {
 		t.Fatal(err)
 	}
 	return got.Task
+}
+
+// The lead is told in the drop's own transaction: when it cannot be told (its queue is full) nothing is dropped, so an
+// approved drop is never left untold.
+func TestPersonDropThatCannotTellTheLeadDropsNothing(t *testing.T) {
+	t.Parallel()
+	db, se, a, b, p := blockedWithProposal(t)
+	d, err := storage.NewDatabase(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < coderhost.MaxPendingPerChat; i++ {
+		if _, err := d.DB.Exec(`INSERT INTO coder_session_commands (profile_id, conversation_id, kind, turn_id, message, status, created_at, updated_at)
+			VALUES ('default', 'conv-lead', 'send', ?, 'x', 'pending', 'x', 'x')`, "fill-"+id(int64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+	doc := failedTaskJSON(t, db, "default", 1, "session", "person", "drop", id(a), "--proposal", id(p))
+	if !strings.Contains(doc["error"].(string), "lead could not be told") {
+		t.Fatalf("drop: %v", doc)
+	}
+	if tk := sessionTask(t, db, se, a); tk.Status != "review" || !tk.Blocked {
+		t.Fatalf("the task was dropped without the lead told: %+v", tk)
+	}
+	if tk := sessionTask(t, db, se, b); len(tk.DependsOn) != 1 || tk.DependsOn[0] != a {
+		t.Fatalf("b was rewired: %v", tk.DependsOn)
+	}
 }

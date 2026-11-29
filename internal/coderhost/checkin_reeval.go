@@ -320,7 +320,7 @@ func lookChanged(cur snapshot, prevJSON string) bool {
 }
 
 func withoutStalls(s snapshot) snapshot {
-	s.EnqFail, s.Rewake = false, 0
+	s.EnqFail, s.Rewake, s.Wait = false, 0, ""
 	if s.Mission == nil {
 		return s
 	}

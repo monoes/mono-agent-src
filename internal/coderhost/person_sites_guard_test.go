@@ -29,7 +29,7 @@ const coderhostImport = "github.com/monoes/mono-agent/internal/coderhost"
 var queueingNames = map[string]bool{"Enqueue": true, "EnqueueSendBounded": true, "EnqueueWithCheckin": true, "EnqueueWithPursuit": true, "EnqueueWithAccept": true, "enqueueOn": true}
 
 // personNames speak for the person; their callers must be the person-gated verbs.
-var personNames = map[string]bool{"TellLeadAboutPlan": true, "TellLeadAboutDrop": true, "AnswerAncestorQuestion": true, "DenyPlan": true, "ProvePerson": true}
+var personNames = map[string]bool{"TellLeadAboutPlan": true, "TellLeadAboutDrop": true, "TellLeadAboutDropTx": true, "AnswerAncestorQuestion": true, "DenyPlan": true, "ProvePerson": true}
 
 // personIdents are the in-package names that mark a command as the person's or build its reserved turn id; they are
 // matched as identifiers inside coderhost only.
@@ -48,7 +48,7 @@ var knownPersonSites = map[string]int{
 	"internal/cli/task/session_person.go:newPersonDenyCmd:DenyPlan":                        1,
 	"internal/cli/task/session_person_ask.go:newPersonAnswerAskCmd:ProvePerson":            1, // person answer-ask: personGate -> ProvePerson -> AnswerAncestorQuestion
 	"internal/cli/task/session_person_drop.go:newPersonDropCmd:ProvePerson":                1, // person drop <blocked task>: personGate -> ProvePerson -> TellLeadAboutDrop
-	"internal/cli/task/session_person_drop.go:newPersonDropCmd:TellLeadAboutDrop":          1,
+	"internal/cli/task/session_person_drop.go:newPersonDropCmd:TellLeadAboutDropTx":        1, // in the drop's own transaction
 	"internal/cli/task/session_person_drop.go:newPersonKeepCmd:ProvePerson":                1, // person keep <blocked task>: personGate -> ProvePerson -> TellLeadAboutDrop
 	"internal/cli/task/session_person_drop.go:newPersonKeepCmd:TellLeadAboutDrop":          1,
 	"internal/cli/task/session_person_ask.go:newPersonAnswerAskCmd:AnswerAncestorQuestion": 1,
@@ -85,7 +85,7 @@ var knownPersonSites = map[string]int{
 	"internal/coderhost/parked_deliver.go:deliver:Enqueue":                         1,
 	"internal/coderhost/person_deny.go:tellDenied:Enqueue":                         1,
 	"internal/coderhost/person_plan.go:TellLeadAboutPlan:Enqueue":                  1,
-	"internal/coderhost/person_blocked.go:TellLeadAboutDrop:Enqueue":               1,
+	"internal/coderhost/person_blocked.go:tellLeadAboutDropOn:enqueueOn":           1, // TellLeadAboutDrop and TellLeadAboutDropTx, both behind the proof
 	"internal/coderhost/pursuit_check_wake.go:EnqueueWithAccept:enqueueOn":         1, // the accept wake: the loop's host-made pursuit- wake-up after the person's own accepting answer
 	"internal/coderhost/pursuit_check_wake.go:pursuitAcceptWake:EnqueueWithAccept": 1,
 	"internal/coderhost/pursuit_wake.go:EnqueueWithPursuit:enqueueOn":              1,
@@ -98,20 +98,20 @@ var knownPersonSites = map[string]int{
 	"internal/coderhost/store.go:INSERT":                                           2, // enqueueOn, and enqueueCascadeResume (a resume command, never a send)
 	"internal/coderhost/treecascade.go:queueCascade:Enqueue":                       1,
 	// inside coderhost: where the person's marker and reserved ids are built
-	"internal/coderhost/person_plan.go:planCommand:answerFromPerson":          1, // the plan words' turn id, marked person
-	"internal/coderhost/person_deny.go:DenyPlan:planCommand":                  1,
-	"internal/coderhost/person_deny.go:tellDenied:planCommand":                1,
-	"internal/coderhost/person_deny.go:tellDenied:answerFromPerson":           1, // answer-p-deny-<item>-<round>
-	"internal/coderhost/person_plan.go:TellLeadAboutPlan:planCommand":         1,
-	"internal/coderhost/person_blocked.go:TellLeadAboutDrop:answerFromPerson": 1, // the person's answer to a drop proposal, behind the proof
-	"internal/coderhost/parked_deliver.go:deliver:answerFromPerson":           1, // the person's parked-question answer (OperatorScope only: answered_by = user)
-	"internal/coderhost/ask_reply.go:AnswerAncestorQuestion:askFromPerson":    1, // the person's critical-ask answer, behind the proof
-	"internal/coderhost/pursuit_person.go:personActionAt:reservedPersonTurn":  1, // the reader: counts the reserved ids as the person's
-	"internal/coderhost/person_proof.go:reservedPersonTurn:answerFromPerson":  1,
-	"internal/coderhost/person_proof.go:reservedPersonTurn:askFromPerson":     1,
-	"internal/coderhost/store.go:enqueueOn:reservedPersonTurn":                1, // the refusal
-	"internal/coderhost/mission_wrapup.go:AutomaticTurn:reservedPersonTurn":   1, // a reader: the person's answers may draw on a spent mission's wrap-up allowance
-	"internal/coderhost/ask_reply.go:closeAndDeliver:askFromPerson":           1, // marks the reply person only for the person's origin; its callers are pinned by the AnswerAncestorQuestion entry
+	"internal/coderhost/person_plan.go:planCommand:answerFromPerson":            1, // the plan words' turn id, marked person
+	"internal/coderhost/person_deny.go:DenyPlan:planCommand":                    1,
+	"internal/coderhost/person_deny.go:tellDenied:planCommand":                  1,
+	"internal/coderhost/person_deny.go:tellDenied:answerFromPerson":             1, // answer-p-deny-<item>-<round>
+	"internal/coderhost/person_plan.go:TellLeadAboutPlan:planCommand":           1,
+	"internal/coderhost/person_blocked.go:tellLeadAboutDropOn:answerFromPerson": 1, // the person's answer to a drop proposal, behind the proof
+	"internal/coderhost/parked_deliver.go:deliver:answerFromPerson":             1, // the person's parked-question answer (OperatorScope only: answered_by = user)
+	"internal/coderhost/ask_reply.go:AnswerAncestorQuestion:askFromPerson":      1, // the person's critical-ask answer, behind the proof
+	"internal/coderhost/pursuit_person.go:personActionAt:reservedPersonTurn":    1, // the reader: counts the reserved ids as the person's
+	"internal/coderhost/person_proof.go:reservedPersonTurn:answerFromPerson":    1,
+	"internal/coderhost/person_proof.go:reservedPersonTurn:askFromPerson":       1,
+	"internal/coderhost/store.go:enqueueOn:reservedPersonTurn":                  1, // the refusal
+	"internal/coderhost/mission_wrapup.go:AutomaticTurn:reservedPersonTurn":     1, // a reader: the person's answers may draw on a spent mission's wrap-up allowance
+	"internal/coderhost/ask_reply.go:closeAndDeliver:askFromPerson":             1, // marks the reply person only for the person's origin; its callers are pinned by the AnswerAncestorQuestion entry
 }
 
 // scanPersonSites walks the roots and counts the uses of the watched names per "file:func:name". It returns any walk or

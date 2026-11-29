@@ -38,11 +38,11 @@ func (b BossSource) BossOf(ctx context.Context, act ops.Active) (int64, bool, er
 	return id, true, nil
 }
 
-// BossCandidateSQL is the condition, over task_sessions, of a session the operator may record as the run's boss: an open top-level
-// mission session that is one of the chat's own lead kinds and has no boss yet. The stamp (`start --boss-session`) asks it, and so
+// BossCandidateSQL is the condition, over task_sessions, of a session the operator may record as the run's boss: an open (draft,
+// running or paused, not archived) top-level mission session that is one of the chat's own lead kinds and has no boss yet. The stamp (`start --boss-session`) asks it, and so
 // does any check made before the start: one statement, so the two cannot disagree. (A task, direction or research session is one
 // an agent can make; it is never the boss.)
-const BossCandidateSQL = `COALESCE(parent_session_id, 0) = 0 AND archived_at = '' AND doomsday_charter_id = '' AND kind = 'mission' AND ` + coderhost.LeadSessionSQL
+const BossCandidateSQL = `COALESCE(parent_session_id, 0) = 0 AND archived_at = '' AND state IN ('draft', 'running', 'paused') AND doomsday_charter_id = '' AND kind = 'mission' AND ` + coderhost.LeadSessionSQL
 
 // checkBoss is designateBoss's conditions as a read, before the run exists: the session must be an open top-level lead
 // mission of the profile that no run has stamped. It does not replace designateBoss, which stays the atomic write.
@@ -65,7 +65,9 @@ func (w Wiring) checkBoss(ctx context.Context, session int64) error {
 // is refused, and so is a session that is not an open top-level mission of the profile (a task, direction or research session is
 // one an agent can make, so it is never the boss), and a run that is not running. In the same transaction the boss is started:
 // its draft session runs on the charter (tasks.StartBossSession) and its coder session becomes a master
-// (coderhost.BossMasterTx), so it can create the sessions of its run. Both are reached only from here, under the operator gate.
+// (coderhost.BossMasterTx), so it can create the sessions of its run; what the session and its coder session had already
+// committed becomes the run's base (coderhost.BossBudgetBaseTx), so the run's budget counts only what comes after. All are
+// reached only from here, under the operator gate.
 func (w Wiring) designateBoss(ctx context.Context, session int64, entry Entry) error {
 	if w.DB == nil {
 		return errors.New("no database to record the boss in")
@@ -86,7 +88,11 @@ func (w Wiring) designateBoss(ctx context.Context, session int64, entry Entry) e
 		if err := x.QueryRowContext(ctx, `SELECT COALESCE(conversation_id, '') FROM task_sessions WHERE id = ?`, session).Scan(&conv); err != nil {
 			return err
 		}
-		return coderhost.NewStore(w.DB).BossMasterTx(ctx, x, w.Profile, conv)
+		cs := coderhost.NewStore(w.DB)
+		if err := cs.BossMasterTx(ctx, x, w.Profile, conv); err != nil {
+			return err
+		}
+		return cs.BossBudgetBaseTx(ctx, x, w.Profile, conv)
 	})
 	return err
 }

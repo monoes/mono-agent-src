@@ -160,7 +160,7 @@ func openPersonItemsBusy(db *sql.DB, exceptQuestion int64) string {
 			if it.Kind == coderhost.ItemParkedQuestion && it.RefID == exceptQuestion {
 				continue
 			}
-			if it.Kind == coderhost.ItemStalledMission {
+			if it.Kind == coderhost.ItemStalledMission || it.Kind == coderhost.ItemBlockedTask {
 				continue // the host is not doing anything for it: it waits for the person, not for this host
 			}
 			return "something is waiting for the person"

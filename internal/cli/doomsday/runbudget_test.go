@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -202,5 +203,68 @@ func TestStopCancelsAJudgeCallInFlight(t *testing.T) {
 	after, _ := tasks.NewStore(r.w.DB).GetSession(bg, "p1", r.top, bossActor)
 	if after.SpentUSD-before.SpentUSD != 0.5 {
 		t.Fatalf("a cancelled call that reported no cost is charged its cap: %v -> %v", before.SpentUSD, after.SpentUSD)
+	}
+}
+
+// A judge call's charge that fails is logged and retried, and one that keeps failing is logged as not charged.
+func TestTheJudgesChargeIsRetriedAndLogged(t *testing.T) {
+	back := judgeChargeBackoff
+	judgeChargeBackoff = time.Millisecond
+	t.Cleanup(func() { judgeChargeBackoff = back })
+	var lines []string
+	logf := func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	calls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // a Stop ended the call: its charge still runs
+	err := chargeJudge(ctx, func(c context.Context) error {
+		calls++
+		if c.Err() != nil {
+			return c.Err()
+		}
+		if calls < 3 {
+			return errors.New("database is locked")
+		}
+		return nil
+	}, logf, "$0.50 to the boss session #1")
+	if err != nil || calls != 3 || len(lines) != 2 || !strings.Contains(lines[0], "retrying") {
+		t.Fatalf("err=%v calls=%d lines=%q", err, calls, lines)
+	}
+	lines, calls = nil, 0
+	err = chargeJudge(context.Background(), func(context.Context) error { calls++; return errors.New("database is locked") }, logf, "$0.50 to the boss session #1")
+	if err == nil || calls != judgeChargeTries || !strings.Contains(lines[len(lines)-1], "could not be charged") || !strings.Contains(lines[len(lines)-1], "$0.50") {
+		t.Fatalf("err=%v calls=%d lines=%q", err, calls, lines)
+	}
+}
+
+// A boss session that was used before the run (it spent, and so did its coder session) starts the run with the charter's
+// whole budget: what it had committed is the run's base, and its coder cap sits on top of what its conversation spent.
+func TestAReusedBossStartsTheRunWithTheWholeBudget(t *testing.T) {
+	r := newRealChat(t)
+	ctx := context.Background()
+	ref, err := DBChatStart{Open: r.deps.ChatStart().(DBChatStart).Open, Profile: func() string { return "p1" }}.MakeBoss(ctx, r.chat, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ten := 10.0
+	ts := tasks.NewStore(r.db)
+	if _, err := ts.UpdateSession(ctx, "p1", ref.SessionID, tasks.SessionUpdate{BudgetUSD: &ten}, bossActor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.AddSessionSpend(ctx, "p1", ref.SessionID, 2, "an earlier use", bossActor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec(`INSERT INTO coder_session_turn_caps (profile_id, conversation_id, turn_id, cap_usd, started, created_at) VALUES ('p1', ?, 'earlier', 1.5, 1, 'x')`, ref.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+	h := fullHashJSON(t, r.rig, r.charter)
+	if out, err := run(t, r.deps, "", "start", "--charter", r.charter, "--yes-i-lift", "--hash", h, "--boss-session", itoa(ref.SessionID)); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	rb, ok, err := ts.RunBudgetOf(ctx, "p1", ref.SessionID)
+	if err != nil || !ok || rb.BudgetUSD != 5 || rb.CommittedUSD() != 0 || rb.LeftUSD() != 5 {
+		t.Fatalf("the run's budget at its start: %+v %v %v", rb, ok, err)
+	}
+	if c, capped, err := coderhost.NewStore(r.db).TurnCap("p1", ref.ConversationID); err != nil || !capped || c != 5 {
+		t.Fatalf("the boss's first turn: cap %v %v %v, want the whole $5", c, capped, err)
 	}
 }
