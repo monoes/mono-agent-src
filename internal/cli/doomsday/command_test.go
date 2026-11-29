@@ -397,8 +397,17 @@ func TestStartHonoursBossSession(t *testing.T) {
 	if _, err := run(t, r.deps, "", "start", "--charter", file, "--yes-i-lift", "--hash", h); err != nil || len(be.bound) != 0 {
 		t.Fatalf("without the flag: %v %v", err, be.bound)
 	}
+	// the run's budget is the boss's: an install that cannot set it starts nothing
+	if _, err := run(t, r.deps, "", "start", "--charter", file, "--yes-i-lift", "--hash", h, "--boss-session", "7"); err == nil || !strings.Contains(err.Error(), "cannot set the boss's budget") || len(be.bound) != 0 {
+		t.Fatalf("without a way to set the boss's budget: %v %v", err, be.bound)
+	}
+	fc := &fakeChat{log: &[]string{}, fail: map[string]error{}}
+	r.deps.ChatStart = func() ChatStarter { return fc }
 	if _, err := run(t, r.deps, "", "start", "--charter", file, "--yes-i-lift", "--hash", h, "--boss-session", "7"); err != nil || len(be.bound) != 1 || be.bound[0] != 7 {
 		t.Fatalf("with the flag: %v %v", err, be.bound)
+	}
+	if len(fc.budgets) != 1 || fc.budgets[0] != 5 {
+		t.Fatalf("the boss's budget is the charter's: %v", fc.budgets)
 	}
 	be.err = errors.New("not a lead mission")
 	_, err := run(t, r.deps, "", "start", "--charter", file, "--yes-i-lift", "--hash", h, "--boss-session", "43")

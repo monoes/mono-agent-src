@@ -208,3 +208,15 @@ func (d Deps) printChatEntry(w io.Writer, r ChatEntry) error {
 	}
 	return nil
 }
+
+// setBossBudget gives the boss `start --boss-session` names the charter's budget (0 for a charter with no ceiling), before the
+// run is entered: the run's budget is the boss session's, so a start that cannot set it starts nothing.
+func (d Deps) setBossBudget(ctx context.Context, session int64, ch Charter) error {
+	if d.ChatStart == nil {
+		return clicore.InvalidInput("this install cannot set the boss's budget, so nothing was started")
+	}
+	if err := d.ChatStart().SetBossBudget(ctx, session, float64(ch.Limits.BudgetMicro)/1e6); err != nil {
+		return fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err)
+	}
+	return nil
+}
