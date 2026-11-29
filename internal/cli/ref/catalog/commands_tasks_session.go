@@ -116,6 +116,20 @@ var taskSessionCommandDocs = []cmdDoc{
 		Examples: []string{`monoagentcli --profile work task session person ask 7 --text "why 30 tasks?"`},
 	},
 	{
+		Name:     "task session person drop",
+		Short:    "Approve the lead's proposal to drop a blocked task: it is archived with the reason, what waited on it waits on the replacement (if proposed) or on nothing, and the lead is told (the operator only; needs an open blocked_task item)",
+		Usage:    "monoagentcli [--profile P] task session person drop TASK --proposal N",
+		Flags:    "  --proposal int   The proposal you read in person inbox (required); the drop is refused if another proposal is open",
+		Examples: []string{"monoagentcli --profile work task session person drop 12 --proposal 340"},
+	},
+	{
+		Name:     "task session person keep",
+		Short:    "Turn down the lead's proposal to drop a blocked task: it stays blocked, the note is kept in its history and sent to the lead (the operator only)",
+		Usage:    "monoagentcli [--profile P] task session person keep TASK --note TEXT",
+		Flags:    "  --note string   Why (required): kept in the task's history and sent to the lead",
+		Examples: []string{`monoagentcli --profile work task session person keep 12 --note "fix it instead"`},
+	},
+	{
 		Name:     "task session person answer-ask",
 		Short:    "Answer a critical ask that a lead raised for you (an ancestor_question item); the answer reaches the asking lead as quoted data and the item closes (the operator only)",
 		Usage:    "monoagentcli [--profile P] task session person answer-ask --ask ID --text TEXT",

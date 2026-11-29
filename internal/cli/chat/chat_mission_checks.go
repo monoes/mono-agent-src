@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/cli/clicore"
-	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/missionpursuit/verifier"
 	"github.com/monoes/mono-agent/internal/missionpursuit/verifier/sdconfine"
@@ -204,7 +203,7 @@ func (t *turnChecks) Run(ctx context.Context, root string, cmds []string) ([]dyn
 	at := map[string]int{}
 	for i, c := range cmds {
 		out[i].Command = c
-		if _, err := finish.SplitArgv(c); err != nil {
+		if _, err := verifier.SplitArgv(c); err != nil {
 			out[i].Result, out[i].Detail = "not-run", shellSyntaxNote
 			continue
 		}

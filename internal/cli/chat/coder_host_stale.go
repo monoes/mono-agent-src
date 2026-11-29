@@ -160,13 +160,23 @@ func openPersonItemsBusy(db *sql.DB, exceptQuestion int64) string {
 			if it.Kind == coderhost.ItemParkedQuestion && it.RefID == exceptQuestion {
 				continue
 			}
-			if it.Kind == coderhost.ItemStalledMission || it.Kind == coderhost.ItemBlockedTask {
+			if !itemHoldsRestart(it.Kind) {
 				continue // the host is not doing anything for it: it waits for the person, not for this host
 			}
 			return "something is waiting for the person"
 		}
 	}
 	return ""
+}
+
+// itemHoldsRestart says whether an open person item of this kind keeps a stale host running. A stalled mission, a blocked
+// task and a paused boss wait for the person, not for anything this host is doing, so they do not.
+func itemHoldsRestart(kind string) bool {
+	switch kind {
+	case coderhost.ItemStalledMission, coderhost.ItemBlockedTask, coderhost.ItemBossPaused:
+		return false
+	}
+	return true
 }
 
 // restartLockWait is how long a restart waits for another CLI's restart to finish.

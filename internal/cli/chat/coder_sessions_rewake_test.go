@@ -108,3 +108,15 @@ func TestABlockedTaskItemDoesNotHoldTheRestart(t *testing.T) {
 		t.Fatalf("a blocked task blocks the restart: err=%v stops=%d", err, *stopped)
 	}
 }
+
+// Items that wait only for the person do not hold a restart; the ones the host is working on do.
+func TestWhichPersonItemsHoldARestart(t *testing.T) {
+	for kind, holds := range map[string]bool{
+		coderhost.ItemStalledMission: false, coderhost.ItemBlockedTask: false, coderhost.ItemBossPaused: false,
+		coderhost.ItemParkedQuestion: true, coderhost.ItemPlanApproval: true, coderhost.ItemBudgetRequest: true, coderhost.ItemAncestorQuestion: true,
+	} {
+		if got := itemHoldsRestart(kind); got != holds {
+			t.Errorf("%s holds a restart: %v, want %v", kind, got, holds)
+		}
+	}
+}

@@ -103,3 +103,7 @@ func (k *Checker) RunMachine(ctx context.Context, root string, criteria []Criter
 	}
 	return res, nil
 }
+
+// SplitArgv splits a command criterion into its words the way RunMachine will run it (no shell), and refuses shell syntax.
+// The turn's wiring asks it before a run, so it can say a command was not run because it needs a shell.
+func SplitArgv(c string) ([]string, error) { return finish.SplitArgv(c) }
