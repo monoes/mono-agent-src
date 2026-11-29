@@ -236,8 +236,8 @@ func TestProgressResetsTheCountAndResumesTheBoss(t *testing.T) {
 	if !r.paused(t) {
 		t.Fatal("not paused")
 	}
-	// a session below the boss moves (its plan was approved): the count resets and the item closes
-	if _, err := r.st.db.Exec(`UPDATE task_sessions SET state = 'running' WHERE id = ?`, r.dirs[0].ID); err != nil {
+	// a task below the boss is done: the count resets and the item closes
+	if _, err := r.st.db.Exec(`INSERT INTO tasks (profile_id, title, status, position, session_id, kind, created_at, updated_at) VALUES ('p', 'x', 'done', 1, ?, 'task', 'x', 'x')`, r.dirs[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	at = at.Add(time.Minute)

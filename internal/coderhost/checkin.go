@@ -58,11 +58,15 @@ func (h *Host) checkinPass(now time.Time) {
 		return
 	}
 	// A boss's conversation is checked in on by the boss's own rules while its run is running, and not at all after. When
-	// that does not read, the others are still looked at; a check-in queued meanwhile for a boss is read again before it
-	// runs (checkinStillAllowed).
+	// that does not read, every boss's conversation is left out of this pass (never looked at as an attended chat) and the
+	// others are still looked at; when not even that reads, the pass ends.
 	bosses, err := h.Store.bossRows("")
 	if err != nil {
 		h.logf("coder host: check-in: the bosses do not read: %v", err)
+		if bosses, err = h.Store.bossConversations(); err != nil {
+			h.logf("coder host: check-in: the bosses' conversations do not read: %v", err)
+			return
+		}
 	}
 	kids := map[string][]Session{}
 	for _, x := range sessions {
