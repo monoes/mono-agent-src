@@ -164,7 +164,7 @@ func TestMissionVerdictToolIsTheBoundVerifiersOnly(t *testing.T) {
 
 func TestAcceptanceCommandsAreTheBacktickedCommands(t *testing.T) {
 	got := acceptanceCommands("`go test ./internal/x/...` exits 0; `a.go` exists; `TestFoo` passes; `./run.sh now` too; `go  test  ./internal/x/...` again; `npm run lint`")
-	want := []string{"go test ./internal/x/...", "./run.sh now", "npm run lint"}
+	want := []string{"go test ./internal/x/...", "npm run lint"} // ./run.sh is inside the work: the sandbox would refuse it, so it is text
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("commands %q, want %q", got, want)
 	}

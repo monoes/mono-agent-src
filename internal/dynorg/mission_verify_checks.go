@@ -58,8 +58,6 @@ var (
 	backticked = regexp.MustCompile("`([^`\n]+)`")
 	// bareProgram is a program named by itself, not by a path into the project.
 	bareProgram = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_+.-]*$`)
-	// workPath is a program named by a path inside the work: ./script, ./bin/check.
-	workPath = regexp.MustCompile(`^\./[A-Za-z0-9_][A-Za-z0-9_+./-]*$`)
 )
 
 // onSandboxPath says whether name is a program on the sandbox's own PATH (finish.SystemPath: what
@@ -74,10 +72,10 @@ var onSandboxPath = func(name string) bool {
 }
 
 // acceptanceCommands are the commands in backticks of an acceptance text: a span of two or more
-// words whose first is a program on the sandbox's PATH (`go test ./...`, `npm test`) or a path
-// inside the work (`./check.sh all`). A single word (a file, a test name) is not a command, nor is
-// text whose first word names no such program (`Sign in`, `hello world`): the verifier judges that
-// by reading. Duplicates are dropped; at most maxAcceptanceCommands.
+// words whose first is a program on the sandbox's PATH (`go test ./...`, `npm test`). A single word
+// (a file, a test name) is not a command, nor is text whose first word names no such program
+// (`Sign in`, `hello world`), nor a program inside the work (`./check.sh all`: the sandbox runs only
+// programs outside the subject): the verifier judges those by reading. Duplicates are dropped; at most maxAcceptanceCommands.
 func acceptanceCommands(acceptance string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -87,7 +85,7 @@ func acceptanceCommands(acceptance string) []string {
 		if len(f) < 2 || seen[cmd] || strings.Contains(f[0], "..") {
 			continue
 		}
-		if !(bareProgram.MatchString(f[0]) && onSandboxPath(f[0])) && !workPath.MatchString(f[0]) {
+		if !bareProgram.MatchString(f[0]) || !onSandboxPath(f[0]) {
 			continue
 		}
 		seen[cmd] = true
