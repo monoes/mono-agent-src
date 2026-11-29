@@ -76,6 +76,7 @@ var knownPersonSites = map[string]int{
 	"internal/coderhost/children_control.go:SendToChild:Enqueue":                   1,
 	"internal/coderhost/missionchild.go:queueCascadeStop:Enqueue":                  1,
 	"internal/coderhost/missionchild.go:reconcileChild:Enqueue":                    1,
+	"internal/coderhost/mission_continue.go:QueueMissionContinue:Enqueue":          1, // only the operator's task session approve/resume (personGate / operator gate), after the approval itself
 	"internal/coderhost/parked_deliver.go:deliver:Enqueue":                         1,
 	"internal/coderhost/person_deny.go:tellDenied:Enqueue":                         1,
 	"internal/coderhost/person_plan.go:TellLeadAboutPlan:Enqueue":                  1,

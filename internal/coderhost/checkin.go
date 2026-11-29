@@ -43,6 +43,9 @@ type snapshot struct {
 	// EnqFail marks a snapshot kept after a check-in that could not be queued: its changes are still unannounced, so
 	// the next try is by the timer (the interval), not at once by an event.
 	EnqFail bool `json:"enqFail,omitempty"`
+	// Rewake counts the wake-ups of a stuck mission lead with nothing changed since (checkin_rewake.go). It is kept
+	// here so a host restart neither resets nor loses it, and is not part of the change signal.
+	Rewake int `json:"rewake,omitempty"`
 }
 
 // checkinPass looks at every master once. It never runs a turn: it queues a send.
@@ -147,10 +150,34 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	interval := time.Duration(settings.CheckinMinutes) * time.Minute
 	due := settings.CheckinMinutes > 0 && now.Sub(last) >= interval && (!lastFailed || now.Sub(lastTurnEnd) >= interval)
 	changed := lookChanged(cur, prev.Snapshot)
+	// The stuck-lead count carries over an unchanged look; a change or a person's turn (streak 0) resets it.
+	if !changed && streak > 0 {
+		cur.Rewake = before.Rewake
+	}
+	if before.Rewake > 0 && cur.Rewake == 0 {
+		h.Store.dropStalled(m.ProfileID, m.ConversationID)
+	}
+	curJSON, _ = json.Marshal(cur)
+	stuck := settings.SkipIfUnchanged && settings.CheckinMinutes > 0 && !changed && len(events) == 0 && len(children) == 0 &&
+		!lastTurnEnd.IsZero() && cur.Mission.stuck()
+	rewake := false
 
 	switch {
 	case len(events) > 0:
 	case due && (!settings.SkipIfUnchanged || changed):
+	case stuck && cur.Rewake >= MaxRewakes:
+		// Woken as often as it may be with nothing moving: it waits for the person, who is told.
+		if err := h.Store.raiseStalled(m.ProfileID, m.ConversationID, cur.Mission.Sess); err != nil {
+			h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+		}
+		if due && !lastFailed {
+			if err := remember(); err != nil {
+				h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+			}
+		}
+		return
+	case stuck && now.Sub(lastTurnEnd) >= RewakeBackoff[cur.Rewake]:
+		rewake = true
 	case due && !lastFailed:
 		// Nothing changed and the settings say skip: this counts as a look.
 		if err := remember(); err != nil {
@@ -169,6 +196,11 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	reason := "scheduled"
 	if len(events) > 0 {
 		reason = strings.Join(events, ", ")
+	}
+	if rewake {
+		cur.Rewake++
+		curJSON, _ = json.Marshal(cur)
+		reason = fmt.Sprintf("no progress since the last check-in, retry %d of %d", cur.Rewake, MaxRewakes)
 	}
 	turn := make([]byte, 8)
 	_, _ = rand.Read(turn)
