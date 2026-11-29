@@ -7,7 +7,7 @@ import (
 
 // ItemBlockedTask is a task of a running mission that is blocked (it failed verification too often, or nothing could judge
 // it): it never settles, so everything that waits on it waits for the person. ref_id is the tasks id. It is open while the
-// task is blocked, not done or archived, and its session is running or paused. The person unblocks it on the board, or
+// task is blocked, not done or archived, and its session is running. The person unblocks it on the board, or
 // answers the lead's proposal to drop or replace it (task session person drop / keep).
 const ItemBlockedTask = "blocked_task"
 
@@ -17,29 +17,29 @@ const (
 	DropDenied   = "denied"
 )
 
-// raiseBlockedTaskItems makes the item of every blocked task of a running mission that is bound to a chat, once per task
-// (the table's unique key). The tasks store blocks a task in its own transaction without the host, so the host raises
-// the item when its items are read; created_at is when the task was blocked.
-func (s *Store) raiseBlockedTaskItems(profileID string) error {
+// RaiseBlockedTaskItems makes the item of every blocked task of a running mission that is bound to a chat, once per task
+// (the table's unique key), in every profile. The tasks store blocks a task in its own transaction without the host, so the
+// host raises the items at each check-in pass (checkinPass); reading the items writes nothing. created_at is when the task
+// was blocked.
+func (s *Store) RaiseBlockedTaskItems() error {
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at)
 		SELECT t.profile_id, (SELECT conversation_id FROM task_sessions WHERE id = t.session_id), ?, t.id,
 			COALESCE((SELECT MAX(at) FROM task_events WHERE task_id = t.id AND kind = 'blocked'), ?)
-		FROM tasks t WHERE t.profile_id = ? AND t.blocked = 1 AND t.status NOT IN ('done', 'archived')
-		AND t.session_id IN (SELECT id FROM task_sessions WHERE profile_id = ? AND state = 'running' AND archived_at = ''
+		FROM tasks t WHERE t.blocked = 1 AND t.status NOT IN ('done', 'archived')
+		AND t.session_id IN (SELECT id FROM task_sessions WHERE profile_id = t.profile_id AND state = 'running' AND archived_at = ''
 			AND conversation_id <> '' AND `+LeadSessionSQL+`)`,
-		ItemBlockedTask, s.stamp(), profileID, profileID)
+		ItemBlockedTask, s.stamp())
 	return err
 }
 
-// openBlockedTaskItems raises the items that are missing, then lists the open ones whose chat is not stopped. A raise that
-// fails (a read-only database) still lists what is stored.
+// openBlockedTaskItems lists the open items: the task is still blocked, its session runs (a paused one is the operator's
+// to resume first; the drop and keep refuse it) and its chat is not stopped. It only reads.
 func (s *Store) openBlockedTaskItems(profileID string) ([]PersonItem, error) {
-	_ = s.raiseBlockedTaskItems(profileID)
 	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at FROM coder_session_person_items i
 		JOIN tasks t ON t.id = i.ref_id AND t.profile_id = i.profile_id
 		JOIN task_sessions se ON se.id = t.session_id
 		WHERE i.profile_id = ? AND i.kind = ? AND t.blocked = 1 AND t.status NOT IN ('done', 'archived')
-		AND se.state IN ('running', 'paused') AND se.archived_at = '' ORDER BY i.id LIMIT ?`, profileID, ItemBlockedTask, listLimitMax)
+		AND se.state = 'running' AND se.archived_at = '' ORDER BY i.id LIMIT ?`, profileID, ItemBlockedTask, listLimitMax)
 	if err != nil {
 		return nil, err
 	}

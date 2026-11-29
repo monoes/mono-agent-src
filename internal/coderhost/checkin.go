@@ -50,6 +50,9 @@ type snapshot struct {
 
 // checkinPass looks at every master once. It never runs a turn: it queues a send.
 func (h *Host) checkinPass(now time.Time) {
+	if err := h.Store.RaiseBlockedTaskItems(); err != nil {
+		h.logf("coder host: check-in: raising the blocked tasks' person items: %v", err)
+	}
 	sessions, err := h.Store.ListSessions("")
 	if err != nil {
 		h.logf("coder host: check-in: %v", err)

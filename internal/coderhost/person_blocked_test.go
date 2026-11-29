@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -44,7 +45,11 @@ func TestABlockedTaskHoldsItsDependentsAndRaisesOnePersonItem(t *testing.T) {
 	if line := waitingLine(m); !strings.Contains(line, fmt.Sprintf("Waiting for the person: task #%d is blocked", a)) {
 		t.Fatalf("waiting line = %q", line)
 	}
+	if items, _ := st.OpenPersonItems("p"); len(items) != 0 {
+		t.Fatalf("reading the items raised one (a read writes nothing): %+v", items)
+	}
 	for i := 0; i < 2; i++ {
+		h.checkinPass(time.Now()) // the host raises the item; a second pass makes no second one
 		items, err := st.OpenPersonItems("p")
 		if err != nil {
 			t.Fatal(err)
@@ -89,8 +94,48 @@ func TestABlockedTaskOfADraftRaisesNoItem(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE tasks SET status = 'review', blocked = 1 WHERE id = ?`, plan.Tasks[0].ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RaiseBlockedTaskItems(); err != nil {
+		t.Fatal(err)
+	}
 	if items, _ := st.OpenPersonItems("p"); len(items) != 0 {
 		t.Fatalf("items = %+v", items)
+	}
+}
+
+// A paused mission's blocked task is not listed: the drop and keep refuse a session that is not running, so the person
+// would be shown an item that no answer can close. Resumed, it is listed again.
+func TestABlockedTaskOfAPausedMissionIsNotListed(t *testing.T) {
+	_, _, st := newHost(t)
+	family(t, st, 1)
+	se, ts := missionOfMaster(t, st, true)
+	ctx := context.Background()
+	plan, err := ts.PlanOfSession(ctx, "p", se.ID, opActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE tasks SET status = 'review', blocked = 1 WHERE id = ?`, plan.Tasks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RaiseBlockedTaskItems(); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := st.OpenPersonItems("p"); len(items) != 1 {
+		t.Fatalf("running: items = %+v", items)
+	}
+	if _, err := st.db.Exec(`UPDATE task_sessions SET state = 'paused' WHERE id = ?`, se.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := st.OpenPersonItems("p"); len(items) != 0 {
+		t.Fatalf("paused: items = %+v", items)
+	}
+	if _, _, ok, err := st.BlockedTaskItem("p", plan.Tasks[0].ID); err != nil || ok {
+		t.Fatalf("paused: the item is still answerable: ok=%v err=%v", ok, err)
+	}
+	if _, err := st.db.Exec(`UPDATE task_sessions SET state = 'running' WHERE id = ?`, se.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := st.OpenPersonItems("p"); len(items) != 1 {
+		t.Fatalf("resumed: items = %+v", items)
 	}
 }
 

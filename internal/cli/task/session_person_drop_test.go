@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -23,6 +24,9 @@ func blockedWithProposal(t *testing.T) (db string, se, a, b, proposal int64) {
 	}
 	defer d.Close()
 	if _, err := d.DB.Exec(`UPDATE tasks SET status = 'review', blocked = 1 WHERE id = ?`, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := coderhost.NewStore(d.DB).RaiseBlockedTaskItems(); err != nil { // the host's check-in pass does this
 		t.Fatal(err)
 	}
 	lead := tasks.Actor{Kind: tasks.Agent, Name: tasks.MissionPlannerName, Session: se, MissionPlanner: true}
