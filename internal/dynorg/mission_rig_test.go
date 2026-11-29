@@ -159,8 +159,8 @@ type missionRig struct {
 	mc    *MissionRun
 	c     *Conductor
 	sid   int64
-	// tools: the roster's models take caller tools (a verifier then gets mission_verdict)
-	tools bool
+	// noTools: the roster's models take no caller tools (no verifier can record a verdict)
+	noTools bool
 }
 
 type rigOpts struct {
@@ -170,7 +170,7 @@ type rigOpts struct {
 	lease    time.Duration
 	budget   float64
 	conv     string // the conversation the session belongs to
-	tools    bool   // the roster's models take caller tools
+	noTools  bool   // the roster's models take no caller tools (by default they do: a verifier records its verdict with one)
 }
 
 func newRig(t *testing.T, o rigOpts) *missionRig {
@@ -185,7 +185,7 @@ func newRig(t *testing.T, o rigOpts) *missionRig {
 	r.sid = se.ID
 	r.mc = &MissionRun{Store: r.store, ProfileID: "default", Session: se.ID, Tokens: agenttokens.NewStore(db), Poll: 10 * time.Millisecond, Lease: orDur(o.lease, time.Minute), TaskTimeout: o.timeout, VerifierTimeout: o.vtimeout,
 		Checks: &fakeChecks{}} // a sandbox is there unless a test takes it away
-	r.tools = o.tools
+	r.noTools = o.noTools
 	if o.lim.MaxAgents == 0 {
 		o.lim = Limits{MaxAgents: 20, MaxConcurrent: 5}
 	}
@@ -202,7 +202,7 @@ func (r *missionRig) conductor(lim Limits) *Conductor {
 // session of that conversation only.
 func (r *missionRig) conductorFor(lim Limits, m *MissionConfig) *Conductor {
 	roster := []Model{opus, haiku}
-	if r.tools {
+	if !r.noTools {
 		for i := range roster {
 			roster[i].CallerTools, roster[i].CallerToolsFull = true, true
 		}

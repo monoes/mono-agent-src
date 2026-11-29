@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -12,6 +13,13 @@ import (
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
+
+// The tests' sandbox PATH holds a fixed set of programs, whatever this computer has in /usr/bin.
+var testSandboxPrograms = map[string]bool{"go": true, "npm": true, "make": true, "cat": true, "true": true, "false": true}
+
+var realOnSandboxPath = onSandboxPath
+
+func init() { onSandboxPath = func(name string) bool { return testSandboxPrograms[name] } }
 
 // fakeChecks stands in for the sandbox that runs acceptance commands: it records what it was
 // asked to run and where, and answers every command with a pass.
@@ -78,7 +86,7 @@ func lastVerdictEvent(t *testing.T, r *missionRig, id int64) tasks.Event {
 }
 
 func TestMissionVerdictToolRecordsThePassOfTheBoundVerifier(t *testing.T) {
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	a := r.add(spec{title: "a", files: "a.go"})
 	r.approve()
 	r.verdictBy(func(int64) string { return `{"pass":true,"note":"every criterion met"}` })
@@ -93,7 +101,7 @@ func TestMissionVerdictToolRecordsThePassOfTheBoundVerifier(t *testing.T) {
 }
 
 func TestMissionVerdictToolFailSendsTheTaskBackWithTheNote(t *testing.T) {
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	a := r.add(spec{title: "a", files: "a.go"})
 	r.approve()
 	r.verdictBy(func(int64) string { return `{"pass":false,"note":"criterion 2 is not met: the flag is not parsed"}` })
@@ -109,7 +117,7 @@ func TestMissionVerdictToolFailSendsTheTaskBackWithTheNote(t *testing.T) {
 }
 
 func TestMissionVerdictToolIsTheBoundVerifiersOnly(t *testing.T) {
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	a := r.add(spec{title: "a"})
 	r.approve()
 	r.toReview(a.ID)
@@ -156,14 +164,46 @@ func TestMissionVerdictToolIsTheBoundVerifiersOnly(t *testing.T) {
 
 func TestAcceptanceCommandsAreTheBacktickedCommands(t *testing.T) {
 	got := acceptanceCommands("`go test ./internal/x/...` exits 0; `a.go` exists; `TestFoo` passes; `./run.sh now` too; `go  test  ./internal/x/...` again; `npm run lint`")
-	want := []string{"go test ./internal/x/...", "npm run lint"}
+	want := []string{"go test ./internal/x/...", "./run.sh now", "npm run lint"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("commands %q, want %q", got, want)
 	}
 }
 
+// Backticked text whose first word is no program the sandbox finds is text the verifier judges, not a command.
+func TestBacktickedTextIsNotACommand(t *testing.T) {
+	got := acceptanceCommands("the button reads `Sign in`; it prints `hello world`; `../escape.sh x`; `./../up x`; `/usr/bin/go test`; `Go test`; `make check`")
+	if want := []string{"make check"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("commands %q, want %q", got, want)
+	}
+	// so a task whose acceptance holds only such text gets its verifier with no sandbox
+	r := newRig(t, rigOpts{})
+	r.mc.Checks = nil
+	a := r.add(spec{title: "a", accept: "the page shows `Sign in` and `hello world`"})
+	r.approve()
+	r.verdictBy(func(int64) string { return `{"pass":true,"note":"the page shows both"}` })
+	r.toReview(a.ID)
+	if _, err := r.verify(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the verdict", func() bool { return r.task(a.ID).Verified })
+}
+
+// The real lookup finds a program in the sandbox's own PATH only.
+func TestOnSandboxPathLooksInTheSystemPathOnly(t *testing.T) {
+	prev := onSandboxPath
+	onSandboxPath = realOnSandboxPath
+	defer func() { onSandboxPath = prev }()
+	if onSandboxPath("monoagent-no-such-program") {
+		t.Fatal("a missing program was found")
+	}
+	if !onSandboxPath("sh") && !onSandboxPath("ls") {
+		t.Skip("neither sh nor ls is in /usr/local/bin:/usr/bin:/bin here")
+	}
+}
+
 func TestVerifierChecksRunConfinedAndTheirResultsReachTheBrief(t *testing.T) {
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	a := r.add(spec{title: "a", accept: "`go test ./internal/x/...` exits 0 and `a.go` exists"})
 	r.approve()
 	r.verdictBy(func(int64) string { return `{"pass":true,"note":"the test passed in the app's run"}` })
@@ -204,7 +244,7 @@ func TestVerifierWithoutASandboxBlocksTheTaskAndRunsNothing(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, rigOpts{tools: true})
+			r := newRig(t, rigOpts{})
 			a := r.add(spec{title: "a", accept: "`go test ./...` exits 0"})
 			r.approve()
 			r.verdictBy(func(int64) string { return `{"pass":true,"note":"x"}` })
@@ -236,7 +276,7 @@ func TestVerifierWithoutASandboxBlocksTheTaskAndRunsNothing(t *testing.T) {
 		})
 	}
 	// a rubric-only task still gets its verifier with no sandbox
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	r.mc.Checks = nil
 	a := r.add(spec{title: "a", accept: "rubric: the text reads well"})
 	r.approve()
@@ -249,7 +289,7 @@ func TestVerifierWithoutASandboxBlocksTheTaskAndRunsNothing(t *testing.T) {
 }
 
 func TestVerifierWhoseSandboxFailsIsBlockedBeforeItRuns(t *testing.T) {
-	r := newRig(t, rigOpts{tools: true})
+	r := newRig(t, rigOpts{})
 	f := &fakeChecks{runErr: errors.New("the confinement's self test failed")}
 	r.mc.Checks = f
 	a := r.add(spec{title: "a", accept: "`go test ./...` exits 0"})
@@ -263,6 +303,52 @@ func TestVerifierWhoseSandboxFailsIsBlockedBeforeItRuns(t *testing.T) {
 	eventually(t, "the verifier to end", func() bool { return !r.c.verifierLive(a.ID) })
 	if len(r.ex.vruns[a.ID]) != 0 || r.task(a.ID).Verified {
 		t.Fatalf("the verifier ran after its sandbox failed")
+	}
+}
+
+// A sandbox failure that may pass later (a stale copy, a self test that failed, a build that timed
+// out) is one verifier attempt, retried by the scheduler up to the cap, not a block at once.
+func TestVerifierWhoseSandboxFailsForNowIsRetriedThenBlocked(t *testing.T) {
+	r := newRig(t, rigOpts{})
+	f := &fakeChecks{runErr: fmt.Errorf("%w: the work changed while it was copied", ErrChecksRetry)}
+	r.mc.Checks = f
+	a := r.add(spec{title: "a", accept: "`go test ./...` exits 0"})
+	r.approve()
+	r.verdictBy(func(int64) string { return `{"pass":true,"note":"x"}` })
+	r.toReview(a.ID)
+	if _, err := r.verify(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the first ending", func() bool { return r.noVerdictComments(a.ID) == 1 && !r.c.verifierLive(a.ID) })
+	if tk := r.task(a.ID); tk.Blocked || tk.Status != tasks.StatusReview {
+		t.Fatalf("a failure that may pass later blocked the task at once: %+v", tk)
+	}
+	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+	said := false
+	for _, e := range d.Events {
+		said = said || e.Kind == "comment" && strings.Contains(e.Note, "the work changed while it was copied")
+	}
+	if !said {
+		t.Fatalf("no comment carries the reason: %+v", d.Events)
+	}
+
+	// The next attempt: the build of the sandbox times out now (Unavailable says so), which is no
+	// block either; the verifier starts and its run is the second attempt.
+	f.mu.Lock()
+	f.unavailable, f.runErr = fmt.Errorf("%w: building the sandbox timed out", ErrChecksRetry), nil
+	f.mu.Unlock()
+	if res := r.next(r.c); !strings.Contains(res.Note, "new one started") {
+		t.Fatalf("note %q", res.Note)
+	}
+	eventually(t, "the second ending", func() bool { return r.noVerdictComments(a.ID) == 2 && !r.c.verifierLive(a.ID) })
+
+	// at the cap the task is blocked; the model never ran and the sandbox ran once
+	r.next(r.c)
+	if tk := r.task(a.ID); !tk.Blocked || tk.Verified {
+		t.Fatalf("after the cap: %+v", tk)
+	}
+	if len(r.ex.vruns[a.ID]) != 0 || f.calls() != 1 {
+		t.Fatalf("verifier runs %d, sandbox runs %d", len(r.ex.vruns[a.ID]), f.calls())
 	}
 }
 

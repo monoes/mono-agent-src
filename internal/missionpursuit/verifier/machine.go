@@ -13,7 +13,7 @@ import (
 // The machine layer on its own: a mission verifier's acceptance commands (issue #1819) run through the same confinement,
 // snapshot, process-group placement, live-folder hiding and program-path checks as a goal check's machine criteria, with no
 // reviewer model, no pins and no meter. Its outcome is passed-machine, failed, error, stale, cannot-check or abandoned; it is
-// never blocked (nothing reviews it) and costs nothing.
+// never blocked (nothing reviews it) and costs nothing. In a git work tree it snapshots what git lists (gitfiles.go).
 
 var errMachineOnly = errors.New("verifier: this checker runs machine criteria only (RunMachine); it has no reviewer")
 
@@ -24,7 +24,8 @@ type MachineConfig struct {
 	// Confiner confines the programs, proved by its SelfTest at every run. Without one, command and output criteria are not run
 	// (cannot-check: no-confinement). There is no unconfined opt-in here.
 	Confiner Confiner
-	// CriterionTimeout and TotalTimeout can only lower the caps (2 minutes, 20 minutes).
+	// CriterionTimeout and TotalTimeout can only lower the caps (MachineCriterionTimeout and MachineTotalTimeout: 15 and 45
+	// minutes, for a project's own build and test commands; the goal checker keeps its 2 and 20).
 	CriterionTimeout, TotalTimeout time.Duration
 	// NetDenyAvailable overrides the platform probe (tests).
 	NetDenyAvailable func() bool
@@ -35,8 +36,8 @@ func NewMachine(c MachineConfig) (*Checker, error) {
 	if st, err := os.Stat(c.ScratchBase); c.ScratchBase == "" || err != nil || !st.IsDir() {
 		return nil, errors.New("verifier: the scratch folder is not an existing folder")
 	}
-	k := &Checker{machineOnly: true, cfg: Config{ScratchBase: c.ScratchBase, Confiner: c.Confiner, NetDenyAvailable: c.NetDenyAvailable}}
-	k.crit, k.tot = lowered(c.CriterionTimeout, CriterionTimeout), lowered(c.TotalTimeout, TotalTimeout)
+	k := &Checker{machineOnly: true, gitListed: true, cfg: Config{ScratchBase: c.ScratchBase, Confiner: c.Confiner, NetDenyAvailable: c.NetDenyAvailable}}
+	k.crit, k.tot = lowered(c.CriterionTimeout, MachineCriterionTimeout), lowered(c.TotalTimeout, MachineTotalTimeout)
 	return k, nil
 }
 

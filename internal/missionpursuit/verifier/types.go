@@ -10,9 +10,13 @@ const (
 	MaxCriteria      = 16
 	CriterionTimeout = 2 * time.Minute // one criterion
 	TotalTimeout     = 20 * time.Minute
-	OutputCap        = 1 << 20 // bytes of stdout and of stderr of one criterion
-	ExcerptCap       = 1 << 10 // bytes of an excerpt kept in a result
-	detailCap        = 200
+	// MachineCriterionTimeout and MachineTotalTimeout are the caps of the machine checker (NewMachine): a mission's acceptance
+	// commands build and test a whole project.
+	MachineCriterionTimeout = 15 * time.Minute
+	MachineTotalTimeout     = 45 * time.Minute
+	OutputCap               = 1 << 20 // bytes of stdout and of stderr of one criterion
+	ExcerptCap              = 1 << 10 // bytes of an excerpt kept in a result
+	detailCap               = 200
 	// DefaultCallCapUSD is the most one reviewer call may cost (the judge's per-call cap, kept equal by a test).
 	DefaultCallCapUSD = 0.5
 )

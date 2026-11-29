@@ -79,6 +79,15 @@ func DigestTree(root, copyTo string) (Tree, error) {
 // between chunks, so a cancelled check does not leave a goroutine copying a project (and its scratch folder) behind. A stopped
 // digest returns ctx.Err() and a copy that was begun is left to the caller to remove (Snapshot does).
 func DigestTreeCtx(ctx context.Context, root, copyTo string) (Tree, error) {
+	return DigestSubsetCtx(ctx, root, copyTo, nil)
+}
+
+// Keep chooses the entries of a subset of a root: rel is the slash separated relative path, dir says whether it is a
+// directory. A directory it does not keep is not walked. A nil Keep keeps everything.
+type Keep func(rel string, dir bool) bool
+
+// DigestSubsetCtx is DigestTreeCtx of only the entries keep keeps. The limits count the kept entries.
+func DigestSubsetCtx(ctx context.Context, root, copyTo string, keep Keep) (Tree, error) {
 	var t Tree
 	var files int
 	var bytes int64
@@ -99,6 +108,12 @@ func DigestTreeCtx(ctx context.Context, root, copyTo string) (Tree, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.Name() == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if keep != nil && !keep(rel, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -217,10 +232,15 @@ func Snapshot(root, dst string) (Tree, error) {
 // SnapshotCtx is Snapshot that stops when ctx ends and then removes what it had copied (a cancelled snapshot leaves nothing
 // behind, and returns ctx.Err()).
 func SnapshotCtx(ctx context.Context, root, dst string) (Tree, error) {
+	return SnapshotSubsetCtx(ctx, root, dst, nil)
+}
+
+// SnapshotSubsetCtx is SnapshotCtx of only the entries keep keeps.
+func SnapshotSubsetCtx(ctx context.Context, root, dst string, keep Keep) (Tree, error) {
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		return Tree{}, refuse("%v", err)
 	}
-	t, err := DigestTreeCtx(ctx, root, dst)
+	t, err := DigestSubsetCtx(ctx, root, dst, keep)
 	if err != nil {
 		RemoveTree(dst)
 		return Tree{}, err
