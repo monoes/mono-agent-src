@@ -136,6 +136,10 @@ func TestTheBossEntryPointsHaveOneCallerEach(t *testing.T) {
 	allowed := map[string][]string{
 		"ApprovePlanAsBoss": {"internal/coderhost/doomsday_plan.go"},
 		"PlanFactsForBoss":  {"internal/coderhost/doomsday_route.go"},
+		// The boss's start (#1810): only the operator-gated bind of the boss to its run starts its session on the charter
+		// and makes its coder session a master.
+		"StartBossSession": {"internal/cli/doomsday/bossbind.go"},
+		"BossMasterTx":     {"internal/cli/doomsday/bossbind.go"},
 	}
 	for path, f := range files {
 		p := strings.TrimPrefix(filepath.ToSlash(path), "../../")

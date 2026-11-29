@@ -185,9 +185,10 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 	}
 	var made tasks.Session
 	out, err := s.spawnWith(c, SpawnRequest{Scoped: req.Kind == tasks.SessionKindResearch, BudgetUSD: budget, Access: req.Access, Runtime: req.Runtime, Model: req.Model}, spawnHooks{
-		keep:      draftOnlyGuard(profile), // the undo never deletes a conversation whose task session the operator approved
-		admit:     spawnAdmission(profile, sid),
-		onCreated: func(conv string) error { return s.setIntentChild(intent, conv) },
+		keep:       draftOnlyGuard(profile),                // the undo never deletes a conversation whose task session the operator approved
+		dynamicOrg: req.Kind == tasks.SessionKindDirection, // a direction plans and spawns; research runs scoped, a task session does its scope
+		admit:      spawnAdmission(profile, sid),
+		onCreated:  func(conv string) error { return s.setIntentChild(intent, conv) },
 		beforeMessage: func(conv string) error {
 			var err error
 			made, err = ts.CreateSession(ctx, profile, tasks.SessionInput{Title: title, Goal: req.Goal, ConversationID: conv, ParentSessionID: sid, Kind: req.Kind,

@@ -440,8 +440,11 @@ func (s *Store) EnsureSession(profileID, conversationID string) (Session, error)
 	return x, err
 }
 
-// ensureSessionOn is EnsureSession's insert on a connection that is inside a transaction.
-func ensureSessionOn(ctx context.Context, conn *sql.Conn, profileID, conversationID, now string) error {
+// ensureSessionOn is EnsureSession's insert on a connection that is inside a transaction (a *sql.Conn, or the task store's
+// transaction that binds a run's boss).
+func ensureSessionOn(ctx context.Context, conn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, profileID, conversationID, now string) error {
 	_, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO coder_sessions (profile_id, conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
 		profileID, conversationID, now, now)
 	return err
