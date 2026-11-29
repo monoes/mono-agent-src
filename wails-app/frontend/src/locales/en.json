@@ -2805,6 +2805,7 @@
     "inboxTitle_one": "Needs you ({{count}})",
     "inboxTitle_other": "Needs you ({{count}})",
     "otherKind": "A request ({{kind}}) is waiting for you",
+    "blockedTask": "Task #{{id}} is blocked ({{title}}): what waits on it cannot start. Unblock it on the board, or answer the lead's proposal to drop it (task session person drop / keep).",
     "askHeading": "A lead asks for you",
     "askCardLabel": "A lead asks for you: {{asker}}",
     "askParties": "{{asker}} asks {{ancestor}}",

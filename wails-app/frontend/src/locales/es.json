@@ -2805,6 +2805,7 @@
     "inboxTitle_one": "Te necesita ({{count}})",
     "inboxTitle_other": "Te necesita ({{count}})",
     "otherKind": "Una solicitud ({{kind}}) espera por ti",
+    "blockedTask": "La tarea #{{id}} está bloqueada ({{title}}): lo que depende de ella no puede empezar. Desbloquéala en el tablero, o responde a la propuesta del lead de quitarla (task session person drop / keep).",
     "askHeading": "Un líder te pregunta",
     "askCardLabel": "Un líder te pregunta: {{asker}}",
     "askParties": "{{asker}} pregunta a {{ancestor}}",

@@ -10,7 +10,7 @@ import (
 func TestNextLineAndNeedsCoverEveryWaitingCode(t *testing.T) {
 	t.Parallel()
 	generic := NextLine(false, "something-new", true, true)
-	for _, code := range []string{"parked", "spend", "wakes", "budget-unknown", "limits", "judge-failing", "lead-uncapped", "meter-unreadable", "judge-pin", "no-chat", "engine-parked"} {
+	for _, code := range []string{"parked", "spend", "wakes", "budget-unknown", "limits", "judge-failing", "lead-uncapped", "meter-unreadable", "judge-pin", "no-chat", "engine-parked", "blocked"} {
 		if !strings.HasPrefix(WaitingWhy(code), "waiting for you: ") || strings.HasSuffix(WaitingWhy(code), code) {
 			t.Errorf("%s has no plain-words reason", code)
 		}

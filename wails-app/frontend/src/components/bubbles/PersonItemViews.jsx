@@ -103,7 +103,9 @@ export function PersonItemsInbox() {
         ? <PersonCard key={it.id} item={it} onAnswer={keep(answer)} onReview={it => review(it.id)} onExpand={expand} onOpenAgent={openAgent} showMute={false} />
         : (
           <div className="pi-row" key={it.id} data-kind={it.kind}>
-            <span className="pi-row-text">{t('personItem.otherKind', { kind: it.kind })}</span>
+            <span className="pi-row-text">{it.kind === 'blocked_task' && it.taskId > 0
+              ? t('personItem.blockedTask', { id: it.taskId, title: it.taskTitle || '' })
+              : t('personItem.otherKind', { kind: it.kind })}</span>
             {openAgent && (it.conversationId || it.leadConversationId) && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => openAgent({ ...it, conversationId: it.conversationId || it.leadConversationId })}>
                 <ExternalLink size={11} aria-hidden="true" /> {t('personItem.openAgent')}

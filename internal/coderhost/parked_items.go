@@ -38,6 +38,7 @@ var itemKinds = map[string]itemKind{
 	ItemBudgetRequest:    {open: (*Store).openBudgetItems},
 	ItemPlanApproval:     {open: (*Store).openPlanApprovalItems},
 	ItemAncestorQuestion: {open: (*Store).openAncestorQuestionItems},
+	ItemBlockedTask:      {open: (*Store).openBlockedTaskItems},
 }
 
 // PersonItem is a request waiting for the person.
