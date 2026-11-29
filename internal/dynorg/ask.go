@@ -91,8 +91,13 @@ func (c *Conductor) workerTools(w *worker, m Model, opts *monomind.ExecOptions) 
 		return
 	}
 	asks, spawns, ui := c.cfg.Answers != nil, c.spawnsOn(w, m, opts.Access), c.cfg.UI != nil
-	if !asks && !spawns && !ui {
+	verdict := w.task != nil && w.task.verifier // only the bound verifier of a task records its verdict
+	if !asks && !spawns && !ui && !verdict {
 		return
+	}
+	if verdict {
+		opts.Tools = append(opts.Tools, verdictSpec())
+		opts.ToolTimeout = max(opts.ToolTimeout, time.Minute)
 	}
 	if asks {
 		opts.Tools = append(opts.Tools, askSpec())
@@ -109,6 +114,9 @@ func (c *Conductor) workerTools(w *worker, m Model, opts *monomind.ExecOptions) 
 		opts.SystemPrompt += a2ui.PromptSnippet()
 	}
 	opts.OnToolCall = func(ctx context.Context, name string, args json.RawMessage) (string, error) {
+		if verdict && name == ToolMissionVerdict {
+			return c.recordVerdict(ctx, w, args)
+		}
 		if ui && name == ToolUIRender {
 			return c.handle(ctx, w, name, args)
 		}

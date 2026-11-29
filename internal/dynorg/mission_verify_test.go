@@ -96,7 +96,7 @@ func TestMissionVerifyStartsADifferentAgentReadOnlyAndBound(t *testing.T) {
 	if o.Env["MONOAGENT_TASK_ROLE"] != "verifier" || o.Env["MONOAGENT_TASK_ID"] != strconv.FormatInt(a.ID, 10) || o.Env["MONOAGENT_ACTOR"] != "v1-t1" {
 		t.Errorf("verifier env %v", o.Env)
 	}
-	if !strings.Contains(o.Prompt, "criteria of a") || !strings.Contains(o.Prompt, "report for task") || !strings.Contains(o.Prompt, "task verify") {
+	if !strings.Contains(o.Prompt, "criteria of a") || !strings.Contains(o.Prompt, "report for task") || !strings.Contains(o.Prompt, ToolMissionVerdict) {
 		t.Errorf("brief lacks acceptance, the executor's report or the verify command:\n%s", o.Prompt)
 	}
 	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
