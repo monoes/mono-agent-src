@@ -210,3 +210,26 @@ func TestNonEpicCountsOnlyLiveTasksThatAreNotEpics(t *testing.T) {
 		t.Fatalf("NonEpic = %d, want 2: %+v %v", s.Tasks.NonEpic, s.Tasks, err)
 	}
 }
+
+// A task that waits, directly or through another task, on a blocked one is not workable: nothing can start it.
+func TestTasksThatWaitOnABlockedTaskAreNotWorkable(t *testing.T) {
+	f := newFixture(t)
+	f.startPursuit(t)
+	blocked := f.addTask(t, "review", 1)
+	direct := f.addTask(t, "ready", 0)
+	transitive := f.addTask(t, "inbox", 0)
+	free := f.addTask(t, "ready", 0)
+	mustExec(t, f.db, `INSERT INTO task_deps (task_id, depends_on_task_id) VALUES (?, ?), (?, ?)`, direct, blocked, transitive, direct)
+	s, err := f.reader.Snapshot(bg, f.session)
+	if err != nil || !s.Run.Running {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s.Tasks.Workable != 1 || s.Tasks.Held != 2 || s.Tasks.Blocked != 1 {
+		t.Fatalf("tasks = %+v, want 1 workable (#%d), 2 held, 1 blocked", s.Tasks, free)
+	}
+	mustExec(t, f.db, `UPDATE tasks SET blocked = 0 WHERE id = ?`, blocked)
+	s, _ = f.reader.Snapshot(bg, f.session)
+	if s.Tasks.Workable != 4 || s.Tasks.Held != 0 {
+		t.Fatalf("unblocked: tasks = %+v, want 4 workable", s.Tasks)
+	}
+}

@@ -20,6 +20,8 @@ func personVerbArgs(big int64) map[string][]string {
 		"deny":       {"deny", id(big), "--note", "n"},
 		"ask":        {"ask", id(big), "--text", "t"},
 		"answer-ask": {"answer-ask", "--ask", strconv.Itoa(1), "--text", "t"},
+		"drop":       {"drop", id(big), "--proposal", "1"},
+		"keep":       {"keep", id(big), "--note", "n"},
 	}
 }
 

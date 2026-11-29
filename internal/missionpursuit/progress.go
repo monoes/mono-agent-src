@@ -96,6 +96,8 @@ func WaitingWhy(waiting string) string {
 		return "waiting for you: over-committed: the mission's budget is exceeded by its own spend plus what was carved to helpers; raise the budget to resume"
 	case "engine-parked":
 		return "waiting for you: a stored strategy row failed verification and the strategy engine stopped"
+	case "blocked":
+		return "waiting for you: a task is blocked and every task left waits on it (task session person inbox shows it; the lead may propose to drop or replace it, and only you approve that)"
 	}
 	return "waiting for you: " + waiting
 }
@@ -206,6 +208,8 @@ func NextLine(paused bool, waiting string, seen, hostRuns bool) string {
 		return "Read why (task session goal check, coder host status): the project folder, the checker or the confinement of project commands is missing. You decide when to close the mission."
 	case waiting == "over-committed":
 		return "Raise the mission's budget (task session budget); its spend plus what was carved to helpers is past it, so no worker can start and nothing is judged or woken."
+	case waiting == "blocked":
+		return "Look at the blocked task (task session person inbox): unblock it, or approve or deny the lead's proposal to drop or replace it; nothing is judged or woken until then."
 	case waiting == "no-chat":
 		return "This mission has no chat to wake; close it, or run the work from a chat."
 	case waiting == "engine-parked":
