@@ -186,3 +186,22 @@ func TestAContinuationTheCLIQueuedIsNotStartedAgain(t *testing.T) {
 		t.Fatalf("the app started %d turn(s) for a continuation the CLI queued", n)
 	}
 }
+
+// A lead the mission's pursuit wakes is not started by the app either: the CLI says so and queued nothing.
+func TestALeadThePursuitWakesIsNotStartedByTheApp(t *testing.T) {
+	doc := strings.Replace(missionSessionDoc, `"rev":2}}`, `"rev":2},"continuation":{"status":"pursuit"}}`, 1)
+	taskCLIFake(t, doc, 0)
+	a := newTaskTestApp(t)
+	sup, _, q := newTestSupervisor(t)
+	a.chatSup = sup
+	t.Cleanup(sup.stopAll)
+	if raw := a.TaskSessionResume(7); !strings.Contains(raw, `"status":"pursuit"`) {
+		t.Fatalf("result: %s", raw)
+	}
+	q.mu.Lock()
+	n := len(q.argvs)
+	q.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the app started %d turn(s) for a lead the pursuit wakes", n)
+	}
+}

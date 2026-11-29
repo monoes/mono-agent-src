@@ -50,6 +50,9 @@ type Deps struct {
 	// `task os status` and `uninstall` take their profiles from the menus, and some may
 	// be deleted.
 	OpenDBUnresolved func() (*storage.Database, error)
+	// SendStartingHost runs queue (it queues a send for the coder host) the way `coder sessions send` does: a stale host is
+	// stopped first, and a host is started once the send is queued (chat.SendStartingHost). Nil runs queue alone.
+	SendStartingHost func(queue func() (queued bool, err error)) (hostStarted bool, err error)
 }
 
 // splitCSV splits a comma-separated list, dropping blank items (the CLI's splitCSV).
