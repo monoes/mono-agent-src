@@ -2,6 +2,7 @@ package coderhost
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -189,4 +190,57 @@ func TestALeadIsRewokenAfterAFailedCheckIn(t *testing.T) {
 	masterTurn(t, st, "checkin-f", "failed", failed)
 	h.checkinPass(failed.Add(RewakeBackoff[1]))
 	wantRewake(t, st, 2)
+}
+
+// A check-in limit lower than the retries does not hide a stalled mission: once the lead was woken as often as it may
+// be, the person is told even though the streak is at the limit.
+func TestAStalledMissionIsReportedAtTheCheckinLimit(t *testing.T) {
+	h, _, st := newHost(t)
+	set, _, _ := DefaultSettings().Apply([]byte(`{"checkin_limit": 3}`))
+	if err := st.SaveSettings("p", "m", set); err != nil {
+		t.Fatal(err)
+	}
+	stuckLead(t, h, st)
+	end := rewakeThrice(t, h, st, false)
+	if streak, _, _, err := st.CheckinStreak("p", "m"); err != nil || streak < 3 {
+		t.Fatalf("setup: streak = %d %v, want the limit", streak, err)
+	}
+	h.checkinPass(end.Add(2 * time.Minute))
+	wantNone(t, st, "at the limit")
+	if n := len(stalledItems(t, st)); n != 1 {
+		t.Fatalf("stalled items at the check-in limit = %d, want 1", n)
+	}
+}
+
+// A stuck lead whose turn the budget would refuse is not woken: no retry is spent, the look says why it waits, and the
+// retry comes once the budget allows a turn.
+func TestAStuckLeadWithNoBudgetLeftSpendsNoRetry(t *testing.T) {
+	h, _, st := newHost(t)
+	stuckLead(t, h, st)
+	if err := st.SetBudget("p", "m", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO coder_session_turn_caps (profile_id, conversation_id, turn_id, cap_usd, started, created_at) VALUES ('p', 'm', 'spent-1', 1, 1, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Duration{RewakeBackoff[0], 2 * time.Hour, 6 * time.Hour} {
+		h.checkinPass(t0.Add(at))
+		wantNone(t, st, "no budget left")
+	}
+	k, err := st.GetCheckin("p", "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap snapshot
+	if err := json.Unmarshal([]byte(k.Snapshot), &snap); err != nil || snap.Rewake != 0 || snap.Wait != waitBudget {
+		t.Fatalf("snapshot = %+v %v, want no retry spent and the budget as the wait", snap, err)
+	}
+	if len(stalledItems(t, st)) != 0 {
+		t.Fatal("a lead waiting for budget was reported stalled")
+	}
+	if err := st.SetBudget("p", "m", 5); err != nil {
+		t.Fatal(err)
+	}
+	h.checkinPass(t0.Add(6*time.Hour + 2*time.Minute))
+	wantRewake(t, st, 1)
 }
