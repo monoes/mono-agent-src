@@ -167,3 +167,22 @@ func TestQueuedContinuationFailureReachesTheConversation(t *testing.T) {
 		t.Fatalf("notice payload: %+v %v", p, err)
 	}
 }
+
+// A lead whose turn the CLI already queued for the coder host is not started a second time.
+func TestAContinuationTheCLIQueuedIsNotStartedAgain(t *testing.T) {
+	doc := strings.Replace(missionSessionDoc, `"rev":2}}`, `"rev":2},"continuation":{"turnId":"mission-7-2","status":"queued","commandId":4}}`, 1)
+	taskCLIFake(t, doc, 0)
+	a := newTaskTestApp(t)
+	sup, _, q := newTestSupervisor(t)
+	a.chatSup = sup
+	t.Cleanup(sup.stopAll)
+	if raw := a.TaskSessionApprove(7); !strings.Contains(raw, `"commandId":4`) {
+		t.Fatalf("result: %s", raw)
+	}
+	q.mu.Lock()
+	n := len(q.argvs)
+	q.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the app started %d turn(s) for a continuation the CLI queued", n)
+	}
+}

@@ -411,7 +411,7 @@ func (d Deps) newSessionApproveCmd() *cobra.Command {
 			if err != nil {
 				return d.taskErr(err)
 			}
-			return d.writeSession(cmd, p, se, "Approved")
+			return d.writeContinued(cmd, p, se, "Approved", actor)
 		})
 	inner := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
@@ -454,6 +454,9 @@ func (d Deps) newSessionLifecycleCmd(verb, short string, open bool, do func(*tas
 		se, err := do(store, cmd.Context(), p.ID, id, actor)
 		if err != nil {
 			return d.taskErr(err)
+		}
+		if verb == "resume" {
+			return d.writeContinued(cmd, p, se, pastTense[verb], actor)
 		}
 		return d.writeSession(cmd, p, se, pastTense[verb])
 	}

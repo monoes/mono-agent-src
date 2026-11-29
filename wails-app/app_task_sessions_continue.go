@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/coderhost"
 )
 
 // continueTaskSession runs only after the CLI accepted the operator's approve
 // or resume. The stored session supplies the conversation; callers cannot name
-// a different chat. Manual sessions without a conversation need no lead turn.
+// a different chat. Manual sessions without a conversation need no lead turn,
+// and a lead whose turn the CLI already queued for the coder host is not started twice.
 func (a *App) continueTaskSession(raw string) string {
 	var doc struct {
 		Profile struct {
@@ -23,9 +25,10 @@ func (a *App) continueTaskSession(raw string) string {
 			State          string `json:"state"`
 			Rev            int64  `json:"rev"`
 		} `json:"session"`
-		Error string `json:"error"`
+		Continuation json.RawMessage `json:"continuation"`
+		Error        string          `json:"error"`
 	}
-	if json.Unmarshal([]byte(raw), &doc) != nil || doc.Error != "" || doc.Session.State != "running" || doc.Session.ConversationID == "" || doc.Profile.ID == "" {
+	if json.Unmarshal([]byte(raw), &doc) != nil || doc.Error != "" || len(doc.Continuation) > 0 || doc.Session.State != "running" || doc.Session.ConversationID == "" || doc.Profile.ID == "" {
 		return raw
 	}
 	var result map[string]any
@@ -37,14 +40,14 @@ func (a *App) continueTaskSession(raw string) string {
 	} else {
 		sup := a.chatSup
 		se := doc.Session
-		turnID := fmt.Sprintf("mission-%d-%d", se.ID, se.Rev)
+		turnID, message := coderhost.MissionContinuation(se.ID, se.Rev)
 		launch := func() (string, error) {
 			h, already, err := sup.admit(se.ConversationID, turnID)
 			if err != nil || already {
 				return "", err
 			}
 			h.profileID = doc.Profile.ID // immutable even if the UI changes profile
-			reply, err := sup.startTurn(h, fmt.Sprintf("Continue the approved mission session #%d. Read mission_status, then execute the ready work and verify the results.", se.ID), false, false, nil)
+			reply, err := sup.startTurn(h, message, false, false, nil)
 			if err != nil {
 				sup.release(se.ConversationID, turnID)
 			}
