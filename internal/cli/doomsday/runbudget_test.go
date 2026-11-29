@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -202,5 +203,35 @@ func TestStopCancelsAJudgeCallInFlight(t *testing.T) {
 	after, _ := tasks.NewStore(r.w.DB).GetSession(bg, "p1", r.top, bossActor)
 	if after.SpentUSD-before.SpentUSD != 0.5 {
 		t.Fatalf("a cancelled call that reported no cost is charged its cap: %v -> %v", before.SpentUSD, after.SpentUSD)
+	}
+}
+
+// A judge call's charge that fails is logged and retried, and one that keeps failing is logged as not charged.
+func TestTheJudgesChargeIsRetriedAndLogged(t *testing.T) {
+	back := judgeChargeBackoff
+	judgeChargeBackoff = time.Millisecond
+	t.Cleanup(func() { judgeChargeBackoff = back })
+	var lines []string
+	logf := func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	calls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // a Stop ended the call: its charge still runs
+	err := chargeJudge(ctx, func(c context.Context) error {
+		calls++
+		if c.Err() != nil {
+			return c.Err()
+		}
+		if calls < 3 {
+			return errors.New("database is locked")
+		}
+		return nil
+	}, logf, "$0.50 to the boss session #1")
+	if err != nil || calls != 3 || len(lines) != 2 || !strings.Contains(lines[0], "retrying") {
+		t.Fatalf("err=%v calls=%d lines=%q", err, calls, lines)
+	}
+	lines, calls = nil, 0
+	err = chargeJudge(context.Background(), func(context.Context) error { calls++; return errors.New("database is locked") }, logf, "$0.50 to the boss session #1")
+	if err == nil || calls != judgeChargeTries || !strings.Contains(lines[len(lines)-1], "could not be charged") || !strings.Contains(lines[len(lines)-1], "$0.50") {
+		t.Fatalf("err=%v calls=%d lines=%q", err, calls, lines)
 	}
 }

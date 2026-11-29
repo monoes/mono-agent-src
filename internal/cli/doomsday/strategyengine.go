@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -243,6 +244,43 @@ type runBudgetJudge struct {
 	profile string
 	run     StrategyRun
 	poll    time.Duration
+	logf    func(format string, args ...any) // nil: the standard logger
+}
+
+// The charge of a judge call is retried: a failed write (a busy database) must not leave the call's cost uncounted.
+// judgeChargeTries attempts, judgeChargeBackoff before the second and doubling after, all within judgeChargeGrace of the
+// call's end (the call's own context may already be cancelled by a Stop: the charge still runs, for that long).
+var (
+	judgeChargeTries   = 4
+	judgeChargeBackoff = 250 * time.Millisecond
+	judgeChargeGrace   = 10 * time.Second
+)
+
+// chargeJudge runs charge until it succeeds, judgeChargeTries times at most; every failure is logged with what (the amount
+// and the session), and the last error is returned.
+func chargeJudge(ctx context.Context, charge func(context.Context) error, logf func(string, ...any), what string) error {
+	if logf == nil {
+		logf = log.Printf
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), judgeChargeGrace)
+	defer cancel()
+	wait := judgeChargeBackoff
+	for try := 1; ; try++ {
+		err := charge(cctx)
+		if err == nil {
+			return nil
+		}
+		if try >= judgeChargeTries || cctx.Err() != nil {
+			logf("doomsday strategy: the judge's call could not be charged (%s) after %d attempt(s): %v", what, try, err)
+			return err
+		}
+		logf("doomsday strategy: charging the judge's call (%s) failed, retrying: %v", what, err)
+		select {
+		case <-cctx.Done():
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
 }
 
 func (m runBudgetJudge) Pin() string { return m.inner.Pin() }
@@ -280,9 +318,10 @@ func (m runBudgetJudge) Complete(ctx context.Context, req judge.Request) ([]byte
 		if cost <= 0 {
 			return
 		}
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer ccancel()
-		_, _ = ts.AddSessionSpend(cctx, m.profile, m.run.Boss, cost, "the strategy judge's call", bossActor)
+		_ = chargeJudge(ctx, func(cctx context.Context) error {
+			_, err := ts.AddSessionSpend(cctx, m.profile, m.run.Boss, cost, "the strategy judge's call", bossActor)
+			return err
+		}, m.logf, fmt.Sprintf("$%.6f to the boss session #%d", cost, m.run.Boss))
 	}()
 	inner := m.inner
 	inner.budgetUSD = capUSD
