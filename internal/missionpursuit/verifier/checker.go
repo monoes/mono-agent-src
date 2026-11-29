@@ -89,6 +89,8 @@ type Checker struct {
 	run       sync.Mutex
 	// machineOnly: built by NewMachine, with no reviewer; only RunMachine runs.
 	machineOnly bool
+	// gitListed: in a git work tree only what git lists is snapshotted (NewMachine).
+	gitListed bool
 }
 
 var _ Verifier = (*Checker)(nil)
@@ -284,15 +286,15 @@ func (k *Checker) machine(ctx context.Context, req Request, res *Result) (tree f
 	ch := make(chan sealed, 1)
 	go func() {
 		var s sealed
-		if s.before, s.err = finish.StatManifest(req.Root); s.err == nil {
-			s.tree, s.err = finish.SnapshotCtx(ctx, req.Root, snap)
+		if s.before, s.err = k.manifest(req.Root); s.err == nil {
+			s.tree, s.err = finish.SnapshotSubsetCtx(ctx, req.Root, snap, k.keep(ctx, req.Root))
 		}
 		if s.err == nil {
 			if k.cfg.afterCopy != nil {
 				k.cfg.afterCopy()
 			}
 			// The tree must not have moved while it was copied.
-			live, derr := finish.DigestTreeCtx(ctx, req.Root, "")
+			live, derr := finish.DigestSubsetCtx(ctx, req.Root, "", k.keep(ctx, req.Root))
 			s.moved = derr != nil || live.Digest != s.tree.Digest
 		}
 		ch <- s
@@ -362,8 +364,8 @@ func (k *Checker) machine(ctx context.Context, req Request, res *Result) (tree f
 	rc := make(chan rechecked, 1)
 	go func() {
 		var r rechecked
-		r.after, r.aerr = finish.StatManifest(req.Root)
-		r.live, r.derr = finish.DigestTreeCtx(ctx, req.Root, "")
+		r.after, r.aerr = k.manifest(req.Root)
+		r.live, r.derr = finish.DigestSubsetCtx(ctx, req.Root, "", k.keep(ctx, req.Root))
 		rc <- r
 	}()
 	select {
@@ -375,6 +377,25 @@ func (k *Checker) machine(ctx context.Context, req Request, res *Result) (tree f
 		return end(OutcomeAbandoned, ReasonCancelled)
 	}
 	return tree, false, nil
+}
+
+// keep is what of root a check snapshots: everything, or for the machine checker in a git work tree what git lists there
+// (gitfiles.go). It is read again for every digest, so a file added meanwhile shows as a change.
+func (k *Checker) keep(ctx context.Context, root string) finish.Keep {
+	if !k.gitListed {
+		return nil
+	}
+	return gitKeep(ctx, root)
+}
+
+// manifest is the quick stat description of root compared before and after the criteria. A checker that snapshots git's
+// listing compares the digests only: the stat walk covers the whole folder, build output included, which other work may
+// change without changing the subject.
+func (k *Checker) manifest(root string) (string, error) {
+	if k.gitListed {
+		return "", nil
+	}
+	return finish.StatManifest(root)
 }
 
 // abandoned marks the result abandoned when the caller cancelled or the run's deadline passed.

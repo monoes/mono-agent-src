@@ -86,7 +86,7 @@ func (e *e2eRig) exec(ctx context.Context, o monomind.ExecOptions, on func(monom
 }
 
 func (e *e2eRig) conductorOf(m *MissionConfig) *Conductor {
-	cfg := Config{Cwd: "/w", Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{opus, haiku}, Lead: opus},
+	cfg := Config{Cwd: "/w", Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{tooled(opus), tooled(haiku)}, Lead: tooled(opus)},
 		ReadAccess: true, Exec: e.exec, Emit: e.em, Missions: e.mc, Mission: m}
 	if e.repo != "" {
 		e.turns++

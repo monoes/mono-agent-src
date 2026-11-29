@@ -54,14 +54,21 @@ var buildConfiner = func(ctx context.Context, scratch string) (verifier.Confiner
 	if err := os.Chmod(scratch, 0o700); err != nil {
 		return nil, err
 	}
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	cctx, cancel := context.WithTimeout(ctx, confinerBuildTimeout)
 	defer cancel()
 	c, err := sdconfine.New(cctx, sdconfine.Config{ScratchBase: scratch})
 	if err != nil {
+		if ctx.Err() == nil && cctx.Err() != nil {
+			// A slow computer now, not an answer about this one: the caller tries again later.
+			return nil, fmt.Errorf("building the sandbox took longer than %s: %w (%v)", confinerBuildTimeout, context.DeadlineExceeded, err)
+		}
 		return nil, err
 	}
 	return c, nil
 }
+
+// confinerBuildTimeout bounds one build and self test of the confiner.
+const confinerBuildTimeout = 2 * time.Minute
 
 // hostSandboxProbe is the host's one probe and its answer.
 type hostSandboxProbe struct {
@@ -137,7 +144,8 @@ func turnAcceptanceChecks(cfg *Deps) dynorg.AcceptanceRunner {
 	return &turnChecks{hint: func() (acceptanceSandbox, bool) { return hostSandboxHint(cfg) }, scratch: acceptanceScratch(cfg), build: buildConfiner}
 }
 
-// turnChecks builds the turn's confiner on first use and caches it, or the reason it could not be built.
+// turnChecks builds the turn's confiner on first use and caches it, or the reason it could not be built. A build that
+// timed out is not cached: it is an attempt that may pass later (dynorg.ErrChecksRetry), and the next check builds again.
 type turnChecks struct {
 	hint    func() (acceptanceSandbox, bool)
 	scratch string
@@ -169,6 +177,9 @@ func (t *turnChecks) checker(ctx context.Context) (*verifier.Checker, error) {
 		conf, err := t.build(ctx, t.scratch)
 		if err != nil && ctx.Err() != nil {
 			return nil, err // cancelled: not an answer about this computer, so it is not cached
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %s", dynorg.ErrChecksRetry, boundReason(err.Error()))
 		}
 		t.built = true
 		if err != nil {
@@ -210,8 +221,12 @@ func (t *turnChecks) Run(ctx context.Context, root string, cmds []string) ([]dyn
 	if err != nil {
 		return nil, err
 	}
-	switch res.Outcome {
-	case verifier.OutcomeCannotCheck, verifier.OutcomeStale, verifier.OutcomeAbandoned:
+	switch {
+	case res.Outcome == verifier.OutcomeStale, res.Outcome == verifier.OutcomeCannotCheck && res.Reason == verifier.ReasonNoConfinement:
+		// The work changed while it was copied (a writer was busy), or the confinement's self test failed this time: an
+		// attempt that may pass later, not a block for the person.
+		return nil, fmt.Errorf("%w: %s", dynorg.ErrChecksRetry, res.Message())
+	case res.Outcome == verifier.OutcomeCannotCheck, res.Outcome == verifier.OutcomeAbandoned:
 		return nil, fmt.Errorf("the commands were not run in the sandbox: %s", res.Message())
 	}
 	for _, c := range res.Criteria {

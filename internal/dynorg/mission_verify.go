@@ -3,6 +3,7 @@ package dynorg
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -32,11 +33,27 @@ func missionVerifierName(session, task int64) string { return fmt.Sprintf("v%d-t
 // model set the operator may limit.
 const verifierPurpose = "review"
 
+// errNoVerdictModel: no model the verifier may run on can take the caller tool it records its
+// verdict with, so a verifier would only end without one.
+var errNoVerdictModel = errors.New("no ready model can record a verifier's verdict")
+
+// recordsVerdict says whether m, run as a read-only verifier, gets caller tools (the verdict
+// tool): at --access read when this monomind has it and m runs there, else at full access (a
+// read-only sandbox or the write lease), as runLeased runs it.
+func recordsVerdict(m Model, readAccess bool) bool {
+	if readAccess && m.Read {
+		return canTakeTools(m, monomind.AccessRead)
+	}
+	return canTakeTools(m, monomind.AccessFull)
+}
+
 // VerifierFor picks the model that verifies a task: a ready model other than the
 // executor's when the roster has one (a second opinion), else the executor's own, which
 // the result says, unless the operator's review set leaves that out too (an
 // error, never a model the set forbids). An unknown executor (a worker of an earlier turn) counts as the lead's.
-func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
+// Only a model that can take the verdict tool where the verifier runs (recordsVerdict, with
+// readAccess: this monomind has --access read) is picked; with none, the error is errNoVerdictModel.
+func VerifierFor(s *Staffer, executor Model, readAccess bool) (m Model, same bool, err error) {
 	if s == nil {
 		return Model{}, true, nil
 	}
@@ -48,7 +65,7 @@ func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
 		executor = s.Lead
 	}
 	for _, c := range s.Roster {
-		if c.Stale || (c.Runtime == executor.Runtime && monomind.SameModel(c.Runtime, c.Model, executor.Model)) || !s.permits(all, verifierPurpose, c) {
+		if c.Stale || (c.Runtime == executor.Runtime && monomind.SameModel(c.Runtime, c.Model, executor.Model)) || !s.permits(all, verifierPurpose, c) || !recordsVerdict(c, readAccess) {
 			continue
 		}
 		if c.FullAccess || c.Read || c.ReadOnlySandbox {
@@ -57,6 +74,9 @@ func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
 	}
 	if !s.permits(all, verifierPurpose, executor) {
 		return Model{}, true, fmt.Errorf("no model the operator allows for the %s purpose can verify this task (the executor's %s is not one either); the task stays in review: ask the operator to change the set with `agent purposes`", verifierPurpose, executor.Key())
+	}
+	if !recordsVerdict(executor, readAccess) {
+		return Model{}, true, fmt.Errorf("%w: a verifier records it with a caller tool, and neither another ready model nor the executor's %s takes caller tools as a read-only verifier", errNoVerdictModel, executor.Key())
 	}
 	return executor, true, nil
 }
@@ -288,7 +308,16 @@ func (c *Conductor) missionVerify(ctx context.Context, mc *MissionRun, sid, task
 		return VerifyView{}, err
 	}
 	executor, exModel, _ := c.executorOf(d)
-	pick, same, err := VerifierFor(c.cfg.Staffer, exModel)
+	pick, same, err := VerifierFor(c.cfg.Staffer, exModel, c.cfg.ReadAccess)
+	if errors.Is(err, errNoVerdictModel) {
+		// No verifier is started (none would record a verdict, and no attempt is spent): the person judges the task.
+		note := fmt.Sprintf("no verifier can judge this task here (%s): the person checks it", boundText(err.Error(), 300))
+		if _, berr := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, taskID, note, missionActor()); berr != nil {
+			return VerifyView{}, berr
+		}
+		c.notice("mission.verify", fmt.Sprintf("Task #%d waits for you: %s.", taskID, note), chatevents.SeverityWarning)
+		return VerifyView{}, fmt.Errorf("task #%d is blocked for the person: %s", taskID, note)
+	}
 	if err != nil {
 		return VerifyView{}, err
 	}

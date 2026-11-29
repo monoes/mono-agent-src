@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/daemonhb"
+	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/missionpursuit/verifier"
 )
 
@@ -125,5 +128,66 @@ func TestTheHostsProbeIsPublishedAndReadBack(t *testing.T) {
 	runningHost(t, cfg, p.status())
 	if h, running := hostSandboxHint(cfg); !running || h.State != sandboxUnavailable {
 		t.Fatalf("hint %+v running %v", h, running)
+	}
+}
+
+// A build that timed out is not the turn's answer: it is not cached, it says the check may pass later, and the next check
+// builds again.
+func TestATimedOutConfinerBuildIsRetriedNotCached(t *testing.T) {
+	cfg, tc, builds := checksFor(t, nil)
+	runningHost(t, cfg, &acceptanceSandbox{State: sandboxOK})
+	ok := tc.build
+	tc.build = func(ctx context.Context, s string) (verifier.Confiner, error) {
+		if atomic.LoadInt32(builds) == 0 {
+			atomic.AddInt32(builds, 1)
+			return nil, fmt.Errorf("building the sandbox took longer than 2m0s: %w", context.DeadlineExceeded)
+		}
+		return ok(ctx, s)
+	}
+	err := tc.Unavailable(context.Background())
+	if !errors.Is(err, dynorg.ErrChecksRetry) {
+		t.Fatalf("a timed-out build: %v, want a retry", err)
+	}
+	if err := tc.Unavailable(context.Background()); err != nil || atomic.LoadInt32(builds) != 2 {
+		t.Fatalf("the next check: %v, builds %d: want a second build that holds", err, atomic.LoadInt32(builds))
+	}
+}
+
+// staleConfiner is a fake confinement that changes the live work folder while a command runs, as a busy writer would.
+type staleConfiner struct {
+	*verifier.FakeConfiner
+	root string
+}
+
+func (s staleConfiner) Place(cmd *exec.Cmd) (func(), error) {
+	os.WriteFile(filepath.Join(s.root, "written-meanwhile.txt"), []byte("x"), 0o644)
+	return s.FakeConfiner.Place(cmd)
+}
+
+// A confinement whose self test fails this time, and a copy that went stale while the commands ran, are attempts that may
+// pass later (dynorg.ErrChecksRetry), not blocks for the person.
+func TestASelfTestFailureAndAStaleCopyAreRetries(t *testing.T) {
+	cfg, tc, _ := checksFor(t, nil)
+	runningHost(t, cfg, &acceptanceSandbox{State: sandboxOK})
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha"), 0o644)
+	fc := &verifier.FakeConfiner{TestErr: errors.New("canary C1 was readable")}
+	tc.build = func(context.Context, string) (verifier.Confiner, error) { return fc, nil }
+	_, err := tc.Run(context.Background(), root, []string{"cat a.txt"})
+	if !errors.Is(err, dynorg.ErrChecksRetry) || !strings.Contains(err.Error(), "canary C1") {
+		t.Fatalf("a failed self test: %v, want a retry with the canary", err)
+	}
+
+	_, tc2, _ := checksFor(t, nil)
+	tc2.hint = tc.hint
+	tc2.build = func(context.Context, string) (verifier.Confiner, error) {
+		return staleConfiner{FakeConfiner: &verifier.FakeConfiner{}, root: root}, nil
+	}
+	_, err = tc2.Run(context.Background(), root, []string{"cat a.txt"})
+	if err != nil && strings.Contains(err.Error(), "no-network-block") {
+		t.Skip("no network block here: commands are not started")
+	}
+	if !errors.Is(err, dynorg.ErrChecksRetry) || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("a stale copy: %v, want a retry", err)
 	}
 }

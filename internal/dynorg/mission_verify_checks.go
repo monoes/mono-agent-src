@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -46,22 +49,45 @@ const maxCheckOutput = 2000
 // errNoSandbox is why nothing is run when no AcceptanceRunner is wired.
 var errNoSandbox = errors.New("no sandbox for project commands is set up on this computer")
 
+// ErrChecksRetry marks a failure of the sandbox that may pass later (its build timed out, the work
+// changed while it was copied, its self test failed): the verifier's run ends without a verdict and
+// counts as one attempt, and the scheduler tries again up to MissionRun.MaxVerifyAttempts.
+var ErrChecksRetry = errors.New("the sandbox could not run the commands this time")
+
 var (
 	backticked = regexp.MustCompile("`([^`\n]+)`")
 	// bareProgram is a program named by itself, not by a path into the project.
 	bareProgram = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_+.-]*$`)
+	// workPath is a program named by a path inside the work: ./script, ./bin/check.
+	workPath = regexp.MustCompile(`^\./[A-Za-z0-9_][A-Za-z0-9_+./-]*$`)
 )
 
+// onSandboxPath says whether name is a program on the sandbox's own PATH (finish.SystemPath: what
+// the confined command will find); a variable for tests.
+var onSandboxPath = func(name string) bool {
+	for _, d := range filepath.SplitList(finish.SystemPath) {
+		if st, err := os.Stat(filepath.Join(d, name)); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // acceptanceCommands are the commands in backticks of an acceptance text: a span of two or more
-// words whose first is a bare program name (`go test ./...`, `npm test`). A single word (a file,
-// a test name) is not a command. Duplicates are dropped; at most maxAcceptanceCommands.
+// words whose first is a program on the sandbox's PATH (`go test ./...`, `npm test`) or a path
+// inside the work (`./check.sh all`). A single word (a file, a test name) is not a command, nor is
+// text whose first word names no such program (`Sign in`, `hello world`): the verifier judges that
+// by reading. Duplicates are dropped; at most maxAcceptanceCommands.
 func acceptanceCommands(acceptance string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, m := range backticked.FindAllStringSubmatch(acceptance, -1) {
 		cmd := strings.Join(strings.Fields(m[1]), " ")
 		f := strings.Fields(cmd)
-		if len(f) < 2 || !bareProgram.MatchString(f[0]) || strings.Contains(f[0], "..") || seen[cmd] {
+		if len(f) < 2 || seen[cmd] || strings.Contains(f[0], "..") {
+			continue
+		}
+		if !(bareProgram.MatchString(f[0]) && onSandboxPath(f[0])) && !workPath.MatchString(f[0]) {
 			continue
 		}
 		seen[cmd] = true
@@ -92,8 +118,8 @@ func (c *Conductor) blockIfUncheckable(ctx context.Context, mc *MissionRun, sid 
 		return nil
 	}
 	why := mc.checksUnavailable(ctx)
-	if why == nil {
-		return nil
+	if why == nil || errors.Is(why, ErrChecksRetry) {
+		return nil // a failure that may pass later is the verifier's run to count (verifierChecks)
 	}
 	return c.blockForPerson(ctx, mc, sid, t.ID, why)
 }
@@ -110,8 +136,11 @@ func (c *Conductor) blockForPerson(ctx context.Context, mc *MissionRun, sid, tas
 }
 
 // verifierChecks runs the acceptance commands of a verifier's task before its first run and
-// returns the prompt with their results. ok false: the sandbox failed, the task was blocked for
-// the person (unless the run was stopped meanwhile), and the verifier must not run.
+// returns the prompt with their results. ok false: the sandbox failed and the verifier must not
+// run. A failure that may pass later (ErrChecksRetry) leaves the task in Review: the run ends
+// without a verdict, which counts as one attempt, and the scheduler starts another up to
+// MaxVerifyAttempts. Any other failure blocks the task for the person (unless the run was
+// stopped meanwhile).
 func (c *Conductor) verifierChecks(ctx context.Context, w *worker, prompt string) (string, bool) {
 	mc, err := c.missions()
 	if err != nil {
@@ -126,7 +155,13 @@ func (c *Conductor) verifierChecks(ctx context.Context, w *worker, prompt string
 		res, err = mc.Checks.Run(ctx, c.workDir(w), cmds)
 	}
 	if err != nil {
-		if ctx.Err() == nil {
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, ErrChecksRetry):
+			note := fmt.Sprintf("the acceptance commands were not run this time (%s); the scheduler tries again", boundText(err.Error(), 300))
+			_, _ = mc.Store.SessionComment(context.WithoutCancel(ctx), mc.ProfileID, w.task.session, w.task.task.ID, note, w.task.actor)
+			c.notice("mission.verify", fmt.Sprintf("Task #%d: %s.", w.task.task.ID, note), chatevents.SeverityWarning)
+		default:
 			_ = c.blockForPerson(context.WithoutCancel(ctx), mc, w.task.session, w.task.task.ID, err)
 		}
 		return prompt, false
