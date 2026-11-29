@@ -8,7 +8,8 @@ import (
 )
 
 // The budget of an open-ended run is the budget of its boss session, and the run's total is that session's commitment
-// (Commitment): the boss's own turns and the strategy judge's calls (both charged to the boss's spend), the reservations of
+// (Commitment) since the boss was bound: what it had committed before is its base (StartBossSession adds it to the boss's
+// budget, so the run gets its whole budget on top, and leaves it out of the total): the boss's own turns and the strategy judge's calls (both charged to the boss's spend), the reservations of
 // its workers and what every session below it holds or spent, at any depth (a child session's budget is carved out of
 // its parent's, so the tree's money is counted once, at the root). No separate ledger is kept: the run's total is read
 // from the same rows the reservation and carve checks read.
@@ -19,6 +20,9 @@ type RunBudget struct {
 	CharterID  string // the run the boss is stamped with
 	Generation int64
 	BudgetUSD  float64 // 0: the charter chose no ceiling
+	// BaseUSD is what the boss session had committed when it was bound (doomsday_base_usd): its budget holds the run's
+	// budget on top of it, and the run's total leaves it out.
+	BaseUSD float64
 	// Committed is the boss session's commitment: spent (its turns and the judge), held and what the sessions below it hold.
 	Committed Commitment
 	// IsBoss is true when the session asked about is the boss itself (its turns run on what is left of the run's budget);
@@ -29,8 +33,10 @@ type RunBudget struct {
 // Bounded says whether the run has a budget at all.
 func (rb RunBudget) Bounded() bool { return rb.BudgetUSD > 0 }
 
-// CommittedUSD is the run's total.
-func (rb RunBudget) CommittedUSD() float64 { return fromMicros(toMicros(rb.Committed.Total())) }
+// CommittedUSD is the run's total: what the boss's tree committed since the boss was bound.
+func (rb RunBudget) CommittedUSD() float64 {
+	return fromMicros(max(toMicros(rb.Committed.Total())-toMicros(rb.BaseUSD), 0))
+}
 
 // LeftUSD is what is left of the run's budget for the boss's next turn or the judge's next call (0 when none is; the run
 // has no limit when it is not Bounded).
@@ -79,7 +85,12 @@ func (s *Store) RunBudgetOfConversation(ctx context.Context, profileID, conversa
 	}
 	err = s.snapshot(ctx, func(x dbx) error {
 		var start int64
-		err := x.QueryRowContext(ctx, `SELECT id FROM task_sessions WHERE profile_id = ? AND conversation_id = ? ORDER BY COALESCE(parent_session_id, 0) = 0 DESC, id LIMIT 1`,
+		// The session stamped for an open run comes first (a boss's conversation may also carry older sessions, archived
+		// or not), then an open one, then a top-level one.
+		err := x.QueryRowContext(ctx, `SELECT s.id FROM task_sessions s WHERE s.profile_id = ? AND s.conversation_id = ?
+			ORDER BY (s.doomsday_charter_id <> '' AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = s.profile_id AND r.charter_id = s.doomsday_charter_id
+				AND r.generation = s.doomsday_generation AND r.state <> 'quiescent')) DESC,
+			s.archived_at = '' DESC, COALESCE(s.parent_session_id, 0) = 0 DESC, s.id LIMIT 1`,
 			profileID, conversationID).Scan(&start)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -110,14 +121,18 @@ func (s *Store) runBudgetTx(ctx context.Context, x dbx, profileID string, sessio
 		return RunBudget{}, false, err
 	}
 	rb := RunBudget{Boss: root, IsBoss: root == sessionID}
-	err = x.QueryRowContext(ctx, `SELECT s.doomsday_charter_id, s.doomsday_generation, s.budget_usd FROM task_sessions s
+	var budget float64
+	err = x.QueryRowContext(ctx, `SELECT s.doomsday_charter_id, s.doomsday_generation, s.budget_usd, s.doomsday_base_usd FROM task_sessions s
 		JOIN doomsday_runs r ON r.profile = s.profile_id AND r.charter_id = s.doomsday_charter_id AND r.generation = s.doomsday_generation AND r.state <> 'quiescent'
-		WHERE s.profile_id = ? AND s.id = ? AND s.kind = ? AND s.doomsday_charter_id <> ''`, profileID, root, SessionKindMission).Scan(&rb.CharterID, &rb.Generation, &rb.BudgetUSD)
+		WHERE s.profile_id = ? AND s.id = ? AND s.kind = ? AND s.doomsday_charter_id <> ''`, profileID, root, SessionKindMission).Scan(&rb.CharterID, &rb.Generation, &budget, &rb.BaseUSD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunBudget{}, false, nil
 	}
 	if err != nil {
 		return RunBudget{}, false, fmt.Errorf("tasks: reading the run of session #%d: %w", root, err)
+	}
+	if budget > 0 {
+		rb.BudgetUSD = fromMicros(max(toMicros(budget)-toMicros(rb.BaseUSD), 0))
 	}
 	if rb.Committed, err = s.commitmentTx(ctx, x, profileID, root); err != nil {
 		return RunBudget{}, false, err

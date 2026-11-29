@@ -420,3 +420,28 @@ func TestStartHonoursBossSession(t *testing.T) {
 		t.Fatalf("an engine without a boss binder: %v", err)
 	}
 }
+
+// enterFailsEngine is a bossEngine whose Enter fails before the run is recorded.
+type enterFailsEngine struct{ *bossEngine }
+
+func (e enterFailsEngine) Enter(context.Context, Canon, string, Ack) (Entry, error) {
+	return Entry{}, errors.New("the service could not be reached")
+}
+
+// `start --boss-session` sets the boss's budget before the run exists; an Enter that fails puts back what the session had,
+// and binds nothing.
+func TestAFailedEnterRestoresTheBossesBudget(t *testing.T) {
+	file := writeCharter(t, goodCharter)
+	r := newRig()
+	h := fullHash(t, r, file)
+	be := &bossEngine{fakeEngine: r.e}
+	r.deps.Engine = func() Engine { return enterFailsEngine{be} }
+	fc := &fakeChat{log: &[]string{}, fail: map[string]error{}}
+	r.deps.ChatStart = func() ChatStarter { return fc }
+	if _, err := run(t, r.deps, "", "start", "--charter", file, "--yes-i-lift", "--hash", h, "--boss-session", "7"); err == nil || !strings.Contains(err.Error(), "could not be reached") {
+		t.Fatalf("a failed Enter: %v", err)
+	}
+	if len(fc.budgets) != 1 || fc.restored != 1 || len(be.bound) != 0 {
+		t.Fatalf("budgets %v restored %d bound %v", fc.budgets, fc.restored, be.bound)
+	}
+}

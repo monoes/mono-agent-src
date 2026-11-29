@@ -65,7 +65,9 @@ func (w Wiring) checkBoss(ctx context.Context, session int64) error {
 // is refused, and so is a session that is not an open top-level mission of the profile (a task, direction or research session is
 // one an agent can make, so it is never the boss), and a run that is not running. In the same transaction the boss is started:
 // its draft session runs on the charter (tasks.StartBossSession) and its coder session becomes a master
-// (coderhost.BossMasterTx), so it can create the sessions of its run. Both are reached only from here, under the operator gate.
+// (coderhost.BossMasterTx), so it can create the sessions of its run; what the session and its coder session had already
+// committed becomes the run's base (coderhost.BossBudgetBaseTx), so the run's budget counts only what comes after. All are
+// reached only from here, under the operator gate.
 func (w Wiring) designateBoss(ctx context.Context, session int64, entry Entry) error {
 	if w.DB == nil {
 		return errors.New("no database to record the boss in")
@@ -86,7 +88,11 @@ func (w Wiring) designateBoss(ctx context.Context, session int64, entry Entry) e
 		if err := x.QueryRowContext(ctx, `SELECT COALESCE(conversation_id, '') FROM task_sessions WHERE id = ?`, session).Scan(&conv); err != nil {
 			return err
 		}
-		return coderhost.NewStore(w.DB).BossMasterTx(ctx, x, w.Profile, conv)
+		cs := coderhost.NewStore(w.DB)
+		if err := cs.BossMasterTx(ctx, x, w.Profile, conv); err != nil {
+			return err
+		}
+		return cs.BossBudgetBaseTx(ctx, x, w.Profile, conv)
 	})
 	return err
 }

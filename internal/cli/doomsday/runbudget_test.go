@@ -235,3 +235,36 @@ func TestTheJudgesChargeIsRetriedAndLogged(t *testing.T) {
 		t.Fatalf("err=%v calls=%d lines=%q", err, calls, lines)
 	}
 }
+
+// A boss session that was used before the run (it spent, and so did its coder session) starts the run with the charter's
+// whole budget: what it had committed is the run's base, and its coder cap sits on top of what its conversation spent.
+func TestAReusedBossStartsTheRunWithTheWholeBudget(t *testing.T) {
+	r := newRealChat(t)
+	ctx := context.Background()
+	ref, err := DBChatStart{Open: r.deps.ChatStart().(DBChatStart).Open, Profile: func() string { return "p1" }}.MakeBoss(ctx, r.chat, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ten := 10.0
+	ts := tasks.NewStore(r.db)
+	if _, err := ts.UpdateSession(ctx, "p1", ref.SessionID, tasks.SessionUpdate{BudgetUSD: &ten}, bossActor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.AddSessionSpend(ctx, "p1", ref.SessionID, 2, "an earlier use", bossActor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec(`INSERT INTO coder_session_turn_caps (profile_id, conversation_id, turn_id, cap_usd, started, created_at) VALUES ('p1', ?, 'earlier', 1.5, 1, 'x')`, ref.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+	h := fullHashJSON(t, r.rig, r.charter)
+	if out, err := run(t, r.deps, "", "start", "--charter", r.charter, "--yes-i-lift", "--hash", h, "--boss-session", itoa(ref.SessionID)); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	rb, ok, err := ts.RunBudgetOf(ctx, "p1", ref.SessionID)
+	if err != nil || !ok || rb.BudgetUSD != 5 || rb.CommittedUSD() != 0 || rb.LeftUSD() != 5 {
+		t.Fatalf("the run's budget at its start: %+v %v %v", rb, ok, err)
+	}
+	if c, capped, err := coderhost.NewStore(r.db).TurnCap("p1", ref.ConversationID); err != nil || !capped || c != 5 {
+		t.Fatalf("the boss's first turn: cap %v %v %v, want the whole $5", c, capped, err)
+	}
+}

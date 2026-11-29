@@ -1,7 +1,9 @@
 package tasks
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +84,56 @@ func TestRunBudgetUnlimitedAndOutsideARun(t *testing.T) {
 	runTreeIn(t, q, "quiescent", 1, 0.25)
 	if _, ok, err := q.RunBudgetOfConversation(bg, "default", "conv-kid"); err != nil || ok {
 		t.Fatalf("a quiescent run: %v %v", ok, err)
+	}
+}
+
+// The run's budget is read on the boss the open run stamped, though its conversation also carries an older session (one
+// that came first and was archived): the boss's turns are always held to the run's budget.
+func TestRunBudgetOfABossConversationIsTheStampedSession(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	old, err := s.CreateSession(bg, "default", SessionInput{Title: "an earlier mission", Kind: SessionKindMission, ConversationID: "conv-boss", MaxTasks: 5}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE task_sessions SET archived_at = 'x', state = 'done' WHERE id = ?`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	boss, _ := runTree(t, s, 1, 0.25)
+	rb, ok, err := s.RunBudgetOfConversation(bg, "default", "conv-boss")
+	if err != nil || !ok || rb.Boss != boss.ID || !rb.IsBoss || rb.LeftUSD() != 0.75 {
+		t.Fatalf("the run budget of the boss's conversation: %+v %v %v (old #%d, boss #%d)", rb, ok, err, old.ID, boss.ID)
+	}
+}
+
+// A boss session that had spent before it was bound starts the run with the whole budget: its earlier spend is the run's
+// base, kept out of the run's total, and the boss's own budget sits on top of it.
+func TestARunCountsTheBossesSpendSinceItWasBound(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	if _, err := db.Exec(`INSERT INTO doomsday_runs (profile, generation, charter_id, state, mac) VALUES ('default', 1, 'c1', 'running', x'00')`); err != nil {
+		t.Fatal(err)
+	}
+	boss, err := s.CreateSession(bg, "default", SessionInput{Title: "boss", Kind: SessionKindMission, ConversationID: "conv-boss", BudgetUSD: 5, MaxTasks: 5}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddSessionSpend(bg, "default", boss.ID, 3, "an earlier use of the session", human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartBossSession(bg, "default", boss.ID, human, func(ctx context.Context, x Queryer) error { return stampBoss(ctx, x, boss.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	rb, ok, err := s.RunBudgetOf(bg, "default", boss.ID)
+	if err != nil || !ok || rb.BudgetUSD != 5 || rb.BaseUSD != 3 || rb.CommittedUSD() != 0 || rb.LeftUSD() != 5 || rb.Spent() {
+		t.Fatalf("the run at its start: %+v %v %v", rb, ok, err)
+	}
+	if _, err := s.AddSessionSpend(bg, "default", boss.ID, 4.5, "the run's turns", human); err != nil {
+		t.Fatal(err)
+	}
+	rb, _, _ = s.RunBudgetOf(bg, "default", boss.ID)
+	if rb.CommittedUSD() != 4.5 || rb.LeftUSD() != 0.5 || rb.Spent() || rb.Over() {
+		t.Fatalf("the run after $4.50 of its own: %+v (committed %v, left %v)", rb, rb.CommittedUSD(), rb.LeftUSD())
+	}
+	if !strings.Contains((&RunBudgetError{rb}).Error(), "budget of $5.00") {
+		t.Fatalf("the words: %s", (&RunBudgetError{rb}).Error())
 	}
 }

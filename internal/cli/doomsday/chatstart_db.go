@@ -41,21 +41,38 @@ func (s DBChatStart) MakeBoss(ctx context.Context, chat, goal string) (BossRef, 
 
 // SetBossBudget sets the exact budget, 0 included: a reused boss must not keep the ceiling of an earlier attempt. The run's
 // budget is the boss session's (tasks.RunBudget: it counts the boss, its sessions and the judge), and the same amount is the
-// cap of the boss's coder session, so its turns run under what is left of it.
-func (s DBChatStart) SetBossBudget(ctx context.Context, session int64, usd float64) error {
+// cap of the boss's coder session, so its turns run under what is left of it. Both are written in one transaction, and
+// restore puts back what both held before (for a start whose run was not entered).
+func (s DBChatStart) SetBossBudget(ctx context.Context, session int64, usd float64) (restore func(context.Context) error, err error) {
+	var taskBefore, coderBefore float64
+	if err := s.setBossBudgets(ctx, session, usd, usd, &taskBefore, &coderBefore); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		return s.setBossBudgets(ctx, session, taskBefore, coderBefore, nil, nil)
+	}, nil
+}
+
+// setBossBudgets sets the boss session's budget to task and its coder session's cap to coder in one transaction, and
+// reports what they were before when asked.
+func (s DBChatStart) setBossBudgets(ctx context.Context, session int64, task, coder float64, taskBefore, coderBefore *float64) error {
 	db, closeDB, err := s.Open()
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	se, err := tasks.NewStore(db).UpdateSession(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &usd}, bossActor)
-	if err != nil {
-		return err
-	}
-	if se.ConversationID == "" {
-		return errors.New("the boss session has no conversation, so its turns cannot be capped")
-	}
-	return coderhost.NewStore(db).SetBudget(s.Profile(), se.ConversationID, usd)
+	_, err = tasks.NewStore(db).UpdateSessionWith(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &task}, bossActor,
+		func(ctx context.Context, x tasks.Queryer, before tasks.Session) error {
+			if before.ConversationID == "" {
+				return errors.New("the boss session has no conversation, so its turns cannot be capped")
+			}
+			prev, err := coderhost.NewStore(db).SetBudgetTx(ctx, x, s.Profile(), before.ConversationID, coder)
+			if err == nil && taskBefore != nil {
+				*taskBefore, *coderBefore = before.BudgetUSD, prev
+			}
+			return err
+		})
+	return err
 }
 
 // EndBoss stops the boss session and archives it, by the store's own guarded paths (no raw write). A session that is already

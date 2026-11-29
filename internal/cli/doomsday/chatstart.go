@@ -45,8 +45,8 @@ type ChatStarter interface {
 	Lock(ctx context.Context) (release func(), err error)
 	// MakeBoss makes the chat's boss session, or returns the unstamped one that already stands behind it.
 	MakeBoss(ctx context.Context, chat, goal string) (BossRef, error)
-	// SetBossBudget sets the boss's budget in dollars; 0 is "no ceiling of its own".
-	SetBossBudget(ctx context.Context, session int64, usd float64) error
+	// SetBossBudget sets the boss's budget in dollars; 0 is "no ceiling of its own". restore puts back what it replaced.
+	SetBossBudget(ctx context.Context, session int64, usd float64) (restore func(context.Context) error, err error)
 	// EndBoss ends the boss session by the guarded paths (stop, then archive); ending one that is ended is not an error.
 	EndBoss(ctx context.Context, session int64) error
 	// QueueFirstTurn queues the boss's first turn for the boss's conversation.
@@ -153,7 +153,7 @@ func (d Deps) startFromChat(cmd *cobra.Command, e Engine, ch Charter, canon Cano
 		}
 		return cause
 	}
-	if err := cs.SetBossBudget(ctx, ref.SessionID, float64(ch.Limits.BudgetMicro)/1e6); err != nil {
+	if _, err := cs.SetBossBudget(ctx, ref.SessionID, float64(ch.Limits.BudgetMicro)/1e6); err != nil { // a failed start ends this boss: nothing to restore
 		return undo(fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err))
 	}
 	if err := bc.CheckBoss(ctx, ref.SessionID); err != nil {
@@ -210,13 +210,27 @@ func (d Deps) printChatEntry(w io.Writer, r ChatEntry) error {
 }
 
 // setBossBudget gives the boss `start --boss-session` names the charter's budget (0 for a charter with no ceiling), before the
-// run is entered: the run's budget is the boss session's, so a start that cannot set it starts nothing.
-func (d Deps) setBossBudget(ctx context.Context, session int64, ch Charter) error {
+// run exists, and returns how to put back what the session had if the run is not entered.
+func (d Deps) setBossBudget(ctx context.Context, session int64, ch Charter) (restore func(context.Context) error, err error) {
 	if d.ChatStart == nil {
-		return clicore.InvalidInput("this install cannot set the boss's budget, so nothing was started")
+		return nil, clicore.InvalidInput("this install cannot set the boss's budget, so nothing was started")
 	}
-	if err := d.ChatStart().SetBossBudget(ctx, session, float64(ch.Limits.BudgetMicro)/1e6); err != nil {
-		return fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err)
+	restore, err = d.ChatStart().SetBossBudget(ctx, session, float64(ch.Limits.BudgetMicro)/1e6)
+	if err != nil {
+		return nil, fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err)
 	}
-	return nil
+	return restore, nil
+}
+
+// withRestored is a failed Enter's error after the boss's budget was put back as it was; a restore that fails is added to it.
+func withRestored(ctx context.Context, enterErr error, restore func(context.Context) error) error {
+	if restore == nil {
+		return enterErr
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := restore(cctx); err != nil {
+		return fmt.Errorf("%w (the boss session's budget could not be put back as it was: %v)", enterErr, err)
+	}
+	return enterErr
 }

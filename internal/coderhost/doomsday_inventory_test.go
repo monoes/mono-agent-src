@@ -140,6 +140,8 @@ func TestTheBossEntryPointsHaveOneCallerEach(t *testing.T) {
 		// and makes its coder session a master.
 		"StartBossSession": {"internal/cli/doomsday/bossbind.go"},
 		"BossMasterTx":     {"internal/cli/doomsday/bossbind.go"},
+		// ... and records what the boss's coder session had spent before as the base of its cap.
+		"BossBudgetBaseTx": {"internal/cli/doomsday/bossbind.go"},
 	}
 	for path, f := range files {
 		p := strings.TrimPrefix(filepath.ToSlash(path), "../../")
