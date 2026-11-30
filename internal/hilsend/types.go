@@ -91,6 +91,9 @@ type Payload struct {
 	Result any `json:"result,omitempty"`
 	// ResolvedAt is when the operator approved or rejected it.
 	ResolvedAt string `json:"resolvedAt,omitempty"`
+	// Note is what the operator said when rejecting it. Free text: a reader
+	// shows it as data.
+	Note string `json:"note,omitempty"`
 	// AlwaysAllowed is set on a resolve response when the operator also
 	// allowed this destination for good.
 	AlwaysAllowed bool `json:"alwaysAllowed,omitempty"`

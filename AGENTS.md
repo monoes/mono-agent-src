@@ -4416,7 +4416,10 @@ user's until decided.
 
 An agent's `people messages compose|reply` is queued the same way and exits 0
 with `{"queued":true,"sent":false,"hil_id":...,"state":"pending"}`: nothing
-was sent. `send-draft` still fails when held.
+was sent. `send-draft` still fails when held. When the user rejects a send they
+may say why (`hil reject <id> --note "..."` or `hil resolve <id> --reject
+--note "..."`, at most 2000 characters, send items only); the note is on the
+item (`hil show`, MCP `hil_get`).
 
 The same goes for a reply link a waiting node is answered through (a
 `sendAndWait` message's Approve/Disapprove or form link, `core.wait`'s resume

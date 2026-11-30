@@ -38,7 +38,8 @@ func hilReadTools() []tool {
 		{
 			name: "hil_get",
 			description: "One Human-in-Loop item of the call's profile in any state, e.g. what became of a send you queued: " +
-				"{kind: \"send\", item: the approval card with state (pending, approved, rejected, sent, failed), text as it stands, error, result, resolvedAt} " +
+				"{kind: \"send\", item: the approval card with state (pending, approved, rejected, sent, failed), text as it stands, error, result, resolvedAt " +
+				"and note, why the user rejected it} " +
 				"or {kind: \"workflow\", item: status and the item's data}. Reading it decides nothing; do not queue a rejected send again unless the user asks.",
 			schema:      objSchema(map[string]interface{}{"id": strParam("HIL item ID (hil_id)")}, "id"),
 			annotations: map[string]bool{"readOnlyHint": true, "idempotentHint": true},
