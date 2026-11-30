@@ -4404,6 +4404,10 @@ either way (`"outbound"` in its node config); one queued before that was
 recorded counts as one that sends, whatever comes after it, so it is the
 user's until decided.
 
+An agent's `people messages compose|reply` is queued the same way and exits 0
+with `{"queued":true,"sent":false,"hil_id":...,"state":"pending"}`: nothing
+was sent. `send-draft` still fails when held.
+
 The same goes for a reply link a waiting node is answered through (a
 `sendAndWait` message's Approve/Disapprove or form link, `core.wait`'s resume
 URL or form) when what runs after that node may send a message to a person,

@@ -37,6 +37,7 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "compose <person-id>",
 		Short: "Send or save-as-draft an email to a person, recorded on their message history",
+		Long:  "Sends or drafts an email to a person. " + queuedHelp,
 		Args:  cobra.ExactArgs(1),
 		Example: `  monoagentcli people messages compose abc123 --connection outlook --subject "Hi" --body "Thanks for reaching out"
   monoagentcli people messages compose abc123 --connection outlook --subject "Hi" --body "..." --draft
@@ -94,7 +95,7 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 				}
 				outputs, err := d.runOutlookNode(cmd, db.DB, connectionID, config)
 				if err != nil {
-					return err
+					return d.reportQueued(cmd, db.DB, err)
 				}
 
 				externalID := outlookResultMessageID(outputs)
@@ -181,7 +182,7 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 			}
 			outputs, err := d.runOutlookNode(cmd, db.DB, connectionID, config)
 			if err != nil {
-				return err
+				return d.reportQueued(cmd, db.DB, err)
 			}
 
 			var externalID string
@@ -253,6 +254,7 @@ func (d Deps) newPeopleMessagesReplyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reply <message-id>",
 		Short: "Reply (or reply-all) on the same thread as a recorded message, recorded on message history",
+		Long:  "Replies on a recorded message's thread. " + queuedHelp,
 		Args:  cobra.ExactArgs(1),
 		Example: `  monoagentcli people messages reply abc123 --connection outlook --body "Sounds good, thanks!"
   monoagentcli people messages reply abc123 --connection outlook --body "Looping everyone in" --reply-all
@@ -301,7 +303,7 @@ func (d Deps) newPeopleMessagesReplyCmd() *cobra.Command {
 			}
 			outputs, err := d.runOutlookNode(cmd, db.DB, resolvedConnectionID, config)
 			if err != nil {
-				return err
+				return d.reportQueued(cmd, db.DB, err)
 			}
 
 			externalID := outlookResultMessageID(outputs)
@@ -376,8 +378,8 @@ func outlookResultMessageID(outputs []workflow.NodeOutput) string {
 // name (scoped to d.ProfileID()) and executes service.outlook_mail with the
 // given config, in-process — shared by compose/send-draft/reject-draft so
 // none of them duplicate credential resolution or node dispatch. A send of
-// an agent's waits for approval (workflow.RunExecGuard) and comes back as an
-// error saying so. The node comes from d.NodeRegistry, so tests can stub the
+// an agent's waits for approval (workflow.RunExecGuard) and comes back as a
+// *queuedSend error, which compose and reply report as their outcome. The node comes from d.NodeRegistry, so tests can stub the
 // Graph call without a real connection.
 func (d Deps) runOutlookNode(cmd *cobra.Command, db *sql.DB, connectionID string, config map[string]interface{}) ([]workflow.NodeOutput, error) {
 	if connectionID == "" {
@@ -419,11 +421,10 @@ func (d Deps) runOutlookNode(cmd *cobra.Command, db *sql.DB, connectionID string
 		if gerr != nil {
 			return nil, gerr
 		}
-		var hilID string
-		if len(queued) > 0 && len(queued[0].Items) > 0 {
-			hilID, _ = queued[0].Items[0].JSON["hil_id"].(string)
+		if q := newQueuedSend(queued); q != nil {
+			return nil, q
 		}
-		return nil, fmt.Errorf("prepared but NOT sent: it waits for the operator's approval in Human in Loop (item %s); do not retry or send it another way", hilID)
+		return nil, fmt.Errorf("prepared but NOT sent: the send guard held it without queueing an approval item")
 	}
 
 	outputs, err := executor.Execute(cmd.Context(), workflow.NodeInput{}, config)

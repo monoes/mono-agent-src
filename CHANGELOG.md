@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Behaviour change: a queued send is no longer reported as a failure.** An agent's `people messages compose` or `reply` that waits for your approval now exits 0 with `{"queued": true, "sent": false, "hil_id": ...}` (and says "Prepared but NOT sent" in text). A script must read `queued`/`sent` rather than the exit code. Nothing about approval changed, and `send-draft` still fails when held.
 - **Fixed: `task_get` over MCP shows a session task's artifacts,** so a verifier reads back what `task_artifact` attached (notes cut at 2000 characters).
 - **Fixed: a workflow the chat runs is no longer killed after two minutes.** `run_workflow` now returns the execution id; a run still going after about 90 seconds answers `running: true` and goes on by itself, up to `workflow run`'s own 15 minutes (`workflow cancel <id>` stops it). Stopping the turn while it waits still stops the run. `run_workflow` also takes `input` and `dry_run`; both need the same run opt-in as before.
 - **The tools chat can build a workflow that runs.** New tools: `get_node_schema`, `connect_workflow_nodes` and `validate_workflow`; `add_workflow_node` returns the new node's validation issues.

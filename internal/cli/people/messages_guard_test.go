@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -81,9 +82,18 @@ func TestPeopleMessageSendsPassTheExecGuard(t *testing.T) {
 			var calls []map[string]interface{}
 			stubGuard(t, true, &calls)
 
-			_, err := runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default"}, c.args...)
-			if err == nil || !strings.Contains(err.Error(), "NOT sent") || !strings.Contains(err.Error(), "hil-1") {
-				t.Fatalf("err = %v, want it to say the send waits for approval", err)
+			out, err := runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default", JSONOutput: true}, c.args...)
+			if c.op == "send_draft" {
+				if err == nil || !strings.Contains(err.Error(), "NOT sent") || !strings.Contains(err.Error(), "hil-1") {
+					t.Fatalf("err = %v, want it to say the send waits for approval", err)
+				}
+			} else {
+				// A queued send is compose's and reply's outcome, plainly not a send.
+				var res queuedResult
+				if err != nil || json.Unmarshal([]byte(out), &res) != nil || !res.Queued || res.Sent || res.HilID != "hil-1" ||
+					!strings.Contains(out, `"sent":false`) || res.Status != "pending_approval" {
+					t.Fatalf("output %q, err %v, want a queued result", out, err)
+				}
 			}
 			if runs != 0 {
 				t.Fatalf("the node ran %d time(s) for a send the guard held", runs)
@@ -184,10 +194,11 @@ func TestPeopleMessageCardShowsCopiesAndPinsTheConnection(t *testing.T) {
 		runs++
 		return nil, nil
 	})
-	_, err = runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default"}, "messages", "compose", "p1", "--connection", "outlook",
+	out, err := runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default", JSONOutput: true}, "messages", "compose", "p1", "--connection", "outlook",
 		"--subject", "Hi", "--body", "Hello Alice", "--cc", "eve@example.test", "--bcc", "mallory@example.test")
-	if err == nil || !strings.Contains(err.Error(), "NOT sent") || runs != 0 {
-		t.Fatalf("compose: %v (node runs %d), want it held", err, runs)
+	var res queuedResult
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !res.Queued || res.Sent || res.ID == "" || runs != 0 {
+		t.Fatalf("compose: %q %v (node runs %d), want it held", out, err, runs)
 	}
 	db, err = storage.NewDatabase(dbPath)
 	if err != nil {
