@@ -201,6 +201,7 @@ func allTools() []tool {
 			description: "List available node types: [{type, category, title}]. Optionally filter by category — one of: trigger, control, http, system, communication, ai, browser/social, people, database, service, data, other. category is a derived grouping, not a type-string prefix (e.g. category=\"browser/social\" returns instagram.*/linkedin.*/gemini.*/etc together; a raw type name like \"gemini\" matches nothing).",
 			schema: objSchema(map[string]interface{}{
 				"category": strParam("Optional category filter — see the tool description for valid values"),
+				"search":   strParam("Optional words that must all appear in the type or title, e.g. \"google sheets\" or \"send email\""),
 			}),
 			annotations: map[string]bool{"readOnlyHint": true, "idempotentHint": true},
 			handler:     toolNodeList,
@@ -269,6 +270,7 @@ func allTools() []tool {
 	native = append(native, apiTools()...)
 	native = append(native, publicationTools()...)
 	native = append(native, generateTools()...)
+	native = append(native, inboxKnowledgeTools()...)
 	return scoped(append(native, apiConfigTools()...))
 }
 

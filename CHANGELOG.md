@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Agents can read what became of a send.** New MCP tools `hil_get` (one approval item in any state) and `hil_sends` (send items by state or preparer); `hil_list` marks sends and says who they go to. They only read: approving and rejecting are unchanged.
 - **Agents can triage the inbox in one call.** `message_list` (MCP and chat) filters by source, status, direction, unread, text search and `since`, pages with `offset`, and returns the sender, person name, sent time and a snippet; it now lists by sent time and at most 200 at once, as `{messages, truncated}`. `message_get` adds the sender, sent time and attachment paths.
 - **Behaviour change: a queued send is no longer reported as a failure.** An agent's `people messages compose` or `reply` that waits for your approval now exits 0 with `{"queued": true, "sent": false, "hil_id": ...}` (and says "Prepared but NOT sent" in text). A script must read `queued`/`sent` rather than the exit code. Nothing about approval changed, and `send-draft` still fails when held.
 - **Fixed: `task_get` over MCP shows a session task's artifacts,** so a verifier reads back what `task_artifact` attached (notes cut at 2000 characters).

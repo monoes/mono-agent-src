@@ -709,8 +709,11 @@ dangerous calls.
   workflow templates; `template_list` below is message templates)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
-  description for values), `node_schema`
-- `hil_list`
+  description for values — and `search`, words found in the type or title),
+  `node_schema`
+- `hil_list` (pending items; a send's item adds `kind` and who it goes to),
+  `hil_get` (one item in any state), `hil_sends` (send items by `state` or
+  `prepared_by`, newest first): what became of a send, without deciding it
 - `vault_item_list`, `vault_item_get_path`, `profile_document_search`
 - `secret_list` (metadata only — no tool returns a secret; `api_key_create`,
   `api_key_update` and `api_key_revoke` change no key, below).
