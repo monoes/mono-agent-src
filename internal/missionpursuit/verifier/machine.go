@@ -29,6 +29,10 @@ type MachineConfig struct {
 	CriterionTimeout, TotalTimeout time.Duration
 	// NetDenyAvailable overrides the platform probe (tests).
 	NetDenyAvailable func() bool
+	// ProgramPath is the PATH the app uses: a program a command names that is not on the fixed system path is looked up on it
+	// (its absolute folders only, never into the project or the scratch folder), so a toolchain installed for the user (go from
+	// mise) can run. The confiner decides what of its folder a unit may see, and refuses what it may not.
+	ProgramPath string
 }
 
 // NewMachine builds a checker for RunMachine. A missing scratch folder is refused.
@@ -38,6 +42,7 @@ func NewMachine(c MachineConfig) (*Checker, error) {
 	}
 	k := &Checker{machineOnly: true, gitListed: true, cfg: Config{ScratchBase: c.ScratchBase, Confiner: c.Confiner, NetDenyAvailable: c.NetDenyAvailable}}
 	k.crit, k.tot = lowered(c.CriterionTimeout, MachineCriterionTimeout), lowered(c.TotalTimeout, MachineTotalTimeout)
+	k.programPath = absoluteFolders(c.ProgramPath)
 	return k, nil
 }
 

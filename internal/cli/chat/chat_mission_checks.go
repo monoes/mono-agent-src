@@ -53,9 +53,13 @@ var buildConfiner = func(ctx context.Context, scratch string) (verifier.Confiner
 	if err := os.Chmod(scratch, 0o700); err != nil {
 		return nil, err
 	}
+	// The program a command names may be installed under the home (go from mise): the confiner shows its folder read-only,
+	// never the home itself, its secret folders or the app's database folder (the folder that holds scratch/acceptance).
+	home, _ := os.UserHomeDir()
+	dbDir := filepath.Dir(filepath.Dir(scratch))
 	cctx, cancel := context.WithTimeout(ctx, confinerBuildTimeout)
 	defer cancel()
-	c, err := sdconfine.New(cctx, sdconfine.Config{ScratchBase: scratch})
+	c, err := sdconfine.New(cctx, sdconfine.Config{ScratchBase: scratch, Home: home, Protect: []string{dbDir}, GoModCache: sdconfine.UserGoModCache(os.Getenv, home)})
 	if err != nil {
 		if ctx.Err() == nil && cctx.Err() != nil {
 			// A slow computer now, not an answer about this one: the caller tries again later.
@@ -183,7 +187,7 @@ func (t *turnChecks) checker(ctx context.Context) (*verifier.Checker, error) {
 		t.built = true
 		if err != nil {
 			t.err = fmt.Errorf("no sandbox for project commands here: %s", boundReason(err.Error()))
-		} else if t.k, err = verifier.NewMachine(verifier.MachineConfig{ScratchBase: t.scratch, Confiner: conf}); err != nil {
+		} else if t.k, err = verifier.NewMachine(verifier.MachineConfig{ScratchBase: t.scratch, Confiner: conf, ProgramPath: os.Getenv("PATH")}); err != nil {
 			t.err = err
 		}
 	}

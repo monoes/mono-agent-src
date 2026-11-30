@@ -191,3 +191,41 @@ func TestASelfTestFailureAndAStaleCopyAreRetries(t *testing.T) {
 		t.Fatalf("a stale copy: %v, want a retry", err)
 	}
 }
+
+// placedProgram refuses every placement and keeps the program it was asked to start: nothing runs.
+type placedProgram struct {
+	*verifier.FakeConfiner
+	prog string
+}
+
+func (p *placedProgram) Place(cmd *exec.Cmd) (func(), error) {
+	if len(cmd.Args) > 0 {
+		p.prog = cmd.Args[len(cmd.Args)-1]
+	}
+	return nil, errors.New("recorded, not started")
+}
+
+// A command's program is looked up on the PATH the app uses, after the system path, so go installed for the user (mise) is
+// found; the confiner then decides what of its folder the sandbox may see.
+func TestATurnLooksTheProgramUpOnTheAppsPath(t *testing.T) {
+	cfg, tc, _ := checksFor(t, nil)
+	runningHost(t, cfg, &acceptanceSandbox{State: sandboxOK})
+	apps := t.TempDir()
+	tool := filepath.Join(apps, "monoagent-test-tool")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", apps+string(os.PathListSeparator)+os.Getenv("PATH"))
+	pc := &placedProgram{FakeConfiner: &verifier.FakeConfiner{}}
+	tc.build = func(context.Context, string) (verifier.Confiner, error) { return pc, nil }
+	_, err := tc.Run(context.Background(), t.TempDir(), []string{"monoagent-test-tool"})
+	if err != nil && strings.Contains(err.Error(), "no-network-block") {
+		t.Skip("no network block here: commands are not started")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(pc.prog, "monoagent-test-tool") || !strings.Contains(pc.prog, apps) {
+		t.Fatalf("the sandbox was asked to start %q, want %s", pc.prog, tool)
+	}
+}
