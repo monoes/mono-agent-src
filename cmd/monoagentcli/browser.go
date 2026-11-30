@@ -217,9 +217,12 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var noMatch *browserctl.NoMatchError
 	var badSelector *browserctl.BadSelectorError
 	var unreadable *browserctl.UnreadableAttrError
+	var staleRef *browserctl.StaleRefError
 	switch {
 	case errors.As(err, &noMatch):
 		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &staleRef):
+		return browserCLIError{error: errInvalidInput("%s", staleRef.Error()), code: "stale_ref"}
 	case errors.As(err, &badSelector):
 		return browserCLIError{error: errInvalidInput("%s", badSelector.Error()), code: "bad_selector"}
 	case errors.As(err, &unreadable):

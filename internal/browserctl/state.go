@@ -26,8 +26,11 @@ type State struct {
 	Reported map[string]int `json:"reported,omitempty"`
 	// Loads is, per tab, where its console and network buffers stood when
 	// a browser command last loaded a page in it.
-	Loads     map[string]LoadMark `json:"loads,omitempty"`
-	UpdatedAt string              `json:"updatedAt,omitempty"`
+	Loads map[string]LoadMark `json:"loads,omitempty"`
+	// Refs is, per tab, the last `browser observe` (JSON, refTable) that
+	// --ref names elements of.
+	Refs      map[string]string `json:"refs,omitempty"`
+	UpdatedAt string            `json:"updatedAt,omitempty"`
 }
 
 // LoadMark is the newest console and network seq before a page load.
@@ -98,6 +101,7 @@ func cloneState(st State) State {
 	out := st
 	out.Reported = mergeMap(nil, st.Reported, nil)
 	out.Loads = mergeMap(nil, st.Loads, nil)
+	out.Refs = mergeMap(nil, st.Refs, nil)
 	return out
 }
 
@@ -109,6 +113,7 @@ func mergeState(base, ours, disk State) State {
 	}
 	out.Reported = mergeMap(base.Reported, ours.Reported, disk.Reported)
 	out.Loads = mergeMap(base.Loads, ours.Loads, disk.Loads)
+	out.Refs = mergeMap(base.Refs, ours.Refs, disk.Refs)
 	return out
 }
 

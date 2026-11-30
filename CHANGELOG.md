@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **New: `browser observe`** numbers the buttons, links and fields on screen and prints the visible text; `click`, `type`, `press`, `text`, `html` and `attr` take `--ref <id>` instead of a CSS selector. A ref is refused once its element changed or the tab was observed again, and an action by ref goes through the same approval gate as one by selector.
 - **New: `browser text`, `html`, `attr` and `count` read a page** an agent may drive, also on real sites where `eval` is refused. Only visible content; password and hidden values are never returned, secret-looking and card fields show as •••, addresses lose secret query values, output is bounded and marked untrusted. Confined extension and application tasks do not get these commands.
 - **Fixed: a browser command on a tab with no page yet, or on a browser page, no longer asks for a site grant** that does not exist. It fails with `tab_blank` or `page_not_drivable` and says why.
 - **Fixed: an agent's `browser open` no longer loads the page twice,** so a one-time link is not spent on the first load. The tab is recorded before it is sent to the address (needs the updated extension; an older one records after the load and says so).

@@ -86,6 +86,10 @@ ACTING ON THE PAGE
                                             send a form around the approval it needs)
 
 READING THE PAGE
+  browser observe [--max N]                 {elements:[{ref,kind,role,label,value,options,checked,href}],
+                                            text,scroll,omitted,untrusted}: what can be acted on in the
+                                            viewport. Use a ref instead of a selector with --ref on click,
+                                            type, press, text, html and attr (stale_ref: observe again)
   browser text [<sel>] [--all] [--max N]    {text|items,matches,truncated,untrusted}: the visible text
                                             (default: the whole page); of a field, its value
   browser html <sel> [--all] [--max N]      {html|items,...}: visible markup with id, class, name, role,
@@ -224,6 +228,7 @@ ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
                        to answer those first
   eval_not_allowed     browser eval on a page that is not local (read the page with browser
                        text, html, attr, count or a11y instead)
+  stale_ref            that ref's element changed, or the tab was observed again: browser observe
   bad_selector         not a CSS selector
   attribute_not_readable  browser attr of an attribute that is not handed out
   origin_changed       the tab left the page the command was checked for (a

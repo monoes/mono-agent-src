@@ -96,6 +96,7 @@ func (s *Session) OpenTab(url, group string) (int, error) {
 	// The new tab's reads start at its beginning, whatever an earlier tab of
 	// this id left.
 	delete(s.state.Loads, tabKey(s.info.Instance, s.tabID))
+	delete(s.state.Refs, tabKey(s.info.Instance, s.tabID))
 	if err := s.saveState(); err != nil {
 		return s.tabID, err
 	}

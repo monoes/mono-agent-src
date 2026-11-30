@@ -39,7 +39,7 @@ func (f *readFlags) add(cmd *cobra.Command, max int) {
 
 // runRead performs one read and prints it: key is the JSON name of what was
 // read ("" for count, which has none).
-func runRead(cmd *cobra.Command, cfg *globalConfig, req browserctl.ReadRequest, key string) error {
+func runRead(cmd *cobra.Command, cfg *globalConfig, req browserctl.ReadRequest, key, ref string) error {
 	if req.Limit < 0 || req.Max < 0 {
 		return errInvalidInput("--limit and --max must be positive")
 	}
@@ -51,6 +51,11 @@ func runRead(cmd *cobra.Command, cfg *globalConfig, req browserctl.ReadRequest, 
 	var res browserctl.ReadResult
 	if err := r.act(func() error {
 		var err error
+		if ref != "" {
+			if req.Selector, err = r.s.ResolveRef(ref); err != nil {
+				return err
+			}
+		}
 		res, err = r.s.Read(req)
 		return err
 	}); err != nil {
@@ -106,6 +111,7 @@ func printPageContent(w io.Writer, origin string, body func(io.Writer)) {
 
 func newBrowserTextCmd(cfg *globalConfig) *cobra.Command {
 	var f readFlags
+	var ref string
 	cmd := &cobra.Command{
 		Use:   "text [<selector>]",
 		Short: "Read the visible text of the page or of an element",
@@ -116,17 +122,22 @@ func newBrowserTextCmd(cfg *globalConfig) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := browserctl.ReadRequest{Mode: browserctl.ReadText, All: f.all, Limit: f.limit, Max: f.max}
 			if len(args) == 1 {
+				if ref != "" {
+					return errInvalidInput("pass a selector or --ref, not both")
+				}
 				req.Selector = args[0]
 			}
-			return runRead(cmd, cfg, req, "text")
+			return runRead(cmd, cfg, req, "text", ref)
 		},
 	}
 	f.add(cmd, browserctl.DefaultReadChars)
+	cmd.Flags().StringVar(&ref, "ref", "", refUsage)
 	return cmd
 }
 
 func newBrowserHTMLCmd(cfg *globalConfig) *cobra.Command {
 	var f readFlags
+	var ref string
 	cmd := &cobra.Command{
 		Use:   "html <selector>",
 		Short: "Read the visible markup of an element, without scripts or hidden fields",
@@ -135,17 +146,22 @@ func newBrowserHTMLCmd(cfg *globalConfig) *cobra.Command {
 			"test ids and the like). No scripts, styles, other data-* attributes or frame contents.\n" + readRules,
 		Example: `  monoagentcli --profile <id> browser html "form#signup"
   monoagentcli --profile <id> --json browser html "nav a" --all`,
-		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRead(cmd, cfg, browserctl.ReadRequest{Mode: browserctl.ReadHTML, Selector: args[0], All: f.all, Limit: f.limit, Max: f.max}, "html")
+			req := browserctl.ReadRequest{Mode: browserctl.ReadHTML, All: f.all, Limit: f.limit, Max: f.max}
+			if ref == "" {
+				req.Selector = args[0]
+			}
+			return runRead(cmd, cfg, req, "html", ref)
 		},
 	}
 	f.add(cmd, browserctl.DefaultHTMLChars)
+	takesRef(cmd, &ref, 0)
 	return cmd
 }
 
 func newBrowserAttrCmd(cfg *globalConfig) *cobra.Command {
 	var f readFlags
+	var ref string
 	cmd := &cobra.Command{
 		Use:   "attr <selector> <name>",
 		Short: "Read one attribute of an element (href, value, aria-label, …)",
@@ -154,12 +170,16 @@ func newBrowserAttrCmd(cfg *globalConfig) *cobra.Command {
 			"Only the attributes `browser html` keeps can be read.\n" + readRules,
 		Example: `  monoagentcli --profile <id> --json browser attr "a.result" href --all
   monoagentcli --profile <id> browser attr "button.follow" aria-pressed`,
-		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRead(cmd, cfg, browserctl.ReadRequest{Mode: browserctl.ReadAttr, Selector: args[0], Name: strings.ToLower(args[1]), All: f.all, Limit: f.limit}, "value")
+			req := browserctl.ReadRequest{Mode: browserctl.ReadAttr, Name: strings.ToLower(args[len(args)-1]), All: f.all, Limit: f.limit}
+			if ref == "" {
+				req.Selector = args[0]
+			}
+			return runRead(cmd, cfg, req, "value", ref)
 		},
 	}
 	f.add(cmd, 0)
+	takesRef(cmd, &ref, 1)
 	return cmd
 }
 
@@ -170,7 +190,7 @@ func newBrowserCountCmd(cfg *globalConfig) *cobra.Command {
 		Example: `  monoagentcli --profile <id> --json browser count "ul.inbox li.unread"`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRead(cmd, cfg, browserctl.ReadRequest{Mode: browserctl.ReadCount, Selector: args[0]}, "")
+			return runRead(cmd, cfg, browserctl.ReadRequest{Mode: browserctl.ReadCount, Selector: args[0]}, "", "")
 		},
 	}
 }

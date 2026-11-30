@@ -14,7 +14,8 @@ import (
 // (browserRun.act).
 
 func newBrowserClickCmd(cfg *globalConfig) *cobra.Command {
-	return &cobra.Command{
+	var ref string
+	cmd := &cobra.Command{
 		Use:   "click <selector>",
 		Short: "Click the element a CSS selector matches",
 		Long: "Click the first element the CSS selector matches. Run by an agent on an allowed page\n" +
@@ -23,15 +24,18 @@ func newBrowserClickCmd(cfg *globalConfig) *cobra.Command {
 			"is not performed: it waits for approval and the command exits 3.",
 		Example: `  monoagentcli --profile <id> browser click "button.save"
   monoagentcli --profile <id> --json browser click "#login [type=submit]"`,
-		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
 				return err
 			}
 			defer r.Close()
-			sel := args[0]
+			var sel string
 			err = r.act(func() error {
+				var err error
+				if sel, _, err = r.target(ref, args); err != nil {
+					return err
+				}
 				if r.s.Gated() {
 					t, err := r.s.ProbeSubmit(sel)
 					if err != nil {
@@ -48,7 +52,7 @@ func newBrowserClickCmd(cfg *globalConfig) *cobra.Command {
 						return aw
 					}
 				}
-				_, err := r.s.Send(extension.CmdClick, map[string]interface{}{"selector": sel}, browserctl.DefaultTimeout)
+				_, err = r.s.Send(extension.CmdClick, map[string]interface{}{"selector": sel}, browserctl.DefaultTimeout)
 				return err
 			})
 			if err != nil {
@@ -59,10 +63,13 @@ func newBrowserClickCmd(cfg *globalConfig) *cobra.Command {
 			})
 		},
 	}
+	takesRef(cmd, &ref, 0)
+	return cmd
 }
 
 func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 	var keep bool
+	var ref string
 	cmd := &cobra.Command{
 		Use:   "type <selector> <text>",
 		Short: "Type text into the field a CSS selector matches (replacing its value)",
@@ -70,7 +77,6 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 			"it). On a dropdown (<select>) the text names the option to choose, by value or label.",
 		Example: `  monoagentcli --profile <id> browser type "input[name=q]" "hello world"
   monoagentcli --profile <id> browser type "#notes" " more" --append`,
-		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
@@ -81,28 +87,35 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 			var done struct {
 				Selected []string `json:"selected"`
 			}
+			var sel, text string
 			err = r.act(func() error {
-				return r.s.Call(extension.CmdInput, map[string]interface{}{"selector": args[0], "text": args[1], "clearFirst": !keep}, browserctl.DefaultTimeout, &done)
+				s, rest, err := r.target(ref, args)
+				if err != nil {
+					return err
+				}
+				sel, text = s, rest[0]
+				return r.s.Call(extension.CmdInput, map[string]interface{}{"selector": sel, "text": text, "clearFirst": !keep}, browserctl.DefaultTimeout, &done)
 			})
 			if err != nil {
 				return err
 			}
 			if done.Selected != nil {
-				return r.out(map[string]any{"tabId": r.s.TabID(), "selected": done.Selected, "selector": args[0]}, func() {
-					fmt.Fprintf(cmd.OutOrStdout(), "Selected %q in %s\n", done.Selected, args[0])
+				return r.out(map[string]any{"tabId": r.s.TabID(), "selected": done.Selected, "selector": sel}, func() {
+					fmt.Fprintf(cmd.OutOrStdout(), "Selected %q in %s\n", done.Selected, sel)
 				})
 			}
-			return r.out(map[string]any{"tabId": r.s.TabID(), "typed": len([]rune(args[1])), "selector": args[0]}, func() {
-				fmt.Fprintf(cmd.OutOrStdout(), "Typed %d characters into %s\n", len([]rune(args[1])), args[0])
+			return r.out(map[string]any{"tabId": r.s.TabID(), "typed": len([]rune(text)), "selector": sel}, func() {
+				fmt.Fprintf(cmd.OutOrStdout(), "Typed %d characters into %s\n", len([]rune(text)), sel)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&keep, "append", false, "Keep the field's current value and add the text after it")
+	takesRef(cmd, &ref, 1)
 	return cmd
 }
 
 func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
-	var sel string
+	var sel, ref string
 	cmd := &cobra.Command{
 		Use:   "press <key>",
 		Short: "Press a key (Enter, Tab, Escape, ArrowDown, a letter, Control+a, …) in the focused element",
@@ -133,6 +146,11 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 			var real bool
 			if err := r.act(func() error {
 				var err error
+				if ref != "" {
+					if sel, err = r.s.ResolveRef(ref); err != nil {
+						return err
+					}
+				}
 				real, err = r.s.Press(cmd.Context(), r.db.DB, sel, key)
 				return err
 			}); err != nil {
@@ -148,6 +166,8 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&sel, "selector", "", "Focus this element first")
+	cmd.Flags().StringVar(&ref, "ref", "", refUsage+", focused first")
+	cmd.MarkFlagsMutuallyExclusive("selector", "ref")
 	return cmd
 }
 

@@ -7,8 +7,14 @@
   const FIELD = new Set(["INPUT", "TEXTAREA", "SELECT"]);
   const maskCards = (s) => String(s == null ? "" : s).replace(/\d(?:[ -]?\d){12,18}/g,
     (run) => (luhn(run.replace(/[ -]/g, "")) ? MASK : run));
+  // wordsOf is the text of a label: never the content of a box or list inside it.
+  const wordsOf = (node) => {
+    if (node.nodeType === 3) return node.textContent;
+    if (node.nodeType !== 1 || NO_TEXT.has(node.tagName) || FIELD.has(node.tagName) || node.hasAttribute("contenteditable")) return "";
+    return Array.from(node.childNodes, wordsOf).join("");
+  };
   const labelText = (e) => [e.getAttribute("aria-label"), e.getAttribute("placeholder"), e.getAttribute("title"),
-    ...Array.from(e.labels || []).map((l) => l.textContent)].filter(Boolean).join(" ");
+    ...Array.from(e.labels || [], wordsOf)].filter(Boolean).join(" ");
   // secretField: a field (or an editor) whose value is never handed out.
   const secretField = (e, type, value) => {
     if (sensitive(e, type, value)) return true;
