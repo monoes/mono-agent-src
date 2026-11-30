@@ -10,6 +10,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doctags"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/storage"
+	"github.com/monoes/mono-agent/internal/testhome"
 	"github.com/monoes/mono-agent/internal/vault"
 )
 
@@ -84,7 +85,7 @@ func TestSearchNamesDocumentsAndFilters(t *testing.T) {
 func TestReadDocumentTextAndCaptureParts(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetHome(t, home)
 	root := filepath.Join(home, ".monoagent", "profiles", "default")
 	capDir := filepath.Join(root, "inbox", "cap")
 	if err := os.MkdirAll(capDir, 0o700); err != nil {

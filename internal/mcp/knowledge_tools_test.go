@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/testhome"
 )
 
 // Documents saved over MCP are listed and read back in sections, with secrets
@@ -19,7 +20,7 @@ func TestKnowledgeTools(t *testing.T) {
 		t.Skip("the fake monomind is a shell script")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetHome(t, home)
 	bin := filepath.Join(t.TempDir(), "monomind")
 	token := strings.Repeat("A", 43)
 	payload, _ := json.Marshal(`{"success":true,"results":[{"name":"Ada","description":"https://x.test/reply/` + token + `"}]}`)
