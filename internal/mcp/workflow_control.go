@@ -7,7 +7,6 @@ import (
 
 	"github.com/monoes/mono-agent/internal/cli/workflowvalidate"
 	"github.com/monoes/mono-agent/internal/daemonhb"
-	"github.com/monoes/mono-agent/internal/noderegistry"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -40,7 +39,7 @@ func dryRunResult(ctx context.Context, rt *runtime, workflowID string) (interfac
 	if wf == nil || !workflowOwned(wf, profileOf(ctx)) {
 		return nil, fmt.Errorf("workflow %q not found", workflowID)
 	}
-	rep := workflow.ValidateWorkflow(wf, workflow.ValidateOptions{KnownNodeType: noderegistry.Build(nil).Has})
+	rep := validateForProfile(ctx, rt.db.DB, profileOf(ctx), wf)
 	valid, problems := rep.Valid, rep.Errors
 	plan, perr := workflowvalidate.DryRunSteps(wf)
 	if perr != nil {

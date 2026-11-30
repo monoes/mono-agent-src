@@ -712,6 +712,9 @@ dangerous calls.
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one
   workflow or all), `workflow_template_list`, `workflow_template_show` (bundled
   workflow templates; `template_list` below is message templates)
+- `connection_list`, `connection_for_node` (the profile's connections, no
+  credentials; `connection_test` and `connection_resources` use one at its
+  service and need mutations allowed)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
   description for values), `node_schema`

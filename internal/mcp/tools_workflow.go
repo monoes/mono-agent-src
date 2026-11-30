@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/monoes/mono-agent/internal/noderegistry"
 	"github.com/monoes/mono-agent/internal/nodes/browserjev"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -191,7 +190,12 @@ func toolWorkflowValidate(ctx context.Context, s *Server, args json.RawMessage) 
 
 	// ValidateWorkflow runs ValidateForActivation (structure, DAG,
 	// triggers) plus the schema-aware checks, as `workflow validate` does.
-	rep := workflow.ValidateWorkflow(&wf, workflow.ValidateOptions{KnownNodeType: noderegistry.Build(nil).Has})
+	// credential_id is checked against the call's profile.
+	rt, err := s.runtime()
+	if err != nil {
+		return nil, err
+	}
+	rep := validateForProfile(ctx, rt.db.DB, profileOf(ctx), &wf)
 	return map[string]interface{}{
 		"valid":    rep.Valid,
 		"errors":   rep.Errors,

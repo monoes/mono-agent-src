@@ -270,6 +270,7 @@ func allTools() []tool {
 	native = append(native, nodeRunTool(), doctorTool())
 	native = append(native, runTools()...)
 	native = append(native, runControlTools()...)
+	native = append(native, connectionTools()...)
 	native = append(native, taskTools()...)
 	native = append(native, sessionTools()...)
 	native = append(native, missionChildTools()...)
@@ -285,8 +286,14 @@ func allTools() []tool {
 // The outputSchemas of the core workflow tools: what their structuredContent holds.
 var (
 	validateOutputSchema = objSchema(map[string]interface{}{
-		"valid":  map[string]interface{}{"type": "boolean"},
-		"errors": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"valid":    map[string]interface{}{"type": "boolean"},
+		"errors":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"warnings": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"issues": map[string]interface{}{"type": "array", "items": objSchema(map[string]interface{}{
+			"node_id": map[string]interface{}{"type": "string"}, "field": map[string]interface{}{"type": "string"},
+			"code": map[string]interface{}{"type": "string"}, "severity": map[string]interface{}{"type": "string"},
+			"message": map[string]interface{}{"type": "string"}, "hint": map[string]interface{}{"type": "string"},
+		}, "code", "severity", "message")},
 	}, "valid", "errors")
 	runOutputSchema = objSchema(map[string]interface{}{
 		"execution_id": map[string]interface{}{"type": "string"},
