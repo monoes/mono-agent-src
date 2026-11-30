@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -9,6 +10,11 @@ import (
 	"github.com/monoes/mono-agent/internal/browserctl/browserctltest"
 	"github.com/monoes/mono-agent/internal/extension"
 )
+
+// focus builds a focus answer; arrows: the arrow keys only move a cursor there.
+func focusOn(kind string, arrows bool) map[string]any {
+	return map[string]any{"kind": kind, "arrows": arrows, "onTarget": true, "path": "#e"}
+}
 
 // pressPage answers the focus script with focus and the submit gate's scripts
 // with a one-form page.
@@ -106,10 +112,8 @@ func TestPressEnterThatWouldSubmitARealSiteWaitsForApproval(t *testing.T) {
 }
 
 func TestPressOnARealSiteSendsARealKeyOnlyWhereNothingCanBeSent(t *testing.T) {
-	field := map[string]any{"kind": "field", "editable": true, "onTarget": true, "path": "#q"}
-	message := map[string]any{"kind": "multiline", "editable": true, "onTarget": true, "path": "#msg"}
-	body := map[string]any{"kind": "none", "onTarget": true}
-	frame := map[string]any{"kind": "frame", "onTarget": true, "path": "#pay"}
+	field, message, body := focusOn("field", true), focusOn("multiline", true), focusOn("none", true)
+	frame, radio, dropdown, link := focusOn("frame", false), focusOn("control", false), focusOn("choice", false), focusOn("control", false)
 	elsewhere := map[string]any{"kind": "control", "onTarget": false, "path": "#other"}
 	for _, tc := range []struct {
 		key   string
@@ -118,22 +122,25 @@ func TestPressOnARealSiteSendsARealKeyOnlyWhereNothingCanBeSent(t *testing.T) {
 		real  bool
 	}{
 		{"Tab", body, nil, true},
+		{"Tab", link, nil, true},
 		{"Escape", message, nil, true},
 		{"ArrowDown", field, nil, true},
-		{"Enter", field, nil, false}, // no form: a script may send on it
+		{"PageDown", body, nil, true},
+		{"ArrowDown", radio, nil, false}, // it would choose another option
+		{"ArrowDown", dropdown, nil, false},
+		{"ArrowUp", focusOn("field", false), nil, false}, // a number box
+		{"Enter", field, nil, false},                     // no form: a script may send on it
 		{"Enter", message, nil, false},
-		{"Control+Enter", message, nil, false},
 		{"Enter", body, nil, false},
 		{"Enter", frame, nil, false},
+		{"Enter", dropdown, nil, false},
 		{"Tab", frame, nil, false},
-		{"Space", field, nil, true},
-		{"a", field, nil, true},
-		{"Backspace", message, nil, true},
-		{"Control+a", field, nil, true},
-		{"l", body, nil, false}, // a site's shortcut, not typing
+		{"Space", field, nil, false},
+		{"a", field, nil, false},
+		{"Backspace", message, nil, false},
+		{"l", body, nil, false},
 		{"Delete", body, nil, false},
-		{"Control+s", field, nil, false},
-		{"Control+v", field, nil, false},
+		{"F5", message, nil, false},
 		{"Enter", elsewhere, []string{"--selector", "#row"}, false}, // the target did not take the focus
 	} {
 		bt, pp := newPressTest(t, "https://example.com", true)
@@ -144,6 +151,60 @@ func TestPressOnARealSiteSendsARealKeyOnlyWhereNothingCanBeSent(t *testing.T) {
 		if tc.real != (res["real"] == true) || tc.real != (real == 2) || tc.real == (synthetic == 1) {
 			t.Errorf("%s on %v: real %d synthetic %d, answer %v, want real=%v", tc.key, tc.focus["kind"], real, synthetic, res["real"], tc.real)
 		}
+	}
+}
+
+// On a real site an agent's page-script key is what it has always been: the key
+// as typed and the selector, whatever the modifiers or spelling, so no chord
+// reaches a page as one.
+func TestPressOnARealSiteSendsNoModifiers(t *testing.T) {
+	bt, pp := newPressTest(t, "https://example.com", true)
+	allowExample(t, bt)
+	pp.focus = focusOn("multiline", true)
+	var keys []string
+	names := []string{"Control", "Shift", "Alt", "Meta"}
+	for bits := 1; bits < 16; bits++ {
+		prefix := ""
+		for i, n := range names {
+			if bits&(1<<i) != 0 {
+				prefix += n + "+"
+			}
+		}
+		for _, k := range []string{"Enter", "Return", "Space", "Tab", "Escape", "ArrowDown", "a", "Backspace", "Insert", "F5"} {
+			keys = append(keys, prefix+k)
+		}
+	}
+	keys = append(keys, "ctrl+enter", "cmd+Return", "enter", "return", "ENTER", "Enter", "Space")
+	for _, key := range keys {
+		before := len(bt.fake.Calls())
+		res := bt.runJSON("press", key, "--selector", "#msg")
+		var sent []map[string]any
+		for _, c := range bt.fake.Calls()[before:] {
+			if c.Params["method"] == "Input.dispatchKeyEvent" {
+				t.Fatalf("%s was a real key", key)
+			}
+			if c.Type == extension.CmdKeyboardPress {
+				sent = append(sent, c.Params)
+			}
+		}
+		delete(sent[0], "expectOrigin")
+		if res["real"] != false || len(sent) != 1 || !reflect.DeepEqual(sent[0], map[string]any{"key": key, "selector": "#msg"}) {
+			t.Fatalf("%s sent %v, answer %v", key, sent, res)
+		}
+	}
+	if _, err := bt.run("press", "NumpadEnter"); exitCodeFor(err) != 3 {
+		t.Fatalf("NumpadEnter: %v", err)
+	}
+}
+
+// A chord that would submit a form is held, as the plain key is.
+func TestPressAChordOnASubmitButtonIsHeld(t *testing.T) {
+	bt, pp := newPressTest(t, "https://example.com", true)
+	allowExample(t, bt)
+	pp.focus = focusOn("control", false)
+	out, err := bt.run("press", "Control+Enter")
+	if real, synthetic := keysSent(bt); exitCodeFor(err) != 3 || !strings.Contains(out, "awaiting_approval") || real+synthetic != 0 {
+		t.Fatalf("Control+Enter on a submit button: %v %s (real %d synthetic %d)", err, out, real, synthetic)
 	}
 }
 

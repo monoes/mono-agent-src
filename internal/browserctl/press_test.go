@@ -26,7 +26,7 @@ func TestParseKey(t *testing.T) {
 		{"F5", "F5", "F5", 116, 0, ""},
 	} {
 		k, err := ParseKey(tc.in)
-		want := KeyPress{Key: tc.key, Code: tc.code, VK: tc.vk, Modifiers: tc.mods, Text: tc.text}
+		want := KeyPress{Raw: tc.in, Key: tc.key, Code: tc.code, VK: tc.vk, Modifiers: tc.mods, Text: tc.text}
 		if err != nil || k != want {
 			t.Errorf("ParseKey(%q) = %+v, %v; want %+v", tc.in, k, err, want)
 		}

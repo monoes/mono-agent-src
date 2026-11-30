@@ -20,7 +20,7 @@ const PAGE = `<!doctype html><meta charset="utf-8">
 <form id="off"><input id="dis" name="d"><button disabled>Send</button></form>
 <form id="img"><input id="im" name="i"><input type="image" id="imgbtn" alt="go"></form>
 <form id="box"><input type="checkbox" id="check" name="c"><input type="submit" id="sub" value="OK"></form>
-<input id="loose"><textarea id="memo"></textarea><div id="rich" contenteditable="true">x</div>
+<input id="loose"><input id="num" type="number"><select id="pick"><option>a</option><option>b</option></select><textarea id="memo"></textarea><div id="rich" contenteditable="true">x</div>
 <input type="file" id="file"><a id="link" href="#x">Docs</a><button id="menu" type="button">Menu</button><iframe id="frame" srcdoc="<input>"></iframe>
 <div id="plain">text</div><div id="host"></div>
 <script>
@@ -65,7 +65,7 @@ describe("browser press in Chrome", { skip: browser ? false : why, concurrency: 
 
   it("says which Enter would submit a form, through which button", async () => {
     const q = await focus("q");
-    assert.deepEqual([q.kind, q.editable, q.implicit, q.form.submitter, q.form.selector], ["field", true, true, "#go", "#search"]);
+    assert.deepEqual([q.kind, q.arrows, q.implicit, q.form.submitter, q.form.selector], ["field", true, true, "#go", "#search"]);
     for (const [id, implicit, submitter] of [
       ["solo", true, ""], // no button, one field
       ["t1", false], // no button, two fields: Enter does nothing
@@ -79,13 +79,14 @@ describe("browser press in Chrome", { skip: browser ? false : why, concurrency: 
     }
   });
 
-  it("tells fields, message boxes, controls, frames and the rest apart", async () => {
-    for (const [id, kind, editable] of [
-      ["loose", "field", true], ["memo", "multiline", true], ["rich", "multiline", true], ["link", "control", false],
-      ["menu", "control", false], ["frame", "frame", false], ["file", "other", false],
+  it("tells fields, message boxes, dropdowns, controls, frames and the rest apart", async () => {
+    for (const [id, kind, arrows] of [
+      ["loose", "field", true], ["num", "field", false], ["pick", "choice", false], ["memo", "multiline", true],
+      ["rich", "multiline", true], ["link", "control", false], ["menu", "control", false], ["frame", "frame", false],
+      ["file", "other", true],
     ]) {
       const f = await focus(id);
-      assert.deepEqual([f.kind, !!f.editable, f.implicit], [kind, editable, false], `${id}: ${JSON.stringify(f)}`);
+      assert.deepEqual([f.kind, !!f.arrows, f.implicit], [kind, arrows, false], `${id}: ${JSON.stringify(f)}`);
     }
     assert.equal((await focus("")).kind, "none");
     await setup();

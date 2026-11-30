@@ -344,8 +344,7 @@ async function inputElement({ elementId, selector, xpath, text, clearFirst = tru
   return { typed: true, length: text.length };
 }
 
-// What an error says about a dropdown's options: page text, so bounded.
-const MAX_LISTED_OPTIONS = 30;
+// The length of an option's label in an answer or an error: page text.
 const MAX_LISTED_LABEL = 60;
 
 /**
@@ -369,11 +368,8 @@ function selectOptions({ elementId, selector, xpath, values, append = false }) {
       options.find((o) => o.value === String(wanted)) ||
       options.find((o) => clean(o.label || o.text) === w) ||
       options.find((o) => clean(o.label || o.text).toLowerCase() === w.toLowerCase());
-    if (!found) {
-      const listed = options.slice(0, MAX_LISTED_OPTIONS).map((o) => clean(o.label || o.text).slice(0, MAX_LISTED_LABEL));
-      const more = options.length > listed.length ? " | …" : "";
-      throw new Error(`select_option: no option "${w.slice(0, MAX_LISTED_LABEL)}" in this list; its options (page text): ${listed.join(" | ")}${more}`);
-    }
+    // The list's options are not told here: a list may hold what must not be read.
+    if (!found) throw new Error(`select_option: no option "${w.slice(0, MAX_LISTED_LABEL)}" in this list`);
     const group = found.parentElement;
     if (found.disabled || (group && group.tagName === "OPTGROUP" && group.disabled)) {
       throw new Error(`select_option: the option "${w.slice(0, MAX_LISTED_LABEL)}" is disabled`);
@@ -511,7 +507,7 @@ async function keyboardType({ elementId, selector, xpath, text, delay = 30 }) {
 /**
  * Press a single key (e.g., Enter, Tab, Escape, ArrowDown).
  */
-function keyboardPress({ elementId, selector, xpath, key, code, keyCode, modifiers = [] }) {
+function keyboardPress({ elementId, selector, xpath, key, code, keyCode }) {
   let target = document.activeElement || document.body;
   if (elementId || selector || xpath) {
     target = resolveElement({ elementId, selector, xpath });
@@ -527,10 +523,6 @@ function keyboardPress({ elementId, selector, xpath, key, code, keyCode, modifie
     code: resolvedCode,
     keyCode: resolvedKeyCode,
     which: resolvedKeyCode,
-    ctrlKey: modifiers.includes("Control"),
-    shiftKey: modifiers.includes("Shift"),
-    altKey: modifiers.includes("Alt"),
-    metaKey: modifiers.includes("Meta"),
     bubbles: true,
     cancelable: true,
   };

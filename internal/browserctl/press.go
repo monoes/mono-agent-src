@@ -13,22 +13,25 @@ import (
 )
 
 // `browser press`: real key events (CDP), so the browser's own default actions
-// follow — Enter submits, Tab moves the focus, arrows move a control — with one
-// rule for an agent on a page whose submits are gated: a real key is never sent
-// where it could send something without a person's approval.
+// follow — Enter submits, Tab moves the focus, arrows move the cursor.
+//
+// An agent on a page whose submits are gated gets no more than it always had,
+// so that nothing can be sent without a person's approval:
 //
 //   - Enter or Space on a submit-like control, and Enter in a field that would
 //     submit its form, are held as a Human-in-Loop item (Via ViaPress), as a
 //     click on the submit button is.
-//   - Navigation keys, editing keys in an editable element and an ordinary
-//     control's Enter or Space (what a click there would do) are real.
-//   - Everything else (Enter in a message box, letters outside a field, which a
-//     site reads as shortcuts, anything with Ctrl, Alt or Meta, a frame) stays
-//     the page-script key event it has always been, which the browser itself
-//     does nothing with.
+//   - Tab and Escape, and the arrow, Home, End and Page keys where they only
+//     move a cursor or scroll, with no modifier, are real keys: they send
+//     nothing.
+//   - Everything else is the page-script key event it has always been: the key
+//     as typed, with no modifier flags, which a page cannot take for a person's
+//     and which the browser itself does nothing with. So Enter and Space are
+//     never real there (a real one activates a control as a person does), and
+//     no chord ("Control+Enter sends") reaches a page as one.
 //
-// An agent's clipboard shortcuts are never real keys: a real paste would put
-// the user's clipboard on a page the agent can read.
+// An agent's clipboard shortcuts are never real keys anywhere: a real paste
+// would put the user's clipboard on a page the agent can read.
 
 // ViaPress marks a submit held at a key press (SubmitItem.Via).
 const ViaPress = "press"
@@ -48,6 +51,8 @@ const (
 
 // KeyPress is one key with its modifiers, ready to dispatch.
 type KeyPress struct {
+	// Raw is the key as it was typed, which a page-script event carries.
+	Raw       string
 	Key       string
 	Code      string
 	VK        int
@@ -77,7 +82,7 @@ var modifierNames = map[string]int{"alt": modAlt, "option": modAlt, "control": m
 // Escape, ArrowDown, F5, …) or one character, after any of Control+, Shift+,
 // Alt+ and Meta+.
 func ParseKey(s string) (KeyPress, error) {
-	var k KeyPress
+	k := KeyPress{Raw: s}
 	name := s
 	for {
 		i := strings.Index(name, "+")
@@ -129,8 +134,6 @@ func ParseKey(s string) (KeyPress, error) {
 	return k, nil
 }
 
-func (k KeyPress) chord() bool { return k.Modifiers&(modAlt|modControl|modMeta) != 0 }
-
 // selectsAll reports Ctrl+A or Meta+A.
 func (k KeyPress) selectsAll() bool {
 	return k.Modifiers&(modControl|modMeta) != 0 && k.Modifiers&modAlt == 0 && strings.EqualFold(k.Key, "a")
@@ -149,8 +152,8 @@ func (k KeyPress) clipboard() bool {
 
 // focusInfo is what focusJS answers.
 type focusInfo struct {
-	Kind     string      `json:"kind"` // none, field, multiline, control, frame, other
-	Editable bool        `json:"editable"`
+	Kind     string      `json:"kind"`   // none, field, multiline, choice, control, frame, other
+	Arrows   bool        `json:"arrows"` // arrow keys only move a cursor or scroll here
 	OnTarget bool        `json:"onTarget"`
 	Path     string      `json:"path"`
 	Implicit bool        `json:"implicit"`
@@ -184,7 +187,9 @@ func (s *Session) Press(ctx context.Context, db *sql.DB, selector string, k KeyP
 		}
 	}
 	synthetic := func() (bool, error) {
-		params := map[string]interface{}{"key": k.Key, "code": k.Code, "keyCode": k.VK, "modifiers": k.modifierList()}
+		// The key as typed and nothing derived from it: no modifier flags, no
+		// other spelling a page might act on.
+		params := map[string]interface{}{"key": k.Raw}
 		if selector != "" {
 			params["selector"] = selector
 		}
@@ -222,50 +227,25 @@ func (s *Session) Press(ctx context.Context, db *sql.DB, selector string, k KeyP
 		if k.Key == "Enter" && f.Implicit {
 			return hold(f.Form)
 		}
-		switch f.Kind {
-		case "control":
+		if f.Kind == "control" {
 			t, err := s.ProbeSubmit(f.Path)
 			if err != nil {
 				return false, err
 			}
-			if !t.Found {
-				return synthetic()
-			}
-			if t.Submit {
+			if t.Found && t.Submit {
 				return hold(t.Form)
 			}
-			if !k.chord() {
-				return true, s.dispatchKey(k)
-			}
-		case "field", "multiline":
-			if k.Key == " " && f.Editable && !k.chord() {
-				return true, s.dispatchKey(k)
-			}
 		}
-		return synthetic()
-	case "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown":
-		if f.Kind != "frame" && !k.chord() {
+	case "Tab", "Escape":
+		if k.Modifiers == 0 && f.Kind != "frame" {
 			return true, s.dispatchKey(k)
 		}
-	default:
-		if f.Editable && (!k.chord() || k.selectsAll()) {
+	case "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown":
+		if k.Modifiers == 0 && f.Arrows {
 			return true, s.dispatchKey(k)
 		}
 	}
 	return synthetic()
-}
-
-func (k KeyPress) modifierList() []string {
-	out := []string{}
-	for _, m := range []struct {
-		bit  int
-		name string
-	}{{modControl, "Control"}, {modShift, "Shift"}, {modAlt, "Alt"}, {modMeta, "Meta"}} {
-		if k.Modifiers&m.bit != 0 {
-			out = append(out, m.name)
-		}
-	}
-	return out
 }
 
 // dispatchKey presses and releases k as the browser's own input.

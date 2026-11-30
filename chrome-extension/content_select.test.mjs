@@ -87,11 +87,11 @@ describe("content.js on a <select>", () => {
     assert.equal(el.value, "de");
   });
 
-  it("an unknown or disabled option changes nothing and says what there is", async () => {
+  it("an unknown or disabled option changes nothing, and the error lists no options", async () => {
     const el = select();
     el.selectedIndex = 2;
     const { selectOptions } = await load(el);
-    assert.throws(() => selectOptions({ selector: "#c", values: ["Spain"] }), /no option "Spain".*Germany \| France/);
+    assert.throws(() => selectOptions({ selector: "#c", values: ["Spain"] }), (e) => /no option "Spain" in this list/.test(e.message) && !/Germany|France/.test(e.message));
     assert.throws(() => selectOptions({ selector: "#c", values: ["Nowhere"] }), /is disabled/);
     assert.equal(el.value, "fr");
     assert.deepEqual(el.events, []);

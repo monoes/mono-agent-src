@@ -125,10 +125,11 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 			"The browser gets it as a real key, so Enter submits and Tab moves the focus. Run by an\n" +
 			"agent on an allowed page that is not local, a key that would submit a form (Enter in a\n" +
 			"field, Enter or Space on a submit-like button) presses nothing: it waits for approval\n" +
-			"and the command exits 3. There, a key that could send in a way the guard cannot see\n" +
-			"(Enter in a message box, a letter outside a field, a Control/Alt/Meta shortcut) reaches\n" +
-			"only the page's scripts (\"real\": false); click the send button instead, which is held\n" +
-			"for approval. An agent's copy and paste shortcuts are never real keys.",
+			"and the command exits 3. There only Tab and Escape, and the arrow, Home, End and Page\n" +
+			"keys where they move a cursor or scroll, are real keys, without modifiers. Every other\n" +
+			"key reaches only the page's scripts, as typed and with no modifier flags\n" +
+			"(\"real\": false): use click or type instead. An agent's copy and paste shortcuts are\n" +
+			"never real keys.",
 		Example: `  monoagentcli --profile <id> browser press Escape
   monoagentcli --profile <id> browser press Enter --selector "input[name=q]"
   monoagentcli --profile <id> browser press Shift+Tab`,

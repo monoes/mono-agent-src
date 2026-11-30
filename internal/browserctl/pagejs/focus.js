@@ -6,7 +6,7 @@
   while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   const nothing = !el || el === document.body || el === document.documentElement;
   const onTarget = !__MONO_SUB__ || (!!want && !nothing && (want === el || want.contains(el)));
-  if (nothing) return { kind: "none", onTarget };
+  if (nothing) return { kind: "none", arrows: true, onTarget };
   // Inside a shadow tree nothing here can be addressed by a selector.
   if (el.getRootNode() !== document) return { kind: "other", onTarget };
 
@@ -17,18 +17,20 @@
   const controlRoles = ["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab",
     "checkbox", "radio", "switch"];
   let kind = "other";
-  let typable = false;
   if (tag === "IFRAME" || tag === "FRAME" || tag === "OBJECT" || tag === "EMBED") kind = "frame";
-  else if (tag === "INPUT" && !buttonTypes.includes(type)) { kind = "field"; typable = !el.readOnly && !el.disabled; }
-  else if (tag === "SELECT") { kind = "field"; typable = !el.disabled; }
-  // A real key on one would open the machine's own chooser.
+  else if (tag === "INPUT" && !buttonTypes.includes(type)) kind = "field";
+  else if (tag === "SELECT") kind = "choice";
   else if (tag === "INPUT" && (type === "file" || type === "color")) kind = "other";
-  else if (tag === "TEXTAREA") { kind = "multiline"; typable = !el.readOnly && !el.disabled; }
-  else if (el.isContentEditable) { kind = "multiline"; typable = true; }
+  else if (tag === "TEXTAREA" || el.isContentEditable) kind = "multiline";
   else if (tag === "INPUT" || tag === "BUTTON" || tag === "SUMMARY" || (tag === "A" && el.hasAttribute("href")) ||
     controlRoles.includes(role)) kind = "control";
 
-  const out = { kind, editable: typable, onTarget, path: cssPath(el), implicit: false };
+  // Whether the arrow, Home, End and Page keys only move a cursor or scroll:
+  // not where they change a value (a dropdown, a radio button, a slider, a
+  // number or date box).
+  const arrows = kind === "multiline" || kind === "other" ||
+    (kind === "field" && ["text", "search", "url", "tel", "email", "password"].includes(type));
+  const out = { kind, arrows, onTarget, path: cssPath(el), implicit: false };
 
   // Enter in a field (a checkbox and a radio too) submits its form without a
   // click: through the form's default button, or, with none, when the form has
