@@ -31,7 +31,7 @@ func generateTools() []tool {
 		description: "Build a workflow from a plain-language description with a local AI agent (monomind). " +
 			"The agent's workflow JSON is validated (structure, DAG, trigger, known node types) and its problems " +
 			"fed back until it passes or max_attempts turns have run; then it is saved as a new INACTIVE draft " +
-			"(save:false returns the JSON only). Returns {saved, id, name, node_count, valid, attempts, history, runtime, model, workflow}. " +
+			"(save:false returns the JSON only). Returns {saved, id, name, node_count, valid, attempts, history, runtime, model, workflow, next}. " + draftNextStep + " " +
 			"runtime \"auto\" (default) uses the first ready model of the validated roster.",
 		schema: objSchema(map[string]interface{}{
 			"description":  strParam("What the workflow should do"),
@@ -129,6 +129,7 @@ func toolWorkflowGenerate(ctx context.Context, s *Server, args json.RawMessage) 
 			return nil, err
 		}
 		out["saved"], out["id"], out["workflow"] = true, saved.ID, generate.ToFile(saved)
+		out["next"] = draftNextStep
 	}
 	return out, nil
 }

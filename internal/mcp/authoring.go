@@ -134,7 +134,7 @@ func authoringTools() []tool {
 		},
 		{
 			name:        "workflow_template_instantiate",
-			description: "Create a new, inactive, editable workflow from a bundled template, as `workflow templates use`. Returns the workflow; run it with workflow_run.",
+			description: "Create a new, inactive, editable workflow from a bundled template, as `workflow templates use`. Returns the workflow. " + draftNextStep,
 			schema: objSchema(map[string]interface{}{
 				"id": strParam("Template ID from workflow_template_list"),
 			}, "id"),
