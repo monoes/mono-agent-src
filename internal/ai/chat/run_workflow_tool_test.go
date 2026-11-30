@@ -21,8 +21,8 @@ type runResultView struct {
 }
 
 // run_workflow answers with the execution id of a run that is still going,
-// passes the input on, and dry_run starts nothing.
-func TestRunWorkflowReturnsTheExecutionAndTakesInput(t *testing.T) {
+// and dry_run starts nothing.
+func TestRunWorkflowReturnsTheExecution(t *testing.T) {
 	db := newMonoagentTestDB(t)
 	seedWorkflowWithNode(t, db, "wf-1", "node-1", `{}`)
 	mt := NewMonoagentTools(db.DB, "fake-bin", "default")
@@ -43,7 +43,7 @@ func TestRunWorkflowReturnsTheExecutionAndTakesInput(t *testing.T) {
 	}
 	mt.SetAllowRuns(true)
 
-	out, err := mt.Execute("run_workflow", `{"workflow_id":"wf-1","confirm":true,"input":{"topic":"a b"}}`)
+	out, err := mt.Execute("run_workflow", `{"workflow_id":"wf-1","confirm":true}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +52,8 @@ func TestRunWorkflowReturnsTheExecutionAndTakesInput(t *testing.T) {
 	if res.ExecutionID != "exec-42" || !res.Running || res.Ran || !strings.Contains(res.Note, "workflow cancel exec-42 --profile default") {
 		t.Fatalf("a run still going: %s", out)
 	}
-	if i := slices.Index(detached, "--input"); i < 0 || detached[i+1] != `{"topic":"a b"}` {
-		t.Fatalf("argv %v lacks the input", detached)
+	if slices.Contains(detached, "--input") {
+		t.Fatalf("argv %v carries input", detached)
 	}
 
 	detached = nil

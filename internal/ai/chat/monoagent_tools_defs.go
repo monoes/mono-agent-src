@@ -42,8 +42,7 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("run_workflow", runWorkflowDescription(mt.runsAllowed())+" Pass confirm:true to actually execute (a preview without it); execution additionally requires the session to have been started with runs explicitly enabled. A run still going after about 90 seconds answers running:true with its execution_id and goes on by itself.", map[string]interface{}{
 			"workflow_id": strParam("The workflow ID"),
 			"confirm":     boolParam("Must be true to actually execute; omit/false to preview"),
-			"input":       map[string]interface{}{"type": "object", "description": "Trigger data, available downstream as {{ $json.<field> }}"},
-			"dry_run":     boolParam("true to only validate and get the execution plan; starts nothing and ignores confirm and input"),
+			"dry_run":     boolParam("true to only validate and get the execution plan; starts nothing and ignores confirm"),
 		}, []string{"workflow_id"}),
 		def("create_workflow", "Create a new, empty workflow to add nodes to. This is the only way to build a workflow from chat — add nodes to it afterward with add_workflow_node, then run it with run_workflow.", map[string]interface{}{
 			"name":        strParam("Workflow name"),

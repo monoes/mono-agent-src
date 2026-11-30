@@ -227,10 +227,9 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 }
 
 type runWorkflowArgs struct {
-	WorkflowID string                 `json:"workflow_id"`
-	Confirm    bool                   `json:"confirm"`
-	Input      map[string]interface{} `json:"input"`
-	DryRun     bool                   `json:"dry_run"`
+	WorkflowID string `json:"workflow_id"`
+	Confirm    bool   `json:"confirm"`
+	DryRun     bool   `json:"dry_run"`
 }
 
 // runWorkflowResult is run_workflow's answer; the ids come before the output,
@@ -245,9 +244,22 @@ type runWorkflowResult struct {
 	Output      string `json:"output,omitempty"`
 }
 
-// maxRunInputBytes bounds run_workflow's input, which travels on the command
-// line.
-const maxRunInputBytes = 64 * 1024
+// refuseRunInput refuses a run_workflow call that carries input. A run the
+// chat starts of a workflow the user approved sends without a card, so data
+// the model chose would pick the recipient and the text of any send reading
+// it ({{ $json.* }}).
+func refuseRunInput(args string) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &keys); err != nil {
+		return fmt.Errorf("invalid args: %w", err)
+	}
+	for k := range keys {
+		if strings.EqualFold(k, "input") {
+			return fmt.Errorf("run_workflow takes no input: the chat cannot pass data into a run. Ask the user to run it with the input in the app or their terminal")
+		}
+	}
+	return nil
+}
 
 // runStartedLine is the line `workflow run` prints as soon as it has a run.
 var runStartedLine = regexp.MustCompile(`(?m)^Execution started: (\S+)`)
@@ -316,6 +328,9 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
+	if err := refuseRunInput(args); err != nil {
+		return "", err
+	}
 	if err := mt.checkRunGate("run_workflow"); err != nil {
 		return "", err
 	}
@@ -335,16 +350,6 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	command := []string{"workflow", "run", a.WorkflowID, "--profile", mt.ProfileID()}
 	if a.DryRun {
 		return mt.dryRunWorkflow(ctx, a.WorkflowID, command)
-	}
-	if len(a.Input) > 0 {
-		input, err := json.Marshal(a.Input)
-		if err != nil {
-			return "", fmt.Errorf("encoding input: %w", err)
-		}
-		if len(input) > maxRunInputBytes {
-			return "", fmt.Errorf("input is %d bytes, over the %d byte limit", len(input), maxRunInputBytes)
-		}
-		command = append(command, "--input", string(input))
 	}
 	out, finished, err := runDetached(ctx, runWindow(ctx), mt.selfBin, command...)
 	res := runWorkflowResult{WorkflowID: a.WorkflowID}
