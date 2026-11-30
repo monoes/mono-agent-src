@@ -80,6 +80,13 @@ type InfraReporter interface {
 	TakeInfra() []string
 }
 
+// Noter is an optional part of a Confiner: what it withheld from a criterion's program on purpose (a folder not shown), which
+// the program's output may not explain. TakeNotes returns the notes since the last call and clears them; the checker clears
+// before each criterion and adds what it reads after it to the criterion's detail, which keeps its verdict.
+type Noter interface {
+	TakeNotes() []string
+}
+
 // Checker is the real Verifier: finish.Sandbox for the machine criteria, finish.RunnerVerifier for the block-only review.
 type Checker struct {
 	cfg       Config

@@ -67,7 +67,8 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 		return nil, errors.New("sdconfine: the unit id is not 16 hex digits")
 	}
 	unit := c.unitName(id)
-	acc, err := programBinds(prog, work, accessRules{home: c.cfg.Home, uid: c.sys.uid, protect: append(append([]string(nil), c.cfg.Protect...), c.hide, c.cfg.ScratchBase), modCache: c.cfg.GoModCache})
+	acc, err := programBinds(prog, work, accessRules{home: c.cfg.Home, uid: c.sys.uid, protect: append(append([]string(nil), c.cfg.Protect...), c.hide, c.cfg.ScratchBase),
+		modCache: c.cfg.GoModCache, modCacheWithheld: c.cfg.GoModCacheWithheld})
 	if err != nil {
 		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
 	}
@@ -84,12 +85,27 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 	if c.mutate != nil {
 		props = c.mutate(props)
 	}
+	if acc.exec != "" {
+		prog = acc.exec
+	}
 	args, err := c.argvWith(props, unit, env, dir, prog, progArgs)
 	if err != nil {
 		return nil, err
 	}
 	if c.mutateArgv != nil {
 		args = c.mutateArgv(args)
+	}
+	// The bound paths were checked above; one swapped since (renamed away, a link or another folder in its place) is refused
+	// here, right before the manager gets them. A window remains between this check and the manager mounting the path: a swap
+	// in it needs a write into the bound path's folder or one above it up to the home, which the checks showed only this user
+	// or root can write, so only the same user can use it.
+	if err := acc.recheck(); err != nil {
+		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
+	}
+	if acc.note != "" {
+		c.infra.mu.Lock()
+		c.infra.notes = append(c.infra.notes, acc.note)
+		c.infra.mu.Unlock()
 	}
 	cmd.Path, cmd.Args, cmd.Env, cmd.Dir = c.runBin, append([]string{c.runBin}, args...), append([]string(nil), c.env...), "/"
 	return c.releaseFor(unit, cmd), nil

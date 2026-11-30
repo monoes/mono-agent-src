@@ -144,6 +144,15 @@ func (c *Confiner) TakeInfra() []string {
 	return out
 }
 
+// TakeNotes returns what was withheld from the programs on purpose since the last call (a module cache not shown) and clears it.
+func (c *Confiner) TakeNotes() []string {
+	c.infra.mu.Lock()
+	defer c.infra.mu.Unlock()
+	out := c.infra.notes
+	c.infra.notes = nil
+	return out
+}
+
 func (c *Confiner) reportInfra(f string, a ...any) {
 	c.infra.mu.Lock()
 	c.infra.list = append(c.infra.list, fmt.Sprintf(f, a...))

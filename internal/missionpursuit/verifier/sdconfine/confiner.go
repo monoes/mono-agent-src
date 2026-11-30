@@ -52,6 +52,9 @@ type Config struct {
 	Protect []string
 	// GoModCache is the module cache go uses for this user (UserGoModCache), bound read-only when the program is go.
 	GoModCache string
+	// GoModCacheWithheld is why the module cache is not bound (PrivateModules: it may hold private modules); go then runs
+	// without it, and the criterion's result says why (TakeNotes).
+	GoModCacheWithheld string
 }
 
 // heavyEvery is how often the heavy canaries (C8 to C11) run again: a cached proof, keyed on the property list and the systemd
@@ -72,8 +75,9 @@ type proofState struct {
 
 // infraState collects what the confinement itself got wrong (see verifier.InfraReporter); shared by a confiner and its copies.
 type infraState struct {
-	mu   sync.Mutex
-	list []string
+	mu    sync.Mutex
+	list  []string
+	notes []string // what was withheld from a program on purpose (see verifier.Noter)
 }
 
 // Confiner implements verifier.Confiner, verifier.Hider and verifier.LeftoverChecker.
@@ -107,6 +111,7 @@ var (
 	_ verifier.Confiner          = (*Confiner)(nil)
 	_ verifier.Hider             = (*Confiner)(nil)
 	_ verifier.InfraReporter     = (*Confiner)(nil)
+	_ verifier.Noter             = (*Confiner)(nil)
 	_ verifier.ManagerEnvPlanter = (*Confiner)(nil)
 	_ verifier.LeftoverChecker   = (*Confiner)(nil)
 )
