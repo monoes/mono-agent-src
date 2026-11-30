@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: the app no longer shows an unsent message as sent.** A message from a person's page that is queued for approval says so and stays in the compose box, and a message waiting for approval, rejected or failed shows its status instead of the "Sent" arrow.
 - **Fixed: the workflow builder's `delete_nodes` showed the model the deleted nodes' credentials.** Its result now masks them as every other workflow read does; the backup on disk keeps them, so a delete can still be undone.
 - **Say why you reject a send.** `hil reject <id> --note "..."` and `hil resolve <id> --reject --note "..."` store the reason on the send (at most 2000 characters, granted secret values masked); the agent that prepared it reads it with `hil show` or `hil_get`. Who may reject is unchanged. The desktop app has no note field yet.
 - **Fixed: `people.save` could save a template's own text.** When the configured `introduction`, `category` or `job_title` template rendered empty (the item lacked the key) or failed, the literal `{{ ... }}` was written over the stored value. The field is now left unchanged.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 )
 
@@ -107,7 +108,8 @@ func (a *App) MarkPersonMessageUnread(id string) error {
 
 // ComposePersonMessage sends (or drafts, when asDraft is true) an email to a
 // person via the given Outlook connection and records it on their message
-// history — `people messages compose`.
+// history — `people messages compose`. A send that was queued for approval
+// instead is an error: nothing was sent.
 func (a *App) ComposePersonMessage(personID, connectionID, subject, body string, asDraft bool) (*PersonMessage, error) {
 	if err := a.signedOut(); err != nil {
 		return nil, err
@@ -117,11 +119,18 @@ func (a *App) ComposePersonMessage(personID, connectionID, subject, body string,
 	if asDraft {
 		args = append(args, "--draft")
 	}
-	var msg PersonMessage
-	if err := a.runMonoCLI("", &msg, append(args, "--", personID)...); err != nil {
+	var res struct {
+		PersonMessage
+		Queued bool   `json:"queued"`
+		HilID  string `json:"hil_id"`
+	}
+	if err := a.runMonoCLI("", &res, append(args, "--", personID)...); err != nil {
 		return nil, err
 	}
-	return &msg, nil
+	if res.Queued {
+		return nil, fmt.Errorf("not sent: the message waits for approval in Human in Loop (item %s)", res.HilID)
+	}
+	return &res.PersonMessage, nil
 }
 
 // GetDraftPersonMessages returns all draft (unsent) outbound messages for the
