@@ -144,6 +144,10 @@ func (e *WorkflowEngine) adoptQueuedExecutions(ctx context.Context) {
 				continue
 			}
 		}
+		// A detached run is the daemon's: any other engine is short-lived.
+		if detached(exec.TriggerData) && !e.allowAllProfiles {
+			continue
+		}
 		claimed, err := e.store.ClaimQueuedExecution(dctx, id)
 		if err != nil {
 			e.logger.Warn().Err(err).Str("execution_id", id).Msg("engine: claiming queued execution")

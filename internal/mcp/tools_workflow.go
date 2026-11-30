@@ -209,6 +209,9 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		// for its own sub-workflows (this server's engine runs them and
 		// resumes it); by default any WAITING ends the wait.
 		WaitThroughSubworkflows bool `json:"wait_through_subworkflows"`
+		// Detach hands the run to the daemon; DryRun runs nothing.
+		Detach bool `json:"detach"`
+		DryRun bool `json:"dry_run"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -225,6 +228,9 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if owned, gerr := rt.store.GetWorkflow(ctx, a.ID); gerr == nil && owned != nil && !workflowOwned(owned, profileOf(ctx)) {
 		return nil, fmt.Errorf("workflow %q not found", a.ID)
 	}
+	if a.DryRun {
+		return dryRunResult(ctx, rt, a.ID)
+	}
 	engine, err := rt.ensureEngine(ctx, profileOf(ctx))
 	if err != nil {
 		return nil, err
@@ -237,9 +243,12 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		a.Input = map[string]interface{}{}
 	}
 	browserjev.MarkAICallerForServer(ctx, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), a.Input, "an MCP caller is not the user's terminal")
+	if a.Detach {
+		return runDetached(ctx, s, engine, a.ID, a.Input)
+	}
 	execID, err := engine.TriggerWorkflow(ctx, a.ID, a.Input)
 	if err != nil {
-		return nil, fmt.Errorf("trigger workflow: %w", err)
+		return nil, fmt.Errorf("trigger workflow: %w", inactiveHint(err, profileOf(ctx), a.ID))
 	}
 	s.noteStartedRun(execID)
 

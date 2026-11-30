@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **MCP: runs can outlive the server, drafts can be checked, cancelled calls end.** `workflow_run` takes `detach: true` (the daemon runs it; workflows with browser steps are refused, and a detached run uses no browser) and `dry_run: true` (validate and plan, nothing runs). The server honours `notifications/cancelled` by ending that call. Refusing an inactive workflow now says what to do next.
 - **Fixed: `connect oauth` opens the browser on Linux and Windows and keeps stdout for its result.** The flow used the macOS `open` command and printed its progress ahead of the JSON. Progress now goes to stderr, and the authorization URL is its own progress event (`{"kind":"url","message":"https://…"}`).
 - **Fixed: `connect for-node app.*` offers the connections of the node's own platform.** It used to list every connection, or those of a platform whose name the type merely contained; an `app.*` node that needs no connection now gets an empty list.
 - **Behaviour change: `node run` and MCP `node_run` resolve a node's config as a workflow does.** `{{ }}` expressions (`$json` is the first input item), `@img-` and `@secret:` references and `execute_once_per_item` now apply, so a node tested alone behaves as it does in a run. An agent's run reads a secret only under the profile's agent access, and a send that read one is refused as in a run. Literal `{{ }}` text in a field the node does not evaluate itself is now evaluated.

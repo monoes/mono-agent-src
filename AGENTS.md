@@ -875,6 +875,11 @@ existing MCP client config that relies on them.
   `wait_through_subworkflows: true` it waits through that pause, as the server
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
+  `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
+  inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
+  (`daemon_running` in the result), so it outlives the server; such a run uses
+  no browser (a browser step is refused, its sub-workflows and error workflow
+  included). `notifications/cancelled` ends a call's wait, not the run.
 - authoring, each the same steps as its command: `workflow_connect` /
   `workflow_disconnect` (`workflow connect|disconnect`), `workflow_node_update`
   (config replace, or `merge: true`) / `workflow_node_delete` (`workflow node

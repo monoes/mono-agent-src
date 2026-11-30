@@ -169,7 +169,7 @@ func allTools() []tool {
 		},
 		{
 			name:        "workflow_run",
-			description: "Trigger a saved workflow and wait (default 120s). Returns {execution_id, status, nodes:[{node_id, type, status, output_items}]}. A WAITING status means the run paused: for a Human-in-Loop node (use hil_list / hil_approve), a reply, or, unless wait_through_subworkflows is set, its own sub-workflows (check workflow_status).",
+			description: "Trigger a saved, active workflow and wait (default 120s). Returns {execution_id, status, nodes:[{node_id, type, status, output_items}]}. The run belongs to this server and stops when it does; for a long run use detach. dry_run checks any workflow, inactive drafts included, and returns its plan without running it. A WAITING status means the run paused: for a Human-in-Loop node (use hil_list / hil_approve), a reply, or, unless wait_through_subworkflows is set, its own sub-workflows (check workflow_status).",
 			schema: objSchema(map[string]interface{}{
 				"id": strParam("Workflow ID"),
 				"input": map[string]interface{}{
@@ -179,6 +179,10 @@ func allTools() []tool {
 				"timeout_seconds": map[string]interface{}{"type": "number", "description": "Wait limit in seconds (default 120, clamped to [1, 600])"},
 				"wait_through_subworkflows": map[string]interface{}{"type": "boolean",
 					"description": "Keep waiting while the run is paused only for its own sub-workflows (core.execute_workflow), which this server runs and then resumes it; a pause for a person still returns at once. Default false: any WAITING returns"},
+				"detach": map[string]interface{}{"type": "boolean",
+					"description": "Hand the run to the daemon and return its execution_id at once, so it outlives this server (daemon_running says whether one is up). Refused for a workflow with browser steps"},
+				"dry_run": map[string]interface{}{"type": "boolean",
+					"description": "Run nothing: return {valid, errors, issues, plan} for the saved workflow, as `workflow run --dry-run`"},
 			}, "id"),
 			annotations:  map[string]bool{"readOnlyHint": false},
 			mutating:     true,
