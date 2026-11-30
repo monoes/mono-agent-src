@@ -292,6 +292,20 @@ func (d Deps) newCancelCmd() *cobra.Command {
 //
 // A failed verification is returned and nothing is marked cancelled.
 func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID string) (cancelResultJSON, error) {
+	return cancelAs(ctx, db, profileID, executionID, canceller{signal: true})
+}
+
+// canceller is how much a cancel may do besides marking the runs CANCELLED.
+type canceller struct {
+	// signal stops the process recorded for a run (SIGTERM). A running
+	// engine stops a run marked CANCELLED without it.
+	signal bool
+	// mayReject, when set, is asked for each pending human review of the run:
+	// one it refuses stays pending.
+	mayReject func(ctx context.Context, itemID string) bool
+}
+
+func cancelAs(ctx context.Context, db *sql.DB, profileID, executionID string, how canceller) (cancelResultJSON, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -311,7 +325,7 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, nil
 	}
 
-	if res.PID > 0 && res.PID != os.Getpid() && !isDaemonPID(res.PID) {
+	if how.signal && res.PID > 0 && res.PID != os.Getpid() && !isDaemonPID(res.PID) {
 		signalled, err := signalWorkflowPIDStartedAt(res.PID, parseStoredTime(startedAt))
 		if err != nil {
 			return res, err
@@ -324,11 +338,14 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, fmt.Errorf("mark execution cancelled: %w", err)
 	}
 	// A cancelled run's pending reviews would otherwise stay open forever.
-	if _, err := db.ExecContext(ctx, `UPDATE hil_pending SET status='rejected', updated_at=CURRENT_TIMESTAMP WHERE execution_id=? AND status='pending' AND profile_id = ?`,
-		executionID, profileID); err != nil {
+	if err := rejectReviews(ctx, db, profileID, executionID, how.mayReject); err != nil {
 		return res, fmt.Errorf("reject pending reviews: %w", err)
 	}
-	_ = commsync.SetStatusForExecution(ctx, db, executionID, commsync.Rejected)
+	if how.mayReject == nil {
+		_ = commsync.SetStatusForExecution(ctx, db, executionID, commsync.Rejected)
+	} else {
+		_ = commsync.SetStatusForRejected(ctx, db) // only the messages of the reviews rejected above
+	}
 	res.Status = "CANCELLED"
 	// A parent waiting on this run becomes due for resume now rather than on
 	// its poll, and the run's own sub-workflow children stop with it.
@@ -340,7 +357,7 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, err
 	}
 	for _, id := range children {
-		if _, err := cancelExecution(ctx, db, profileID, id); err != nil {
+		if _, err := cancelAs(ctx, db, profileID, id, how); err != nil {
 			return res, fmt.Errorf("cancel sub-workflow execution %s: %w", id, err)
 		}
 	}

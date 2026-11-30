@@ -269,6 +269,7 @@ func allTools() []tool {
 	native = append(native, authoringTools()...)
 	native = append(native, nodeRunTool(), doctorTool())
 	native = append(native, runTools()...)
+	native = append(native, runControlTools()...)
 	native = append(native, taskTools()...)
 	native = append(native, sessionTools()...)
 	native = append(native, missionChildTools()...)

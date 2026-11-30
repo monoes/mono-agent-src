@@ -880,6 +880,9 @@ existing MCP client config that relies on them.
   `wait_through_subworkflows: true` it waits through that pause, as the server
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
+  `workflow_cancel` (stops no process; refused while the run holds a review
+  only the user decides) and `workflow_retry` (active workflows only, an
+  agent's run) control a run.
   `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
   inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
   (`daemon_running` in the result), so it outlives the server; such a run uses

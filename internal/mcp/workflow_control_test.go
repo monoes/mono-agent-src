@@ -98,7 +98,7 @@ func TestWorkflowRunDetach(t *testing.T) {
 // the server goes on serving.
 func TestCancelledNotificationEndsTheWait(t *testing.T) {
 	s := newTestServerAllowMutations(t, true)
-	id := seedMCPWorkflow(t, s, "core.wait", `{"amount":60,"unit":"seconds"}`, true)
+	id := seedMCPWorkflow(t, s, "core.wait", `{"duration":40}`, true)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	served := make(chan error, 1)
@@ -117,6 +117,19 @@ func TestCancelledNotificationEndsTheWait(t *testing.T) {
 		}
 	}
 	send(callToolReq(7, "workflow_run", map[string]interface{}{"id": id, "timeout_seconds": 50}))
+	rt, err := s.runtime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := func() (n int) {
+		_ = rt.db.DB.QueryRow(`SELECT COUNT(*) FROM workflow_executions WHERE workflow_id=? AND status='RUNNING'`, id).Scan(&n)
+		return n
+	}
+	for deadline := time.Now().Add(10 * time.Second); running() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+	}
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
 	send(request(8, "ping", nil))
 	select {
@@ -126,6 +139,9 @@ func TestCancelledNotificationEndsTheWait(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("no response to the ping")
+	}
+	if running() != 1 {
+		t.Error("cancelling the call must leave the run going")
 	}
 	start := time.Now()
 	inW.Close()
