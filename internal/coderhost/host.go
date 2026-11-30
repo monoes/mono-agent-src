@@ -294,8 +294,8 @@ func (h *Host) Tick() error {
 				}
 			}
 			// A message a master sent to a child counts with the check-ins: after CheckinLimit
-			// host-made turns in a row the child waits for a person, and it is only run for a
-			// session that is still a child.
+			// host-made turns in a row the child waits for a person (below a live open-ended run, its
+			// limits instead: checkinLimitOf), and it is only run for a session that is still a child.
 			if strings.HasPrefix(c.TurnID, MasterTurnPrefix) || c.Issuer != "" {
 				if reason := h.masterSendStillAllowed(x); reason != "" {
 					h.recheckFailed(c, reason, k, blocked)
@@ -783,14 +783,17 @@ func (h *Host) checkinStillAllowed(x Session, now time.Time) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its check-ins in a row; it waits for a person"
 	}
 	return ""
 }
 
 // answerStillAllowed re-checks, when an answer note from a master or a default is
-// about to run, that the session has not had CheckinLimit host-made turns in a row.
+// about to run, that the session has not had CheckinLimit host-made turns in a row (checkinLimitOf: below a live
+// open-ended run the run's limits apply instead).
 func (h *Host) answerStillAllowed(x Session) string {
 	settings, err := h.Store.GetSettings(x.ProfileID, x.ConversationID)
 	if err != nil {
@@ -800,7 +803,9 @@ func (h *Host) answerStillAllowed(x Session) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its host-made turns in a row; it waits for a person"
 	}
 	return ""
@@ -808,8 +813,8 @@ func (h *Host) answerStillAllowed(x Session) string {
 
 // masterSendStillAllowed re-checks, when a master's message to a child is about to
 // run, that the session is still a child of a master that has not been stopped
-// and has not had CheckinLimit host-made turns in a row without a person. It
-// returns why not, or "".
+// and has not had CheckinLimit host-made turns in a row without a person (checkinLimitOf: below a live open-ended
+// run the run's limits apply instead). It returns why not, or "".
 func (h *Host) masterSendStillAllowed(x Session) string {
 	if x.Role != "child" || x.Parent == "" {
 		return "the session is no longer a child session"
@@ -822,7 +827,9 @@ func (h *Host) masterSendStillAllowed(x Session) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its host-made turns in a row; it waits for a person"
 	}
 	return ""

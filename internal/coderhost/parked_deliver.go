@@ -243,7 +243,8 @@ func (s *Store) limitReached(c *passCtx, q Question) (bool, error) {
 		}
 		c.streakKnown, c.streak, c.pending = true, streak, s.pendingGatedAnswers(q.ProfileID, q.ConversationID)
 	}
-	return c.streak+c.pending >= c.settings.CheckinLimit, nil
+	atLimit, stop := s.streakLimit(q.ProfileID, q.ConversationID, c.settings, c.streak+c.pending)
+	return atLimit || stop != "", nil
 }
 
 // keepsFailing says whether a default for q should wait: its note has failed MaxAnswerReopens

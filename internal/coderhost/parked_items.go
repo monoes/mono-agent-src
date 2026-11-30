@@ -174,7 +174,10 @@ func (s *Store) masterBlocked(q Question) bool {
 		return true
 	}
 	streak, _, _, err := s.CheckinStreak(q.ProfileID, q.ConversationID)
-	if err != nil || streak+s.pendingGatedAnswers(q.ProfileID, q.ConversationID) >= settings.CheckinLimit {
+	if err != nil {
+		return true
+	}
+	if atLimit, stop := s.streakLimit(q.ProfileID, q.ConversationID, settings, streak+s.pendingGatedAnswers(q.ProfileID, q.ConversationID)); atLimit || stop != "" {
 		return true
 	}
 	if n, err := s.reopenCount(q.ID); err != nil || n >= MaxAnswerReopens {

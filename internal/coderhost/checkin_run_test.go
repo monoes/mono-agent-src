@@ -1,0 +1,151 @@
+package coderhost
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/monoes/mono-agent/internal/tasks"
+)
+
+// hostStreak gives conv n host-made turns in a row, the newest at the end, after a turn of the person's.
+func hostStreak(t *testing.T, st *Store, conv string, n int, from time.Time) {
+	t.Helper()
+	addTurn(t, st, conv, conv+"-person", "completed", "hi", from)
+	for i := 1; i <= n; i++ {
+		addTurn(t, st, conv, fmt.Sprintf("%s%s-%d", MasterTurnPrefix, conv, i), "completed", "x", from.Add(time.Duration(i)*time.Second))
+	}
+}
+
+// sendRuns has the master send to the child through the real path and says whether the host started the turn.
+func sendRuns(t *testing.T, h *Host, st *Store, master, child, msg string) bool {
+	t.Helper()
+	if _, err := st.SendToChild(Caller{ProfileID: "p", ConversationID: master}, child, msg); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range h.L.(*fakeLauncher).started {
+		if strings.HasSuffix(s, ":"+msg) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestASessionBelowALiveRunsBossIsNotStoppedAtTheCheckinLimit(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	settings, _ := r.st.GetSettings("p", "k1")
+	hostStreak(t, r.st, "k1", settings.CheckinLimit, t0)
+	if why := r.h.answerStillAllowed(state(t, r.st, "k1")); why != "" {
+		t.Fatalf("an answer note below a live run was held at the attended limit: %q", why)
+	}
+	if !sendRuns(t, r.h, r.st, "m", "k1", "carry on") {
+		t.Fatal("the boss's message to a session below it did not run at the attended chat's limit")
+	}
+}
+
+func TestASessionBelowARunThatIsNotLiveGetsNoHostMadeTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(t *testing.T, r *bossRig)
+	}{
+		{"stopped", func(t *testing.T, r *bossRig) {
+			r.exec(t, `UPDATE doomsday_runs SET state = 'stop-requested' WHERE profile = 'p'`)
+		}},
+		{"finished", func(t *testing.T, r *bossRig) {
+			for _, st := range []string{"stop-requested", "authority-revoked", "cleanup-pending", "quiescent"} {
+				r.exec(t, `UPDATE doomsday_runs SET state = ? WHERE profile = 'p'`, st)
+			}
+		}},
+		{"boss session ended", func(t *testing.T, r *bossRig) {
+			r.exec(t, `UPDATE task_sessions SET state = 'done' WHERE id = ?`, r.boss.ID)
+		}},
+		{"budget spent", func(t *testing.T, r *bossRig) {
+			if _, err := tasks.NewStore(r.st.db).AddSessionSpend(context.Background(), "p", r.boss.ID, 1, "the boss's turns", runOperator); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"boss paused", func(t *testing.T, r *bossRig) { r.pause(t) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newBossRig(t, 1, 1)
+			tc.stop(t, r)
+			// not even one host-made turn: the streak is 0
+			addTurn(t, r.st, "k1", "k1-person", "completed", "hi", time.Now().Add(time.Hour))
+			x := state(t, r.st, "k1")
+			if why := r.h.masterSendStillAllowed(x); why == "" {
+				t.Fatal("a message to a session below a run that is not live would run")
+			}
+			if why := r.h.answerStillAllowed(x); why == "" {
+				t.Fatal("an answer note to a session below a run that is not live would run")
+			}
+			if sendRuns(t, r.h, r.st, "m", "k1", "carry on") {
+				t.Fatal("the host ran a message to a session below a run that is not live")
+			}
+		})
+	}
+}
+
+func TestASessionInNoRunStillStopsAtTheCheckinLimit(t *testing.T) {
+	h, _, st := newHost(t)
+	m, _ := master(t, st, "coding")
+	a := spawn(t, st, m)
+	settings, _ := st.GetSettings("p", a)
+	hostStreak(t, st, a, settings.CheckinLimit, time.Now().Add(-time.Hour))
+	if why := h.answerStillAllowed(state(t, st, a)); why == "" {
+		t.Fatal("an answer note ran past the attended chat's limit")
+	}
+	if sendRuns(t, h, st, m.ConversationID, a, "again") {
+		t.Fatal("a master drove a child in no run past the limit")
+	}
+}
+
+// A profile has one run row; an earlier run's boss (an older charter and generation, its session still marked running) is
+// another run, and not a running one.
+func TestASessionOfAnotherRunThatIsNotRunningStops(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	ctx := context.Background()
+	addConversation(t, r.st, "m2", "/work/m2")
+	addConversation(t, r.st, "j1", "/work/j1")
+	ts := tasks.NewStore(r.st.db)
+	b2, err := ts.CreateSession(ctx, "p", tasks.SessionInput{Title: "boss 2", Kind: tasks.SessionKindMission, ConversationID: "m2", MaxTasks: 5}, runOperator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.exec(t, `UPDATE task_sessions SET doomsday_charter_id = 'c0', doomsday_generation = 0, client_id = ?, created_by = 'you', state = 'running' WHERE id = ?`,
+		tasks.BossClientID("f2", 1), b2.ID)
+	if err := r.st.SetRole("p", "m2", "master", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.SetRole("p", "j1", "child", "m2"); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := r.st.GetSettings("p", "j1")
+	hostStreak(t, r.st, "j1", settings.CheckinLimit, t0)
+	hostStreak(t, r.st, "k1", settings.CheckinLimit, t0)
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "j1")); !strings.Contains(why, "not running") {
+		t.Fatalf("a session of a run that is not running would get a host-made turn: %q", why)
+	}
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); why != "" {
+		t.Fatalf("the running run's session was held by the other run: %q", why)
+	}
+}
+
+func TestTheBackstopStopsASessionBelowALiveRun(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	hostStreak(t, r.st, "k1", RunCheckinBackstop-1, t0)
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); why != "" {
+		t.Fatalf("held below the backstop: %q", why)
+	}
+	addTurn(t, r.st, "k1", MasterTurnPrefix+"k1-last", "completed", "x", t0.Add(time.Hour))
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); !strings.Contains(why, "waits for a person") {
+		t.Fatalf("a session below a live run ran past %d host-made turns in a row: %q", RunCheckinBackstop, why)
+	}
+	if why := r.h.answerStillAllowed(state(t, r.st, "k1")); why == "" {
+		t.Fatal("an answer note ran past the backstop")
+	}
+}

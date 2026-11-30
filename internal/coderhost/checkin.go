@@ -165,9 +165,10 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	if now.Sub(last) < MinCheckinGap || (!lastTurnEnd.IsZero() && now.Sub(lastTurnEnd) < MinCheckinGap) || !withinActiveHours(settings.ActiveHours, now) {
 		return
 	}
-	// Enough check-ins in a row with nobody having written to this master: it waits for a person. A stuck lead that was
-	// woken as often as it may be is still reported first, so a low limit does not hide it.
-	atLimit := streak >= settings.CheckinLimit
+	// Enough check-ins in a row with nobody having written to this master: it waits for a person (checkinLimitOf). A stuck
+	// lead that was woken as often as it may be is still reported first, so a low limit does not hide it.
+	atLimit, stop := h.Store.streakLimit(m.ProfileID, m.ConversationID, settings, streak)
+	atLimit = atLimit || stop != ""
 	withMission()
 	var before snapshot
 	_ = json.Unmarshal([]byte(prev.Snapshot), &before)
