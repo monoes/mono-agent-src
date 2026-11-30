@@ -13,18 +13,15 @@
     const elements = [];
     for (const [node, actions] of byNode) {
       const e = nodes.get(node);
-      if (!e) continue;
+      if (!e || insideSecret(e)) continue;
       const kind = actions.some((a) => a.kind === "select") ? "select" : actions.some((a) => a.kind === "fill") ? "fill" : "click";
       const first = actions[0];
       const field = FIELD.has(e.tagName);
       const editor = !field && e.isContentEditable;
       const secret = field ? secretField(e, typeOf(e), String(e.value || "")) : editor && secretEditor(e);
-      let label = String(first.label || "");
-      if (kind === "select" && label.includes(" → ")) label = label.slice(0, label.indexOf(" → "));
-      // The snapshot names a box with no label by its content, and a control by
-      // what is inside it: neither may carry what a box holds.
-      if (field || editor) label = nameOf(e) || first.role || "";
-      else if (e.querySelector("input,textarea,select,[contenteditable]")) label = ownName(e) || first.role || "";
+      // Not the snapshot's own label: that one follows labels into boxes and
+      // editors, and may carry what they hold.
+      const label = nameOf(e) || first.role || "";
       const item = { kind, role: first.role || "", label: cut(label, 200), selector: cssPath(e), sig: signature(e) };
       if (kind === "select") {
         item.value = fieldValue(e).slice(0, 200);

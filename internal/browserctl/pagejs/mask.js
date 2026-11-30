@@ -10,7 +10,8 @@
   // wordsOf is the text of a label: never the content of a box or list inside it.
   const wordsOf = (node) => {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || NO_TEXT.has(node.tagName) || FIELD.has(node.tagName) || node.hasAttribute("contenteditable")) return "";
+    if (node.nodeType !== 1 || NO_TEXT.has(node.tagName) || FIELD.has(node.tagName) || node.hasAttribute("contenteditable") ||
+      insideSecret(node)) return "";
     return Array.from(node.childNodes, wordsOf).join("");
   };
   const labelText = (e) => [e.getAttribute("aria-label"), e.getAttribute("placeholder"), e.getAttribute("title"),
@@ -45,6 +46,35 @@
   // secretEditor: a rich-text box that holds a secret.
   const secretEditor = (e) => e.isContentEditable && e.hasAttribute("contenteditable") &&
     secretField(e, "contenteditable", String(e.innerText || ""));
+  const above = (e) => e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+  // insideSecret: whether e sits inside something secret: text in a secret
+  // editor, a choice of a secret dropdown. Such an element is not read, counted
+  // or waited for: even whether a selector matches it can tell the secret.
+  const insideSecret = (e) => {
+    for (let a = above(e); a; a = above(a)) {
+      if (a.tagName === "SELECT" ? secretField(a, "select-one", a.value) : secretEditor(a)) return true;
+    }
+    return false;
+  };
+  // refusal is why a read verb does not take selector, "" when it does. A
+  // [value…] attribute selector or :has() asks what a password or hidden field
+  // holds without reading it. Judged on the browser's own rewriting of the
+  // selector, so an escape or a comment hides neither.
+  const refusal = (selector) => {
+    let text;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.insertRule(selector + "{}");
+      text = sheet.cssRules[0].selectorText;
+    } catch (e) {
+      text = "";
+    }
+    if (!text) return "the browser cannot read " + selector.slice(0, 200) + " as a selector";
+    if (/\[\s*(?:(?:\*|[-\w]*)\|)?value(?![-\w])/i.test(text) || /:has\(/i.test(text)) {
+      return "a [value] attribute selector or :has() can tell what a password or hidden field holds, so this command does not take it";
+    }
+    return "";
+  };
   const childNodesOf = (e) => (e.shadowRoot ? [...e.shadowRoot.childNodes, ...e.childNodes] : e.childNodes);
   const inViewport = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
   // textOf is the visible text under root, one line per block, at most max

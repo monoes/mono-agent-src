@@ -13,6 +13,8 @@ func TestBrowserSelectAndScroll(t *testing.T) {
 	bt := newBrowserTest(t, true)
 	bt.fake.AddTab("http://localhost:3000/", "Coder · Agent", true)
 	bt.fake.On("select_option", func(c *extension.Command) (any, error) { return map[string]any{"selected": []string{"Germany"}}, nil })
+	selector := map[string]any{"found": true}
+	bt.fake.On("eval_cdp", func(*extension.Command) (any, error) { return map[string]any{"result": selector}, nil })
 	if res := bt.runJSON("select", "#c", "de"); res["selector"] != "#c" || len(res["selected"].([]any)) != 1 {
 		t.Fatalf("select = %v", res)
 	}
@@ -23,6 +25,16 @@ func TestBrowserSelectAndScroll(t *testing.T) {
 	if _, err := bt.run("select", "#c"); err == nil {
 		t.Fatal("select with no option")
 	}
+	for _, refused := range []map[string]any{{"badSelector": "a [value] one"}, {"found": false}} {
+		selector = refused
+		if _, err := bt.run("select", "#c", "de"); err == nil || len(paramsOf(bt, "select_option")) != 1 {
+			t.Fatalf("select with a refused selector: %v", err)
+		}
+		if _, err := bt.run("scroll", "#c"); err == nil || len(paramsOf(bt, extension.CmdScroll)) != 0 {
+			t.Fatalf("scroll with a refused selector: %v", err)
+		}
+	}
+	selector = map[string]any{"found": true}
 
 	bt.fake.On(extension.CmdScroll, func(c *extension.Command) (any, error) {
 		within, _ := c.Params["within"].(bool)

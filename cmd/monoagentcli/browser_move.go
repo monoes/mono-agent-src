@@ -47,6 +47,9 @@ func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
 					return err
 				}
 				sel = s
+				if err := r.s.CheckSelector(sel); err != nil {
+					return err
+				}
 				return r.s.Call(cmdSelectOption, map[string]interface{}{"selector": sel, "values": values, "append": add}, browserctl.DefaultTimeout, &done)
 			}); err != nil {
 				return err
@@ -101,6 +104,9 @@ func newBrowserScrollCmd(cfg *globalConfig) *cobra.Command {
 				if ref != "" || len(args) == 1 {
 					var err error
 					if sel, _, err = r.target(ref, args); err != nil {
+						return err
+					}
+					if err := r.s.CheckSelector(sel); err != nil {
 						return err
 					}
 				}

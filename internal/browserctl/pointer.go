@@ -10,11 +10,13 @@ import (
 
 // browser hover · back · forward.
 
-const hoverJS = `/*mono:hover*/(() => {
+var hoverJS = "/*mono:hover*/(() => {" + formLibJS + maskJS + `
   const A = __MONO_ARGS__;
-  let el;
-  try { el = document.querySelector(A.selector); } catch (e) { return { badSelector: String(e.message || e) }; }
-  if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return { found: false, hidden: !!el };
+  const refused = refusal(A.selector);
+  if (refused) return { badSelector: refused };
+  let el = document.querySelector(A.selector);
+  if (el && insideSecret(el)) el = null;
+  if (!el || !shown(el)) return { found: false, hidden: !!el };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = el.getBoundingClientRect();
   const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);

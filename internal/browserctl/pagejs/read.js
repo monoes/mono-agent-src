@@ -2,8 +2,11 @@
   // Its arguments are {mode, selector, all, limit, max, name}. Only visible
   // elements are matched.
   const A = __MONO_ARGS__;
+  const refused = refusal(A.selector);
+  if (refused) return { badSelector: refused };
   let matched;
   try { matched = Array.from(document.querySelectorAll(A.selector)); } catch (e) { return { badSelector: String(e.message || e) }; }
+  matched = matched.filter((e) => !insideSecret(e));
   const visible = matched.filter((e) => shown(e) || (e === document.body && !!e));
   const out = { url: location.href, title: maskCards(document.title).slice(0, 300), matches: visible.length,
     hidden: matched.length > 0 && visible.length === 0, items: [], truncated: false };

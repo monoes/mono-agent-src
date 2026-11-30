@@ -85,10 +85,11 @@ func (e *NoMatchError) Error() string {
 	return "no element matched " + e.Selector
 }
 
-// BadSelectorError is a selector the browser cannot parse.
+// BadSelectorError is a selector the browser cannot parse, or one that can
+// probe values that are not read.
 type BadSelectorError struct{ Reason string }
 
-func (e *BadSelectorError) Error() string { return "not a CSS selector: " + e.Reason }
+func (e *BadSelectorError) Error() string { return "selector not taken: " + e.Reason }
 
 // UnreadableAttrError is an attribute the read verbs do not hand out.
 type UnreadableAttrError struct {
@@ -182,6 +183,33 @@ func (s *Session) Read(req ReadRequest) (ReadResult, error) {
 		out.Items = append(out.Items, item)
 	}
 	return out, nil
+}
+
+var checkSelectorJS = "/*mono:selector*/(() => {" + formLibJS + maskJS + `
+  const A = __MONO_ARGS__;
+  const refused = refusal(A.selector);
+  if (refused) return { badSelector: refused };
+  const e = document.querySelector(A.selector);
+  return { found: !!e && !insideSecret(e) };
+})()`
+
+// CheckSelector holds a selector given to a command the content script runs
+// (select, scroll) to the read verbs' rules.
+func (s *Session) CheckSelector(selector string) error {
+	var got struct {
+		BadSelector string `json:"badSelector"`
+		Found       bool   `json:"found"`
+	}
+	if err := s.runPageJS(checkSelectorJS, map[string]any{"selector": selector}, &got); err != nil {
+		return err
+	}
+	switch {
+	case got.BadSelector != "":
+		return &BadSelectorError{Reason: clean(got.BadSelector, 300)}
+	case !got.Found:
+		return &NoMatchError{Selector: selector}
+	}
+	return nil
 }
 
 // runPageJS evaluates js, with args for __MONO_ARGS__, in an isolated world of
