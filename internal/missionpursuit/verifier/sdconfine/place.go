@@ -85,6 +85,9 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 	if c.mutate != nil {
 		props = c.mutate(props)
 	}
+	if acc.exec != "" {
+		prog = acc.exec
+	}
 	args, err := c.argvWith(props, unit, env, dir, prog, progArgs)
 	if err != nil {
 		return nil, err

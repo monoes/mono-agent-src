@@ -90,3 +90,37 @@ func TestPlaceWithholdsAPrivateModuleCacheAndSaysWhy(t *testing.T) {
 		t.Fatal("the notes are not cleared")
 	}
 }
+
+// A program found as a link (~/.local/bin/go into a mise install) is started by its real path: the link's folder is not bound,
+// so the unit could not start the link.
+func TestPlaceStartsAProgramFoundAsALinkByItsRealPath(t *testing.T) {
+	h := newFakeHome(t)
+	f := newFakeSys()
+	c := newConfiner(t, f, Config{Home: h.home, GoModCache: h.modCache})
+	c.sys.uid = os.Getuid()
+	bin := filepath.Join(h.home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(bin, "go")
+	if err := os.Symlink(h.gobin, link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := sandboxCmd(link, "test", "./...")
+	if _, err := c.Place(cmd); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(h.gobin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(cmd.Args)
+	if got := cmd.Args[n-3:]; got[0] != real || got[1] != "test" {
+		t.Fatalf("the unit starts %v, want %s", got, real)
+	}
+	for _, a := range cmd.Args {
+		if strings.Contains(a, bin) {
+			t.Fatalf("the link's folder reaches the unit: %s", a)
+		}
+	}
+}

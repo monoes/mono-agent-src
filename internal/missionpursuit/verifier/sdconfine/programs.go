@@ -60,7 +60,10 @@ type programAccess struct {
 	// pathDir is the program's own folder where it was bound: added LAST to the criterion's PATH, so a program that starts
 	// itself again (go test runs go) finds it and nothing of that folder shadows a system program.
 	pathDir string
-	note    string // what was withheld from the program on purpose, for the criterion's result ("" nothing)
+	// exec is the program's real path where it was bound ("" not bound): the unit starts that, since a link the program was
+	// found as (e.g. ~/.local/bin/go into a mise install) is not visible in the unit.
+	exec string
+	note string // what was withheld from the program on purpose, for the criterion's result ("" nothing)
 }
 
 // pathID is a bound path's device and inode when it was checked.
@@ -124,7 +127,7 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 		}
 	}
 	if bound {
-		acc.pathDir = filepath.Dir(real)
+		acc.pathDir, acc.exec = filepath.Dir(real), real
 	}
 	return acc, nil
 }
