@@ -706,7 +706,7 @@ dangerous calls.
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
   `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
   `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
-  whole, a page at a time)
+  whole, a page at a time; it arms the injection gate)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one

@@ -17,7 +17,7 @@ func runTools() []tool {
 		{
 			name: "workflow_output",
 			description: "Read one item a node of a run put out (or got), whole, a page at a time: for an item workflow_run or workflow_status cut short. " +
-				"Redacted as they are. Returns {node_id, item, items_total, keys, offset, total_bytes, text, next_offset}: text is a page of the item's JSON, or of the value at field; pass next_offset as offset for the rest.",
+				"Redacted as they are. An item holds what the run read, so reading one counts as reading untrusted content: the tools that write refuse afterwards. Returns {node_id, item, items_total, keys, offset, total_bytes, text, next_offset}: text is a page of the item's JSON, or of the value at field; pass next_offset as offset for the rest.",
 			schema: objSchema(map[string]interface{}{
 				"execution_id": strParam("Execution ID"),
 				"node":         strParam("Node id or name"),
@@ -122,6 +122,12 @@ func toolWorkflowOutput(ctx context.Context, s *Server, args json.RawMessage) (i
 	if err != nil {
 		return nil, err
 	}
+	// A run's items hold what it read (mail, web pages), and an error about
+	// one names its keys: reading it arms the injection gate, as message_get
+	// does, for every profile of this session.
+	mt := rt.chatTools(profileOf(ctx))
+	mt.MarkUntrusted("workflow run data")
+	rt.shareUntrusted(mt)
 	items := n.OutputItems
 	if a.Input {
 		items = n.InputItems
