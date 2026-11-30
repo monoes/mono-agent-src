@@ -42,7 +42,8 @@ func (d Deps) hilSendError(err error) error {
 	case errors.Is(err, hilsend.ErrNotSend):
 		return d.InvalidInput("that Human-in-Loop item is not a send item")
 	case errors.Is(err, hilsend.ErrAlwaysLabel), errors.Is(err, hilsend.ErrNoText), errors.Is(err, hilsend.ErrNoSubject),
-		errors.Is(err, hilsend.ErrUnreviewable), errors.Is(err, hilsend.ErrChanged), errors.Is(err, hilsend.ErrDecided):
+		errors.Is(err, hilsend.ErrUnreviewable), errors.Is(err, hilsend.ErrChanged), errors.Is(err, hilsend.ErrDecided),
+		errors.Is(err, hilsend.ErrNoteTooLong), errors.Is(err, hilsend.ErrNoteOnApproval):
 		return d.InvalidInput(err.Error())
 	}
 	return err
@@ -75,6 +76,9 @@ func (d Deps) printSend(cmd *cobra.Command, p hilsend.Payload) error {
 	fmt.Fprintf(w, "%s\n", hilsend.Friendly(p.Text))
 	if p.Error != "" {
 		fmt.Fprintf(w, "Error: %s\n", p.Error)
+	}
+	if p.Note != "" {
+		fmt.Fprintf(w, "Note: %s\n", hilsend.OneLine(p.Note))
 	}
 	return nil
 }
@@ -135,7 +139,7 @@ func (d Deps) resolveSend(cmd *cobra.Command, st hilsend.Store, id string, appro
 
 func (d Deps) newHILResolveCmd() *cobra.Command {
 	var approve, reject, always bool
-	var text, subject string
+	var text, subject, note string
 	cmd := &cobra.Command{
 		Use:   "resolve <id>",
 		Short: "Approve or reject a send an agent prepared (operator only)",
@@ -155,7 +159,10 @@ func (d Deps) newHILResolveCmd() *cobra.Command {
 			if reject && (cmd.Flags().Changed("edit-text") || cmd.Flags().Changed("edit-subject") || always) {
 				return d.InvalidInput("--edit-text, --edit-subject and --always-allow only go with --approve")
 			}
-			var edit hilsend.Edit
+			if approve && cmd.Flags().Changed(noteFlag) {
+				return d.InvalidInput("--note only goes with --reject")
+			}
+			edit := hilsend.Edit{Note: note}
 			if cmd.Flags().Changed("edit-text") {
 				edit.Text = &text
 			}
@@ -172,6 +179,7 @@ func (d Deps) newHILResolveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&text, "edit-text", "", "Replace the text before sending")
 	cmd.Flags().StringVar(&subject, "edit-subject", "", "Replace the subject before sending")
 	cmd.Flags().BoolVar(&always, "always-allow", false, "Also allow this destination for good (approve only)")
+	cmd.Flags().StringVar(&note, noteFlag, "", noteUsage+" (reject only)")
 	return cmd
 }
 
@@ -430,6 +438,19 @@ func (d Deps) newHILAllowCmd() *cobra.Command {
 	return cmd
 }
 
+// noteFlag is why a send is rejected, which the agent that prepared it can read.
+const noteFlag = "note"
+
+const noteUsage = "Why you reject the send; stored on it for whoever prepared it to read (hil show), at most 2000 characters"
+
+// noteOf is the command's --note, "" for none or a command without it.
+func noteOf(cmd *cobra.Command) string {
+	if f := cmd.Flags().Lookup(noteFlag); f != nil {
+		return f.Value.String()
+	}
+	return ""
+}
+
 // delegateSendResolve routes the older `hil approve|reject <id>` to the send
 // path when id is a send item. handled is false for an ordinary HIL item.
 func (deps Deps) delegateSendResolve(cmd *cobra.Command, db *sql.DB, id string, approve bool, data string) (handled bool, err error) {
@@ -449,6 +470,9 @@ func (deps Deps) delegateSendResolve(cmd *cobra.Command, db *sql.DB, id string, 
 		edit = hilsend.Edit{Text: d.Text, Subject: d.Subject}
 	}
 	edit.IfDigest = ifDigest(cmd)
+	if !approve {
+		edit.Note = noteOf(cmd)
+	}
 	return true, deps.resolveSend(cmd, st, id, approve, edit, false)
 }
 

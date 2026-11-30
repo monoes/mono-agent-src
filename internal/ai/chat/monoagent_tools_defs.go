@@ -39,9 +39,10 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 			"workflow_id": strParam("The workflow ID"),
 			"active":      boolParam("true to activate, false to deactivate"),
 		}, []string{"workflow_id", "active"}),
-		def("run_workflow", runWorkflowDescription(mt.runsAllowed())+" Pass confirm:true to actually execute (a preview without it); execution additionally requires the session to have been started with runs explicitly enabled.", map[string]interface{}{
+		def("run_workflow", runWorkflowDescription(mt.runsAllowed())+" Pass confirm:true to actually execute (a preview without it); execution additionally requires the session to have been started with runs explicitly enabled. A run still going after about 90 seconds answers running:true with its execution_id and goes on by itself.", map[string]interface{}{
 			"workflow_id": strParam("The workflow ID"),
 			"confirm":     boolParam("Must be true to actually execute; omit/false to preview"),
+			"dry_run":     boolParam("true to only validate and get the execution plan; starts nothing and ignores confirm"),
 		}, []string{"workflow_id"}),
 		def("create_workflow", "Create a new, empty workflow to add nodes to. This is the only way to build a workflow from chat — add nodes to it afterward with add_workflow_node, then run it with run_workflow.", map[string]interface{}{
 			"name":        strParam("Workflow name"),
@@ -50,12 +51,26 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("list_node_types", "List available workflow node types, optionally filtered by category (e.g. instagram, linkedin, x, tiktok, http, control, data). Call this before add_workflow_node if you don't already know the exact node_type string to use.", map[string]interface{}{
 			"category": strParam("Optional category filter"),
 		}, nil),
-		def("add_workflow_node", "Add a node to a workflow. node_type is \"<platform>.<action>\" for social-platform automation (e.g. \"instagram.like_posts\", \"linkedin.send_dms\" — see list_node_types), or a plain type for other categories (e.g. \"http.request\"). config is a JSON object of that node type's settings — common browser-automation fields are username/credential_id (session identity), targets (list of profile URLs/usernames to act on), keywords, message.", map[string]interface{}{
+		def("add_workflow_node", "Add a node to a workflow, then wire it with connect_workflow_nodes. Call get_node_schema first for its config keys; the result lists the new node's validation issues. node_type is \"<platform>.<action>\" for social-platform automation (e.g. \"instagram.like_posts\", \"linkedin.send_dms\" — see list_node_types), or a plain type for other categories (e.g. \"http.request\"). config is a JSON object of that node type's settings — common browser-automation fields are username/credential_id (session identity), targets (list of profile URLs/usernames to act on), keywords, message.", map[string]interface{}{
 			"workflow_id": strParam("The workflow ID to add the node to"),
 			"node_type":   strParam("The node type, e.g. instagram.like_posts"),
 			"name":        strParam("A human-readable name for this node"),
 			"config":      map[string]interface{}{"type": "object", "description": "Node configuration matching the node type's schema"},
 		}, []string{"workflow_id", "node_type", "name"}),
+
+		def("get_node_schema", "Get the config schema (field keys, types, required fields, outputs) of one node type. Call this before add_workflow_node.", map[string]interface{}{
+			"node_type": strParam("The node type, e.g. http.request or trigger.schedule"),
+		}, []string{"node_type"}),
+		def("connect_workflow_nodes", "Connect one node's output to another node's input in an inactive workflow.", map[string]interface{}{
+			"workflow_id":    strParam("The workflow ID"),
+			"source_node_id": strParam("The node the data comes from"),
+			"target_node_id": strParam("The node it goes to"),
+			"source_handle":  strParam("Source output handle (default \"main\"; e.g. \"true\"/\"false\" for a condition)"),
+			"target_handle":  strParam("Target input handle (default \"main\")"),
+		}, []string{"workflow_id", "source_node_id", "target_node_id"}),
+		def("validate_workflow", "Check a workflow before running it: structure, triggers, node types, required config fields and expressions. Returns valid plus errors, warnings and issues; changes nothing.", map[string]interface{}{
+			"workflow_id": strParam("The workflow ID"),
+		}, []string{"workflow_id"}),
 
 		// Vault (media: images, audio, video, and other files)
 		def("list_vault_items", "List the media vault: images, audio, video and other files stored in it (each has a kind: image, audio or video)", map[string]interface{}{
@@ -64,16 +79,14 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_vault_item_path", "Resolve a vault item id to its filesystem path", map[string]interface{}{
 			"vault_id": strParam("Vault item id, e.g. img-001"),
 		}, []string{"vault_id"}),
-		def("search_profile_documents", "Search the user's uploaded profile documents (résumé, cover letters, etc.) for relevant content.", map[string]interface{}{
-			"query": strParam("Search query"),
-		}, []string{"query"}),
-		def("save_document", "Save generated content — a report, summary, write-up, or other deliverable — as a real file in this profile's docs/ folder. It appears in the Documents vault within a few seconds. Use this whenever you're asked to produce, deliver, or hand off a document; don't just print long deliverable content inline in chat. Only "+allowedDocumentExtensionsText()+" filenames are accepted (matches what the Documents vault indexes). For a styled report, use either .md, or a self-contained .html file with inline <style> and no external resources — the vault preview renders it in a sandboxed frame that strips out any <script>, so treat it as static markup only, never something that needs JavaScript to display correctly. Include the topic and date in the filename (e.g. \"iran-war-debate-2026-09-11.md\") since an exact-duplicate filename is refused rather than overwritten.", map[string]interface{}{
+		def("search_profile_documents", "Search everything the profile saved — uploaded and generated documents, files in its folder and captured web pages — for ranked passages, each with its document id.", ProfileSearchParams(), []string{"query"}),
+		def("save_document", "Save generated content — a report, summary, write-up, or other deliverable — as a real file in this profile's docs/ folder. It is registered in the Documents vault and indexed for search_profile_documents; the result says whether indexing worked. Use this whenever you're asked to produce, deliver, or hand off a document; don't just print long deliverable content inline in chat. Only "+allowedDocumentExtensionsText()+" filenames are accepted (matches what the Documents vault indexes). For a styled report, use either .md, or a self-contained .html file with inline <style> and no external resources — the vault preview renders it in a sandboxed frame that strips out any <script>, so treat it as static markup only, never something that needs JavaScript to display correctly. Include the topic and date in the filename (e.g. \"iran-war-debate-2026-09-11.md\") since an exact-duplicate filename is refused rather than overwritten.", map[string]interface{}{
 			"filename": strParam("File name including extension, e.g. \"iran-war-debate-2026-09-11.md\". Any directory portion is stripped — it always lands directly in docs/."),
 			"content":  strParam("The full file content to write, as UTF-8 text."),
 		}, []string{"filename", "content"}),
-		def("save_image", "Save an image — a generated graphic, banner, photo, icon, or diagram — into this profile's media vault so it appears in the Media Vault immediately. Provide the filename (e.g. \"banner.png\", \"icon.svg\") and image content (base64-encoded image bytes, SVG markup, or a local file path). Supported formats: png, jpg, jpeg, gif, webp, svg, bmp, ico.", map[string]interface{}{
+		def("save_image", "Save an image — a generated graphic, banner, photo, icon, or diagram — into this profile's media vault so it appears in the Media Vault immediately. Provide the filename (e.g. \"banner.png\", \"icon.svg\") and the image content itself (base64-encoded image bytes or SVG markup; a file path is not accepted). Supported formats: png, jpg, jpeg, gif, webp, svg, bmp, ico.", map[string]interface{}{
 			"filename": strParam("Image filename with extension (e.g. \"header.png\", \"diagram.svg\"). Any directory portion is stripped."),
-			"content":  strParam("Image data: base64-encoded binary data (with or without data:image/...;base64, prefix), raw SVG markup, or local file path."),
+			"content":  strParam("Image data: base64-encoded binary data (with or without data:image/...;base64, prefix) or raw SVG markup. Not a file path."),
 			"label":    strParam("Optional human-readable label or description for the image."),
 		}, []string{"filename", "content"}),
 
@@ -88,12 +101,13 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 			"notes":    strParam("Optional notes"),
 		}, []string{"kind", "name", "fields"}),
 		def("update_secret", "Update a credential entry's metadata or fields (values are write-only)", map[string]interface{}{
-			"id":       strParam("Secret entry id"),
-			"name":     strParam("New name (omit to leave unchanged)"),
-			"username": strParam("New username (omit to leave unchanged)"),
-			"url":      strParam("New URL (omit to leave unchanged)"),
-			"notes":    strParam("New notes (omit to leave unchanged)"),
-			"fields":   map[string]interface{}{"type": "object", "description": "Fields to add/overwrite (omit to leave unchanged)"},
+			"id":             strParam("Secret entry id"),
+			"name":           strParam("New name (omit to leave unchanged)"),
+			"username":       strParam("New username (omit to leave unchanged)"),
+			"url":            strParam("New URL (omit to leave unchanged)"),
+			"notes":          strParam("New notes (omit to leave unchanged)"),
+			"fields":         map[string]interface{}{"type": "object", "description": "The entry's whole new field set (omit to leave unchanged). One that leaves out a field the entry has is refused"},
+			"replace_fields": boolParam("true to drop the fields that fields leaves out"),
 		}, []string{"id"}),
 		def("delete_secret", "Delete a credential entry", map[string]interface{}{
 			"id": strParam("Secret entry id"),
@@ -108,23 +122,20 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_person", "Get a person's full record", map[string]interface{}{
 			"person_id": strParam("Person ID"),
 		}, []string{"person_id"}),
-		def("upsert_person", "Create a person, or update one if platform_username+platform already exists", map[string]interface{}{
+		def("upsert_person", "Create a person, or update one if platform_username+platform already exists. An update changes only the fields you pass; an empty string clears one. A new introduction for an approved person puts them back in the review queue.", map[string]interface{}{
 			"platform_username": strParam("Username on the platform"),
 			"platform":          strParam("Platform, e.g. instagram, linkedin"),
-			"full_name":         strParam("Optional full name"),
-			"category":          strParam("Optional category"),
-			"job_title":         strParam("Optional job title"),
-			"introduction":      strParam("Optional drafted outreach message (not the profile bio)"),
+			"full_name":         strParam("Optional full name (omit to leave unchanged)"),
+			"category":          strParam("Optional category (omit to leave unchanged)"),
+			"job_title":         strParam("Optional job title (omit to leave unchanged)"),
+			"introduction":      strParam("Optional drafted outreach message, not the profile bio (omit to leave unchanged)"),
 		}, []string{"platform_username", "platform"}),
 		def("delete_person", "Delete a person from the CRM", map[string]interface{}{
 			"person_id": strParam("Person ID"),
 		}, []string{"person_id"}),
 
 		// Communications
-		def("list_messages", "List message/interaction history, optionally for one person", map[string]interface{}{
-			"person_id": strParam("Optional: limit to one person"),
-			"limit":     intParam("Max results (default 50)"),
-		}, nil),
+		def("list_messages", "List message/interaction history, newest first, with sender and a snippet of each; filter and page it. truncated:true means more match", messageListParams(), nil),
 		def("get_message", "Get a single message's full body", map[string]interface{}{
 			"message_id": strParam("Message ID"),
 		}, []string{"message_id"}),

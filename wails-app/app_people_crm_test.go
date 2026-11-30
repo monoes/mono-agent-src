@@ -123,6 +123,20 @@ esac
 	}
 }
 
+// A send the CLI queued for approval is not a sent message: the binding fails
+// and says where it waits.
+func TestComposeQueuedSendIsAnError(t *testing.T) {
+	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, `echo '{"queued":true,"sent":false,"hil_id":"hil-7","state":"pending","status":"pending_approval","hil_ref":"hil-7"}'
+`))
+	a := newTestApp(t)
+	a.ctx = context.Background()
+	a.selectForTest("work")
+	m, err := a.ComposePersonMessage("p1", "outlook", "Hi", "b", false)
+	if m != nil || err == nil || !strings.Contains(err.Error(), "not sent") || !strings.Contains(err.Error(), "hil-7") {
+		t.Fatalf("ComposePersonMessage = %+v, %v", m, err)
+	}
+}
+
 // The compose and draft bindings go through `people messages …`.
 func TestPersonMessageWriteBindingsShellOut(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args.log")

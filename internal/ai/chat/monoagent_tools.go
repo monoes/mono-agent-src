@@ -205,7 +205,7 @@ func pageReadAllows(name string) bool {
 // without their own gate call (workflows, secrets, orgs, people). They are
 // refused once untrusted content has entered the session.
 var injectionGatedTools = map[string]bool{
-	"create_workflow": true, "add_workflow_node": true, "set_workflow_active": true, "delete_workflow": true,
+	"create_workflow": true, "add_workflow_node": true, "connect_workflow_nodes": true, "set_workflow_active": true, "delete_workflow": true,
 	"add_secret": true, "update_secret": true, "delete_secret": true,
 	"create_org": true, "add_org_role": true, "update_org_role": true, "set_role_reports_to": true, "remove_org_role": true,
 	"upsert_person": true, "delete_person": true,
@@ -400,6 +400,12 @@ func (mt *MonoagentTools) ExecuteContext(ctx context.Context, name string, args 
 		return mt.listNodeTypes(args)
 	case "add_workflow_node":
 		return mt.addWorkflowNode(args)
+	case "get_node_schema":
+		return mt.getNodeSchema(args)
+	case "connect_workflow_nodes":
+		return mt.connectWorkflowNodes(args)
+	case "validate_workflow":
+		return mt.validateWorkflow(args)
 	case "list_vault_items":
 		return mt.listVaultItems(args)
 	case "get_vault_item_path":

@@ -163,16 +163,17 @@ func (s Store) claimOnce(ctx context.Context, id string, always bool, edit Edit)
 }
 
 // reject marks a pending item rejected; false when it was not pending.
-func (s Store) reject(ctx context.Context, id, ifDigest string) (Payload, bool, error) {
+func (s Store) reject(ctx context.Context, id, ifDigest, note string) (Payload, bool, error) {
+	note = s.maskNote(ctx, note)
 	for attempt := 0; ; attempt++ {
-		p, done, retry, err := s.rejectOnce(ctx, id, ifDigest)
+		p, done, retry, err := s.rejectOnce(ctx, id, ifDigest, note)
 		if !retry || attempt >= 1 {
 			return p, done, err
 		}
 	}
 }
 
-func (s Store) rejectOnce(ctx context.Context, id, ifDigest string) (Payload, bool, bool, error) {
+func (s Store) rejectOnce(ctx context.Context, id, ifDigest, note string) (Payload, bool, bool, error) {
 	r, err := s.find(ctx, id)
 	if err != nil {
 		return Payload{}, false, false, err
@@ -187,7 +188,7 @@ func (s Store) rejectOnce(ctx context.Context, id, ifDigest string) (Payload, bo
 	if ifDigest != "" && Digest(r.ro, r.ed, r.nc) != ifDigest {
 		return p, false, false, fmt.Errorf("send item %s: %w", p.ID, ErrChanged)
 	}
-	rp.ResolvedAt = now()
+	rp.ResolvedAt, rp.Note = now(), note
 	raw, _ := json.Marshal(rp)
 	res, err := s.DB.ExecContext(ctx,
 		`UPDATE hil_pending SET status = 'rejected', node_config = ?, updated_at = CURRENT_TIMESTAMP
@@ -200,7 +201,7 @@ func (s Store) rejectOnce(ctx context.Context, id, ifDigest string) (Payload, bo
 		cur, gerr := s.Get(ctx, p.ID)
 		return cur, false, cur.State == StatePending, gerr
 	}
-	p.State, p.ResolvedAt = StateRejected, rp.ResolvedAt
+	p.State, p.ResolvedAt, p.Note = StateRejected, rp.ResolvedAt, rp.Note
 	s.commsStatus(ctx, p.ID, commsync.Rejected, commsync.Detail{})
 	return p, true, false, nil
 }

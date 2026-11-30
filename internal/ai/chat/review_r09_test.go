@@ -14,7 +14,7 @@ func TestInjectionGateCoversMutatingTools(t *testing.T) {
 	mt := newOrgTestTools(t)
 	mt.markSyncedCommsSeen()
 	for _, name := range []string{
-		"create_workflow", "add_workflow_node", "set_workflow_active", "delete_workflow",
+		"create_workflow", "add_workflow_node", "connect_workflow_nodes", "set_workflow_active", "delete_workflow",
 		"add_secret", "update_secret", "delete_secret",
 		"create_org", "add_org_role", "update_org_role", "set_role_reports_to", "remove_org_role",
 		"upsert_person", "delete_person",

@@ -23,6 +23,7 @@ func TestEveryReaderOfACardsTextIsAccountedFor(t *testing.T) {
 		"internal/cli/hil/hil.go":                "hilscrub.Ensure(",
 		"internal/httpapi/handlers_nodes_hil.go": "hilscrub.Ensure(",
 		"internal/mcp/tools_nodes_hil.go":        "hilscrub.Ensure(",
+		"internal/mcp/hil_read_tools.go":         "hilscrub.Ensure(",
 		"internal/orgdecide/hil.go":              "hilscrub.Ensure(",
 	}
 	exempt := map[string]string{

@@ -195,7 +195,7 @@ func (r row) payload() (Payload, replay, error) {
 	p.Text, p.Subject = ed.Text, ed.Subject
 	p.ID = r.id
 	p.State = stateOf(r.status)
-	p.Error, p.ResolvedAt = rp.Error, rp.ResolvedAt
+	p.Error, p.ResolvedAt, p.Note = rp.Error, rp.ResolvedAt, rp.Note
 	if len(rp.Result) > 0 {
 		_ = json.Unmarshal(rp.Result, &p.Result)
 	}

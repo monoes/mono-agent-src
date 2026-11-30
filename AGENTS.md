@@ -290,7 +290,9 @@ The desktop app does everything through these commands; they are equally usable 
   - `profile list|get|create [--root-dir] [--icon]`
   - `profile folder <id>`, `profile move [--check] <id> <dir>` (moves images and documents) and `profile projects`
   - `profile documents list|get|capture|index|rm`, and `profile documents sync`, which scans the profile folder and reconciles documents
-  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
+  - `profile search-knowledge "<query>" [--limit N] [--tag T] [--source documents|captures]` ranks passages, each with its document id; `profile search-memory "<query>"` searches the knowledge graph (people, messages, media, run outcomes)
+  - `profile documents capture <id> --part readable|summary|transcript|meta|screenshot [--offset N] [--limit N]` reads one section of a capture (characters; `next_offset` says where the rest starts), without the inlined screenshot
+  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before; `--documents` adds the other documents (uploads, saved and discovered files). The `save_document` tool indexes what it saves. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
 - **Chat:**
   - `chat history list|show|create|turns|turn|events|delete|finish|refused|reconcile`, scoped to the profile named by `--profile` (`reconcile` sweeps every profile).
   - `chat history create --runtime R [--model M] [--workflow W] [--mode coder --cwd DIR|--coder-root|--new-workspace]` makes a conversation (coder mode: see "Coder mode" below), `chat history turns <conv> [--cursor] [--limit]` pages its turns, and `chat history events <conv> <turn> [--after-seq N] [--limit N]` returns the events with the turn's status.
@@ -717,9 +719,18 @@ dangerous calls.
   service and need mutations allowed)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
-  description for values), `node_schema`
-- `hil_list`
-- `vault_item_list`, `vault_item_get_path`, `profile_document_search`
+  description for values — and `search`, words found in the type or title),
+  `node_schema`
+- `hil_list` (pending items; a send's item adds `kind` and who it goes to),
+  `hil_get` (one item in any state), `hil_sends` (send items by `state` or
+  `prepared_by`, newest first): what became of a send, without deciding it.
+  Reading items (and a session task's artifacts in `task_get`) counts as
+  untrusted content for the session
+- `vault_item_list`, `vault_item_get_path`, `profile_document_search` (`limit`,
+  `tags`, `source`; each passage names its document id), `document_list`,
+  `document_get` (text in sections; a capture's parts), `memory_search` (the
+  knowledge graph). Reading documents or the graph counts as untrusted content
+  for the session; reply tokens and secrets are hidden
 - `secret_list` (metadata only — no tool returns a secret; `api_key_create`,
   `api_key_update` and `api_key_revoke` change no key, below).
   Printing a decrypted secret is the operator's only
@@ -929,7 +940,8 @@ existing MCP client config that relies on them.
   be combined with `--api-only`, `--tasks-only` or `--grant`
 - `hil_approve`, `hil_reject`
 - `secret_add`, `secret_update`, `secret_delete`
-- `person_upsert`, `person_delete`
+- `person_upsert` (changes only the fields passed), `person_delete`
+- `document_save` (a new text file in the profile's `docs/`, indexed for search)
 - `org_create`, `org_role_add`, `org_role_update`,
   `org_role_set_reports_to`, `org_role_remove`, `org_reload`
 - `org_automation_add`, `org_grant_set`, `org_autonomy_set` (the last two only
@@ -4432,6 +4444,14 @@ Human-in-Loop item stays open to agents. A new item records the decision
 either way (`"outbound"` in its node config); one queued before that was
 recorded counts as one that sends, whatever comes after it, so it is the
 user's until decided.
+
+An agent's `people messages compose|reply` is queued the same way. With
+`--json` it exits 0 with `{"queued":true,"sent":false,"hil_id":...,
+"state":"pending"}`; without `--json`, and in a process a workflow step
+started, it exits non-zero and names the item. Either way nothing was sent. `send-draft` still fails when held. When the user rejects a send they
+may say why (`hil reject <id> --note "..."` or `hil resolve <id> --reject
+--note "..."`, at most 2000 characters, send items only); the note is on the
+item (`hil show`, MCP `hil_get`).
 
 The same goes for a reply link a waiting node is answered through (a
 `sendAndWait` message's Approve/Disapprove or form link, `core.wait`'s resume

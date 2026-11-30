@@ -236,6 +236,12 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 
 		if effectiveCanvasID != "" {
 			canvas = aichat.NewCanvasTools(db.DB, profileID)
+			// Edits reach the workflow's file copy, which runs read.
+			if home, err := os.UserHomeDir(); err == nil {
+				if wfs := chatWorkflowStore(db, home); wfs != nil {
+					canvas.SetWorkflowStore(wfs)
+				}
+			}
 			nodeTypes = registryNodeTypes(db.DB)
 			canvas.SetNodeTypes(nodeTypes)
 			if err := canvas.CheckWorkflowOwnership(effectiveCanvasID); err != nil {

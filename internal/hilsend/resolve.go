@@ -51,6 +51,9 @@ func (e Edit) notMade(p Payload) error {
 type Edit struct {
 	Text, Subject *string
 	IfDigest      string
+	// Note is why the item is rejected, stored on it (rejection only; at
+	// most MaxNoteRunes).
+	Note string
 }
 
 // Resolve approves or rejects a send item.
@@ -63,8 +66,15 @@ type Edit struct {
 // Rejecting never runs anything. always (approve only) also remembers the
 // destination so later sends to it from an agent go out without a card.
 func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, always bool, run Runner) (Payload, error) {
+	if approve && edit.Note != "" {
+		return Payload{}, ErrNoteOnApproval
+	}
 	if !approve {
-		p, done, err := st.reject(ctx, id, edit.IfDigest)
+		note, err := checkNote(edit.Note)
+		if err != nil {
+			return Payload{}, err
+		}
+		p, done, err := st.reject(ctx, id, edit.IfDigest, note)
 		if err == nil && !done {
 			err = edit.notMade(p)
 		}
