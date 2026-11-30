@@ -172,33 +172,82 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 }
 
 func newBrowserWaitCmd(cfg *globalConfig) *cobra.Command {
-	var timeout time.Duration
+	var timeout, idle time.Duration
+	var w browserctl.WaitFor
+	var load bool
 	cmd := &cobra.Command{
-		Use:     "wait <selector>",
-		Short:   "Wait until an element matching a CSS selector is on the page",
-		Example: "  monoagentcli --profile <id> browser wait \".toast.success\" --timeout 20s",
-		Args:    cobra.ExactArgs(1),
+		Use:   "wait [<selector>]",
+		Short: "Wait for an element, text, a page load, an address or a quiet network",
+		Long: "Wait for one thing: the element a selector matches; --text on the page (within the\n" +
+			"selector, when one is given); --gone, no visible element matching; --any, one of\n" +
+			"several elements visible (repeat it); --url, the tab's address (a part of it, or a\n" +
+			"pattern with *); --load, the page loaded; --idle, loaded and no request finished for\n" +
+			"that long. Prints what matched; exit 2 when the time is up.",
+		Example: `  monoagentcli --profile <id> browser wait ".toast.success" --timeout 20s
+  monoagentcli --profile <id> browser wait --text "Order placed"
+  monoagentcli --profile <id> browser wait --gone ".spinner"
+  monoagentcli --profile <id> browser wait --url "*/dashboard*"
+  monoagentcli --profile <id> --json browser wait --any ".result" --any ".empty"`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if timeout <= 0 {
 				return errInvalidInput("--timeout must be positive")
+			}
+			if idle < 0 || (cmd.Flags().Changed("idle") && idle == 0) {
+				return errInvalidInput("--idle must be positive")
+			}
+			w.Idle = idle
+			asked := 0
+			for _, on := range []bool{w.Text != "", w.Gone != "", len(w.Any) > 0, w.URL != "", load, w.Idle > 0} {
+				if on {
+					asked++
+				}
+			}
+			if len(args) == 1 {
+				w.Selector = args[0]
+			}
+			switch {
+			case asked > 1:
+				return errInvalidInput("wait for one thing: --text, --gone, --any, --url, --load or --idle")
+			case asked == 0 && w.Selector == "":
+				return errInvalidInput("name what to wait for: a selector, or --text, --gone, --any, --url, --load or --idle")
+			case asked == 1 && w.Selector != "" && w.Text == "":
+				return errInvalidInput("a selector goes with --text only")
 			}
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
 				return err
 			}
 			defer r.Close()
+			matched := w.Selector
 			if err := r.act(func() error {
-				_, err := r.s.Send(extension.CmdWaitElement, map[string]interface{}{"selector": args[0], "timeout": timeout.Milliseconds()}, timeout+5*time.Second)
+				switch {
+				case asked == 0:
+					_, err := r.s.Send(extension.CmdWaitElement, map[string]interface{}{"selector": w.Selector, "timeout": timeout.Milliseconds()}, timeout+5*time.Second)
+					return err
+				case load:
+					matched = "load"
+					_, err := r.s.Send(extension.CmdWaitLoad, map[string]interface{}{"timeout": timeout.Milliseconds()}, timeout+5*time.Second)
+					return err
+				}
+				var err error
+				matched, err = r.s.Wait(cmd.Context(), w, timeout)
 				return err
 			}); err != nil {
 				return err
 			}
-			return r.out(map[string]any{"tabId": r.s.TabID(), "found": args[0]}, func() {
-				fmt.Fprintf(cmd.OutOrStdout(), "Found %s\n", args[0])
+			return r.out(map[string]any{"tabId": r.s.TabID(), "found": matched, "url": r.s.URL()}, func() {
+				fmt.Fprintf(cmd.OutOrStdout(), "Found %s\n", matched)
 			})
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Second, "How long to wait")
+	cmd.Flags().StringVar(&w.Text, "text", "", "Wait for this visible text")
+	cmd.Flags().StringVar(&w.Gone, "gone", "", "Wait until no visible element matches this selector")
+	cmd.Flags().StringArrayVar(&w.Any, "any", nil, "Wait for any of these selectors to be visible (repeat it)")
+	cmd.Flags().StringVar(&w.URL, "url", "", "Wait for the tab's address to contain this, or to match it with *")
+	cmd.Flags().BoolVar(&load, "load", false, "Wait for the page to finish loading")
+	cmd.Flags().DurationVar(&idle, "idle", 0, "Wait until the page is loaded and no request has finished for this long (e.g. 500ms)")
 	return cmd
 }
 

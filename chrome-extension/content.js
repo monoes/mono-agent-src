@@ -438,17 +438,23 @@ function focusElement({ elementId, selector, xpath }) {
 
 /**
  * Scroll the page or an element.
- * If elementId/selector/xpath is given, scroll that element into view.
- * Otherwise, scroll the window by (x, y) pixels.
+ * If elementId/selector/xpath is given, scroll that element into view, or with
+ * within scroll inside it by (x, y). Otherwise, scroll the window by (x, y)
+ * pixels. scrollY and height say where that left the page (or the element).
  */
-function scrollAction({ elementId, selector, xpath, x = 0, y = 0, behavior = "smooth" }) {
+function scrollAction({ elementId, selector, xpath, x = 0, y = 0, behavior = "smooth", within = false }) {
+  const where = (el) => ({ scrollY: el ? el.scrollTop : window.scrollY, height: (el || document.documentElement).scrollHeight });
   if (elementId || selector || xpath) {
     const el = resolveElement({ elementId, selector, xpath });
+    if (within) {
+      el.scrollBy({ left: x, top: y, behavior });
+      return Object.assign({ scrolled: true, within: true }, where(el));
+    }
     el.scrollIntoView({ behavior, block: "center" });
-    return { scrolled: true };
+    return Object.assign({ scrolled: true }, where(null));
   }
   window.scrollBy({ left: x, top: y, behavior });
-  return { scrolled: true, x, y };
+  return Object.assign({ scrolled: true, x, y }, where(null));
 }
 
 /**

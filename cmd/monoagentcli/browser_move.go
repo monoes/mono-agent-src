@@ -1,0 +1,141 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/monoes/mono-agent/internal/browserctl"
+	"github.com/monoes/mono-agent/internal/extension"
+)
+
+// browser select · scroll: choosing in a dropdown and moving about the page.
+
+// cmdSelectOption is the extension's choose-in-a-dropdown command.
+const cmdSelectOption = "select_option"
+
+func init() {
+	browserSubcommands = append(browserSubcommands, newBrowserSelectCmd, newBrowserScrollCmd)
+}
+
+func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
+	var ref string
+	var add bool
+	cmd := &cobra.Command{
+		Use:   "select <selector> <option>...",
+		Short: "Choose an option of a dropdown (<select>), by value or label",
+		Long: "Choose the option the argument names, by value or visible label, in the <select> the\n" +
+			"selector matches; a multi-select takes several. Custom drop-downs that are not a\n" +
+			"<select> are opened and picked with click.",
+		Example: `  monoagentcli --profile <id> browser select "#country" Germany
+  monoagentcli --profile <id> browser select --ref r1a2b-3 "Next week"`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, err := openBrowser(cmd, cfg, false)
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			var sel string
+			var done struct {
+				Selected []string `json:"selected"`
+			}
+			if err := r.act(func() error {
+				s, values, err := r.target(ref, args)
+				if err != nil {
+					return err
+				}
+				sel = s
+				return r.s.Call(cmdSelectOption, map[string]interface{}{"selector": sel, "values": values, "append": add}, browserctl.DefaultTimeout, &done)
+			}); err != nil {
+				return err
+			}
+			return r.out(map[string]any{"tabId": r.s.TabID(), "selector": sel, "selected": done.Selected}, func() {
+				fmt.Fprintf(cmd.OutOrStdout(), "Selected %q in %s\n", done.Selected, sel)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&add, "append", false, "In a multi-select, keep what is already chosen")
+	takesRef(cmd, &ref, -1)
+	return cmd
+}
+
+func newBrowserScrollCmd(cfg *globalConfig) *cobra.Command {
+	var ref, to string
+	var x, y int
+	cmd := &cobra.Command{
+		Use:   "scroll [<selector>]",
+		Short: "Scroll the page, to an element, or inside one",
+		Long: "With no selector, scroll the page: --by pixels down (negative: up; default 600),\n" +
+			"--to top or bottom. With a selector, bring that element into view; with --by or --to\n" +
+			"as well, scroll inside it (a list or a panel with its own scroll bar). Prints the\n" +
+			"position reached and the full height.",
+		Example: `  monoagentcli --profile <id> browser scroll --by 800
+  monoagentcli --profile <id> browser scroll "#comments"
+  monoagentcli --profile <id> --json browser scroll ".results" --to bottom`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && ref != "" {
+				return errInvalidInput("pass a selector or --ref, not both")
+			}
+			if to != "" && to != "top" && to != "bottom" {
+				return errInvalidInput("--to is top or bottom")
+			}
+			moved := cmd.Flags().Changed("by") || cmd.Flags().Changed("x")
+			if to != "" && moved {
+				return errInvalidInput("use --to or --by/--x, not both")
+			}
+			r, err := openBrowser(cmd, cfg, false)
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			var done struct {
+				Within bool    `json:"within"`
+				Y      float64 `json:"scrollY"`
+				Height float64 `json:"height"`
+			}
+			if err := r.act(func() error {
+				sel := ""
+				if ref != "" || len(args) == 1 {
+					var err error
+					if sel, _, err = r.target(ref, args); err != nil {
+						return err
+					}
+				}
+				const far = 1 << 30
+				params := map[string]interface{}{"behavior": "instant"}
+				switch {
+				case to == "top":
+					params["y"] = -far
+				case to == "bottom":
+					params["y"] = far
+				case moved:
+					params["x"], params["y"] = x, y
+				case sel == "":
+					params["y"] = 600
+				}
+				within := sel != "" && (to != "" || moved)
+				if sel != "" {
+					params["selector"], params["within"] = sel, within
+				}
+				if err := r.s.Call(extension.CmdScroll, params, browserctl.DefaultTimeout, &done); err != nil {
+					return err
+				}
+				if within && !done.Within {
+					return fmt.Errorf("this browser's extension is older than scrolling inside an element: update it, or reload it from the browser's extensions page")
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			return r.out(map[string]any{"tabId": r.s.TabID(), "scrollY": done.Y, "height": done.Height}, func() {
+				fmt.Fprintf(cmd.OutOrStdout(), "Scrolled to %.0f of %.0f px\n", done.Y, done.Height)
+			})
+		},
+	}
+	cmd.Flags().IntVar(&y, "by", 0, "Pixels to scroll down (negative: up)")
+	cmd.Flags().IntVar(&x, "x", 0, "Pixels to scroll right (negative: left)")
+	cmd.Flags().StringVar(&to, "to", "", "top or bottom")
+	cmd.Flags().StringVar(&ref, "ref", "", refUsage)
+	return cmd
+}

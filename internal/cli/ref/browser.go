@@ -60,7 +60,13 @@ ACTING ON THE PAGE
                                             shortcuts and anything in a frame stay page-script events there
                                             ("real": false): click the send button instead. An agent's copy and
                                             paste shortcuts are never real keys.
-  browser wait <selector> [--timeout 10s]
+  browser select <selector> <option>...     choose in a <select>, by value or label: {selected}
+  browser scroll [<sel>] [--by N | --to top|bottom]
+                                            the page (default: 600 px down); <sel>: bring it into view,
+                                            with --by or --to scroll inside it: {scrollY,height}
+  browser wait <selector> [--timeout 10s]   or one of --text T [<sel>] | --gone <sel> | --any <sel>...
+                                            | --url <part or pattern with *> | --load | --idle 500ms:
+                                            {found}; exit 2 when the time is up
   browser upload <selector> <file>...       files into the <input type=file> the selector matches
   browser upload --chooser <selector> <file>...
                                             the selector is the button/label that opens the file
@@ -89,7 +95,8 @@ READING THE PAGE
   browser observe [--max N]                 {elements:[{ref,kind,role,label,value,options,checked,href}],
                                             text,scroll,omitted,untrusted}: what can be acted on in the
                                             viewport. Use a ref instead of a selector with --ref on click,
-                                            type, press, text, html and attr (stale_ref: observe again)
+                                            type, select, scroll, press, text, html and attr
+                                            (stale_ref: observe again)
   browser text [<sel>] [--all] [--max N]    {text|items,matches,truncated,untrusted}: the visible text
                                             (default: the whole page); of a field, its value
   browser html <sel> [--all] [--max N]      {html|items,...}: visible markup with id, class, name, role,
