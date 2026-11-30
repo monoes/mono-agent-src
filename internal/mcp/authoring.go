@@ -110,6 +110,7 @@ func authoringTools() []tool {
 			schema: objSchema(map[string]interface{}{
 				"workflow_id": strParam("Workflow ID (omit for all workflows of the profile)"),
 				"limit":       intParam("Max executions (default 20, 0 = all)"),
+				"status":      strParam("Only executions with this status: SUCCESS, SUCCESS_WITH_ERRORS, FAILED, CANCELLED, REJECTED, WAITING, RUNNING or QUEUED"),
 			}),
 			annotations: map[string]bool{"readOnlyHint": true},
 			handler:     toolWorkflowExecutions,

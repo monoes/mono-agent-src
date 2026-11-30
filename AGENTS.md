@@ -270,7 +270,10 @@ The desktop app does everything through these commands; they are equally usable 
 - **Workflows:**
   - `workflow save` creates or replaces a workflow from the editor's document on stdin.
   - `workflow execution <id>` shows run detail with redacted items; a WAITING run
-    lists its resume or reply URLs (`waiting_for` in --json).
+    lists its resume or reply URLs (`waiting_for` in --json). `--node`,
+    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head,
+    and `--node <node> --item <n> [--offset --limit --field]` reads it whole
+    (MCP `workflow_output`), masked the same way.
   - `workflow cancel <execution-id>` stops the recorded process (never the daemon), marks the run cancelled and rejects its pending HIL items. It leaves a finished run alone.
   - `workflow retry <execution-id> [--json] [--timeout]` runs a finished execution again with its trigger data (a new execution, current workflow version) and waits like `workflow run`. A queued, running or waiting execution, or one an org started, is refused (exit 3).
   - `workflow evaluate <id> [--dataset <table>] [--timeout] [--json]` runs an n8n-style evaluation: one execution per row of the dataset its `trigger.evaluation` node names (a data table or a Google Sheet), where `core.evaluation` nodes record each case's inputs, outputs (written back into the row) and metrics; the run keeps each metric's mean. A run that cannot start (no evaluation trigger, no setMetrics node, no rows) is stored with its error code and exits 1. `workflow evaluations <id> [--run <run-id>]` lists past runs or shows one with its cases. A manual run never fires `trigger.evaluation`.
@@ -701,7 +704,9 @@ dangerous calls.
 **Read-only, always exposed:**
 
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
-  `workflow validate --json`, with `issues[]`), `workflow_status`
+  `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
+  `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
+  whole, a page at a time)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one

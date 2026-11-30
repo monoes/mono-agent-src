@@ -159,7 +159,7 @@ func toolNodeRun(ctx context.Context, s *Server, args json.RawMessage) (interfac
 		}
 		out := map[string]interface{}{}
 		for _, o := range outputs {
-			out[o.Handle] = rr.Items(workflow.TruncateItems(o.Items))
+			out[o.Handle] = workflow.TruncateItems(rr.Items(o.Items))
 		}
 		return map[string]interface{}{"outputs": out}, nil
 	}
@@ -205,7 +205,7 @@ func parseInputItems(raw json.RawMessage) ([]workflow.Item, error) {
 func renderOutputs(outputs []workflow.NodeOutput, rr *workflow.ReplyRedactor) map[string]interface{} {
 	out := map[string]interface{}{}
 	for _, o := range outputs {
-		items := rr.Items(workflow.RedactAndTruncateItems(o.Items))
+		items := workflow.ShownItems(o.Items, rr)
 		if items == nil {
 			items = []workflow.Item{}
 		}

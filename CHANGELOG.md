@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Agents can read a run's output whole, and only the parts they need.** An item over 4KB keeps its keys and the start of its JSON; `workflow execution <id> --node <node> --item <n>` and MCP `workflow_output` page through it. `workflow execution` takes `--node`, `--failed`, `--no-items`; MCP `workflow_status` takes `node`, `failed_only`, `no_items`, `wait_seconds`, and `workflow_executions` takes `status`. Redaction is applied to the whole item before any cut.
+- **Fixed: MCP `workflow_status` showed a node's input items without masking credential keys.**
 - **Fixed: `workflow_template_instantiate` and `workflow_generate` no longer say to run the inactive draft they make.** They say to check it with `dry_run` and how it gets activated.
 - **MCP: runs can outlive the server, drafts can be checked, cancelled calls end.** `workflow_run` takes `detach: true` (the daemon runs it; workflows with browser steps are refused, and a detached run uses no browser) and `dry_run: true` (validate and plan, nothing runs). The server honours `notifications/cancelled` by ending that call. Refusing an inactive workflow now says what to do next.
 - **Fixed: `connect oauth` opens the browser on Linux and Windows and keeps stdout for its result.** The flow used the macOS `open` command and printed its progress ahead of the JSON. Progress now goes to stderr, and the authorization URL is its own progress event (`{"kind":"url","message":"https://…"}`).

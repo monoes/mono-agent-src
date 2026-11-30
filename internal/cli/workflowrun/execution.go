@@ -48,8 +48,8 @@ type executionDetailNodeJSON struct {
 	ErrorMessage string          `json:"error_message"`
 	StartedAt    string          `json:"started_at"`
 	FinishedAt   string          `json:"finished_at"`
-	InputItems   json.RawMessage `json:"input_items"`
-	OutputItems  json.RawMessage `json:"output_items"`
+	InputItems   json.RawMessage `json:"input_items,omitempty"` // absent with --no-items
+	OutputItems  json.RawMessage `json:"output_items,omitempty"`
 	RetryCount   int             `json:"retry_count"`
 	ErrorClass   string          `json:"error_class,omitempty"`
 	ErrorHint    string          `json:"error_hint,omitempty"`
@@ -57,12 +57,18 @@ type executionDetailNodeJSON struct {
 
 // newWorkflowExecutionCmd prints one execution with its per-node status.
 func (d Deps) newExecutionCmd() *cobra.Command {
-	return &cobra.Command{
+	var read executionRead
+	cmd := &cobra.Command{
 		Use:   "execution <execution-id>",
 		Short: "Show one execution with the status and items of every node",
 		Long: "Shows an execution of the profile named by --profile and every node it ran. Items " +
 			"are redacted (credential-like keys become ***) and truncated the same way " +
-			"as `workflow run --json`.",
+			"as `workflow run --json`: an item over 4KB shows its keys and the start of " +
+			"its JSON. --node, --failed and --no-items narrow what is shown. --node with " +
+			"--item reads one item whole, redacted the same way, a page at a time " +
+			"(--offset, --limit, --field).",
+		Example: "  monoagentcli --profile work workflow execution <id> --failed --json\n" +
+			"  monoagentcli --profile work workflow execution <id> --node fetch --item 0 --field body --json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := d.OpenDB()
@@ -71,8 +77,25 @@ func (d Deps) newExecutionCmd() *cobra.Command {
 			}
 			defer db.Close()
 
+			if wantsPage(cmd.Flags().Changed) {
+				if read.node == "" {
+					return clicore.InvalidInput("--%s reads one item: name its node with --node", strings.Join(pageFlags, ", --"))
+				}
+				page, err := read.readPage(cmd.Context(), db.DB, d.ProfileID(), args[0])
+				if err != nil {
+					return err
+				}
+				if d.JSONOutput() {
+					return printJSON(os.Stdout, page)
+				}
+				page.print(os.Stdout)
+				return nil
+			}
 			detail, err := executionDetail(cmd.Context(), db.DB, d.ProfileID(), args[0])
 			if err != nil {
+				return err
+			}
+			if err := read.filter(&detail); err != nil {
 				return err
 			}
 			if d.JSONOutput() {
@@ -115,6 +138,8 @@ func (d Deps) newExecutionCmd() *cobra.Command {
 			return nil
 		},
 	}
+	read.bind(cmd.Flags())
+	return cmd
 }
 
 // executionDetail loads an execution of profileID and its node runs.
@@ -192,7 +217,7 @@ func executionDetail(ctx context.Context, db *sql.DB, profileID, executionID str
 func redactedItemsJSON(raw string, rr *workflow.ReplyRedactor) json.RawMessage {
 	var items []workflow.Item
 	if err := json.Unmarshal([]byte(raw), &items); err == nil {
-		if b, err := json.Marshal(rr.Items(workflow.RedactAndTruncateItems(items))); err == nil {
+		if b, err := json.Marshal(workflow.ShownItems(items, rr)); err == nil {
 			return b
 		}
 	}

@@ -126,7 +126,7 @@ func executionSummaryFromStore(ctx context.Context, db *storage.Database, execut
 			Type:        types[en.NodeID],
 			Status:      en.Status,
 			Error:       rr.String(en.ErrorMessage),
-			OutputItems: rr.Items(sanitizeOutputItems(en.OutputItems)),
+			OutputItems: sanitizeOutputItems(en.OutputItems, rr),
 		})
 	}
 	return summary, nil
@@ -134,12 +134,13 @@ func executionSummaryFromStore(ctx context.Context, db *storage.Database, execut
 
 // sanitizeOutputItems applies the default output pipeline for
 // `workflow run --json`: redaction of credential-like keys (skipped when
-// --full-outputs is set) BEFORE the per-item 4KB truncation.
-func sanitizeOutputItems(items []workflow.Item) []workflow.Item {
-	if FullOutputs {
-		return truncateOutputItems(items)
+// --full-outputs is set) and rr's reply-token hiding BEFORE the per-item 4KB
+// truncation.
+func sanitizeOutputItems(items []workflow.Item, rr *workflow.ReplyRedactor) []workflow.Item {
+	if !FullOutputs {
+		items = redactOutputItems(items)
 	}
-	return truncateOutputItems(redactOutputItems(items))
+	return truncateOutputItems(rr.Items(items))
 }
 
 // redactOutputItems adapts workflow.RedactItems to Item values, preserving

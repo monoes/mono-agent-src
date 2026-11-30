@@ -251,13 +251,17 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		return nil, fmt.Errorf("trigger workflow: %w", inactiveHint(err, profileOf(ctx), a.ID))
 	}
 	s.noteStartedRun(execID)
+	return waitAndReport(ctx, s, rt, execID, a.ID, clampTimeoutSeconds(a.TimeoutSeconds), a.WaitThroughSubworkflows), nil
+}
 
-	timeout := clampTimeoutSeconds(a.TimeoutSeconds)
+// waitAndReport waits for a run this server started and returns what
+// workflow_run answers: the run's status and each node's redacted outputs.
+func waitAndReport(ctx context.Context, s *Server, rt *runtime, execID, workflowID string, timeout time.Duration, throughSubs bool) map[string]interface{} {
 	var exec *workflow.WorkflowExecution
 	if p := progressFrom(ctx); p != nil {
-		exec = waitWithProgress(ctx, rt, execID, a.ID, timeout, a.WaitThroughSubworkflows, p)
+		exec = waitWithProgress(ctx, rt, execID, workflowID, timeout, throughSubs, p)
 	} else {
-		exec = waitForExecution(ctx, rt, execID, timeout, a.WaitThroughSubworkflows)
+		exec = waitForExecution(ctx, rt, execID, timeout, throughSubs)
 	}
 	// An agent reaches this server: a reply's token in the run's data is
 	// hidden from it (workflow.ReplyRedactor), as in workflow_status.
@@ -296,7 +300,7 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		result["error"] = exec.ErrorMessage
 	}
 	timedOut := exec.Status == "RUNNING" || exec.Status == "QUEUED"
-	if a.WaitThroughSubworkflows {
+	if throughSubs {
 		// Still paused for its sub-workflows when the wait ran out: not
 		// finished either.
 		timedOut, _ = workflow.RecordInFlight(ctx, rt.store, exec)
@@ -304,7 +308,7 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if timedOut {
 		result["timed_out"] = true
 	}
-	return result, nil
+	return result
 }
 
 // waitForExecution polls the execution's STATUS only (a single-column
@@ -342,7 +346,11 @@ func waitForExecution(ctx context.Context, rt *runtime, executionID string, time
 
 func toolWorkflowStatus(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
 	var a struct {
-		ExecutionID string `json:"execution_id"`
+		ExecutionID string  `json:"execution_id"`
+		Node        string  `json:"node"`
+		FailedOnly  bool    `json:"failed_only"`
+		NoItems     bool    `json:"no_items"`
+		WaitSeconds float64 `json:"wait_seconds"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -361,11 +369,18 @@ func toolWorkflowStatus(ctx context.Context, s *Server, args json.RawMessage) (i
 	if exec == nil || crossProfile(exec.ProfileID, profileOf(ctx)) {
 		return nil, fmt.Errorf("execution %q not found", a.ExecutionID)
 	}
+	if a.WaitSeconds > 0 {
+		exec = waitForExecution(ctx, rt, a.ExecutionID, clampTimeoutSeconds(a.WaitSeconds), false)
+	}
+	if err := narrowNodes(exec, a.Node, a.FailedOnly, a.NoItems); err != nil {
+		return nil, err
+	}
 	// Same output pipeline as workflow_run: credential-key redaction (no
 	// opt-out over MCP) followed by the per-item size cap, and reply tokens
 	// hidden.
 	workflow.NewReplyRedactor(ctx, rt.db.DB, exec.ID).Execution(exec)
 	for i := range exec.Nodes {
+		exec.Nodes[i].InputItems = workflow.RedactAndTruncateItems(exec.Nodes[i].InputItems)
 		exec.Nodes[i].OutputItems = workflow.RedactAndTruncateItems(exec.Nodes[i].OutputItems)
 	}
 	if exec.Status != "WAITING" {

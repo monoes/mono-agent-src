@@ -191,9 +191,13 @@ func allTools() []tool {
 		},
 		{
 			name:        "workflow_status",
-			description: "Get an execution record by ID, including per-node output items",
+			description: "Get an execution record by ID, including per-node input and output items. An item over 4KB shows its keys and the start of its JSON; workflow_output reads it whole. node, failed_only and no_items keep the record small.",
 			schema: objSchema(map[string]interface{}{
 				"execution_id": strParam("Execution ID from workflow_run"),
+				"node":         strParam("Only this node (id or name)"),
+				"failed_only":  map[string]interface{}{"type": "boolean", "description": "Only the nodes that failed or reported an error"},
+				"no_items":     map[string]interface{}{"type": "boolean", "description": "Leave out the items: statuses and errors only"},
+				"wait_seconds": map[string]interface{}{"type": "number", "description": "Wait up to this long (at most 600) for a QUEUED or RUNNING run to end or pause before answering"},
 			}, "execution_id"),
 			annotations:  map[string]bool{"readOnlyHint": true},
 			outputSchema: statusOutputSchema,
@@ -264,6 +268,7 @@ func allTools() []tool {
 	native = append(native, monoagentAdaptedTools()...)
 	native = append(native, authoringTools()...)
 	native = append(native, nodeRunTool(), doctorTool())
+	native = append(native, runTools()...)
 	native = append(native, taskTools()...)
 	native = append(native, sessionTools()...)
 	native = append(native, missionChildTools()...)
