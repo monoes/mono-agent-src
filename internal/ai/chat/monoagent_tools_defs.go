@@ -88,12 +88,13 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 			"notes":    strParam("Optional notes"),
 		}, []string{"kind", "name", "fields"}),
 		def("update_secret", "Update a credential entry's metadata or fields (values are write-only)", map[string]interface{}{
-			"id":       strParam("Secret entry id"),
-			"name":     strParam("New name (omit to leave unchanged)"),
-			"username": strParam("New username (omit to leave unchanged)"),
-			"url":      strParam("New URL (omit to leave unchanged)"),
-			"notes":    strParam("New notes (omit to leave unchanged)"),
-			"fields":   map[string]interface{}{"type": "object", "description": "Fields to add/overwrite (omit to leave unchanged)"},
+			"id":             strParam("Secret entry id"),
+			"name":           strParam("New name (omit to leave unchanged)"),
+			"username":       strParam("New username (omit to leave unchanged)"),
+			"url":            strParam("New URL (omit to leave unchanged)"),
+			"notes":          strParam("New notes (omit to leave unchanged)"),
+			"fields":         map[string]interface{}{"type": "object", "description": "The entry's whole new field set (omit to leave unchanged). One that leaves out a field the entry has is refused"},
+			"replace_fields": boolParam("true to drop the fields that fields leaves out"),
 		}, []string{"id"}),
 		def("delete_secret", "Delete a credential entry", map[string]interface{}{
 			"id": strParam("Secret entry id"),
@@ -108,13 +109,13 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_person", "Get a person's full record", map[string]interface{}{
 			"person_id": strParam("Person ID"),
 		}, []string{"person_id"}),
-		def("upsert_person", "Create a person, or update one if platform_username+platform already exists", map[string]interface{}{
+		def("upsert_person", "Create a person, or update one if platform_username+platform already exists. An update changes only the fields you pass; an empty string clears one. A new introduction for an approved person puts them back in the review queue.", map[string]interface{}{
 			"platform_username": strParam("Username on the platform"),
 			"platform":          strParam("Platform, e.g. instagram, linkedin"),
-			"full_name":         strParam("Optional full name"),
-			"category":          strParam("Optional category"),
-			"job_title":         strParam("Optional job title"),
-			"introduction":      strParam("Optional drafted outreach message (not the profile bio)"),
+			"full_name":         strParam("Optional full name (omit to leave unchanged)"),
+			"category":          strParam("Optional category (omit to leave unchanged)"),
+			"job_title":         strParam("Optional job title (omit to leave unchanged)"),
+			"introduction":      strParam("Optional drafted outreach message, not the profile bio (omit to leave unchanged)"),
 		}, []string{"platform_username", "platform"}),
 		def("delete_person", "Delete a person from the CRM", map[string]interface{}{
 			"person_id": strParam("Person ID"),

@@ -357,6 +357,9 @@ type updateSecretArgs struct {
 	URL      *string           `json:"url"`
 	Notes    *string           `json:"notes"`
 	Fields   map[string]string `json:"fields"`
+	// ReplaceFields says a Fields that leaves out a field of the entry
+	// means to drop it.
+	ReplaceFields bool `json:"replace_fields"`
 }
 
 func (mt *MonoagentTools) updateSecret(args string) (string, error) {
@@ -377,6 +380,11 @@ func (mt *MonoagentTools) updateSecret(args string) (string, error) {
 		if len(rows) == 0 {
 			return "", fmt.Errorf("secret %s not found", a.ID)
 		}
+		if !a.ReplaceFields {
+			if err := mt.checkNoFieldDropped(a.ID, a.Fields); err != nil {
+				return "", err
+			}
+		}
 		backupPath, err = saveMonoToolBackup("secret", a.ID, "update", map[string][]map[string]interface{}{"vault_secrets": rows})
 		if err != nil {
 			return "", fmt.Errorf("snapshot before update: %w", err)
@@ -390,6 +398,23 @@ func (mt *MonoagentTools) updateSecret(args string) (string, error) {
 		result["backup_path"] = backupPath
 	}
 	return marshalJSON(result)
+}
+
+// checkNoFieldDropped refuses a write of given over entry id that would
+// drop one of its fields: the given set replaces the whole one, and a model
+// rotating one value cannot read the others back. It names no field.
+func (mt *MonoagentTools) checkNoFieldDropped(id string, given map[string]string) error {
+	current, _, err := secrets.DecryptFields(context.Background(), mt.db, mt.ProfileID(), id)
+	if err != nil {
+		return fmt.Errorf("secret %s: its fields could not be read, so nothing was changed (pass replace_fields:true to replace them all): %w", id, err)
+	}
+	for k := range current {
+		if _, kept := given[k]; !kept {
+			return fmt.Errorf("secret %s has %d field(s) and fields replaces the whole set: this call leaves one or more out, so nothing was changed. "+
+				"Give every field, or pass replace_fields:true to drop the ones left out", id, len(current))
+		}
+	}
+	return nil
 }
 
 type secretIDArgs struct {
