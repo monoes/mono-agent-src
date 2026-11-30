@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: nodes an agent or the chat added to a saved workflow were lost.** On a workflow with a file copy (made by `workflow save`, a template or the app), `workflow_node_add` returned a node id for a node that never appeared, and the workflow builder's add, edit, wire and delete had the same fault. These edits now go through the workflow store. As with any save by an agent, the changed definition needs your approval.
 - **Knowledge can be read back.** New: `profile search-memory <query>` and the MCP tool `memory_search` for the knowledge graph, and MCP `document_list`, `document_get` (in sections) and `document_save` (with `--allow-mutations`). Document search now names each passage's document id, title, URL and tags and takes a limit, tags and a source (`profile search-knowledge --limit --tag --source`; at most 20 passages for tools). `save_image`'s text no longer claims it reads a file path.
 - **A capture can be read in parts.** `profile documents capture <id> --part readable|summary|transcript|meta|screenshot` with `--offset` and `--limit` returns one section, or the screenshot's file path, without the inlined image.
 - **Agents can read what became of a send.** New MCP tools `hil_get` (one approval item in any state) and `hil_sends` (send items by state or preparer); `hil_list` marks sends and says who they go to. They only read: approving and rejecting are unchanged.

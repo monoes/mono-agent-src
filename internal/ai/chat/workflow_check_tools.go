@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,34 +53,42 @@ func (mt *MonoagentTools) connectWorkflowNodes(args string) (string, error) {
 	if a.SourceNodeID == a.TargetNodeID {
 		return "", fmt.Errorf("cannot connect node %s to itself", a.SourceNodeID)
 	}
-	for _, nodeID := range []string{a.SourceNodeID, a.TargetNodeID} {
-		var exists int
-		err := mt.db.QueryRow(`SELECT 1 FROM workflow_nodes WHERE id = ? AND workflow_id = ?`, nodeID, a.WorkflowID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", fmt.Errorf("cannot connect: node %s not found in workflow %s", nodeID, a.WorkflowID)
+	id, already := uuid.NewString(), false
+	err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
+		for _, nodeID := range []string{a.SourceNodeID, a.TargetNodeID} {
+			if findNode(wf, nodeID) == nil {
+				return fmt.Errorf("cannot connect: node %s not found in workflow %s", nodeID, a.WorkflowID)
+			}
 		}
-		if err != nil {
-			return "", fmt.Errorf("check node %s: %w", nodeID, err)
+		for _, c := range wf.Connections {
+			if c.SourceNodeID == a.SourceNodeID && c.SourceHandle == a.SourceHandle && c.TargetNodeID == a.TargetNodeID && c.TargetHandle == a.TargetHandle {
+				id, already = c.ID, true
+				return errAlreadyConnected
+			}
 		}
-	}
-	var id string
-	err := mt.db.QueryRow(
-		`SELECT id FROM workflow_connections WHERE workflow_id = ? AND source_node_id = ? AND source_handle = ? AND target_node_id = ? AND target_handle = ?`,
-		a.WorkflowID, a.SourceNodeID, a.SourceHandle, a.TargetNodeID, a.TargetHandle).Scan(&id)
+		already = false
+		wf.Connections = append(wf.Connections, workflow.WorkflowConnection{ID: id,
+			SourceNodeID: a.SourceNodeID, SourceHandle: a.SourceHandle, TargetNodeID: a.TargetNodeID, TargetHandle: a.TargetHandle})
+		return nil
+	})
 	switch {
-	case err == nil:
+	case already:
+		// Nothing was written.
 		return marshalJSON(map[string]interface{}{"connection_id": id, "already_connected": true})
-	case !errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("check connection: %w", err)
-	}
-	id = uuid.NewString()
-	if _, err := mt.db.Exec(
-		`INSERT INTO workflow_connections (id, workflow_id, source_node_id, source_handle, target_node_id, target_handle, position)
-		 VALUES (?, ?, ?, ?, ?, ?, 0)`,
-		id, a.WorkflowID, a.SourceNodeID, a.SourceHandle, a.TargetNodeID, a.TargetHandle); err != nil {
-		return "", fmt.Errorf("insert connection: %w", err)
+	case err != nil:
+		return "", fmt.Errorf("connect nodes: %w", err)
 	}
 	return marshalJSON(map[string]interface{}{"connection_id": id})
+}
+
+// errAlreadyConnected ends an edit that has nothing to change.
+var errAlreadyConnected = errors.New("already connected")
+
+// definitionStore is the store a run reads workflows from, or nil.
+func (mt *MonoagentTools) definitionStore() *workflow.HybridWorkflowStore {
+	mt.mu.RLock()
+	defer mt.mu.RUnlock()
+	return mt.hybridStore
 }
 
 // validateWorkflow is `workflow validate` for one saved workflow of the
@@ -94,13 +101,10 @@ func (mt *MonoagentTools) validateWorkflow(args string) (string, error) {
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
 	}
-	mt.mu.RLock()
-	hybrid := mt.hybridStore
-	mt.mu.RUnlock()
 	var store interface {
 		GetWorkflow(context.Context, string) (*workflow.Workflow, error)
 	} = workflow.NewSQLiteWorkflowStore(mt.db)
-	if hybrid != nil {
+	if hybrid := mt.definitionStore(); hybrid != nil {
 		store = hybrid
 	}
 	wf, err := store.GetWorkflow(context.Background(), a.WorkflowID)

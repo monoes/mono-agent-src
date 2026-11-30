@@ -1,16 +1,16 @@
 package chat
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/monoes/mono-agent/internal/dbconn"
+	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 type deleteNodesArgs struct {
@@ -92,32 +92,28 @@ func (ct *CanvasTools) deleteNodes(args string) (string, error) {
 		return "", err
 	}
 
-	// The write lock is taken first (dbconn.WithWriteTx): the nodes are read before they are deleted, and a writer
-	// committing in between would fail the delete with SQLITE_BUSY_SNAPSHOT (#1460). The sidecar write stays
-	// inside the transaction, as it was: a backup failure rolls the delete back.
+	// The nodes are read, snapshotted and removed in one change of the workflow (editWorkflow). A backup
+	// failure aborts it: an irreversible op must not proceed unsnapshotted.
 	var snap deleteSnapshot
-	var backupPath string
-	began, bodyDone := false, false
-	err := dbconn.WithWriteTx(context.Background(), ct.db, func(conn *sql.Conn) error {
-		began = true
-		var err error
-		if snap, err = snapshotAndDeleteNodes(dbconn.ConnTx{Ctx: context.Background(), Conn: conn}, a); err != nil {
-			return err
+	var backupPath, saved string
+	err := ct.edit(a.WorkflowID, func(wf *workflow.Workflow) error {
+		snap = removeNodes(wf, a.NodeIDs)
+		// A retried change is snapshotted again only if it removes something else.
+		now, err := json.Marshal(snap)
+		if err != nil {
+			return fmt.Errorf("snapshot before delete: %w", err)
+		}
+		if string(now) == saved {
+			return nil
 		}
 		if backupPath, err = saveDeleteBackup(a.WorkflowID, snap); err != nil {
 			return fmt.Errorf("snapshot before delete: %w", err)
 		}
-		bodyDone = true
+		saved = string(now)
 		return nil
 	})
 	if err != nil {
-		switch {
-		case !began:
-			return "", fmt.Errorf("begin tx: %w", err)
-		case bodyDone:
-			return "", fmt.Errorf("commit: %w", err)
-		}
-		return "", err
+		return "", fmt.Errorf("delete nodes: %w", err)
 	}
 
 	result := map[string]interface{}{
@@ -129,72 +125,34 @@ func (ct *CanvasTools) deleteNodes(args string) (string, error) {
 	return marshalJSON(result)
 }
 
-// snapshotAndDeleteNodes snapshots the nodes named in a, with their connections, and deletes them, inside tx.
-func snapshotAndDeleteNodes(tx dbconn.ConnTx, a deleteNodesArgs) (deleteSnapshot, error) {
-	// Snapshot the affected nodes + connections BEFORE deleting so the
-	// operation is reversible; a backup failure aborts the delete (fail
-	// closed — an irreversible op must not proceed unsnapshotted).
+// removeNodes takes the named nodes, and the connections touching them, out of
+// wf and returns what it took.
+func removeNodes(wf *workflow.Workflow, ids []string) deleteSnapshot {
 	snap := deleteSnapshot{Nodes: []nodeRow{}, Connections: []connectionRow{}}
-	for _, nodeID := range a.NodeIDs {
-		var n nodeRow
-		var configStr string
-		err := tx.QueryRow(
-			`SELECT id, node_type, name, config, position_x, position_y, disabled
-			 FROM workflow_nodes WHERE id = ? AND workflow_id = ?`,
-			nodeID, a.WorkflowID).Scan(&n.ID, &n.NodeType, &n.Name, &configStr, &n.PositionX, &n.PositionY, &n.Disabled)
-		if err == sql.ErrNoRows {
-			continue // nothing to delete under this id
+	var nodes []workflow.WorkflowNode
+	for _, n := range wf.Nodes {
+		if !slices.Contains(ids, n.ID) {
+			nodes = append(nodes, n)
+			continue
 		}
-		if err != nil {
-			return deleteSnapshot{}, fmt.Errorf("query node %s: %w", nodeID, err)
+		var cfg interface{} = n.Config
+		if n.Config == nil {
+			cfg = map[string]interface{}{}
 		}
-		if configStr != "" {
-			var cfg interface{}
-			if err := json.Unmarshal([]byte(configStr), &cfg); err == nil {
-				n.Config = cfg
-			} else {
-				n.Config = configStr
-			}
-		} else {
-			n.Config = map[string]interface{}{}
-		}
-		snap.Nodes = append(snap.Nodes, n)
-
-		connRows, err := tx.Query(
-			`SELECT id, source_node_id, source_handle, target_node_id, target_handle, position
-			 FROM workflow_connections WHERE workflow_id = ? AND (source_node_id = ? OR target_node_id = ?)`,
-			a.WorkflowID, nodeID, nodeID)
-		if err != nil {
-			return deleteSnapshot{}, fmt.Errorf("query connections for node %s: %w", nodeID, err)
-		}
-		for connRows.Next() {
-			var c connectionRow
-			if err := connRows.Scan(&c.ID, &c.SourceNodeID, &c.SourceHandle, &c.TargetNodeID, &c.TargetHandle, &c.Position); err != nil {
-				connRows.Close()
-				return deleteSnapshot{}, fmt.Errorf("scan connection: %w", err)
-			}
-			snap.Connections = append(snap.Connections, c)
-		}
-		connRows.Close()
-		if err := connRows.Err(); err != nil {
-			return deleteSnapshot{}, fmt.Errorf("iterate connections: %w", err)
-		}
-
-		// Delete connections involving this node
-		if _, err := tx.Exec(
-			`DELETE FROM workflow_connections WHERE workflow_id = ? AND (source_node_id = ? OR target_node_id = ?)`,
-			a.WorkflowID, nodeID, nodeID); err != nil {
-			return deleteSnapshot{}, fmt.Errorf("delete connections for node %s: %w", nodeID, err)
-		}
-		// Delete the node
-		if _, err := tx.Exec(
-			`DELETE FROM workflow_nodes WHERE id = ? AND workflow_id = ?`,
-			nodeID, a.WorkflowID); err != nil {
-			return deleteSnapshot{}, fmt.Errorf("delete node %s: %w", nodeID, err)
-		}
+		snap.Nodes = append(snap.Nodes, nodeRow{ID: n.ID, NodeType: n.Type, Name: n.Name, Config: cfg,
+			PositionX: n.PositionX, PositionY: n.PositionY, Disabled: n.Disabled})
 	}
-
-	return snap, nil
+	var conns []workflow.WorkflowConnection
+	for _, c := range wf.Connections {
+		if !slices.Contains(ids, c.SourceNodeID) && !slices.Contains(ids, c.TargetNodeID) {
+			conns = append(conns, c)
+			continue
+		}
+		snap.Connections = append(snap.Connections, connectionRow{ID: c.ID, SourceNodeID: c.SourceNodeID, SourceHandle: c.SourceHandle,
+			TargetNodeID: c.TargetNodeID, TargetHandle: c.TargetHandle, Position: c.Position})
+	}
+	wf.Nodes, wf.Connections = nodes, conns
+	return snap
 }
 
 type connectNodesArgs struct {
@@ -216,27 +174,20 @@ func (ct *CanvasTools) connectNodes(args string) (string, error) {
 	if err := ct.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
 	}
-	// Both endpoints must exist before wiring a connection — otherwise a
-	// hallucinated node id creates a dangling edge the canvas can't render.
-	for _, nodeID := range []string{a.SourceNodeID, a.TargetNodeID} {
-		var exists int
-		err := ct.db.QueryRow(
-			`SELECT 1 FROM workflow_nodes WHERE id = ? AND workflow_id = ?`,
-			nodeID, a.WorkflowID).Scan(&exists)
-		if err == sql.ErrNoRows {
-			return "", fmt.Errorf("cannot connect: node %s not found in workflow %s", nodeID, a.WorkflowID)
-		}
-		if err != nil {
-			return "", fmt.Errorf("check node %s: %w", nodeID, err)
-		}
-	}
-
 	id := uuid.New().String()
-	if _, err := ct.db.Exec(
-		`INSERT INTO workflow_connections (id, workflow_id, source_node_id, source_handle, target_node_id, target_handle, position)
-		 VALUES (?, ?, ?, ?, ?, ?, 0)`,
-		id, a.WorkflowID, a.SourceNodeID, a.SourceHandle, a.TargetNodeID, a.TargetHandle); err != nil {
-		return "", fmt.Errorf("insert connection: %w", err)
+	if err := ct.edit(a.WorkflowID, func(wf *workflow.Workflow) error {
+		// Both endpoints must exist before wiring a connection — otherwise a
+		// hallucinated node id creates a dangling edge the canvas can't render.
+		for _, nodeID := range []string{a.SourceNodeID, a.TargetNodeID} {
+			if findNode(wf, nodeID) == nil {
+				return fmt.Errorf("cannot connect: node %s not found in workflow %s", nodeID, a.WorkflowID)
+			}
+		}
+		wf.Connections = append(wf.Connections, workflow.WorkflowConnection{ID: id, SourceNodeID: a.SourceNodeID,
+			SourceHandle: a.SourceHandle, TargetNodeID: a.TargetNodeID, TargetHandle: a.TargetHandle})
+		return nil
+	}); err != nil {
+		return "", fmt.Errorf("connect nodes: %w", err)
 	}
 
 	result := map[string]interface{}{
@@ -263,14 +214,22 @@ func (ct *CanvasTools) disconnectNodes(args string) (string, error) {
 		return "", err
 	}
 
-	res, err := ct.db.Exec(
-		`DELETE FROM workflow_connections WHERE workflow_id = ? AND source_node_id = ? AND target_node_id = ?`,
-		a.WorkflowID, a.SourceNodeID, a.TargetNodeID)
-	if err != nil {
+	var deleted int
+	nothing := errors.New("no such connection")
+	err := ct.edit(a.WorkflowID, func(wf *workflow.Workflow) error {
+		before := len(wf.Connections)
+		wf.Connections = slices.DeleteFunc(wf.Connections, func(c workflow.WorkflowConnection) bool {
+			return c.SourceNodeID == a.SourceNodeID && c.TargetNodeID == a.TargetNodeID
+		})
+		if deleted = before - len(wf.Connections); deleted == 0 {
+			return nothing // nothing to write
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, nothing) {
 		return "", fmt.Errorf("delete connection: %w", err)
 	}
 
-	deleted, _ := res.RowsAffected()
 	result := map[string]interface{}{
 		"deleted_count": deleted,
 	}

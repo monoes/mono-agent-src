@@ -463,16 +463,12 @@ func (mt *MonoagentTools) addWorkflowNode(args string) (string, error) {
 	if a.Config == nil {
 		a.Config = map[string]interface{}{}
 	}
-	configJSON, err := json.Marshal(a.Config)
-	if err != nil {
-		return "", fmt.Errorf("encoding config: %w", err)
-	}
 	id := "node-" + uuid.New().String()
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := mt.db.Exec(
-		`INSERT INTO workflow_nodes (id, workflow_id, node_type, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, a.WorkflowID, a.NodeType, a.Name, string(configJSON), now, now); err != nil {
-		return "", fmt.Errorf("insert node: %w", err)
+	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
+		wf.Nodes = append(wf.Nodes, workflow.WorkflowNode{ID: id, Type: a.NodeType, Name: a.Name, Config: a.Config})
+		return nil
+	}); err != nil {
+		return "", fmt.Errorf("add node: %w", err)
 	}
 	result := map[string]interface{}{"node_id": id, "workflow_id": a.WorkflowID, "node_type": a.NodeType}
 	if issues := mt.nodeIssues(a.WorkflowID, id); len(issues) > 0 {
