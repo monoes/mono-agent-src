@@ -149,3 +149,29 @@ func TestCanvasEditsReachAFileBackedWorkflow(t *testing.T) {
 		t.Fatal("the user's approval of the restored definition is gone")
 	}
 }
+
+// An edit changes the graph only: a name or description saved meanwhile stays.
+func TestChatEditKeepsAConcurrentSave(t *testing.T) {
+	db := newMonoagentTestDB(t)
+	store, id := fileBackedWorkflow(t, db)
+	mt := NewMonoagentTools(db.DB, "", "default")
+	mt.SetWorkflowStore(store)
+	t.Cleanup(func() { beforeWorkflowPublish = nil })
+	beforeWorkflowPublish = func() {
+		beforeWorkflowPublish = nil
+		wf := served(t, store, id)
+		next := *wf
+		next.Name, next.Description = "renamed meanwhile", "described meanwhile"
+		next.Settings = map[string]interface{}{"parallel_branches": true}
+		if err := store.SaveWorkflow(context.Background(), &next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := mt.Execute("add_workflow_node", `{"workflow_id":"`+id+`","node_type":"core.set","name":"set"}`); err != nil {
+		t.Fatal(err)
+	}
+	wf := served(t, store, id)
+	if wf.Name != "renamed meanwhile" || wf.Description != "described meanwhile" || wf.Settings["parallel_branches"] != true || len(wf.Nodes) != 2 {
+		t.Fatalf("after the edit: %q %q %v, %d nodes", wf.Name, wf.Description, wf.Settings, len(wf.Nodes))
+	}
+}
