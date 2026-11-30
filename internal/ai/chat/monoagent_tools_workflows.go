@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/monoes/mono-agent/internal/noderegistry"
-	"github.com/monoes/mono-agent/internal/nodes/browserjev"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -228,17 +227,36 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 }
 
 type runWorkflowArgs struct {
-	WorkflowID string `json:"workflow_id"`
-	Confirm    bool   `json:"confirm"`
+	WorkflowID string                 `json:"workflow_id"`
+	Confirm    bool                   `json:"confirm"`
+	Input      map[string]interface{} `json:"input"`
+	DryRun     bool                   `json:"dry_run"`
 }
 
-// runSelfExec is the exec boundary for run_workflow — a package
-// var so tests can stub subprocess execution without a real binary.
+// runWorkflowResult is run_workflow's answer; the ids come before the output,
+// which a long run's result may be cut in.
+type runWorkflowResult struct {
+	ExecutionID string `json:"execution_id,omitempty"`
+	WorkflowID  string `json:"workflow_id"`
+	Ran         bool   `json:"ran"`
+	Running     bool   `json:"running,omitempty"`
+	DryRun      bool   `json:"dry_run,omitempty"`
+	Note        string `json:"note,omitempty"`
+	Output      string `json:"output,omitempty"`
+}
+
+// maxRunInputBytes bounds run_workflow's input, which travels on the command
+// line.
+const maxRunInputBytes = 64 * 1024
+
+// runStartedLine is the line `workflow run` prints as soon as it has a run.
+var runStartedLine = regexp.MustCompile(`(?m)^Execution started: (\S+)`)
+
+// runSelfExec is the exec boundary for the CLI calls a tool waits for — a
+// package var so tests can stub subprocess execution without a real binary.
 var runSelfExec = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	// A chat tool call started the run: browser.jev holds its form submits
-	// on real sites for the user's approval.
-	cmd.Env = append(os.Environ(), browserjev.EnvAICaller+"=chat")
+	cmd.Env = chatCallerEnv()
 	return cmd.CombinedOutput()
 }
 
@@ -255,9 +273,22 @@ func truncateRunErrOutput(s string) string {
 	return s[:maxRunErrOutputBytes] + "...[truncated]"
 }
 
-// maxRunExecTimeout caps run-tool subprocess lifetime. The effective
-// timeout is min(maxRunExecTimeout, remaining ctx deadline) so the child
-// never outlives the OnToolCall context it derives from.
+// maxRunOutputBytes bounds a finished run's output in the result: its start
+// and its end, where the status is.
+const maxRunOutputBytes = 24 * 1024
+
+func truncateRunOutput(s string) string {
+	if len(s) <= maxRunOutputBytes {
+		return s
+	}
+	const head = maxRunOutputBytes / 6
+	return strings.ToValidUTF8(s[:head], "") + "\n...[truncated]...\n" + strings.ToValidUTF8(s[len(s)-(maxRunOutputBytes-head):], "")
+}
+
+// maxRunExecTimeout caps the subprocess lifetime of a CLI call a tool waits
+// for. The effective timeout is min(maxRunExecTimeout, remaining ctx
+// deadline) so the child never outlives the OnToolCall context it derives
+// from. A workflow run is not one: see runDetached.
 const maxRunExecTimeout = 2 * time.Minute
 
 // runExecTimeoutCtx derives the child's context: from the caller's ctx
@@ -291,7 +322,7 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
 	}
-	if !a.Confirm {
+	if !a.Confirm && !a.DryRun {
 		return marshalJSON(map[string]interface{}{
 			"would_run":   true,
 			"workflow_id": a.WorkflowID,
@@ -301,16 +332,59 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	if mt.selfBin == "" {
 		return "", fmt.Errorf("run_workflow: execution is unavailable in this session")
 	}
+	command := []string{"workflow", "run", a.WorkflowID, "--profile", mt.ProfileID()}
+	if a.DryRun {
+		return mt.dryRunWorkflow(ctx, a.WorkflowID, command)
+	}
+	if len(a.Input) > 0 {
+		input, err := json.Marshal(a.Input)
+		if err != nil {
+			return "", fmt.Errorf("encoding input: %w", err)
+		}
+		if len(input) > maxRunInputBytes {
+			return "", fmt.Errorf("input is %d bytes, over the %d byte limit", len(input), maxRunInputBytes)
+		}
+		command = append(command, "--input", string(input))
+	}
+	out, finished, err := runDetached(ctx, runWindow(ctx), mt.selfBin, command...)
+	res := runWorkflowResult{WorkflowID: a.WorkflowID}
+	if m := runStartedLine.FindSubmatch(out); m != nil {
+		res.ExecutionID = string(m[1])
+	}
+	if err != nil {
+		of := ""
+		if res.ExecutionID != "" {
+			of = "execution " + res.ExecutionID + ": "
+		}
+		return "", fmt.Errorf("run workflow: %s%w: %s", of, err, truncateRunErrOutput(string(out)))
+	}
+	if finished {
+		res.Ran, res.Output = true, truncateRunOutput(string(out))
+		return marshalJSON(res)
+	}
+	res.Running = true
+	if res.ExecutionID == "" {
+		res.Note = fmt.Sprintf("the run has not reported its id yet; find it with `monoagentcli workflow executions %s --profile %s`", a.WorkflowID, mt.ProfileID())
+	} else {
+		res.Note = fmt.Sprintf("still running, and it goes on after this call (for up to 15 minutes). Read it with `monoagentcli workflow execution %s --profile %s`; stop it with `monoagentcli workflow cancel %s --profile %s`. Do not start it again",
+			res.ExecutionID, mt.ProfileID(), res.ExecutionID, mt.ProfileID())
+	}
+	return marshalJSON(res)
+}
+
+// dryRunWorkflow validates the workflow and returns its execution plan,
+// starting nothing.
+func (mt *MonoagentTools) dryRunWorkflow(ctx context.Context, workflowID string, command []string) (string, error) {
 	cctx, cancel, err := runExecTimeoutCtx(ctx)
 	if err != nil {
-		return "", fmt.Errorf("run workflow: %w", err)
+		return "", fmt.Errorf("dry run: %w", err)
 	}
 	defer cancel()
-	out, err := runSelfExec(cctx, mt.selfBin, "workflow", "run", a.WorkflowID, "--profile", mt.ProfileID())
+	out, err := runSelfExec(cctx, mt.selfBin, append(command, "--dry-run")...)
 	if err != nil {
-		return "", fmt.Errorf("run workflow: %w: %s", err, truncateRunErrOutput(string(out)))
+		return "", fmt.Errorf("dry run: %w: %s", err, truncateRunErrOutput(string(out)))
 	}
-	return marshalJSON(map[string]interface{}{"workflow_id": a.WorkflowID, "ran": true, "output": string(out)})
+	return marshalJSON(runWorkflowResult{WorkflowID: workflowID, DryRun: true, Output: truncateRunOutput(string(out))})
 }
 
 type mtCreateWorkflowArgs struct {
@@ -400,7 +474,11 @@ func (mt *MonoagentTools) addWorkflowNode(args string) (string, error) {
 		id, a.WorkflowID, a.NodeType, a.Name, string(configJSON), now, now); err != nil {
 		return "", fmt.Errorf("insert node: %w", err)
 	}
-	return marshalJSON(map[string]interface{}{"node_id": id, "workflow_id": a.WorkflowID, "node_type": a.NodeType})
+	result := map[string]interface{}{"node_id": id, "workflow_id": a.WorkflowID, "node_type": a.NodeType}
+	if issues := mt.nodeIssues(a.WorkflowID, id); len(issues) > 0 {
+		result["issues"] = issues
+	}
+	return marshalJSON(result)
 }
 
 type templateSummary struct {

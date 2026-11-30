@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: a workflow the chat runs is no longer killed after two minutes.** `run_workflow` now returns the execution id; a run still going after about 90 seconds answers `running: true` and goes on by itself, up to `workflow run`'s own 15 minutes (`workflow cancel <id>` stops it). Stopping the turn while it waits still stops the run. `run_workflow` also takes `input` and `dry_run`; both need the same run opt-in as before.
+- **The tools chat can build a workflow that runs.** New tools: `get_node_schema`, `connect_workflow_nodes` and `validate_workflow`; `add_workflow_node` returns the new node's validation issues.
 - **Fixed: documents an agent saves are searchable.** `save_document` indexes the file as it saves it and says whether that worked. **Behaviour change:** `profile documents index --all` now indexes every document of the profile that is not indexed, has changed or failed before (uploads, saved and discovered files), not only browser captures, so a first run can take longer.
 - **Fixed: saving a person from the chat or MCP no longer blanks the fields left out.** `upsert_person` and `person_upsert` wrote an empty name, category, job title and introduction for anything the call did not send, which also took an approved person out of approval. An update now changes only the fields passed (an empty string clears one); a new introduction for an approved person still queues them for review.
 - **Behaviour change: `update_secret` and `secret_update` no longer drop fields silently.** `fields` replaces an entry's whole field set; a call that leaves one of its fields out is now refused unless it passes `replace_fields: true`.

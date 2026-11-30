@@ -39,9 +39,11 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 			"workflow_id": strParam("The workflow ID"),
 			"active":      boolParam("true to activate, false to deactivate"),
 		}, []string{"workflow_id", "active"}),
-		def("run_workflow", runWorkflowDescription(mt.runsAllowed())+" Pass confirm:true to actually execute (a preview without it); execution additionally requires the session to have been started with runs explicitly enabled.", map[string]interface{}{
+		def("run_workflow", runWorkflowDescription(mt.runsAllowed())+" Pass confirm:true to actually execute (a preview without it); execution additionally requires the session to have been started with runs explicitly enabled. A run still going after about 90 seconds answers running:true with its execution_id and goes on by itself.", map[string]interface{}{
 			"workflow_id": strParam("The workflow ID"),
 			"confirm":     boolParam("Must be true to actually execute; omit/false to preview"),
+			"input":       map[string]interface{}{"type": "object", "description": "Trigger data, available downstream as {{ $json.<field> }}"},
+			"dry_run":     boolParam("true to only validate and get the execution plan; starts nothing and ignores confirm and input"),
 		}, []string{"workflow_id"}),
 		def("create_workflow", "Create a new, empty workflow to add nodes to. This is the only way to build a workflow from chat — add nodes to it afterward with add_workflow_node, then run it with run_workflow.", map[string]interface{}{
 			"name":        strParam("Workflow name"),
@@ -50,12 +52,26 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("list_node_types", "List available workflow node types, optionally filtered by category (e.g. instagram, linkedin, x, tiktok, http, control, data). Call this before add_workflow_node if you don't already know the exact node_type string to use.", map[string]interface{}{
 			"category": strParam("Optional category filter"),
 		}, nil),
-		def("add_workflow_node", "Add a node to a workflow. node_type is \"<platform>.<action>\" for social-platform automation (e.g. \"instagram.like_posts\", \"linkedin.send_dms\" — see list_node_types), or a plain type for other categories (e.g. \"http.request\"). config is a JSON object of that node type's settings — common browser-automation fields are username/credential_id (session identity), targets (list of profile URLs/usernames to act on), keywords, message.", map[string]interface{}{
+		def("add_workflow_node", "Add a node to a workflow, then wire it with connect_workflow_nodes. Call get_node_schema first for its config keys; the result lists the new node's validation issues. node_type is \"<platform>.<action>\" for social-platform automation (e.g. \"instagram.like_posts\", \"linkedin.send_dms\" — see list_node_types), or a plain type for other categories (e.g. \"http.request\"). config is a JSON object of that node type's settings — common browser-automation fields are username/credential_id (session identity), targets (list of profile URLs/usernames to act on), keywords, message.", map[string]interface{}{
 			"workflow_id": strParam("The workflow ID to add the node to"),
 			"node_type":   strParam("The node type, e.g. instagram.like_posts"),
 			"name":        strParam("A human-readable name for this node"),
 			"config":      map[string]interface{}{"type": "object", "description": "Node configuration matching the node type's schema"},
 		}, []string{"workflow_id", "node_type", "name"}),
+
+		def("get_node_schema", "Get the config schema (field keys, types, required fields, outputs) of one node type. Call this before add_workflow_node.", map[string]interface{}{
+			"node_type": strParam("The node type, e.g. http.request or trigger.schedule"),
+		}, []string{"node_type"}),
+		def("connect_workflow_nodes", "Connect one node's output to another node's input in a workflow.", map[string]interface{}{
+			"workflow_id":    strParam("The workflow ID"),
+			"source_node_id": strParam("The node the data comes from"),
+			"target_node_id": strParam("The node it goes to"),
+			"source_handle":  strParam("Source output handle (default \"main\"; e.g. \"true\"/\"false\" for a condition)"),
+			"target_handle":  strParam("Target input handle (default \"main\")"),
+		}, []string{"workflow_id", "source_node_id", "target_node_id"}),
+		def("validate_workflow", "Check a workflow before running it: structure, triggers, node types, required config fields and expressions. Returns valid plus errors, warnings and issues; changes nothing.", map[string]interface{}{
+			"workflow_id": strParam("The workflow ID"),
+		}, []string{"workflow_id"}),
 
 		// Vault (media: images, audio, video, and other files)
 		def("list_vault_items", "List the media vault: images, audio, video and other files stored in it (each has a kind: image, audio or video)", map[string]interface{}{
