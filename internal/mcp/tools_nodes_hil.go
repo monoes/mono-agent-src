@@ -245,6 +245,10 @@ func toolHilList(ctx context.Context, s *Server, args json.RawMessage) (interfac
 			items[i].Kind, items[i].Send = "send", summary
 		}
 	}
+	if len(items) > 0 {
+		// What the items hold came from mail, pages and agents.
+		rt.sawUntrustedKnowledge(profileOf(ctx), hilUntrustedSource)
+	}
 	return items, nil
 }
 

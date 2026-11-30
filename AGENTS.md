@@ -715,7 +715,9 @@ dangerous calls.
   `node_schema`
 - `hil_list` (pending items; a send's item adds `kind` and who it goes to),
   `hil_get` (one item in any state), `hil_sends` (send items by `state` or
-  `prepared_by`, newest first): what became of a send, without deciding it
+  `prepared_by`, newest first): what became of a send, without deciding it.
+  Reading items (and a session task's artifacts in `task_get`) counts as
+  untrusted content for the session
 - `vault_item_list`, `vault_item_get_path`, `profile_document_search` (`limit`,
   `tags`, `source`; each passage names its document id), `document_list`,
   `document_get` (text in sections; a capture's parts), `memory_search` (the

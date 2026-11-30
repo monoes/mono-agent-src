@@ -141,6 +141,14 @@ func toolTaskGet(ctx context.Context, s *Server, args json.RawMessage) (interfac
 		}
 		t, artifacts = det.Task, det.Artifacts
 	}
+	if len(artifacts) > 0 {
+		// An artifact's words may come from pages, files or other agents.
+		rt, err := s.runtime()
+		if err != nil {
+			return nil, err
+		}
+		rt.sawUntrustedKnowledge(p.ID, "task artifacts")
+	}
 	recent, omitted := recentEvents(events)
 	return taskGetDocument{
 		taskGetResult: taskGetResult{Profile: p, Task: viewOf(t), Events: eventViews(recent), EventsOmitted: omitted, Note: untrustedNote},
