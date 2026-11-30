@@ -110,10 +110,11 @@ func sessionSettingsFrom(cfg *Deps, profileID string, conv ai.Conversation, chan
 	} else if ok {
 		v.Role, v.Unattended = x.Role, x.Unattended
 	}
-	if lead := v.Role == "solo" && v.Mission.SessionID != 0; v.Role == "master" || lead {
+	if lead := (v.Role == "solo" || v.Role == "child") && v.Mission.SessionID != 0; v.Role == "master" || lead {
 		if streak, _, _, err := cs.CheckinStreak(profileID, conv.ID); err == nil {
 			// Waiting is what the scheduler would do: no check-in for a master that is not unattended or has
-			// no running child (a solo lead: no open mission), and none past the limit.
+			// no running child (a lead: no open mission), and none past the limit the host applies now
+			// (EffectiveCheckinLimit: below the boss of an open-ended run, the run's), or at all while stop says why.
 			children := 0
 			if all, err := cs.ListSessions(profileID); err == nil {
 				for _, x := range all {
@@ -122,7 +123,8 @@ func sessionSettingsFrom(cfg *Deps, profileID string, conv ai.Conversation, chan
 					}
 				}
 			}
-			v.Checkin = &checkinView{Streak: streak, Limit: settings.CheckinLimit, Waiting: v.Unattended && (children > 0 || lead) && streak >= settings.CheckinLimit}
+			limit, stop := cs.EffectiveCheckinLimit(profileID, conv.ID, settings)
+			v.Checkin = &checkinView{Streak: streak, Limit: limit, Waiting: v.Unattended && (children > 0 || lead) && (stop != "" || streak >= limit)}
 		}
 	}
 	return v, nil
