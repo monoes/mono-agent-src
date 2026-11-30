@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -111,87 +110,21 @@ func TestPressEnterThatWouldSubmitARealSiteWaitsForApproval(t *testing.T) {
 	}
 }
 
-func TestPressOnARealSiteSendsARealKeyOnlyWhereNothingCanBeSent(t *testing.T) {
-	field, message, body := focusOn("field", true), focusOn("multiline", true), focusOn("none", true)
-	frame, radio, dropdown, link := focusOn("frame", false), focusOn("control", false), focusOn("choice", false), focusOn("control", false)
-	elsewhere := map[string]any{"kind": "control", "onTarget": false, "path": "#other"}
-	for _, tc := range []struct {
-		key   string
-		focus map[string]any
-		args  []string
-		real  bool
-	}{
-		{"Tab", body, nil, true},
-		{"Tab", link, nil, true},
-		{"Escape", message, nil, true},
-		{"ArrowDown", field, nil, true},
-		{"PageDown", body, nil, true},
-		{"ArrowDown", radio, nil, false}, // it would choose another option
-		{"ArrowDown", dropdown, nil, false},
-		{"ArrowUp", focusOn("field", false), nil, false}, // a number box
-		{"Enter", field, nil, false},                     // no form: a script may send on it
-		{"Enter", message, nil, false},
-		{"Enter", body, nil, false},
-		{"Enter", frame, nil, false},
-		{"Enter", dropdown, nil, false},
-		{"Tab", frame, nil, false},
-		{"Space", field, nil, false},
-		{"a", field, nil, false},
-		{"Backspace", message, nil, false},
-		{"l", body, nil, false},
-		{"Delete", body, nil, false},
-		{"F5", message, nil, false},
-		{"Enter", elsewhere, []string{"--selector", "#row"}, false}, // the target did not take the focus
-	} {
+// The command says whether the key was a real one (which key is, on which
+// element, is internal/browserctl's TestAgentKeysOnARealSite).
+func TestPressOnARealSiteSaysWhetherTheKeyWasReal(t *testing.T) {
+	for key, real := range map[string]bool{"Tab": true, "Enter": false} {
 		bt, pp := newPressTest(t, "https://example.com", true)
 		allowExample(t, bt)
-		pp.focus = tc.focus
-		res := bt.runJSON(append([]string{"press", tc.key}, tc.args...)...)
-		real, synthetic := keysSent(bt)
-		if tc.real != (res["real"] == true) || tc.real != (real == 2) || tc.real == (synthetic == 1) {
-			t.Errorf("%s on %v: real %d synthetic %d, answer %v, want real=%v", tc.key, tc.focus["kind"], real, synthetic, res["real"], tc.real)
-		}
-	}
-}
-
-// On a real site an agent's page-script key is what it has always been: the key
-// as typed and the selector, whatever the modifiers or spelling, so no chord
-// reaches a page as one.
-func TestPressOnARealSiteSendsNoModifiers(t *testing.T) {
-	bt, pp := newPressTest(t, "https://example.com", true)
-	allowExample(t, bt)
-	pp.focus = focusOn("multiline", true)
-	var keys []string
-	names := []string{"Control", "Shift", "Alt", "Meta"}
-	for bits := 1; bits < 16; bits++ {
-		prefix := ""
-		for i, n := range names {
-			if bits&(1<<i) != 0 {
-				prefix += n + "+"
-			}
-		}
-		for _, k := range []string{"Enter", "Return", "Space", "Tab", "Escape", "ArrowDown", "a", "Backspace", "Insert", "F5"} {
-			keys = append(keys, prefix+k)
-		}
-	}
-	keys = append(keys, "ctrl+enter", "cmd+Return", "enter", "return", "ENTER", "Enter", "Space")
-	for _, key := range keys {
-		before := len(bt.fake.Calls())
+		pp.focus = focusOn("multiline", true)
 		res := bt.runJSON("press", key, "--selector", "#msg")
-		var sent []map[string]any
-		for _, c := range bt.fake.Calls()[before:] {
-			if c.Params["method"] == "Input.dispatchKeyEvent" {
-				t.Fatalf("%s was a real key", key)
-			}
-			if c.Type == extension.CmdKeyboardPress {
-				sent = append(sent, c.Params)
-			}
-		}
-		delete(sent[0], "expectOrigin")
-		if res["real"] != false || len(sent) != 1 || !reflect.DeepEqual(sent[0], map[string]any{"key": key, "selector": "#msg"}) {
-			t.Fatalf("%s sent %v, answer %v", key, sent, res)
+		sent, synthetic := keysSent(bt)
+		if res["real"] != real || real != (sent == 2) || real == (synthetic == 1) {
+			t.Errorf("%s: real %d synthetic %d, answer %v", key, sent, synthetic, res)
 		}
 	}
+	bt, _ := newPressTest(t, "https://example.com", true)
+	allowExample(t, bt)
 	if _, err := bt.run("press", "NumpadEnter"); exitCodeFor(err) != 3 {
 		t.Fatalf("NumpadEnter: %v", err)
 	}
