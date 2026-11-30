@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: `connect oauth` opens the browser on Linux and Windows and keeps stdout for its result.** The flow used the macOS `open` command and printed its progress ahead of the JSON. Progress now goes to stderr, and the authorization URL is its own progress event (`{"kind":"url","message":"https://…"}`).
 - **Fixed: `connect for-node app.*` offers the connections of the node's own platform.** It used to list every connection, or those of a platform whose name the type merely contained; an `app.*` node that needs no connection now gets an empty list.
 - **Behaviour change: `node run` and MCP `node_run` resolve a node's config as a workflow does.** `{{ }}` expressions (`$json` is the first input item), `@img-` and `@secret:` references and `execute_once_per_item` now apply, so a node tested alone behaves as it does in a run. An agent's run reads a secret only under the profile's agent access, and a send that read one is refused as in a run. Literal `{{ }}` text in a field the node does not evaluate itself is now evaluated.
 - **The app shows what the coder setup added to your folder (#1755).** A chat that works in a folder of yours now lists the new files, says that they change how Claude Code behaves there (also when you use it yourself), and where they are hidden from git. It stays until you press "Got it" and returns if more is added. From a terminal: `coder workspace added --cwd <folder>`. Folders set up before this version have no list.
