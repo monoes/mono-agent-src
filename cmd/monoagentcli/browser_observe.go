@@ -16,7 +16,7 @@ import (
 func init() { browserSubcommands = append(browserSubcommands, newBrowserObserveCmd) }
 
 // refUsage is the --ref flag's help.
-const refUsage = "An element `browser observe` numbered, instead of a CSS selector"
+const refUsage = "A ref printed by browser observe, instead of a CSS selector"
 
 // takesRef gives cmd the --ref flag: with it the selector argument is left
 // out. rest is how many arguments follow the selector (-1: at least one).
