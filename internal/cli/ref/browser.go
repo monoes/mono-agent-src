@@ -234,6 +234,11 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   raises the "allow this site?" item and waits like a submit, full-no-approvals
   runs without the submit gate.
 
+  browser.jev with tab_id continues on a tab that is already open (one browser
+  commands prepared): nothing is navigated, the tab stays, and url must be on the
+  tab's site. keep_tab leaves a tab the run opened. Both put tab_id in the
+  output. A run an AI started is refused a tab a parked application holds.
+
 ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
   awaiting_approval    a submit waits for the user (above)
   browser_off          the user turned the browser off for your kind of agent
