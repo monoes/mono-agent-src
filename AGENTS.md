@@ -4000,7 +4000,8 @@ element's styles, design tokens and source file, pixel diffs, responsive
 sweeps, and `browser pick` to have the user point at an element. Pages are
 read with `text|html|attr|count` and `observe` (numbered elements, then
 `--ref`): visible content only, secrets masked, untrusted data. `press`
-(Enter, Space) and `dialog accept` wait for approval where a submit would.
+(Enter, Space) and `dialog accept` wait for approval where a submit would,
+and on a real site `press` sends an agent no real Enter, Space or chord.
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
