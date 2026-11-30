@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **MCP authoring tools report problems as you write.** `workflow_save`, `workflow_connect`, `workflow_disconnect`, `workflow_node_add|update|delete` and `workflow_template_instantiate` answer with `issues[]`, as `workflow_validate` finds them.
 - **MCP agents can see connections.** `connection_list`, `connection_for_node`, and (with mutations allowed) `connection_test` and `connection_resources`; never a credential. `workflow_validate` and `dry_run` warn when `credential_id` names no connection of the profile or another platform's, and name the ones that fit.
 - **MCP: `workflow_cancel` and `workflow_retry`.** Cancel stops no process and is refused while the run waits on a review only you decide; retry needs an active workflow and runs as an agent's run.
 - **Agents can read a run's output whole, and only the parts they need.** An item over 4KB keeps its keys and the start of its JSON; `workflow execution <id> --node <node> --item <n>` and MCP `workflow_output` page through it. `workflow execution` takes `--node`, `--failed`, `--no-items`; MCP `workflow_status` takes `node`, `failed_only`, `no_items`, `wait_seconds`, and `workflow_executions` takes `status`. Redaction is applied to the whole item before any cut.

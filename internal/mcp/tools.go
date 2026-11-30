@@ -280,7 +280,7 @@ func allTools() []tool {
 	native = append(native, apiTools()...)
 	native = append(native, publicationTools()...)
 	native = append(native, generateTools()...)
-	return scoped(append(native, apiConfigTools()...))
+	return reportingIssues(scoped(append(native, apiConfigTools()...)))
 }
 
 // The outputSchemas of the core workflow tools: what their structuredContent holds.
