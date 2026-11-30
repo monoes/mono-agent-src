@@ -170,7 +170,7 @@ const SENSITIVE_COMMANDS = new Set([
   "get_cookies", "set_cookies", "eval", "eval_cdp", "type_cdp",
   "element", "elements", "has", "click", "input", "text", "attribute",
   "scroll", "keyboard_type", "keyboard_press", "wait_element", "race",
-  "focus", "html", "property", "scroll_into_view", "insert_text",
+  "focus", "html", "property", "scroll_into_view", "insert_text", "select_option",
   "get_rect", "set_files", "query_count", "query_text", "fetch_image_base64",
   "form_run", "page_capture",
   // The element picker (re-record one selector) reads the page's structure.
@@ -886,6 +886,7 @@ async function handleCommand(cmd) {
       case "property":
       case "scroll_into_view":
       case "insert_text":
+      case "select_option":
         result = await sendToContent(params.tabId, { ...cmd, params });
         break;
       case "type_cdp":

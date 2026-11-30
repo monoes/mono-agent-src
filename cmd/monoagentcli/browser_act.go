@@ -66,6 +66,8 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "type <selector> <text>",
 		Short: "Type text into the field a CSS selector matches (replacing its value)",
+		Long: "Type text into the field the CSS selector matches, replacing its value (--append keeps\n" +
+			"it). On a dropdown (<select>) the text names the option to choose, by value or label.",
 		Example: `  monoagentcli --profile <id> browser type "input[name=q]" "hello world"
   monoagentcli --profile <id> browser type "#notes" " more" --append`,
 		Args: cobra.ExactArgs(2),
@@ -75,12 +77,20 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 				return err
 			}
 			defer r.Close()
+			// What a dropdown answers with: the labels it chose (page text).
+			var done struct {
+				Selected []string `json:"selected"`
+			}
 			err = r.act(func() error {
-				_, err := r.s.Send(extension.CmdInput, map[string]interface{}{"selector": args[0], "text": args[1], "clearFirst": !keep}, browserctl.DefaultTimeout)
-				return err
+				return r.s.Call(extension.CmdInput, map[string]interface{}{"selector": args[0], "text": args[1], "clearFirst": !keep}, browserctl.DefaultTimeout, &done)
 			})
 			if err != nil {
 				return err
+			}
+			if done.Selected != nil {
+				return r.out(map[string]any{"tabId": r.s.TabID(), "selected": done.Selected, "selector": args[0]}, func() {
+					fmt.Fprintf(cmd.OutOrStdout(), "Selected %q in %s\n", done.Selected, args[0])
+				})
 			}
 			return r.out(map[string]any{"tabId": r.s.TabID(), "typed": len([]rune(args[1])), "selector": args[0]}, func() {
 				fmt.Fprintf(cmd.OutOrStdout(), "Typed %d characters into %s\n", len([]rune(args[1])), args[0])
