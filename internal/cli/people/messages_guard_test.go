@@ -206,3 +206,29 @@ func TestPeopleMessageCardShowsCopiesAndPinsTheConnection(t *testing.T) {
 		t.Fatalf("card details %v, want the cc, the bcc, the body type and conn-new", got)
 	}
 }
+
+// The connection a compose names goes to Microsoft: another service's is refused and nothing runs.
+func TestPeopleMessageComposeRefusesAnotherPlatformsConnection(t *testing.T) {
+	asOperator(t)
+	dbPath := newMessagesCLITestDB(t)
+	db, err := storage.NewDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &connections.Connection{ID: "gh", Platform: "github", Method: "apikey", Status: "active", ProfileID: "default", Data: map[string]interface{}{"access_token": "ghp-secret-value"}}
+	if err := connections.NewStore(db.DB).Save(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	runs := 0
+	stubOutlookNode(t, func(*sql.DB, map[string]interface{}) ([]workflow.NodeOutput, error) {
+		runs++
+		return nil, nil
+	})
+	for _, conn := range []string{"gh", "github"} {
+		_, err = runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default"}, "messages", "compose", "p1", "--connection", conn, "--subject", "Hi", "--body", "Hello")
+		if err == nil || !strings.Contains(err.Error(), "goes only to its own service") || runs != 0 {
+			t.Fatalf("compose --connection %s: %v (node runs %d)", conn, err, runs)
+		}
+	}
+}

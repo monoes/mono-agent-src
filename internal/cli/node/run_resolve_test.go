@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -128,5 +129,31 @@ func TestNodeRunAgentSendWithAGrantedSecretIsRefusedAsInARun(t *testing.T) {
 	var cards int
 	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM hil_pending`).Scan(&cards); err != nil || cards != 0 {
 		t.Fatalf("%d cards queued (%v)", cards, err)
+	}
+}
+
+// An agent's `node run` does not hand one service's connection to another's node.
+func TestNodeRunAgentRefusesAnotherPlatformsConnection(t *testing.T) {
+	dbPath := nodeVaultTestDB(t)
+	d := testDeps(dbPath, "default", false)
+	db, err := d.OpenDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	data := map[string]interface{}{"access_token": "ghp-secret-value"}
+	conn := &connections.Connection{Platform: "github", Method: connections.MethodAPIKey, ProfileID: "default", Data: data}
+	if err := connections.NewStore(db.DB).Save(context.Background(), conn); err != nil {
+		t.Fatal(err)
+	}
+	d.ResolveCredential = func(context.Context, *connections.Store, string, string) (map[string]interface{}, error) {
+		return data, nil
+	}
+	t.Setenv("CLAUDECODE", "1")
+	for _, named := range []string{conn.ID, "github"} {
+		out, err := runNodeSubcmdStdin(t, d, `{"config":{"operation":"list_channels"}}`, "comm.slack", "--credential", named)
+		if !errors.Is(err, connections.ErrPlatformMismatch) || strings.Contains(out+err.Error(), "ghp-secret-value") {
+			t.Errorf("--credential %s: %v\n%s", named, err, out)
+		}
 	}
 }

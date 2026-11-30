@@ -797,6 +797,11 @@ dangerous calls.
   or a saved session implements `workflow.LiteralConfigResolver`; one whose
   config fields decide where a saved connection's secret goes (a relay, an
   instance, a base URL, brokers) implements `workflow.CredentialDestinations`.
+  A step nobody approved also takes only a connection of its node's service
+  (`workflow.CheckCredentialPlatform`; a node that decides it from its config
+  implements `workflow.CredentialPlatforms`), and `connect resources`, a
+  Sheets dataset, an app webhook and `people messages compose` refuse another
+  platform's connection whoever asks (`Connection.CheckPlatform`).
   Such a field comes from the connection when the connection names it.
   Otherwise it must be written in an approved workflow
   (`internal/noderegistry/credential_hosts_test.go` fails for a host-like

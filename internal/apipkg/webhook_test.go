@@ -5,10 +5,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -191,5 +193,20 @@ func TestTemplateBraceEscapes(t *testing.T) {
 	}
 	if _, err := parseTemplate(`\{{ {{ p.f `); err == nil {
 		t.Error("an unescaped {{ still needs its }}")
+	}
+}
+
+// A registration carries the connection's secret to the package's service: a
+// connection of another platform is refused before any request.
+func TestWebhookRegisterRefusesAnotherPlatformsConnection(t *testing.T) {
+	installPkg(t, map[string]string{"hooktest": hookPkg})
+	r := webhookRegistrar{id: "hooktest"}
+	srv := newMockServer(t, nil, 0, map[string]any{"id": "h1"})
+	cfg := map[string]any{"events": []any{"a"}, "credential": map[string]any{"api_key": "k1", "credential_platform": "github"}}
+	if _, err := r.Register(context.Background(), testHook(cfg)); !errors.Is(err, connections.ErrPlatformMismatch) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := len(srv.requests()); n != 0 {
+		t.Fatalf("%d request(s) sent", n)
 	}
 }

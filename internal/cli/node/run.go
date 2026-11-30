@@ -238,11 +238,14 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 						// A send's card keeps no credentials: pinned by id, its
 						// approval sends through this connection, not whichever
 						// the name picks then.
+						chosen := credKey // by id, else the connection the platform name picked
 						if id := connStore.PinnedID(context.Background(), credKey, d.ProfileID()); id != "" {
-							config["credential_id"] = id
+							config["credential_id"], chosen = id, id
 						}
 						cred = &workflow.CredentialUse{Name: credKey, Platform: credKey, Data: credData}
-						if c, gerr := connStore.Get(context.Background(), credKey); gerr == nil && c != nil {
+						// Its own platform, which the node must take
+						// (workflow.CheckCredentialPlatform).
+						if c, gerr := connStore.Get(context.Background(), chosen, d.ProfileID()); gerr == nil && c != nil {
 							cred.Platform = c.Platform
 							if c.Label != "" {
 								cred.Name = c.Label

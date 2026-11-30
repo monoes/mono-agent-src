@@ -47,12 +47,24 @@ func (e *WorkflowEngine) ResolveCredentials(ctx context.Context, nodeType string
 // (CheckDestinationKeys) unless the user approved w's definition.
 func (e *WorkflowEngine) ResolveTriggerCredentials(ctx context.Context, w *Workflow, nodeType string, keys [][]string, cfg map[string]interface{}) (map[string]interface{}, error) {
 	out, use := e.resolveCredentials(ctx, nodeType, cfg)
-	if use == nil || len(keys) == 0 {
+	if use == nil {
 		return out, nil
 	}
 	approved, _ := operatorApproved(ctx, e.store, w)
-	if err := CheckDestinationKeys(keys, use, approved, out, out); err != nil {
-		return nil, fmt.Errorf("%s: %w", nodeType, err)
+	if len(keys) > 0 {
+		if err := CheckDestinationKeys(keys, use, approved, out, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", nodeType, err)
+		}
+	}
+	if !approved && e.registry != nil {
+		if factory, ok := e.registry.Get(nodeType); ok {
+			if err := CheckCredentialPlatform(factory(), use, out); err != nil {
+				return nil, fmt.Errorf("%s: %w", nodeType, err)
+			}
+		} else if schema, err := LoadDefaultSchema(nodeType); err == nil && schema.CredentialPlatform != nil && !connections.Serves(use.Platform, *schema.CredentialPlatform) {
+			// A trigger has no executor: its schema says what it takes.
+			return nil, fmt.Errorf("%s takes no %s connection: %w", nodeType, use.Platform, connections.ErrPlatformMismatch)
+		}
 	}
 	return out, nil
 }

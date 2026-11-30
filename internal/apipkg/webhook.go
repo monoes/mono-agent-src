@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -134,6 +135,12 @@ func (p *Package) hookRun(ctx context.Context, what string, hook workflow.AppWeb
 	if p.needsCredential() && len(cred) == 0 {
 		return nil, fmt.Errorf("apipkg %s webhook: no credential: set the trigger's credential_id to a %s connection (monoagentcli connect %s)",
 			p.ID, p.PrimaryPlatform(), p.PrimaryPlatform())
+	}
+	// The registration carries the connection's secret to the package's
+	// service, so the connection is one of the package's platforms.
+	if platform, _ := cred["credential_platform"].(string); platform != "" && len(p.Credentials) > 0 && !p.takesPlatform(platform) {
+		return nil, fmt.Errorf("apipkg %s webhook: the trigger's connection is a %s one, not a %s one: %w",
+			p.ID, platform, p.PrimaryPlatform(), connections.ErrPlatformMismatch)
 	}
 	params := p.Webhook.hookParams(hook.Config)
 	if what == "create" {

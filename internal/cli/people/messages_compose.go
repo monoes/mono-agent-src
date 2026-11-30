@@ -390,6 +390,17 @@ func (d Deps) runOutlookNode(cmd *cobra.Command, db *sql.DB, connectionID string
 	}
 
 	connStore := connections.NewStore(db)
+	// The caller names the connection, and its credential goes to Microsoft:
+	// another service's is refused before anything is resolved or sent.
+	chosen := connectionID
+	if id := connStore.PinnedID(cmd.Context(), connectionID, d.ProfileID()); id != "" {
+		chosen = id
+	}
+	if conn, gerr := connStore.Get(cmd.Context(), chosen, d.ProfileID()); gerr == nil && conn != nil {
+		if err := conn.CheckPlatform("outlook"); err != nil {
+			return nil, err
+		}
+	}
 	credData, err := d.ResolveCredential(cmd.Context(), connStore, connectionID, d.ProfileID())
 	if err != nil {
 		return nil, fmt.Errorf("resolving connection %q: %w", connectionID, err)

@@ -178,6 +178,11 @@ func toolConnectionResources(ctx context.Context, s *Server, args json.RawMessag
 	if err != nil {
 		return nil, err
 	}
+	// platform is the caller's choice: refused before any request unless the
+	// connection is one for it.
+	if err := conn.CheckPlatform(a.Platform); err != nil {
+		return nil, err
+	}
 	secrets := conn.SecretValues()
 	if connect.TokenExpiresSoon(conn) {
 		if rErr := connections.NewStore(rt.db.DB).RefreshToken(ctx, conn); rErr != nil {

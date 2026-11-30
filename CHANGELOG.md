@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Security: a saved connection's credential goes only to its own service.** `connect resources` (list and create) and MCP `connection_resources` sent any connection's token to whichever platform the caller named; they now refuse another platform's connection before any request, as do app webhook registration, a Google Sheets evaluation dataset and `people messages compose`. A step nobody approved (`node run` or `node_run` by an agent, an unapproved workflow) now takes only a connection of its node's service. **Behaviour change:** listing Google resources needs the product's own connection or the `google` one (a `google_sheets` connection no longer lists Drive folders or Gmail labels).
 - **MCP authoring tools report problems as you write.** `workflow_save`, `workflow_connect`, `workflow_disconnect`, `workflow_node_add|update|delete` and `workflow_template_instantiate` answer with `issues[]`, as `workflow_validate` finds them.
 - **MCP agents can see connections.** `connection_list`, `connection_for_node`, and (with mutations allowed) `connection_test` and `connection_resources`; never a credential. `workflow_validate` and `dry_run` warn when `credential_id` names no connection of the profile or another platform's, and name the ones that fit.
 - **MCP: `workflow_cancel` and `workflow_retry`.** Cancel stops no process and is refused while the run waits on a review only you decide; retry needs an active workflow and runs as an agent's run.

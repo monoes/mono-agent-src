@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/datatable"
 	"github.com/monoes/mono-agent/internal/nodes/service"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -152,6 +153,10 @@ func (d Dataset) sheetRows(ctx context.Context, resolve CredentialResolver) ([]R
 		"spreadsheet_id": d.SpreadsheetID, "sheet_name": d.SheetName, "use_header_row": true}
 	if resolve != nil {
 		cfg = resolve(ctx, "service.google_sheets", cfg)
+	}
+	// The dataset's connection goes to Google: another service's is refused.
+	if platform, _ := cfg["credential_platform"].(string); platform != "" && !connections.Serves(platform, "google_sheets") {
+		return nil, fmt.Errorf("the dataset's credential_id is a %s connection, not a google_sheets one: %w", platform, connections.ErrPlatformMismatch)
 	}
 	items, err := readSheet(ctx, cfg)
 	if err != nil {
