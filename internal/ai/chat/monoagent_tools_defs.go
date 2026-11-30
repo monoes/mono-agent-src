@@ -80,16 +80,14 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_vault_item_path", "Resolve a vault item id to its filesystem path", map[string]interface{}{
 			"vault_id": strParam("Vault item id, e.g. img-001"),
 		}, []string{"vault_id"}),
-		def("search_profile_documents", "Search the user's uploaded profile documents (résumé, cover letters, etc.) for relevant content.", map[string]interface{}{
-			"query": strParam("Search query"),
-		}, []string{"query"}),
+		def("search_profile_documents", "Search everything the profile saved — uploaded and generated documents, files in its folder and captured web pages — for ranked passages, each with its document id.", ProfileSearchParams(), []string{"query"}),
 		def("save_document", "Save generated content — a report, summary, write-up, or other deliverable — as a real file in this profile's docs/ folder. It is registered in the Documents vault and indexed for search_profile_documents; the result says whether indexing worked. Use this whenever you're asked to produce, deliver, or hand off a document; don't just print long deliverable content inline in chat. Only "+allowedDocumentExtensionsText()+" filenames are accepted (matches what the Documents vault indexes). For a styled report, use either .md, or a self-contained .html file with inline <style> and no external resources — the vault preview renders it in a sandboxed frame that strips out any <script>, so treat it as static markup only, never something that needs JavaScript to display correctly. Include the topic and date in the filename (e.g. \"iran-war-debate-2026-09-11.md\") since an exact-duplicate filename is refused rather than overwritten.", map[string]interface{}{
 			"filename": strParam("File name including extension, e.g. \"iran-war-debate-2026-09-11.md\". Any directory portion is stripped — it always lands directly in docs/."),
 			"content":  strParam("The full file content to write, as UTF-8 text."),
 		}, []string{"filename", "content"}),
-		def("save_image", "Save an image — a generated graphic, banner, photo, icon, or diagram — into this profile's media vault so it appears in the Media Vault immediately. Provide the filename (e.g. \"banner.png\", \"icon.svg\") and image content (base64-encoded image bytes, SVG markup, or a local file path). Supported formats: png, jpg, jpeg, gif, webp, svg, bmp, ico.", map[string]interface{}{
+		def("save_image", "Save an image — a generated graphic, banner, photo, icon, or diagram — into this profile's media vault so it appears in the Media Vault immediately. Provide the filename (e.g. \"banner.png\", \"icon.svg\") and the image content itself (base64-encoded image bytes or SVG markup; a file path is not accepted). Supported formats: png, jpg, jpeg, gif, webp, svg, bmp, ico.", map[string]interface{}{
 			"filename": strParam("Image filename with extension (e.g. \"header.png\", \"diagram.svg\"). Any directory portion is stripped."),
-			"content":  strParam("Image data: base64-encoded binary data (with or without data:image/...;base64, prefix), raw SVG markup, or local file path."),
+			"content":  strParam("Image data: base64-encoded binary data (with or without data:image/...;base64, prefix) or raw SVG markup. Not a file path."),
 			"label":    strParam("Optional human-readable label or description for the image."),
 		}, []string{"filename", "content"}),
 

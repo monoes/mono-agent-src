@@ -83,7 +83,7 @@ func monoagentAdaptedTools() []tool {
 		// engine-aware tools in tools.go — see the plan's Dedup section).
 		{
 			name:        "workflow_create",
-			description: "Create a new, empty workflow to add nodes to with workflow_node_add, then run with the native workflow_run tool.",
+			description: "Create a new, empty, inactive workflow to add nodes to with workflow_node_add. It cannot run until it has a trigger and is active: wire it with workflow_connect, check it with workflow_validate, then activate it (an agent's definition needs the user's approval for that) before workflow_run.",
 			schema: objSchema(map[string]interface{}{
 				"name":        strParam("Workflow name"),
 				"description": strParam("Optional description"),
@@ -148,10 +148,8 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "profile_document_search",
-			description: "Search the profile's second brain (uploaded documents, captured pages) and get ranked passages with section paths. Use this first for questions about the user's documents or saved pages. Requires the monomind CLI on PATH — fails with an install hint if it isn't.",
-			schema: objSchema(map[string]interface{}{
-				"query": strParam("Search query"),
-			}, "query"),
+			description: "Search the profile's second brain (uploaded and saved documents, captured pages) for ranked passages, each with the ID of its document: read more of it with document_get. Use this first for questions about the user's documents or saved pages. Requires the monomind CLI on PATH — fails with an install hint if it isn't.",
+			schema:      objSchema(aichat.ProfileSearchParams(), "query"),
 			annotations: map[string]bool{"readOnlyHint": true},
 			handler:     chatToolHandler("search_profile_documents"),
 		},

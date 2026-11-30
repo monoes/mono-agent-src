@@ -43,7 +43,7 @@ func (d Deps) newProfileCmd() *cobra.Command {
 		d.newProfileProjectsCmd(),
 		d.newProfileUploadDocumentCmd(),
 		d.newProfileDocumentsCmd(),
-		d.newProfileSearchKnowledgeCmd(),
+		d.newProfileSearchKnowledgeCmd(), d.newProfileSearchMemoryCmd(),
 		d.newProfileContextCmd(),
 		d.newProfileInfoCmd(),
 	)

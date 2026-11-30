@@ -15,7 +15,6 @@ import (
 	"github.com/monoes/mono-agent/internal/captureindex"
 	"github.com/monoes/mono-agent/internal/docscan"
 	"github.com/monoes/mono-agent/internal/imagescan"
-	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -90,7 +89,10 @@ func (mt *MonoagentTools) getVaultItemPath(args string) (string, error) {
 
 func (mt *MonoagentTools) searchProfileDocuments(args string) (string, error) {
 	var params struct {
-		Query string `json:"query"`
+		Query  string   `json:"query"`
+		Limit  int      `json:"limit"`
+		Tags   []string `json:"tags"`
+		Source string   `json:"source"`
 	}
 	if err := json.Unmarshal([]byte(args), &params); err != nil {
 		return "", fmt.Errorf("parsing args: %w", err)
@@ -98,7 +100,12 @@ func (mt *MonoagentTools) searchProfileDocuments(args string) (string, error) {
 	if params.Query == "" {
 		return "", fmt.Errorf("query is required")
 	}
-	results, err := monomind.SearchKnowledge(context.Background(), mt.db, mt.ProfileID(), params.Query)
+	limit := params.Limit
+	if limit <= 0 || limit > maxSearchPassages {
+		limit = maxSearchPassages
+	}
+	results, err := captureindex.Search(context.Background(), mt.db, mt.ProfileID(), params.Query,
+		captureindex.SearchOptions{Limit: limit, Tags: params.Tags, Source: params.Source})
 	if err != nil {
 		return "", fmt.Errorf("searching profile documents: %w", err)
 	}
@@ -106,6 +113,20 @@ func (mt *MonoagentTools) searchProfileDocuments(args string) (string, error) {
 		mt.markUntrusted("profile documents")
 	}
 	return marshalFenced(results)
+}
+
+// maxSearchPassages is the most passages one document search returns.
+const maxSearchPassages = 20
+
+// ProfileSearchParams are search_profile_documents' arguments, shared by the
+// chat's tool definition and the MCP schema.
+func ProfileSearchParams() map[string]interface{} {
+	return map[string]interface{}{
+		"query":  strParam("Search query"),
+		"limit":  intParam("Max passages (default and most: 20)"),
+		"tags":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Only documents carrying every one of these tags"},
+		"source": strParam("Only \"documents\" (uploads and files) or \"captures\" (saved web pages)"),
+	}
 }
 
 // maxSaveDocumentBytes bounds save_document's content size — generous for a
@@ -276,7 +297,7 @@ func (mt *MonoagentTools) saveImage(args string) (string, error) {
 	} else if strings.HasSuffix(strings.ToLower(name), ".svg") {
 		rawBytes = []byte(a.Content)
 	} else {
-		return "", fmt.Errorf("invalid image content: must be base64-encoded image bytes")
+		return "", fmt.Errorf("invalid image content: give the image itself as base64-encoded bytes (or SVG markup for a .svg name); a file path is not read")
 	}
 	if !strings.HasSuffix(strings.ToLower(name), ".svg") && !strings.HasPrefix(http.DetectContentType(rawBytes), "image/") {
 		return "", fmt.Errorf("content is not an image")

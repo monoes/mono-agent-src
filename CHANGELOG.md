@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Knowledge can be read back.** New: `profile search-memory <query>` and the MCP tool `memory_search` for the knowledge graph, and MCP `document_list`, `document_get` (in sections) and `document_save` (with `--allow-mutations`). Document search now names each passage's document id, title, URL and tags and takes a limit, tags and a source (`profile search-knowledge --limit --tag --source`; at most 20 passages for tools). `save_image`'s text no longer claims it reads a file path.
 - **A capture can be read in parts.** `profile documents capture <id> --part readable|summary|transcript|meta|screenshot` with `--offset` and `--limit` returns one section, or the screenshot's file path, without the inlined image.
 - **Agents can read what became of a send.** New MCP tools `hil_get` (one approval item in any state) and `hil_sends` (send items by state or preparer); `hil_list` marks sends and says who they go to. They only read: approving and rejecting are unchanged.
 - **Agents can triage the inbox in one call.** `message_list` (MCP and chat) filters by source, status, direction, unread, text search and `since`, pages with `offset`, and returns the sender, person name, sent time and a snippet; it now lists by sent time and at most 200 at once, as `{messages, truncated}`. `message_get` adds the sender, sent time and attachment paths.

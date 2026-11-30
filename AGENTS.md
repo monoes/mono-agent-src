@@ -287,6 +287,7 @@ The desktop app does everything through these commands; they are equally usable 
   - `profile list|get|create [--root-dir] [--icon]`
   - `profile folder <id>`, `profile move [--check] <id> <dir>` (moves images and documents) and `profile projects`
   - `profile documents list|get|capture|index|rm`, and `profile documents sync`, which scans the profile folder and reconciles documents
+  - `profile search-knowledge "<query>" [--limit N] [--tag T] [--source documents|captures]` ranks passages, each with its document id; `profile search-memory "<query>"` searches the knowledge graph (people, messages, media, run outcomes)
   - `profile documents capture <id> --part readable|summary|transcript|meta|screenshot [--offset N] [--limit N]` reads one section of a capture (characters; `next_offset` says where the rest starts), without the inlined screenshot
   - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture, and every other document (uploads, saved and discovered files), that is not indexed, has changed, or failed before. The `save_document` tool indexes what it saves. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
 - **Chat:**
@@ -715,7 +716,11 @@ dangerous calls.
 - `hil_list` (pending items; a send's item adds `kind` and who it goes to),
   `hil_get` (one item in any state), `hil_sends` (send items by `state` or
   `prepared_by`, newest first): what became of a send, without deciding it
-- `vault_item_list`, `vault_item_get_path`, `profile_document_search`
+- `vault_item_list`, `vault_item_get_path`, `profile_document_search` (`limit`,
+  `tags`, `source`; each passage names its document id), `document_list`,
+  `document_get` (text in sections; a capture's parts), `memory_search` (the
+  knowledge graph). Reading documents or the graph counts as untrusted content
+  for the session; reply tokens and secrets are hidden
 - `secret_list` (metadata only — no tool returns a secret; `api_key_create`,
   `api_key_update` and `api_key_revoke` change no key, below).
   Printing a decrypted secret is the operator's only
@@ -904,7 +909,8 @@ existing MCP client config that relies on them.
   be combined with `--api-only`, `--tasks-only` or `--grant`
 - `hil_approve`, `hil_reject`
 - `secret_add`, `secret_update`, `secret_delete`
-- `person_upsert`, `person_delete`
+- `person_upsert` (changes only the fields passed), `person_delete`
+- `document_save` (a new text file in the profile's `docs/`, indexed for search)
 - `org_create`, `org_role_add`, `org_role_update`,
   `org_role_set_reports_to`, `org_role_remove`, `org_reload`
 - `org_automation_add`, `org_grant_set`, `org_autonomy_set` (the last two only
