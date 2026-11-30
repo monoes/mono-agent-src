@@ -135,7 +135,8 @@ func toolNodeRun(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	for _, step := range pending {
 		ran, err := executor.Execute(ctx, step.Input, step.Config)
 		ran = workflow.MaskAgentNodeOutputs(ctx, ran)
-		recordPublications(ctx, rt, a.Type, step.Config, step.Input, ran)
+		// The step has run: its record is written whatever became of the call.
+		recordPublications(context.WithoutCancel(ctx), rt, a.Type, step.Config, step.Input, ran)
 		if errors.Is(err, nodes.ErrUserOnlyBrowserRun) {
 			return nil, fmt.Errorf("operator_only: %w", err)
 		}

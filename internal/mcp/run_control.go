@@ -35,6 +35,7 @@ func runControlTools() []tool {
 			}, "execution_id"),
 			annotations: map[string]bool{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
 			mutating:    true,
+			cancellable: true, // the wait; the retry is started on a context of its own
 			handler:     toolWorkflowRetry,
 		},
 	}
@@ -55,6 +56,8 @@ func toolWorkflowCancel(ctx context.Context, s *Server, args json.RawMessage) (i
 		return nil, err
 	}
 	// A review the caller could not reject with hil_reject is not rejected by cancelling its run.
+	// Several writes: all of them happen, or none starts.
+	ctx = context.WithoutCancel(ctx)
 	res, err := workflowrun.CancelForAgent(ctx, rt.db.DB, profileOf(ctx), a.ExecutionID, func(ctx context.Context, itemID string) error {
 		return operator.ItemRefusal(ctx, rt.db.DB, profileOf(ctx), itemID)
 	})
@@ -106,11 +109,13 @@ func toolWorkflowRetry(ctx context.Context, s *Server, args json.RawMessage) (in
 	if err != nil {
 		return nil, err
 	}
-	// As workflow_run: the run is an agent's.
+	// As workflow_run: the run is an agent's. It is marked and started whole,
+	// whatever happens to the wait for it.
+	start := context.WithoutCancel(ctx)
 	mark := map[string]interface{}{}
-	browserjev.MarkAICallerForServer(ctx, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), mark, "an MCP caller is not the user's terminal")
+	browserjev.MarkAICallerForServer(start, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), mark, "an MCP caller is not the user's terminal")
 	kind, _ := mark[workflow.AICallerKey].(string)
-	execID, err := engine.RetryExecution(workflow.WithRunMark(ctx, kind), orig.ID)
+	execID, err := engine.RetryExecution(workflow.WithRunMark(start, kind), orig.ID)
 	if err != nil {
 		return nil, fmt.Errorf("retry execution: %w", err)
 	}

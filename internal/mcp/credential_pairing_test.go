@@ -1,11 +1,14 @@
 package mcp
 
 import (
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 
@@ -61,5 +64,56 @@ func TestNodeRunRefusesAnotherPlatformsConnection(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "goes only to its own service") || strings.Contains(text+err.Error(), "ghp-secret-value") {
 			t.Errorf("%v: %v\n%s", args, err, text)
 		}
+	}
+}
+
+// A cancellation does not cut off a call that changes something: node_run's
+// step goes on to its end (and its record is written after it).
+func TestCancelledNotificationDoesNotStopAMutatingCall(t *testing.T) {
+	testhome.SetHome(t, t.TempDir())
+	s := newTestServerAllowMutations(t, true)
+	started, release := make(chan struct{}), make(chan struct{})
+	aborted := make(chan bool, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			aborted <- true
+		case <-release:
+			aborted <- false
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(context.Background(), inR, outW); outW.Close() }()
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
+	send := func(line string) {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(callToolReq(5, "node_run", map[string]interface{}{"type": "http.request", "config": map[string]interface{}{"url": srv.URL, "method": "GET"}}))
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the step never made its request")
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}`)
+	select {
+	case <-aborted:
+		t.Fatal("the cancellation cut the step off")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if <-aborted {
+		t.Fatal("the step's request was aborted")
+	}
+	inW.Close()
+	if err := <-served; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -246,11 +246,14 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if a.Input == nil {
 		a.Input = map[string]interface{}{}
 	}
-	browserjev.MarkAICallerForServer(ctx, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), a.Input, "an MCP caller is not the user's terminal")
+	// A cancellation ends the wait, not the start: the run is marked and
+	// recorded whole.
+	start := context.WithoutCancel(ctx)
+	browserjev.MarkAICallerForServer(start, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), a.Input, "an MCP caller is not the user's terminal")
 	if a.Detach {
-		return runDetached(ctx, s, engine, a.ID, a.Input)
+		return runDetached(start, s, engine, a.ID, a.Input)
 	}
-	execID, err := engine.TriggerWorkflow(ctx, a.ID, a.Input)
+	execID, err := engine.TriggerWorkflow(start, a.ID, a.Input)
 	if err != nil {
 		return nil, fmt.Errorf("trigger workflow: %w", inactiveHint(err, profileOf(ctx), a.ID))
 	}

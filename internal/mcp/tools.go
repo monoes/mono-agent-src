@@ -24,8 +24,11 @@ type tool struct {
 	// docs, bundled workflow templates, machine-wide message templates and API
 	// settings). Every other tool is profile-scoped: scoped() adds the required
 	// `profile` argument to its schema and callToolResult resolves it per call.
-	global  bool
-	handler toolHandler
+	global bool
+	// cancellable marks a mutating tool a client's cancellation may still end
+	// (cancel_request.go).
+	cancellable bool
+	handler     toolHandler
 }
 
 func strParam(desc string) map[string]interface{} {
@@ -103,6 +106,11 @@ func callToolResult(ctx context.Context, s *Server, name string, args json.RawMe
 			if ctx, args, perr = s.scopeCall(ctx, args); perr != nil {
 				return "", nil, perr
 			}
+		}
+		if t.mutating && !t.cancellable {
+			var done func()
+			ctx, done = uncancelled(ctx)
+			defer done()
 		}
 		result, err := t.handler(ctx, s, args)
 		if err != nil {
@@ -186,6 +194,7 @@ func allTools() []tool {
 			}, "id"),
 			annotations:  map[string]bool{"readOnlyHint": false},
 			mutating:     true,
+			cancellable:  true, // the wait; the run is started on a context of its own
 			outputSchema: runOutputSchema,
 			handler:      toolWorkflowRun,
 		},
