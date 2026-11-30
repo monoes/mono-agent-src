@@ -211,6 +211,26 @@ async function isOriginAuthorized(tabId) {
   }
 }
 
+/**
+ * unusableTab is why isOriginAuthorized refused a tab. There is no per-site
+ * grant to ask for: the tab is gone, has no page yet, or is a page no
+ * extension may drive. The CLI reads the leading code.
+ */
+async function unusableTab(type, tabId) {
+  if (!tabId) return `no_tab: "${type}" needs a tab`;
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch (err) {
+    return err.message; // "No tab with id: N."
+  }
+  if (!tab.url || tab.url === "about:blank") {
+    return `tab_blank: "${type}" found no page in tab ${tabId} yet (it is still loading, or empty): wait for it to load, or navigate it`;
+  }
+  const scheme = tab.url.split(":", 1)[0];
+  return `page_not_drivable: "${type}" cannot run on tab ${tabId}: the extension may not drive this ${scheme}: page (browser, extension and file pages)`;
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === KEEPALIVE_ALARM) {
     if (connectionStatus !== "connected") {
@@ -834,10 +854,7 @@ async function handleCommand(cmd) {
     MonoAgentCommands.touch(params.tabId);
     await MonoAgentCommands.checkOrigin(params);
     if (SENSITIVE_COMMANDS.has(cmd.type) && !(await isOriginAuthorized(params.tabId))) {
-      throw new Error(
-        `Site not authorized for "${cmd.type}" — grant access to this tab's site in the ` +
-          "MonoAgent side panel first."
-      );
+      throw new Error(await unusableTab(cmd.type, params.tabId));
     }
     let result;
     switch (cmd.type) {

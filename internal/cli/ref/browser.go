@@ -213,7 +213,8 @@ ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
                        is (browser tabs) before acting again
   submit_changed       the page or form changed since the approval; ask again
   submit_unbound       the held submit can't be repeated; ask again
-  tab_blank            the tab has no page yet: browser navigate <url>
+  tab_blank            the tab has no page yet (or is still loading): wait, or browser navigate <url>
+  page_not_drivable    a browser, extension or file page: use another tab
 
 EXAMPLE: DEBUG LOOP (a dev server on localhost)
   monoagentcli --profile <id> --json browser open http://localhost:5173      # {"tabId":812,...}

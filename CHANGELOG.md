@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: a browser command on a tab with no page yet, or on a browser page, no longer asks for a site grant** that does not exist. It fails with `tab_blank` or `page_not_drivable` and says why.
 - **Fixed: an agent's `browser open` no longer loads the page twice,** so a one-time link is not spent on the first load. The tab is recorded before it is sent to the address (needs the updated extension; an older one records after the load and says so).
 - **Behaviour change: `browser press` sends real keys,** so Enter submits and Tab moves the focus, and takes Control+, Shift+, Alt+ and Meta+ (an unknown key name is now refused). For an agent on a page that is not local, a key that would submit a form waits for your approval like a click on the submit button; keys that could send in a way the guard cannot see stay page-script events (the answer says `"real": false`). `browser type` on a dropdown now chooses the option.
 - **The app shows what the coder setup added to your folder (#1755).** A chat that works in a folder of yours now lists the new files, says that they change how Claude Code behaves there (also when you use it yourself), and where they are hidden from git. It stays until you press "Got it" and returns if more is added. From a terminal: `coder workspace added --cwd <folder>`. Folders set up before this version have no list.

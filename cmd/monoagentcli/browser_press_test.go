@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -168,5 +169,23 @@ func TestPressWhoGetsARealKey(t *testing.T) {
 	bt, _ = newPressTest(t, "http://localhost:3000", true)
 	if _, err := bt.run("press", "Entr"); exitCodeFor(err) != 3 {
 		t.Fatalf("an unknown key: %v", err)
+	}
+}
+
+// A tab the extension cannot use is reported with its reason, never as a site
+// grant to ask the user for (an older extension's wording included).
+func TestAnUnusableTabIsReportedWithACodeAndNoSiteGrant(t *testing.T) {
+	for said, code := range map[string]string{
+		`tab_blank: "click" found no page in tab 101 yet`:                                                      "tab_blank",
+		`page_not_drivable: "click" cannot run on tab 101: the extension may not drive this chrome: page`:      "page_not_drivable",
+		`Site not authorized for "click" — grant access to this tab's site in the MonoAgent side panel first.`: "tab_blank",
+	} {
+		bt := newBrowserTest(t, false)
+		bt.fake.AddTab("http://localhost:3000/", "", true)
+		bt.fake.On(extension.CmdClick, func(*extension.Command) (any, error) { return nil, errors.New(said) })
+		_, err := bt.run("click", "#go")
+		if exitCodeFor(err) != 3 || jsonCode(err) != code || strings.Contains(err.Error(), "side panel") {
+			t.Errorf("%q: exit %d code %q: %v", said, exitCodeFor(err), jsonCode(err), err)
+		}
 	}
 }

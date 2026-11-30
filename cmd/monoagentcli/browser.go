@@ -271,6 +271,17 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	if strings.Contains(msg, "Element not found") || strings.Contains(msg, "no element matched") || strings.Contains(msg, "Timed out waiting for element") {
 		return errNotFound("%s", strings.TrimPrefix(msg, "extension error: "))
 	}
+	for _, code := range []string{"tab_blank", "page_not_drivable"} {
+		if _, why, ok := strings.Cut(msg, code+": "); ok {
+			return browserCLIError{error: errInvalidInput("%s", why), code: code}
+		}
+	}
+	// An older extension words the same refusal as a missing site grant,
+	// which no longer exists.
+	if strings.Contains(msg, "Site not authorized") {
+		return browserCLIError{error: errInvalidInput("the browser could not run this on the tab: it has no page yet (still loading), " +
+			"or is a page an extension may not drive. Wait for it to load, or navigate it (there is no site access to grant)"), code: "tab_blank"}
+	}
 	if strings.Contains(msg, "Unknown command type") {
 		return fmt.Errorf("%s: the MonoAgent extension in that browser is older than this command — update it, or reload it from the browser's extensions page", strings.TrimPrefix(msg, "extension error: "))
 	}
