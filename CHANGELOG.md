@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Browser extension 1.13.0.** Update or reload it for the new browser commands.
 - **New: `browser.jev` can continue on an open tab** (`tab_id`, with `url` naming the tab's site) and leave its own tab open (`keep_tab`). AI-started runs follow the same site and approval rules as on a new tab, and are refused a tab a parked application holds.
 - **New: `browser open --background`** opens a tab without taking the one you are looking at away.
 - **New: `browser hover`, `back` and `forward`.** Back and forward check the page they lead to against your site rules before going there.
