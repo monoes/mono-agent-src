@@ -21,6 +21,8 @@
   if (tag === "IFRAME" || tag === "FRAME" || tag === "OBJECT" || tag === "EMBED") kind = "frame";
   else if (tag === "INPUT" && !buttonTypes.includes(type)) { kind = "field"; typable = !el.readOnly && !el.disabled; }
   else if (tag === "SELECT") { kind = "field"; typable = !el.disabled; }
+  // A real key on one would open the machine's own chooser.
+  else if (tag === "INPUT" && (type === "file" || type === "color")) kind = "other";
   else if (tag === "TEXTAREA") { kind = "multiline"; typable = !el.readOnly && !el.disabled; }
   else if (el.isContentEditable) { kind = "multiline"; typable = true; }
   else if (tag === "INPUT" || tag === "BUTTON" || tag === "SUMMARY" || (tag === "A" && el.hasAttribute("href")) ||

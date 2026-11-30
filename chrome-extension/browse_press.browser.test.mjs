@@ -21,7 +21,7 @@ const PAGE = `<!doctype html><meta charset="utf-8">
 <form id="img"><input id="im" name="i"><input type="image" id="imgbtn" alt="go"></form>
 <form id="box"><input type="checkbox" id="check" name="c"><input type="submit" id="sub" value="OK"></form>
 <input id="loose"><textarea id="memo"></textarea><div id="rich" contenteditable="true">x</div>
-<a id="link" href="#x">Docs</a><button id="menu" type="button">Menu</button><iframe id="frame" srcdoc="<input>"></iframe>
+<input type="file" id="file"><a id="link" href="#x">Docs</a><button id="menu" type="button">Menu</button><iframe id="frame" srcdoc="<input>"></iframe>
 <div id="plain">text</div><div id="host"></div>
 <script>
   window.sent = [];
@@ -82,7 +82,7 @@ describe("browser press in Chrome", { skip: browser ? false : why, concurrency: 
   it("tells fields, message boxes, controls, frames and the rest apart", async () => {
     for (const [id, kind, editable] of [
       ["loose", "field", true], ["memo", "multiline", true], ["rich", "multiline", true], ["link", "control", false],
-      ["menu", "control", false], ["frame", "frame", false],
+      ["menu", "control", false], ["frame", "frame", false], ["file", "other", false],
     ]) {
       const f = await focus(id);
       assert.deepEqual([f.kind, !!f.editable, f.implicit], [kind, editable, false], `${id}: ${JSON.stringify(f)}`);
