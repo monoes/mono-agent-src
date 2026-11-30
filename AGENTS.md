@@ -287,6 +287,7 @@ The desktop app does everything through these commands; they are equally usable 
   - `profile list|get|create [--root-dir] [--icon]`
   - `profile folder <id>`, `profile move [--check] <id> <dir>` (moves images and documents) and `profile projects`
   - `profile documents list|get|capture|index|rm`, and `profile documents sync`, which scans the profile folder and reconciles documents
+  - `profile documents capture <id> --part readable|summary|transcript|meta|screenshot [--offset N] [--limit N]` reads one section of a capture (characters; `next_offset` says where the rest starts), without the inlined screenshot
   - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture, and every other document (uploads, saved and discovered files), that is not indexed, has changed, or failed before. The `save_document` tool indexes what it saves. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
 - **Chat:**
   - `chat history list|show|create|turns|turn|events|delete|finish|refused|reconcile`, scoped to the profile named by `--profile` (`reconcile` sweeps every profile).
