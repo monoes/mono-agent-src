@@ -51,8 +51,15 @@ TABS
 
 ACTING ON THE PAGE
   browser click <selector>
-  browser type <selector> <text>
-  browser press <key>
+  browser type <selector> <text>            on a dropdown (<select>): chooses that option, by value or label
+  browser press <key> [--selector S]        a real key (Enter, Tab, Escape, ArrowDown, Control+a, a letter):
+                                            {tabId,pressed,real}. An agent on a page that is not local: Enter in
+                                            a field of a form, and Enter or Space on a submit-like button, wait
+                                            for approval like a click on submit (exit 3, awaiting_approval).
+                                            Enter in a message box, letters outside a field, Control/Alt/Meta
+                                            shortcuts and anything in a frame stay page-script events there
+                                            ("real": false): click the send button instead. An agent's copy and
+                                            paste shortcuts are never real keys.
   browser wait <selector> [--timeout 10s]
   browser upload <selector> <file>...       files into the <input type=file> the selector matches
   browser upload --chooser <selector> <file>...
@@ -161,8 +168,9 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   order, sign up, apply) does not submit: it makes a Human-in-Loop item and
   exits 3 with
       {"status":"awaiting_approval","hil_id":"<id>"}
-  A submit the guard blocked another way (the Enter key, eval) is reported the
-  same way by the next command. The item (workflow browser.submit) shows the
+  A key press that would submit (browser press Enter or Space) is held the same
+  way, before the key is pressed. A submit the guard blocked another way (a
+  page script, eval) is reported the same way by the next command. The item (workflow browser.submit) shows the
   origin, URL, form fields (passwords and card numbers masked), a screenshot
   and who asked. Wait for the user to approve it (` + "`monoagentcli --profile <id> --json hil list`" + `
   shows it), then:

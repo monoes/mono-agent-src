@@ -105,28 +105,45 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 	var sel string
 	cmd := &cobra.Command{
 		Use:   "press <key>",
-		Short: "Press a key (Enter, Tab, Escape, ArrowDown, a letter, …) in the focused element",
+		Short: "Press a key (Enter, Tab, Escape, ArrowDown, a letter, Control+a, …) in the focused element",
+		Long: "Press a key in the focused element (--selector focuses one first). Keys: Enter, Tab,\n" +
+			"Escape, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown, ArrowUp/Down/\n" +
+			"Left/Right, F1-F12 or one character, after any of Control+, Shift+, Alt+, Meta+.\n" +
+			"The browser gets it as a real key, so Enter submits and Tab moves the focus. Run by an\n" +
+			"agent on an allowed page that is not local, a key that would submit a form (Enter in a\n" +
+			"field, Enter or Space on a submit-like button) presses nothing: it waits for approval\n" +
+			"and the command exits 3. There, a key that could send in a way the guard cannot see\n" +
+			"(Enter in a message box, a letter outside a field, a Control/Alt/Meta shortcut) reaches\n" +
+			"only the page's scripts (\"real\": false); click the send button instead, which is held\n" +
+			"for approval. An agent's copy and paste shortcuts are never real keys.",
 		Example: `  monoagentcli --profile <id> browser press Escape
-  monoagentcli --profile <id> browser press Enter --selector "input[name=q]"`,
+  monoagentcli --profile <id> browser press Enter --selector "input[name=q]"
+  monoagentcli --profile <id> browser press Shift+Tab`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			key, err := browserctl.ParseKey(args[0])
+			if err != nil {
+				return errInvalidInput("%v", err)
+			}
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
 				return err
 			}
 			defer r.Close()
-			params := map[string]interface{}{"key": args[0]}
-			if sel != "" {
-				params["selector"] = sel
-			}
+			var real bool
 			if err := r.act(func() error {
-				_, err := r.s.Send(extension.CmdKeyboardPress, params, browserctl.DefaultTimeout)
+				var err error
+				real, err = r.s.Press(cmd.Context(), r.db.DB, sel, key)
 				return err
 			}); err != nil {
 				return err
 			}
-			return r.out(map[string]any{"tabId": r.s.TabID(), "pressed": args[0]}, func() {
-				fmt.Fprintf(cmd.OutOrStdout(), "Pressed %s\n", args[0])
+			return r.out(map[string]any{"tabId": r.s.TabID(), "pressed": args[0], "real": real}, func() {
+				how := ""
+				if !real {
+					how = " (to the page's scripts only, not as a real key)"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Pressed %s%s\n", args[0], how)
 			})
 		},
 	}
