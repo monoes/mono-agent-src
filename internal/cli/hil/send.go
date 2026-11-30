@@ -441,7 +441,7 @@ func (d Deps) newHILAllowCmd() *cobra.Command {
 // noteFlag is why a send is rejected, which the agent that prepared it can read.
 const noteFlag = "note"
 
-const noteUsage = "Why you reject the send; stored on it for whoever prepared it to read (`hil show`), at most 2000 characters"
+const noteUsage = "Why you reject the send; stored on it for whoever prepared it to read (hil show), at most 2000 characters"
 
 // noteOf is the command's --note, "" for none or a command without it.
 func noteOf(cmd *cobra.Command) string {
