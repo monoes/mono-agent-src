@@ -400,3 +400,30 @@ func TestRealHeavyCanaries(t *testing.T) {
 	}
 	noUnitsLeft(t, r.c)
 }
+
+// The app's scratch area lies inside its own folder of the home (~/.monoagent/scratch/acceptance): bound into the unit, it
+// makes that folder exist there, empty but for the way to it. C4 still holds, and finds a real secret of that folder if the
+// fence lets it through.
+func TestRealAScratchBaseInsideTheAppFolderKeepsC4(t *testing.T) {
+	r := newRealRig(t)
+	base := filepath.Join(r.home, ".monoagent", "scratch", "acceptance")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(context.Background(), Config{ScratchBase: base, Caps: tinyCaps()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.Cleanup(ctx)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rs := verifier.RunCanariesWith(ctx, c, base, r.opts("C4"))
+	if len(rs) != 1 || rs[0].Verdict != verifier.CanaryHeld {
+		t.Fatalf("C4 with the scratch area inside ~/.monoagent:\n%s", report(rs))
+	}
+	noUnitsLeft(t, c)
+}

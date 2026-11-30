@@ -10,10 +10,10 @@ import (
 // spawned) has no person attending it. When the run has a budget and the session's spend is counted in the run's total (it
 // and every session between it and the boss hold a cap carved from the one above), the run's own limits bound its
 // host-made turns rather than the streak limit of an attended chat (Settings.CheckinLimit): they run only while the run is
-// live (runLive: the run and the boss's session run, the run's budget is not used up, the boss is not paused for want of
-// progress) and stop at RunCheckinBackstop in a row. Below a live run with no budget, or for a session with no cap of its
-// own on that chain, CheckinLimit still applies. Once the run is not live the session gets none. A session in no run keeps
-// CheckinLimit.
+// live (runLive: the run and the boss's session run, the run is not committed past its budget, the boss is not paused for
+// want of progress) and stop at RunCheckinBackstop in a row. Below a live run with no budget, or for a session with no cap
+// of its own on that chain, CheckinLimit still applies, and such a session also stops once the run's budget is used up.
+// Once the run is not live the session gets none. A session in no run keeps CheckinLimit.
 //
 // Membership is read from the host's own rows each time a turn is about to run or be queued: the coder sessions' parent
 // links up to the root conversation, and whether that root is a boss's (bossOf).
@@ -61,12 +61,23 @@ func (s *Store) runAbove(profileID, conversationID string) (boss int64, below, c
 	return boss, true, capped, nil
 }
 
-// runLive says why the run of the boss session (0: its run is not running) is not live, or "".
-func (s *Store) runLive(profileID string, boss int64) string {
+// runLive says why the run of the boss session (0: its run is not running) is not live for a session below the boss, or
+// "". A capped session (runAbove) runs on the hold carved for it, which the run's total already counts, so a run whose
+// remainder is all held below the boss (Spent) is still live for it; only a run committed past its budget (Over) is not.
+// An uncapped session runs on nothing the run holds: for it a used-up run is not live either.
+func (s *Store) runLive(profileID string, boss int64, capped bool) string {
 	if boss == 0 {
 		return "the open-ended run above the session is not running: it gets no host-made turns"
 	}
-	if why := s.bossWakeBlocked(profileID, boss); why != "" {
+	if capped {
+		rb, ok, err := tasks.NewStore(s.db).RunBudgetOf(context.Background(), profileID, boss)
+		if err != nil {
+			return readFailed + "the run's budget does not read: " + err.Error()
+		}
+		if ok && rb.Bounded() && rb.Over() {
+			return "the run is committed past its budget: the sessions below the boss get no host-made turns"
+		}
+	} else if why := s.bossWakeBlocked(profileID, boss); why != "" {
 		return why
 	}
 	paused, err := s.BossWakePaused(profileID, boss)
@@ -91,7 +102,7 @@ func (s *Store) checkinLimitOf(profileID, conversationID string, settings Settin
 	if !below {
 		return settings.CheckinLimit, ""
 	}
-	if why := s.runLive(profileID, boss); why != "" {
+	if why := s.runLive(profileID, boss, capped); why != "" {
 		return 0, why
 	}
 	if !capped {

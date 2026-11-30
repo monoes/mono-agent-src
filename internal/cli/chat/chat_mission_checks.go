@@ -88,8 +88,13 @@ func startAcceptanceProbe(ctx context.Context, scratch string, logf func(string,
 		return p
 	}
 	go func() {
+		// The probe runs the canaries a check runs before its commands (SelfTest), so it says ok only where a check can run.
 		next := acceptanceSandbox{State: sandboxOK}
-		if _, err := buildConfiner(ctx, scratch); err != nil {
+		conf, err := buildConfiner(ctx, scratch)
+		if err == nil {
+			err = conf.SelfTest(ctx)
+		}
+		if err != nil {
 			next = acceptanceSandbox{State: sandboxUnavailable, Reason: boundReason(err.Error())}
 			logf("coder host: no sandbox for mission acceptance commands: %s", next.Reason)
 		}

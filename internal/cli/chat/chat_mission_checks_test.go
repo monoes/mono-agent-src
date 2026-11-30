@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -128,6 +129,30 @@ func TestTheHostsProbeIsPublishedAndReadBack(t *testing.T) {
 	runningHost(t, cfg, p.status())
 	if h, running := hostSandboxHint(cfg); !running || h.State != sandboxUnavailable {
 		t.Fatalf("hint %+v running %v", h, running)
+	}
+}
+
+// A sandbox that builds but whose canaries fail (a secret seen, nothing confined) is not ok: the probe runs the self test a
+// check runs, so it never says ok where every check would be refused.
+func TestTheHostsProbeRunsTheSelfTest(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the probe answers at once off Linux")
+	}
+	old := buildConfiner
+	t.Cleanup(func() { buildConfiner = old })
+	for _, tc := range []struct {
+		testErr error
+		want    string
+	}{{nil, sandboxOK}, {errors.New("C4 secrets by path: broken"), sandboxUnavailable}} {
+		fake := &verifier.FakeConfiner{TestErr: tc.testErr}
+		buildConfiner = func(context.Context, string) (verifier.Confiner, error) { return fake, nil }
+		p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+		for i := 0; p.status().State == sandboxProbing && i < 2000; i++ {
+			time.Sleep(time.Millisecond)
+		}
+		if s := p.status(); s.State != tc.want || fake.Tests != 1 || (tc.testErr != nil && !strings.Contains(s.Reason, "C4")) {
+			t.Fatalf("self test %v: probe %+v after %d self tests", tc.testErr, s, fake.Tests)
+		}
 	}
 }
 

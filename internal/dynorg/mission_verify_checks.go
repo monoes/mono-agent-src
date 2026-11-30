@@ -60,10 +60,16 @@ var (
 	bareProgram = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_+.-]*$`)
 )
 
-// onSandboxPath says whether name is a program on the sandbox's own PATH (finish.SystemPath: what
-// the confined command will find); a variable for tests.
+// onSandboxPath says whether name is a program the sandbox's checker looks up: in the fixed system path (finish.SystemPath),
+// then in the absolute folders of the app's PATH, as the checker does (a go from mise, a cargo tool). Whether a program
+// found under the home may run is the sandbox's to say: a refusal comes back as the command's result, with the rule it
+// broke. A variable for tests.
 var onSandboxPath = func(name string) bool {
-	for _, d := range filepath.SplitList(finish.SystemPath) {
+	path := finish.SystemPath + string(filepath.ListSeparator) + os.Getenv("PATH")
+	for _, d := range filepath.SplitList(path) {
+		if !filepath.IsAbs(d) || filepath.Clean(d) != d {
+			continue // a relative folder would depend on where the app was started; the checker skips it too
+		}
 		if st, err := os.Stat(filepath.Join(d, name)); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
 			return true
 		}
@@ -72,7 +78,7 @@ var onSandboxPath = func(name string) bool {
 }
 
 // acceptanceCommands are the commands in backticks of an acceptance text: a span of two or more
-// words whose first is a program on the sandbox's PATH (`go test ./...`, `npm test`). A single word
+// words whose first is a program the sandbox's checker finds (onSandboxPath) (`go test ./...`, `npm test`). A single word
 // (a file, a test name) is not a command, nor is text whose first word names no such program
 // (`Sign in`, `hello world`), nor a program inside the work (`./check.sh all`: the sandbox runs only
 // programs outside the subject): the verifier judges those by reading. Duplicates are dropped; at most maxAcceptanceCommands.

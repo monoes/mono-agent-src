@@ -237,3 +237,35 @@ func TestThePursuitWakeFollowsTheRunAboveTheLead(t *testing.T) {
 		t.Fatalf("a pursuit lead below a run with no budget was woken past the limit: %q", why)
 	}
 }
+
+// A capped session runs on the hold carved for it: a run whose remainder is all held below the boss (used up for the boss,
+// not committed past its budget) still gives it host-made turns. Committed past the budget, it gets none.
+func TestACappedSessionHoldingTheRunsRemainderKeepsItsHostMadeTurns(t *testing.T) {
+	r := boundedRig(t)
+	ts := tasks.NewStore(r.st.db)
+	rb, _, err := ts.RunBudgetOf(context.Background(), "p", r.boss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.AddSessionSpend(context.Background(), "p", r.boss.ID, rb.LeftUSD()-0.005, "the boss's turns", runOperator); err != nil {
+		t.Fatal(err)
+	}
+	rb, _, _ = ts.RunBudgetOf(context.Background(), "p", r.boss.ID)
+	if !rb.Spent() || rb.Over() {
+		t.Fatalf("the rig is not used up but within its budget: left $%.4f, over %v", rb.LeftUSD(), rb.Over())
+	}
+	settings, _ := r.st.GetSettings("p", "k1")
+	if limit, stop := r.st.EffectiveCheckinLimit("p", "k1", settings); limit != RunCheckinBackstop || stop != "" {
+		t.Fatalf("a capped session below a used-up run: limit %d, stop %q", limit, stop)
+	}
+	if !sendRuns(t, r.h, r.st, "m", "k1", "carry on") {
+		t.Fatal("the boss's message to a capped session below a used-up run did not run")
+	}
+	// committed past the budget: nothing below the boss runs
+	if _, err := ts.AddSessionSpend(context.Background(), "p", r.boss.ID, 1, "the boss's turns", runOperator); err != nil {
+		t.Fatal(err)
+	}
+	if limit, stop := r.st.EffectiveCheckinLimit("p", "k1", settings); stop == "" {
+		t.Fatalf("a capped session below a run past its budget: limit %d, no stop", limit)
+	}
+}

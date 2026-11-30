@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -189,16 +191,27 @@ func TestBacktickedTextIsNotACommand(t *testing.T) {
 	eventually(t, "the verdict", func() bool { return r.task(a.ID).Verified })
 }
 
-// The real lookup finds a program in the sandbox's own PATH only.
-func TestOnSandboxPathLooksInTheSystemPathOnly(t *testing.T) {
+// The real lookup finds a program where the checker looks: the system path, then the absolute folders of the app's PATH
+// (a go from mise, a cargo tool); a relative folder is skipped.
+func TestOnSandboxPathLooksWhereTheCheckerLooks(t *testing.T) {
 	prev := onSandboxPath
 	onSandboxPath = realOnSandboxPath
 	defer func() { onSandboxPath = prev }()
 	if onSandboxPath("monoagent-no-such-program") {
 		t.Fatal("a missing program was found")
 	}
-	if !onSandboxPath("sh") && !onSandboxPath("ls") {
-		t.Skip("neither sh nor ls is in /usr/local/bin:/usr/bin:/bin here")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "monoagent-home-tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if !onSandboxPath("monoagent-home-tool") {
+		t.Fatal("a program in a folder of the app's PATH was not found, so its command would be judged by reading")
+	}
+	t.Chdir(dir)
+	t.Setenv("PATH", ".")
+	if onSandboxPath("monoagent-home-tool") {
+		t.Fatal("a program in a relative PATH folder was found")
 	}
 }
 

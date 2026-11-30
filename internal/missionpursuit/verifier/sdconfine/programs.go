@@ -22,7 +22,8 @@ import (
 //     <home>/go/pkg/mod/golang.org/toolchain@<version>: the Go root, for any program in its bin folder.
 //   - <home>/go/bin/<program> or <home>/.cargo/bin/<program>: that one file only (~/.cargo holds credentials).
 //
-// Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
+// A link under a home to a file of another name is refused (a multi-call program: rustup's cargo, a busybox link), since
+// the unit starts the real file. Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
 // included, as is a mise shim (it would run mise, not the tool). Behind the allowlist the old denylist still holds: never the
 // home itself or anything that holds it, the root or a top-level folder, any folder that is, holds or lies inside a secret
 // folder of the home (homeSecrets), the app's database folder (Config.Protect), the project folder or the working area; nor a
@@ -73,6 +74,13 @@ type pathID struct{ dev, ino uint64 }
 // for reading the file system.
 func programBinds(prog, work string, r accessRules) (programAccess, error) {
 	var acc programAccess
+	if r.home != "" {
+		// The program's path is compared resolved, so the home is too: a home that is a link (/home/u to /var/home/u) would
+		// otherwise not hold the programs installed in it, nor its secret folders.
+		if rh, err := filepath.EvalSymlinks(r.home); err == nil {
+			r.home = rh
+		}
+	}
 	real, err := filepath.EvalSymlinks(prog)
 	if err != nil {
 		if hidden(prog, r.home) {
@@ -91,6 +99,12 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 	isGo := filepath.Base(real) == "go"
 	bound := false
 	if hidden(real, r.home) {
+		if filepath.Base(real) != filepath.Base(prog) {
+			// The unit starts the real file, so a program that acts by the name it is started as (rustup's cargo, a busybox
+			// link) would run as itself: cargo test would be rustup's arguments, and cargo --version rustup's answer.
+			return acc, fmt.Errorf("the program %s is a link to %s, which acts by the name it is started as (as rustup's proxies do), "+
+				"so it is not run", prog, real)
+		}
 		b, err := r.allowed(real)
 		if err != nil {
 			return acc, err
@@ -239,8 +253,17 @@ func (r accessRules) goModCache() (string, bool, error) {
 // hidden says whether p lies where a unit sees nothing without a bind: a home folder (ProtectHome=tmpfs).
 func hidden(p, home string) bool {
 	for _, h := range []string{home, "/home", "/root"} {
-		if h != "" && within(p, h) {
-			return true
+		if h == "" {
+			continue
+		}
+		forms := []string{h}
+		if rh, err := filepath.EvalSymlinks(h); err == nil && rh != h {
+			forms = append(forms, rh) // /home may be a link (/home to /var/home)
+		}
+		for _, f := range forms {
+			if within(p, f) {
+				return true
+			}
 		}
 	}
 	return false

@@ -485,3 +485,47 @@ func TestAnUnknownHomeStillRunsASystemProgram(t *testing.T) {
 		t.Fatalf("%s outside the system's folders: %v", other, err)
 	}
 }
+
+// rustup's proxies are links to rustup in ~/.cargo/bin: started by its real path, cargo would run as rustup (cargo test as
+// rustup's arguments, cargo --version as rustup's answer), so a link to a file of another name under the home is refused.
+func TestALinkToAProgramOfAnotherNameUnderTheHomeIsRefused(t *testing.T) {
+	h := newFakeHome(t)
+	rustup := filepath.Join(h.home, ".cargo", "bin", "rustup")
+	writeExe(t, rustup)
+	cargo := filepath.Join(h.home, ".cargo", "bin", "cargo")
+	if err := os.Symlink("rustup", cargo); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, cargo, h, h.rules(), "acts by the name it is started as")
+	// a link of the same name (~/.local/bin/go into a mise install) still runs
+	link := filepath.Join(h.home, ".local", "bin", "go")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(h.gobin, link); err != nil {
+		t.Fatal(err)
+	}
+	if acc, err := programBinds(link, h.work, h.rules()); err != nil || acc.exec != h.gobin {
+		t.Fatalf("a same-name link: %+v, %v", acc, err)
+	}
+}
+
+// A home that is a link (/home/u to /var/home/u) holds what is installed in it: its programs are bound by the allowlist and
+// checked up to the resolved home, and its secret folders are never bound.
+func TestAHomeThatIsALinkStillHoldsItsProgramsAndSecrets(t *testing.T) {
+	h := newFakeHome(t)
+	link := filepath.Join(filepath.Dir(h.home), "linked-home")
+	if err := os.Symlink(h.home, link); err != nil {
+		t.Fatal(err)
+	}
+	r := h.rules()
+	r.home = link
+	acc, err := programBinds(filepath.Join(link, ".local", "share", "mise", "installs", "go", "1.27.4", "bin", "go"), h.work, r)
+	if err != nil || len(acc.binds) == 0 || acc.binds[0] != h.goroot {
+		t.Fatalf("go under a linked home: %+v, %v", acc, err)
+	}
+	writeExe(t, filepath.Join(h.home, "tools", "x"))
+	if _, err := programBinds(filepath.Join(link, "tools", "x"), h.work, r); err == nil || !strings.Contains(err.Error(), "outside the toolchain folders") {
+		t.Fatalf("a program outside the allowlist under a linked home: %v", err)
+	}
+}
