@@ -137,7 +137,7 @@ func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 		Short: "Open a URL in a new tab, which later commands act on",
 		Long: "Open a URL in a new tab and make it this context's tab. An agent's tabs go into its\n" +
 			"own tab group (\"Coder · <title>\") and their console and network are recorded from\n" +
-			"the first load (the page is loaded again once recording is on).",
+			"the first load. The page is loaded once.",
 		Example: `  monoagentcli --profile <id> --json browser open http://localhost:3000
   monoagentcli --profile <id> browser open https://example.com --group Research`,
 		Args: cobra.ExactArgs(1),
@@ -152,6 +152,9 @@ func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 			}
 			if err := r.s.BeforeAct(cmd.Context(), r.db.DB); err != nil {
 				return r.err(err)
+			}
+			if r.s.MissedFirstLoad() {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: this browser's extension is older: the page's first load was not recorded in `browser network` (update the extension, or `browser reload`)")
 			}
 			return r.printTab("Opened")
 		},

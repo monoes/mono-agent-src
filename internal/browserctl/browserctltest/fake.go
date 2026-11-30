@@ -159,7 +159,8 @@ func (f *Fake) builtin(cmd *extension.Command) (any, error) {
 			t.Active = false
 		}
 		f.tabs[f.nextTab] = &browserctl.Tab{TabID: f.nextTab, WindowID: 1, URL: str("url"), Title: str("url"), Active: true}
-		return map[string]any{"tabId": f.nextTab, "url": str("url")}, nil
+		watched, _ := cmd.Params["watch"].(bool)
+		return map[string]any{"tabId": f.nextTab, "url": str("url"), "watched": watched}, nil
 	case extension.CmdNavigate:
 		if err := needTab(); err != nil {
 			return nil, err

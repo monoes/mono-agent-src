@@ -55,17 +55,22 @@ func (s *Session) VisibleTabs() ([]Tab, error) {
 
 // OpenTab opens url in a new tab and makes it the session's tab. An
 // agent's tab goes into its group (group, else GroupTitle) and is watched
-// from the start: the page is reloaded once the watch is on, so errors
-// raised while it loads are kept. A human's tab is grouped only when group
-// is given.
+// from its first request, with the page loaded once (a one-time link is not
+// spent twice); an extension too old for that watches it after the load
+// (MissedFirstLoad). A human's tab is grouped only when group is given.
 func (s *Session) OpenTab(url, group string) (int, error) {
 	if err := s.check(url); err != nil {
 		return 0, err
 	}
 	var created struct {
-		TabID int `json:"tabId"`
+		TabID   int  `json:"tabId"`
+		Watched bool `json:"watched"`
 	}
-	if err := s.call(0, extension.CmdCreateTab, map[string]interface{}{"url": url}, loadTimeout, &created); err != nil {
+	params := map[string]interface{}{"url": url}
+	if s.policy.Agent {
+		params["watch"] = true
+	}
+	if err := s.call(0, extension.CmdCreateTab, params, loadTimeout, &created); err != nil {
 		return 0, err
 	}
 	if created.TabID == 0 {
@@ -88,28 +93,24 @@ func (s *Session) OpenTab(url, group string) (int, error) {
 			return s.tabID, fmt.Errorf("tab %d opened, but grouping it failed: %w", s.tabID, err)
 		}
 	}
-	if s.policy.Agent {
+	// The new tab's reads start at its beginning, whatever an earlier tab of
+	// this id left.
+	delete(s.state.Loads, tabKey(s.info.Instance, s.tabID))
+	if err := s.saveState(); err != nil {
+		return s.tabID, err
+	}
+	if s.policy.Agent && !created.Watched {
+		s.missedFirstLoad = true
 		if err := s.Watch(true); err != nil {
 			return s.tabID, fmt.Errorf("tab %d opened, but watching its console and network failed: %w", s.tabID, err)
 		}
-		// Turning the watch on replays the first load's console messages;
-		// reads start at the reload, which records everything once.
-		s.markLoad()
-		if _, err := s.send(s.tabID, extension.CmdReload, nil, loadTimeout); err != nil {
-			return s.tabID, err
-		}
-	}
-	// The page may have redirected while it loaded again.
-	if err := s.UseTab(s.tabID); err != nil {
-		if s.policy.Agent {
-			id := s.tabID
-			_, _ = s.sendRaw(id, extension.CmdCloseTab, nil, DefaultTimeout)
-			s.forget(id)
-		}
-		return 0, err
 	}
 	return s.tabID, nil
 }
+
+// MissedFirstLoad reports that the tab OpenTab opened was watched only after
+// it had loaded: its first load's requests are not recorded.
+func (s *Session) MissedFirstLoad() bool { return s.missedFirstLoad }
 
 // Navigate loads url in the session's tab and returns the URL it ended on.
 // An agent's tab is watched first, so the new page's errors are kept.

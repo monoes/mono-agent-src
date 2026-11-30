@@ -954,11 +954,40 @@ async function handleCommand(cmd) {
 // Tab operations
 // ---------------------------------------------------------------------------
 
-async function createTab({ url, active = true }) {
-  const tab = await chrome.tabs.create({ url, active });
-  // Wait for the tab to finish loading
-  await waitForTabComplete(tab.id);
-  return { tabId: tab.id, url: tab.url };
+/**
+ * createTab opens url in a new tab. watch records its console and network
+ * from the first request while loading the page only once: the tab is made
+ * blank, watched, and only then sent to url (a one-time link must not be
+ * spent on a load nobody records). watched says whether the watch is on.
+ */
+async function createTab({ url, active = true, watch = false }) {
+  if (!watch) {
+    const tab = await chrome.tabs.create({ url, active });
+    // Wait for the tab to finish loading
+    await waitForTabComplete(tab.id);
+    return { tabId: tab.id, url: tab.url };
+  }
+  const tab = await chrome.tabs.create({ url: "about:blank", active });
+  let watched = false;
+  try {
+    await waitForLoad({ tabId: tab.id });
+    MonoAgentCommands.touch(tab.id);
+    try {
+      await MonoAgentCommands.handle("watch_tab", { tabId: tab.id, on: true });
+      watched = true;
+    } catch (err) {
+      console.warn("[monoagent] watching a new tab:", err.message);
+    }
+    const loaded = waitForTabComplete(tab.id);
+    loaded.catch(() => {}); // awaited below; a failed update must not leave it unhandled
+    await chrome.tabs.update(tab.id, { url });
+    await loaded;
+  } catch (err) {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    throw err;
+  }
+  const now = await chrome.tabs.get(tab.id);
+  return { tabId: now.id, url: now.url, watched };
 }
 
 async function closeTab({ tabId }) {
