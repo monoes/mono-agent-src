@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/testhome"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -69,7 +70,7 @@ func TestWorkflowRunDryRunAndInactiveDraft(t *testing.T) {
 // this server takes; a browser workflow is not handed over.
 func TestWorkflowRunDetach(t *testing.T) {
 	s := newTestServerAllowMutations(t, true)
-	t.Setenv("HOME", t.TempDir()) // no daemon heartbeat
+	testhome.SetHome(t, t.TempDir()) // no daemon heartbeat
 	id := seedMCPWorkflow(t, s, "core.set", `{}`, true)
 	text, err := callNamed(t, s, "workflow_run", map[string]interface{}{"id": id, "detach": true})
 	if err != nil || !strings.Contains(text, `"daemon_running": false`) || !strings.Contains(text, `"QUEUED"`) {

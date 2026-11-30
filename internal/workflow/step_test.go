@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/testdb"
+	"github.com/monoes/mono-agent/internal/testhome"
 	"github.com/monoes/mono-agent/internal/vault"
 )
 
@@ -26,7 +27,7 @@ func TestResolveStepResolvesAsTheEngineDoes(t *testing.T) {
 	if err := os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetHome(t, t.TempDir())
 	ref, err := vault.Register(ctx, db, src, "test", "", "")
 	if err != nil {
 		t.Fatal(err)
