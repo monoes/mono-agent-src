@@ -57,8 +57,9 @@ func (s *Session) VisibleTabs() ([]Tab, error) {
 // agent's tab goes into its group (group, else GroupTitle) and is watched
 // from its first request, with the page loaded once (a one-time link is not
 // spent twice); an extension too old for that watches it after the load
-// (MissedFirstLoad). A human's tab is grouped only when group is given.
-func (s *Session) OpenTab(url, group string) (int, error) {
+// (MissedFirstLoad). A human's tab is grouped only when group is given. With
+// InBackground the browser stays on the tab the user is looking at.
+func (s *Session) OpenTab(url, group string, opts ...OpenOption) (int, error) {
 	if err := s.check(url); err != nil {
 		return 0, err
 	}
@@ -69,6 +70,9 @@ func (s *Session) OpenTab(url, group string) (int, error) {
 	params := map[string]interface{}{"url": url}
 	if s.policy.Agent {
 		params["watch"] = true
+	}
+	for _, o := range opts {
+		o(params)
 	}
 	if err := s.call(0, extension.CmdCreateTab, params, loadTimeout, &created); err != nil {
 		return 0, err
@@ -108,6 +112,12 @@ func (s *Session) OpenTab(url, group string) (int, error) {
 	}
 	return s.tabID, nil
 }
+
+// OpenOption changes how OpenTab opens a tab.
+type OpenOption func(params map[string]interface{})
+
+// InBackground opens the tab without making it the visible one.
+func InBackground(params map[string]interface{}) { params["active"] = false }
 
 // MissedFirstLoad reports that the tab OpenTab opened was watched only after
 // it had loaded: its first load's requests are not recorded.

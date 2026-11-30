@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **New: `browser open --background`** opens a tab without taking the one you are looking at away.
 - **New: `browser hover`, `back` and `forward`.** Back and forward check the page they lead to against your site rules before going there.
 - **New: `browser dialog [accept|dismiss]`** reads and answers a page's alert, confirm, prompt or leave-page dialog, and a command stopped by one now fails with `dialog_open` instead of timing out. An agent's accept on a page that is not local waits for your approval; dismiss is never held.
 - **New: `browser select` and `browser scroll`, and a richer `browser wait`** (`--text`, `--gone`, `--any`, `--url`, `--load`, `--idle`).

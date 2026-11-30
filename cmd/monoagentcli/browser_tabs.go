@@ -132,12 +132,14 @@ func (r *browserRun) printTab(verb string) error {
 
 func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 	var group string
+	var background bool
 	cmd := &cobra.Command{
 		Use:   "open <url>",
 		Short: "Open a URL in a new tab, which later commands act on",
 		Long: "Open a URL in a new tab and make it this context's tab. An agent's tabs go into its\n" +
 			"own tab group (\"Coder · <title>\") and their console and network are recorded from\n" +
-			"the first load. The page is loaded once.",
+			"the first load. The page is loaded once. With --background the tab you are looking at\n" +
+			"stays in front (a screenshot of a tab that was never shown may not paint).",
 		Example: `  monoagentcli --profile <id> --json browser open http://localhost:3000
   monoagentcli --profile <id> browser open https://example.com --group Research`,
 		Args: cobra.ExactArgs(1),
@@ -147,7 +149,11 @@ func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 				return err
 			}
 			defer r.Close()
-			if _, err := r.s.OpenTab(args[0], group); err != nil {
+			var opts []browserctl.OpenOption
+			if background {
+				opts = append(opts, browserctl.InBackground)
+			}
+			if _, err := r.s.OpenTab(args[0], group, opts...); err != nil {
 				return r.err(err)
 			}
 			if err := r.s.BeforeAct(cmd.Context(), r.db.DB); err != nil {
@@ -160,6 +166,7 @@ func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&group, "group", "", "Put the tab into the tab group with this title (an agent's default: its own group)")
+	cmd.Flags().BoolVar(&background, "background", false, "Open the tab behind the one on screen")
 	return cmd
 }
 

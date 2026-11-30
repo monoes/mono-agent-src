@@ -44,7 +44,9 @@ TABS
   browser browsers                          {browsers:[...]} — those with the extension attached
   browser tabs                              {browser,tabs:[{tabId,windowId,groupId,groupTitle,url,title,active}]}
                                             (an agent sees its group's tabs and allowed pages)
-  browser open <url> [--group <title>]      {tabId,url}
+  browser open <url> [--group <title>] [--background]
+                                            {tabId,url}; --background leaves the user's tab in front
+                                            (a screenshot of a tab never shown may not paint)
   browser navigate <url>
   browser reload [--hard]
   browser back | forward                    one step in the tab's history: {tabId,url}. The page it leads to

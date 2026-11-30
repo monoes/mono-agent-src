@@ -180,3 +180,13 @@ func TestBrowserBackAndForward(t *testing.T) {
 		t.Fatalf("forward at the end: %v", err)
 	}
 }
+
+func TestBrowserOpenInTheBackground(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	bt.runJSON("open", "http://localhost:3000/")
+	bt.runJSON("open", "http://localhost:3000/", "--background")
+	got := paramsOf(bt, extension.CmdCreateTab)
+	if _, set := got[0]["active"]; set || got[1]["active"] != false {
+		t.Fatalf("create_tab params = %v", got)
+	}
+}
