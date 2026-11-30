@@ -239,7 +239,7 @@ func TestDisconnectNodes(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	result, err := ct.Execute("disconnect_nodes",`{"workflow_id":"wf-1","source_node_id":"n1","target_node_id":"n2"}`)
+	result, err := ct.Execute("disconnect_nodes", `{"workflow_id":"wf-1","source_node_id":"n1","target_node_id":"n2"}`)
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
