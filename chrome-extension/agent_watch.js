@@ -46,6 +46,7 @@
   const DEFAULT_LIMIT = 100;
   const MAX_TEXT = 4000;
   const MAX_URL = 2048;
+  const MAX_DIALOG = 1000;
   const MAX_FRAMES = 10;
   const LEVELS = ["debug", "log", "info", "warning", "error"];
   // Runtime.consoleAPICalled's type → level. Anything unlisted is "log".
@@ -58,7 +59,8 @@
   function stateFor(tabId) {
     let st = tabs.get(tabId);
     if (!st) {
-      st = { watching: false, console: [], network: [], consoleSeq: 0, networkSeq: 0, pending: new Map(), cutoff: 0, origin: "", mainFrame: "" };
+      st = { watching: false, console: [], network: [], consoleSeq: 0, networkSeq: 0, pending: new Map(), cutoff: 0, origin: "", mainFrame: "",
+        dialog: null, dialogSeq: 0, dialogWaiters: new Set() };
       tabs.set(tabId, st);
     }
     return st;
@@ -283,9 +285,79 @@
     }
   }
 
+  // ── dialogs ─────────────────────────────────────────────────────────────
+
+  function dialogOpened(st, p) {
+    const R = root.MonoAgentRedact;
+    st.dialog = {
+      seq: ++st.dialogSeq,
+      type: String(p.type || "alert"), // alert, confirm, prompt, beforeunload
+      message: cap(R.text(p.message), MAX_DIALOG),
+      url: cap(R.url(p.url || ""), MAX_URL),
+      defaultPrompt: cap(p.defaultPrompt, MAX_DIALOG),
+    };
+    for (const waiter of st.dialogWaiters) waiter(st.dialog);
+    st.dialogWaiters.clear();
+  }
+
+  /** openDialog is the dialog a watched tab is stopped on, null when none. */
+  function openDialog(tabId) {
+    const st = tabs.get(tabId);
+    return (st && st.watching && st.dialog) || null;
+  }
+
+  /** nextDialog resolves when a watched tab opens a dialog; cancel() lets go. */
+  function nextDialog(tabId) {
+    const st = tabs.get(tabId);
+    let waiter = null;
+    const promise = new Promise((resolve) => {
+      if (!st || !st.watching) return;
+      waiter = resolve;
+      st.dialogWaiters.add(waiter);
+    });
+    return { promise, cancel: () => waiter && st.dialogWaiters.delete(waiter) };
+  }
+
+  /**
+   * dialog answers the dialog command: status, accept or dismiss. accept names
+   * the dialog it means by seq, so one that replaced it is not accepted.
+   */
+  async function dialog(params) {
+    const tabId = root.MonoAgentCdp.tabOf(params, "dialog");
+    const action = params.action || "status";
+    if (!["status", "accept", "dismiss"].includes(action)) throw new Error("dialog: action is status, accept or dismiss");
+    const open = openDialog(tabId);
+    if (action === "status") {
+      return open ? Object.assign({ open: true }, open) : { open: false, watching: !!(tabs.get(tabId) || {}).watching };
+    }
+    if (action === "accept") {
+      if (!open) throw new Error("no_dialog: no dialog is open on this tab (or it opened before the tab was watched)");
+      if (params.seq !== open.seq) throw new Error("dialog_changed: another dialog is open than the one asked for");
+    }
+    const answer = { accept: action === "accept" };
+    if (answer.accept && typeof params.promptText === "string") answer.promptText = params.promptText;
+    try {
+      await root.MonoAgentCdp.send(tabId, "Page.handleJavaScriptDialog", answer);
+    } catch (err) {
+      if (/no dialog/i.test(err.message)) throw new Error("no_dialog: no dialog is open on this tab");
+      throw new Error(`dialog: ${err.message}`);
+    }
+    const st = tabs.get(tabId);
+    if (st && st.dialog && open && st.dialog.seq === open.seq) st.dialog = null;
+    return { handled: true, action };
+  }
+
   function onEvent(tabId, method, params) {
     const st = tabs.get(tabId);
     if (!st || !st.watching) return;
+    if (method === "Page.javascriptDialogOpening") {
+      dialogOpened(st, params);
+      return;
+    }
+    if (method === "Page.javascriptDialogClosed") {
+      st.dialog = null;
+      return;
+    }
     if (method === "Page.frameNavigated") {
       const f = params.frame || {};
       if (!f.parentId) {
@@ -318,6 +390,7 @@
     if (st) {
       st.watching = false;
       st.pending.clear();
+      st.dialog = null;
     }
   }
 
@@ -387,5 +460,5 @@
   root.MonoAgentCdp.onEvent(onEvent);
   root.MonoAgentCdp.onLost(onLost);
 
-  root.MonoAgentWatch = { watch, readConsole, readNetwork, consoleText, RING };
+  root.MonoAgentWatch = { watch, readConsole, readNetwork, consoleText, dialog, openDialog, nextDialog, RING };
 })(globalThis);

@@ -6,6 +6,10 @@ package browserjev
 type NodeSchema struct {
 	URL string `json:"url" schema:"label=Start URL,type=text,required,help=Opened in a new tab of your connected browser."`
 
+	TabID float64 `json:"tab_id" schema:"label=Existing Tab,type=number,help=Use this open tab instead of a new one (monoagentcli browser tabs): nothing is navigated and the tab is not closed. It must be on the start URL's site."`
+
+	KeepTab bool `json:"keep_tab" schema:"label=Keep Tab Open,type=boolean,help=Leave the tab the run opened open; the output's tab_id names it for the next step or browser command."`
+
 	Goal string `json:"goal" schema:"label=Goal,type=textarea,required,rows=4,help=What to achieve in plain language — include every value to enter. The run stops at DONE or BLOCKED."`
 
 	Provider string "json:\"provider\" schema:\"label=Decision Provider,type=text,help=A decision provider added with `monoagentcli jev provider add`. Empty = the default.\""

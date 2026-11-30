@@ -214,7 +214,22 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var ask *browserctl.SiteNeedsApprovalError
 	var rejected *browserctl.SiteRejectedError
 	var full *browserctl.SiteAsksFullError
+	var noMatch *browserctl.NoMatchError
+	var badSelector *browserctl.BadSelectorError
+	var unreadable *browserctl.UnreadableAttrError
+	var staleRef *browserctl.StaleRefError
+	var waited *browserctl.WaitTimeoutError
 	switch {
+	case errors.As(err, &noMatch):
+		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &waited):
+		return errNotFound("%v", err)
+	case errors.As(err, &staleRef):
+		return browserCLIError{error: errInvalidInput("%s", staleRef.Error()), code: "stale_ref"}
+	case errors.As(err, &badSelector):
+		return browserCLIError{error: errInvalidInput("%s", badSelector.Error()), code: "bad_selector"}
+	case errors.As(err, &unreadable):
+		return browserCLIError{error: errInvalidInput("%s", unreadable.Error()), code: "attribute_not_readable"}
 	case errors.As(err, &off):
 		extra := map[string]any{"kind": off.Kind}
 		if off.Declared != "" {
@@ -247,6 +262,10 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return browserCLIError{error: errInvalidInput("%s", se.Error()), code: "submit_" + se.Status}
 	case errors.As(err, &changed):
 		return browserCLIError{error: errInvalidInput("%s", changed.Error()), code: "submit_changed"}
+	case errors.Is(err, browserctl.ErrNoHistory):
+		return errNotFound("%v", err)
+	case errors.Is(err, browserctl.ErrNoDialog):
+		return browserCLIError{error: errInvalidInput("%v", err), code: "no_dialog"}
 	case errors.Is(err, browserctl.ErrSubmitUnbound):
 		return browserCLIError{error: errInvalidInput("%v", err), code: "submit_unbound"}
 	case errors.As(err, &pinned):
@@ -271,6 +290,20 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	if strings.Contains(msg, "Element not found") || strings.Contains(msg, "no element matched") || strings.Contains(msg, "Timed out waiting for element") {
 		return errNotFound("%s", strings.TrimPrefix(msg, "extension error: "))
 	}
+	for _, code := range []string{"tab_blank", "page_not_drivable", "dialog_open", "no_dialog", "dialog_changed"} {
+		if _, why, ok := strings.Cut(msg, code+": "); ok {
+			if code == "dialog_open" {
+				why += ": read it with `monoagentcli " + browserctl.ProfileFlag(cfg.ProfileID) + " browser dialog`, then accept or dismiss it"
+			}
+			return browserCLIError{error: errInvalidInput("%s", why), code: code}
+		}
+	}
+	// An older extension words the same refusal as a missing site grant,
+	// which no longer exists.
+	if strings.Contains(msg, "Site not authorized") {
+		return browserCLIError{error: errInvalidInput("the browser could not run this on the tab: it has no page yet (still loading), " +
+			"or is a page an extension may not drive. Wait for it to load, or navigate it (there is no site access to grant)"), code: "tab_blank"}
+	}
 	if strings.Contains(msg, "Unknown command type") {
 		return fmt.Errorf("%s: the MonoAgent extension in that browser is older than this command — update it, or reload it from the browser's extensions page", strings.TrimPrefix(msg, "extension error: "))
 	}
@@ -287,6 +320,8 @@ func awaitingVerb(aw *browserctl.AwaitingApproval) string {
 		return "upload"
 	case browserctl.ViaFill:
 		return "fill"
+	case browserctl.ViaDialog:
+		return "dialog accept"
 	}
 	return "submit"
 }
