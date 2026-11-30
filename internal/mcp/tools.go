@@ -200,7 +200,7 @@ func allTools() []tool {
 		},
 		{
 			name:        "workflow_status",
-			description: "Get an execution record by ID, including per-node input and output items. An item over 4KB shows its keys and the start of its JSON; workflow_output reads it whole. node, failed_only and no_items keep the record small.",
+			description: "Get an execution record by ID, including per-node input and output items. An item over 4KB shows only its size and keys; workflow_output reads it. node, failed_only and no_items keep the record small.",
 			schema: objSchema(map[string]interface{}{
 				"execution_id": strParam("Execution ID from workflow_run"),
 				"node":         strParam("Only this node (id or name)"),

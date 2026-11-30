@@ -271,7 +271,8 @@ The desktop app does everything through these commands; they are equally usable 
   - `workflow save` creates or replaces a workflow from the editor's document on stdin.
   - `workflow execution <id>` shows run detail with redacted items; a WAITING run
     lists its resume or reply URLs (`waiting_for` in --json). `--node`,
-    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head,
+    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head
+    (agents' MCP and HTTP views: keys only),
     and `--node <node> --item <n> [--offset --limit --field]` reads it whole
     (MCP `workflow_output`), masked the same way.
   - `workflow cancel <execution-id>` stops the recorded process (never the daemon), marks the run cancelled and rejects its pending HIL items. It leaves a finished run alone.
@@ -708,7 +709,7 @@ dangerous calls.
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
   `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
   `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
-  whole, a page at a time)
+  whole, a page at a time; it arms the injection gate)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one

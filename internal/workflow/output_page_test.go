@@ -13,7 +13,10 @@ func TestTruncatedItemKeepsAHeadAndPagesWhole(t *testing.T) {
 	body := strings.Repeat("héllo wörld ", 2000)
 	items := []Item{{JSON: map[string]interface{}{"api_key": "sk-live-secret", "body": body, "rows": []interface{}{"a", "b"}}}}
 
-	stub := ShownItems(items, nil)[0].JSON
+	if _, ok := ShownItems(items, nil)[0].JSON["head"]; ok {
+		t.Fatal("an agent's view of a cut item holds its content")
+	}
+	stub := ShownItemsWithHead(items, nil)[0].JSON
 	head, _ := stub["head"].(string)
 	keys, _ := stub["keys"].([]string)
 	if stub["truncated"] != true || len(head) == 0 || len(head) > truncatedHeadBytes || !utf8.ValidString(head) ||
