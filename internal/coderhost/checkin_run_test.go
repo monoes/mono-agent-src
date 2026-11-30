@@ -36,8 +36,18 @@ func sendRuns(t *testing.T, h *Host, st *Store, master, child, msg string) bool 
 	return false
 }
 
+// boundedRig is a live run with a budget whose session k1 holds a cap of its own.
+func boundedRig(t *testing.T) *bossRig {
+	t.Helper()
+	r := newBossRig(t, 1, 10)
+	if err := r.st.SetBudget("p", "k1", 2); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestASessionBelowALiveRunsBossIsNotStoppedAtTheCheckinLimit(t *testing.T) {
-	r := newBossRig(t, 1, 0)
+	r := boundedRig(t)
 	settings, _ := r.st.GetSettings("p", "k1")
 	hostStreak(t, r.st, "k1", settings.CheckinLimit, t0)
 	if why := r.h.answerStillAllowed(state(t, r.st, "k1")); why != "" {
@@ -107,7 +117,7 @@ func TestASessionInNoRunStillStopsAtTheCheckinLimit(t *testing.T) {
 // A profile has one run row; an earlier run's boss (an older charter and generation, its session still marked running) is
 // another run, and not a running one.
 func TestASessionOfAnotherRunThatIsNotRunningStops(t *testing.T) {
-	r := newBossRig(t, 1, 0)
+	r := boundedRig(t)
 	ctx := context.Background()
 	addConversation(t, r.st, "m2", "/work/m2")
 	addConversation(t, r.st, "j1", "/work/j1")
@@ -136,7 +146,7 @@ func TestASessionOfAnotherRunThatIsNotRunningStops(t *testing.T) {
 }
 
 func TestTheBackstopStopsASessionBelowALiveRun(t *testing.T) {
-	r := newBossRig(t, 1, 0)
+	r := boundedRig(t)
 	hostStreak(t, r.st, "k1", RunCheckinBackstop-1, t0)
 	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); why != "" {
 		t.Fatalf("held below the backstop: %q", why)
@@ -147,5 +157,83 @@ func TestTheBackstopStopsASessionBelowALiveRun(t *testing.T) {
 	}
 	if why := r.h.answerStillAllowed(state(t, r.st, "k1")); why == "" {
 		t.Fatal("an answer note ran past the backstop")
+	}
+}
+
+// A run with no budget is never used up, so it does not lift the attended chat's limit.
+func TestASessionBelowALiveRunWithNoBudgetStopsAtTheCheckinLimit(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	settings, _ := r.st.GetSettings("p", "k1")
+	if limit, stop := r.st.EffectiveCheckinLimit("p", "k1", settings); limit != settings.CheckinLimit || stop != "" {
+		t.Fatalf("below a live run with no budget: limit %d, stop %q", limit, stop)
+	}
+	hostStreak(t, r.st, "k1", settings.CheckinLimit, t0)
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); !strings.Contains(why, "waits for a person") {
+		t.Fatalf("a session below a run with no budget ran past %d host-made turns in a row: %q", settings.CheckinLimit, why)
+	}
+	if sendRuns(t, r.h, r.st, "m", "k1", "carry on") {
+		t.Fatal("the boss drove a session below a run with no budget past the limit")
+	}
+}
+
+func TestASessionBelowABoundedLiveRunGoesPastTheCheckinLimit(t *testing.T) {
+	r := boundedRig(t)
+	settings, _ := r.st.GetSettings("p", "k1")
+	if limit, stop := r.st.EffectiveCheckinLimit("p", "k1", settings); limit != RunCheckinBackstop || stop != "" {
+		t.Fatalf("below a bounded live run: limit %d, stop %q", limit, stop)
+	}
+	hostStreak(t, r.st, "k1", settings.CheckinLimit+1, t0)
+	if why := r.h.masterSendStillAllowed(state(t, r.st, "k1")); why != "" {
+		t.Fatalf("held at the attended chat's limit below a bounded live run: %q", why)
+	}
+}
+
+// A session with no cap of its own (or below one that has none) spends what no hold of the run counts: it keeps the
+// attended chat's limit even below a bounded live run.
+func TestASessionWithNoCountedCapBelowABoundedRunStopsAtTheCheckinLimit(t *testing.T) {
+	r := newBossRig(t, 1, 10) // k1 is linked to the boss with no cap
+	addConversation(t, r.st, "g1", "/work/g1")
+	if err := r.st.SetRole("p", "g1", "child", "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.SetBudget("p", "g1", 1); err != nil { // a cap of its own, carved from no counted hold
+		t.Fatal(err)
+	}
+	for _, conv := range []string{"k1", "g1"} {
+		settings, _ := r.st.GetSettings("p", conv)
+		if limit, stop := r.st.EffectiveCheckinLimit("p", conv, settings); limit != settings.CheckinLimit || stop != "" {
+			t.Fatalf("%s: limit %d, stop %q", conv, limit, stop)
+		}
+		hostStreak(t, r.st, conv, settings.CheckinLimit, t0)
+		if why := r.h.answerStillAllowed(state(t, r.st, conv)); !strings.Contains(why, "waits for a person") {
+			t.Fatalf("%s ran past the attended chat's limit with its spend outside the run's total: %q", conv, why)
+		}
+	}
+	// the same session with a cap is counted and follows the run's limits
+	if err := r.st.SetBudget("p", "k1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if why := r.h.answerStillAllowed(state(t, r.st, "k1")); why != "" {
+		t.Fatalf("a capped session below a bounded live run was held: %q", why)
+	}
+}
+
+func TestThePursuitWakeFollowsTheRunAboveTheLead(t *testing.T) {
+	r := boundedRig(t)
+	settings, _ := r.st.GetSettings("p", "k1")
+	hostStreak(t, r.st, "k1", settings.CheckinLimit, t0)
+	if why := r.h.pursuitStreakStop("p", "k1", settings); why != "" {
+		t.Fatalf("a pursuit lead below a bounded live run was held at the attended chat's limit: %q", why)
+	}
+	r.exec(t, `UPDATE doomsday_runs SET state = 'stop-requested' WHERE profile = 'p'`)
+	addTurn(t, r.st, "k1", "k1-person-2", "completed", "hi", t0.Add(time.Hour)) // the streak is 0
+	if why := r.h.pursuitStreakStop("p", "k1", settings); why == "" {
+		t.Fatal("a pursuit lead below a run that is not live would be woken")
+	}
+
+	u := newBossRig(t, 1, 0)
+	hostStreak(t, u.st, "k1", settings.CheckinLimit, t0)
+	if why := u.h.pursuitStreakStop("p", "k1", settings); !strings.Contains(why, "waits for a person") {
+		t.Fatalf("a pursuit lead below a run with no budget was woken past the limit: %q", why)
 	}
 }
