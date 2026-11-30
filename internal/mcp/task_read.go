@@ -44,6 +44,8 @@ func taskReadTools() []tool {
 				"with all of its notes, and events [{id, at, actor, kind, from_status, to_status, note_untrusted}], oldest first, " +
 				"the most recent 100 at most (events_omitted counts the older ones left out; monoagentcli task show has them all) " +
 				"(kinds: created, edited, moved, claimed, reclaimed, comment, question, result, released, archived, unarchived). " +
+				"A session's task also has artifacts [{id, at, actor, kind, ref_untrusted, note_untrusted}], the evidence task_artifact attached " +
+				"(notes cut at 2000 characters). " +
 				"id: the task's number. Refusals: not_found (no such task in this profile; a task of another profile is not found either), invalid_input.",
 			schema: objSchema(map[string]interface{}{
 				"id":      intParam("The task's number, as task_list shows it"),
@@ -128,6 +130,7 @@ func toolTaskGet(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	}
 	// A task of a session is read through its session, as the caller may; one that is not of the
 	// session asked for is not found.
+	var artifacts []tasks.Artifact
 	if t.SessionID != 0 || a.Session > 0 {
 		if int64(a.Session) > 0 && int64(a.Session) != t.SessionID {
 			return nil, taskToolErr(tasks.ErrNotFound)
@@ -136,10 +139,13 @@ func toolTaskGet(ctx context.Context, s *Server, args json.RawMessage) (interfac
 		if err != nil {
 			return nil, taskToolErr(err)
 		}
-		t = det.Task
+		t, artifacts = det.Task, det.Artifacts
 	}
 	recent, omitted := recentEvents(events)
-	return taskGetResult{Profile: p, Task: viewOf(t), Events: eventViews(recent), EventsOmitted: omitted, Note: untrustedNote}, nil
+	return taskGetDocument{
+		taskGetResult: taskGetResult{Profile: p, Task: viewOf(t), Events: eventViews(recent), EventsOmitted: omitted, Note: untrustedNote},
+		Artifacts:     artifactViews(artifacts),
+	}, nil
 }
 
 func toolTaskNext(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
