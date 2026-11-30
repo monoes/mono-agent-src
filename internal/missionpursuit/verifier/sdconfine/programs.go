@@ -83,6 +83,11 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 	if err := r.notShim(prog, real); err != nil {
 		return acc, err
 	}
+	// With no home known, where a home lies cannot be told (it need not be under /home or /root), so only a program in the
+	// system's own folders runs.
+	if r.home == "" && !systemProgram(real) {
+		return acc, fmt.Errorf("the program %s is outside the system's folders, and the home folder is not known", real)
+	}
 	isGo := filepath.Base(real) == "go"
 	bound := false
 	if hidden(real, r.home) {
@@ -235,6 +240,19 @@ func (r accessRules) goModCache() (string, bool, error) {
 func hidden(p, home string) bool {
 	for _, h := range []string{home, "/home", "/root"} {
 		if h != "" && within(p, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// systemFolders hold the programs the system installs; they are visible in every unit, so they need no bind.
+var systemFolders = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/nix/store"}
+
+// systemProgram says whether p lies in one of the systemFolders.
+func systemProgram(p string) bool {
+	for _, d := range systemFolders {
+		if within(p, d) {
 			return true
 		}
 	}

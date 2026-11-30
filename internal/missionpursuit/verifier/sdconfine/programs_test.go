@@ -467,3 +467,21 @@ func TestUserGoModCacheFollowsGoEnv(t *testing.T) {
 		t.Fatalf("relative %q", got)
 	}
 }
+
+// With no home known, a program in the system's folders still runs (it needs no bind); one anywhere else is refused, since
+// a home need not lie under /home or /root.
+func TestAnUnknownHomeStillRunsASystemProgram(t *testing.T) {
+	sh, err := filepath.EvalSymlinks("/bin/sh")
+	if err != nil {
+		t.Skip("no /bin/sh")
+	}
+	acc, err := programBinds(sh, "/w", accessRules{uid: os.Getuid()})
+	if err != nil || len(acc.binds) != 0 {
+		t.Fatalf("%s: %+v, %v", sh, acc, err)
+	}
+	other := filepath.Join(t.TempDir(), "tool")
+	writeExe(t, other)
+	if _, err := programBinds(other, "/w", accessRules{uid: os.Getuid()}); err == nil || !strings.Contains(err.Error(), "home folder is not known") {
+		t.Fatalf("%s outside the system's folders: %v", other, err)
+	}
+}
