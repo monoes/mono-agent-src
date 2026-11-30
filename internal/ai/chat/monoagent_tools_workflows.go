@@ -469,7 +469,7 @@ func (mt *MonoagentTools) addWorkflowNode(args string) (string, error) {
 		a.Config = map[string]interface{}{}
 	}
 	id := "node-" + uuid.New().String()
-	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
+	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, false, func(wf *workflow.Workflow) error {
 		wf.Nodes = append(wf.Nodes, workflow.WorkflowNode{ID: id, Type: a.NodeType, Name: a.Name, Config: a.Config})
 		return nil
 	}); err != nil {

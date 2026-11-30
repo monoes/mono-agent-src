@@ -61,7 +61,7 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_node_schema", "Get the config schema (field keys, types, required fields, outputs) of one node type. Call this before add_workflow_node.", map[string]interface{}{
 			"node_type": strParam("The node type, e.g. http.request or trigger.schedule"),
 		}, []string{"node_type"}),
-		def("connect_workflow_nodes", "Connect one node's output to another node's input in a workflow.", map[string]interface{}{
+		def("connect_workflow_nodes", "Connect one node's output to another node's input in an inactive workflow.", map[string]interface{}{
 			"workflow_id":    strParam("The workflow ID"),
 			"source_node_id": strParam("The node the data comes from"),
 			"target_node_id": strParam("The node it goes to"),
