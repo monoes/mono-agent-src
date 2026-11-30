@@ -11,7 +11,8 @@
 //
 // Three callers share it: the extension bridge after every capture it
 // writes (Queue), `profile documents index --all` (the backfill), and
-// `profile documents index <id>` for one capture row.
+// `profile documents index <id>` for one capture row. IndexDocument is the
+// same step for a document that is no capture.
 //
 // Two processes can run a pass for one profile at once (the daemon's bridge
 // and a backfill from a terminal), so a pass holds a per-profile lock and
@@ -48,6 +49,9 @@ type Indexer struct {
 	// capture's companion documents (CompanionArtifacts) beside its
 	// primary one. Nil asks monomind (monomind.SupportsCaptureCompanions).
 	Companions func(ctx context.Context) bool
+	// IngestFile replaces monomind.IngestDocument, which indexes a
+	// document that is no capture (tests).
+	IngestFile func(ctx context.Context, db *sql.DB, profileID, path string) error
 }
 
 // CompanionArtifacts are the text documents a capture can carry beside
@@ -83,6 +87,11 @@ type Options struct {
 	// Force re-indexes the rows in IDs even when they are up to date (the
 	// Index button on a row that already says Indexed).
 	Force bool
+	// Documents also indexes the rows that are no capture (uploads, saved
+	// and discovered files) and are not indexed or have changed since.
+	// Only a person's or an agent's own backfill sets it: the bridge never
+	// indexes the profile folder by itself.
+	Documents bool
 }
 
 // Outcome is what a pass did with one capture row.
@@ -175,7 +184,30 @@ func (ix *Indexer) IndexProfile(ctx context.Context, db *sql.DB, profileID strin
 	// Oldest first, so a backfill indexes in capture order.
 	for i := len(docs) - 1; i >= 0; i-- {
 		d := docs[i]
-		if d.CaptureDir == "" || (len(only) > 0 && !only[d.ID]) {
+		if len(only) > 0 && !only[d.ID] {
+			continue
+		}
+		if d.CaptureDir == "" {
+			if !opts.Documents {
+				continue
+			}
+			switch {
+			case d.Indexed && !d.Stale:
+				report.UpToDate++
+			case d.IndexError != "" && !opts.RetryFailed:
+				report.Waiting++
+			case ctx.Err() != nil:
+				saveState(id, state)
+				return report, ctx.Err()
+			default:
+				out := Outcome{ID: d.ID, Title: d.Filename, Path: d.Path}
+				indexed, msg, setErr := ix.IndexDocument(ctx, db, id, d.ID, d.Path)
+				if setErr != nil && msg == "" {
+					msg = fmt.Sprintf("indexed, but the result could not be recorded: %v", setErr)
+				}
+				out.Indexed, out.Error = indexed && setErr == nil, msg
+				report.add(out)
+			}
 			continue
 		}
 		forced := opts.Force && only[d.ID]
@@ -200,18 +232,49 @@ func (ix *Indexer) IndexProfile(ctx context.Context, db *sql.DB, profileID strin
 			return report, ctx.Err()
 		}
 		out := ix.indexOne(ctx, db, id, d, primary, extra, state)
-		if out.Indexed {
-			report.Indexed++
-		} else {
-			report.Failed++
-		}
-		report.Outcomes = append(report.Outcomes, out)
+		report.add(out)
 	}
 	if len(report.Outcomes) > 0 {
 		saveState(id, state)
 		touchStamp(id)
 	}
 	return report, nil
+}
+
+// add counts one attempted row.
+func (r *Report) add(out Outcome) {
+	if out.Indexed {
+		r.Indexed++
+	} else {
+		r.Failed++
+	}
+	r.Outcomes = append(r.Outcomes, out)
+}
+
+// IndexDocument indexes the document row id, which is no capture, from its
+// file at path into profileID's knowledge store, and records the outcome on
+// the row: on success the file's (mtime, size) becomes the staleness
+// baseline. indexErr is why it was not indexed; setErr says the outcome
+// could not be recorded.
+func (ix *Indexer) IndexDocument(ctx context.Context, db *sql.DB, profileID, id, path string) (indexed bool, indexErr string, setErr error) {
+	ingest := monomind.IngestDocument
+	if ix != nil && ix.IngestFile != nil {
+		ingest = ix.IngestFile
+	}
+	// Stat before ingesting: a file rewritten while it is read is stale
+	// against this baseline and indexed again.
+	fi, statErr := os.Stat(path)
+	var mtime, size int64
+	if err := ingest(ctx, db, profileID, path); err != nil {
+		indexErr = err.Error()
+	} else {
+		indexed = true
+		if statErr == nil {
+			mtime, size = fi.ModTime().UnixNano(), fi.Size()
+		}
+	}
+	setErr = vault.SetDocumentIndexed(context.WithoutCancel(ctx), db, profileID, id, indexed, indexErr, mtime, size)
+	return indexed, indexErr, setErr
 }
 
 // touchStamp tells the app's inbox watcher that index statuses changed

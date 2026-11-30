@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: documents an agent saves are searchable.** `save_document` indexes the file as it saves it and says whether that worked. **Behaviour change:** `profile documents index --all` now indexes every document of the profile that is not indexed, has changed or failed before (uploads, saved and discovered files), not only browser captures, so a first run can take longer.
 - **Fixed: saving a person from the chat or MCP no longer blanks the fields left out.** `upsert_person` and `person_upsert` wrote an empty name, category, job title and introduction for anything the call did not send, which also took an approved person out of approval. An update now changes only the fields passed (an empty string clears one); a new introduction for an approved person still queues them for review.
 - **Behaviour change: `update_secret` and `secret_update` no longer drop fields silently.** `fields` replaces an entry's whole field set; a call that leaves one of its fields out is now refused unless it passes `replace_fields: true`.
 - **The app shows what the coder setup added to your folder (#1755).** A chat that works in a folder of yours now lists the new files, says that they change how Claude Code behaves there (also when you use it yourself), and where they are hidden from git. It stays until you press "Got it" and returns if more is added. From a terminal: `coder workspace added --cwd <folder>`. Folders set up before this version have no list.

@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/monoes/mono-agent/internal/captureindex"
 	"github.com/monoes/mono-agent/internal/docscan"
 	"github.com/monoes/mono-agent/internal/imagescan"
 	"github.com/monoes/mono-agent/internal/monomind"
@@ -204,8 +206,34 @@ func (mt *MonoagentTools) saveDocument(args string) (string, error) {
 	// worth failing the whole tool call over — just omit the id.
 	if docID, _, err := vault.RegisterDiscoveredDocument(context.Background(), mt.db, mt.ProfileID(), dest, name, int64(len(a.Content))); err == nil {
 		resp["vault_document_id"] = docID
+		mt.indexSaved(resp, docID, dest)
 	}
 	return marshalJSON(resp)
+}
+
+// saveIndexTimeout bounds indexing a saved document, inside the chat's own
+// two-minute limit on a tool call.
+const saveIndexTimeout = 60 * time.Second
+
+// indexSaved indexes a just-saved document, so that a search finds it, and
+// says in resp how that went. The document is saved either way.
+func (mt *MonoagentTools) indexSaved(resp map[string]interface{}, id, path string) {
+	ctx, cancel := context.WithTimeout(context.Background(), saveIndexTimeout)
+	defer cancel()
+	indexed, indexErr, setErr := (&captureindex.Indexer{}).IndexDocument(ctx, mt.db, mt.ProfileID(), id, path)
+	resp["indexed"] = indexed && setErr == nil
+	if indexErr != "" {
+		resp["index_error"] = clipBytes(indexErr, 300)
+		resp["index_retry"] = "monoagentcli profile documents index " + id
+	}
+}
+
+// clipBytes cuts s to at most n bytes, on a rune boundary.
+func clipBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
 }
 
 type saveImageArgs struct {
