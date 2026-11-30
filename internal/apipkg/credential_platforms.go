@@ -13,6 +13,13 @@ func (p *Package) takesPlatform(platform string) bool {
 	return false
 }
 
+// TakesCredentialPlatform implements workflow.CredentialPlatforms for the
+// package's webhook registrar.
+func (w webhookRegistrar) TakesCredentialPlatform(_ map[string]any, platform string) bool {
+	p, err := w.pkg()
+	return err == nil && p.takesPlatform(platform)
+}
+
 // TakesCredentialPlatform implements workflow.CredentialPlatforms: an app
 // node takes the connections its package declares.
 func (n *Node) TakesCredentialPlatform(_ map[string]any, platform string) bool {

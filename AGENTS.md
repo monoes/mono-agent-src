@@ -801,7 +801,10 @@ dangerous calls.
   (`workflow.CheckCredentialPlatform`; a node that decides it from its config
   implements `workflow.CredentialPlatforms`), and `connect resources`, a
   Sheets dataset, an app webhook and `people messages compose` refuse another
-  platform's connection whoever asks (`Connection.CheckPlatform`).
+  platform's connection whoever asks (`Connection.CheckPlatform`). A new
+  function that takes hold of a saved credential fails
+  `internal/connections/credential_use_lint_test.go` until it is listed with
+  its guard.
   Such a field comes from the connection when the connection names it.
   Otherwise it must be written in an approved workflow
   (`internal/noderegistry/credential_hosts_test.go` fails for a host-like

@@ -56,14 +56,16 @@ func (e *WorkflowEngine) ResolveTriggerCredentials(ctx context.Context, w *Workf
 			return nil, fmt.Errorf("%s: %w", nodeType, err)
 		}
 	}
-	if !approved && e.registry != nil {
-		if factory, ok := e.registry.Get(nodeType); ok {
-			if err := CheckCredentialPlatform(factory(), use, out); err != nil {
-				return nil, fmt.Errorf("%s: %w", nodeType, err)
+	if !approved {
+		// A trigger often has no executor: its type and schema say what it takes.
+		var executor NodeExecutor = typeOnly(nodeType)
+		if e.registry != nil {
+			if factory, ok := e.registry.Get(nodeType); ok {
+				executor = factory()
 			}
-		} else if schema, err := LoadDefaultSchema(nodeType); err == nil && schema.CredentialPlatform != nil && !connections.Serves(use.Platform, *schema.CredentialPlatform) {
-			// A trigger has no executor: its schema says what it takes.
-			return nil, fmt.Errorf("%s takes no %s connection: %w", nodeType, use.Platform, connections.ErrPlatformMismatch)
+		}
+		if err := CheckCredentialPlatform(executor, use, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", nodeType, err)
 		}
 	}
 	return out, nil

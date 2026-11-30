@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -26,6 +27,14 @@ var extraCredentialPlatforms = map[string]string{
 	"core.evaluation":    "google_sheets",
 	"trigger.evaluation": "google_sheets",
 	"trigger.webhook":    "",
+}
+
+// typeOnly stands for a node type with no executor (a trigger).
+type typeOnly string
+
+func (t typeOnly) Type() string { return string(t) }
+func (t typeOnly) Execute(context.Context, NodeInput, map[string]interface{}) ([]NodeOutput, error) {
+	return nil, fmt.Errorf("%s has no executor", string(t))
 }
 
 // CheckCredentialPlatform refuses use for executor unless the node takes a
