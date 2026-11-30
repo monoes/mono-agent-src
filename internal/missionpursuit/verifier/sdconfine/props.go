@@ -51,6 +51,17 @@ type Spec struct {
 	// Caps are the resource caps; PrivatePIDs is whether the manager supports it (systemd 256 and later).
 	Caps        Caps
 	PrivatePIDs bool
+	// ReadOnly are the folders bound read-only for the criterion's program (programs.go: its install folder and, for go, the
+	// module cache); empty for a program the root already shows.
+	ReadOnly []string
+}
+
+func (s Spec) readOnly() []string {
+	var p []string
+	for _, r := range s.ReadOnly {
+		p = append(p, "BindReadOnlyPaths="+quoteUnit(r))
+	}
+	return p
 }
 
 func (s Spec) inaccessible() string {
@@ -75,9 +86,10 @@ func Properties(s Spec) []string {
 		"PrivateTmp=yes", "PrivateDevices=yes",
 		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes", "ProtectClock=yes",
 		"BindPaths=" + quoteUnit(s.Work),
-		// processes and users
-		"PrivateUsers=yes",
 	}
+	p = append(p, s.readOnly()...)
+	// processes and users
+	p = append(p, "PrivateUsers=yes")
 	if s.PrivatePIDs {
 		p = append(p, "PrivatePIDs=yes")
 	}
@@ -119,7 +131,7 @@ func required(s Spec) []string {
 	if s.PrivatePIDs {
 		r = append(r, "PrivatePIDs=yes")
 	}
-	return r
+	return append(r, s.readOnly()...)
 }
 
 // CheckProperties refuses a list that is not exactly the required one for s: a property missing or changed (named), or one

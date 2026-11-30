@@ -91,6 +91,8 @@ type Checker struct {
 	machineOnly bool
 	// gitListed: in a git work tree only what git lists is snapshotted (NewMachine).
 	gitListed bool
+	// programPath is the app's PATH (absolute folders only), searched after the system path (NewMachine).
+	programPath string
 }
 
 var _ Verifier = (*Checker)(nil)

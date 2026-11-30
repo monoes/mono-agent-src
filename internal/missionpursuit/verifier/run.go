@@ -33,9 +33,15 @@ func (k *Checker) runCriteria(ctx context.Context, sb finish.Sandbox, conf Confi
 				break
 			}
 			if isProgram(c.Kind) {
-				if perr := programOutside(plan.Argv[0], finish.SystemPath, []string{req.Root, k.cfg.ScratchBase}); perr != nil {
+				path := k.searchPath()
+				if perr := programOutside(plan.Argv[0], path, []string{req.Root, k.cfg.ScratchBase}); perr != nil {
 					cr.Result, cr.Detail = ResError, perr.Error()
 					break
+				}
+				if k.programPath != "" {
+					if p := lookProgram(plan.Argv[0], path); p != "" {
+						plan.Argv[0] = p // the sandbox runs the program the app's PATH names; the confiner shows its folder
+					}
 				}
 			}
 			ir, _ := conf.(InfraReporter)
