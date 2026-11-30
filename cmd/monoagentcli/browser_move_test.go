@@ -117,3 +117,66 @@ func TestBrowserWaitStopsWhenTheTabLeavesTheAllowedPages(t *testing.T) {
 		t.Fatalf("wait after leaving: %d looks, %v", looks, err)
 	}
 }
+
+func TestBrowserHoverMovesTheRealPointer(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	bt.fake.AddTab("http://localhost:3000/", "Coder · Agent", true)
+	at := map[string]any{"found": true, "x": 40, "y": 50}
+	bt.fake.On("eval_cdp", func(c *extension.Command) (any, error) { return map[string]any{"result": at}, nil })
+	moves := func() (n int) {
+		for _, c := range bt.fake.Calls() {
+			if c.Params["method"] == "Input.dispatchMouseEvent" {
+				if ev := c.Params["params"].(map[string]any); ev["type"] != "mouseMoved" || ev["x"] != 40 || ev["button"] != "none" {
+					t.Fatalf("mouse event = %v", ev)
+				}
+				n++
+			}
+		}
+		return
+	}
+	if res := bt.runJSON("hover", "#menu"); res["hovered"] != "#menu" || moves() != 1 {
+		t.Fatalf("hover = %v, %d moves", res, moves())
+	}
+	for _, refused := range []map[string]any{{"found": false}, {"found": true, "covered": true}} {
+		at = refused
+		if _, err := bt.run("hover", "#menu"); err == nil || moves() != 1 {
+			t.Fatalf("hover on %v: %v", refused, err)
+		}
+	}
+}
+
+// Back and forward check the page they would go to before going there.
+func TestBrowserBackAndForward(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	tab := bt.fake.AddTab("http://localhost:3000/two", "Coder · Agent", true)
+	entries := []any{
+		map[string]any{"id": 1.0, "url": "https://bank.example/"},
+		map[string]any{"id": 2.0, "url": "http://localhost:3000/one"},
+		map[string]any{"id": 3.0, "url": "http://localhost:3000/two"},
+	}
+	index, went := 2, []int{}
+	bt.fake.On(extension.CmdCdp, func(c *extension.Command) (any, error) {
+		switch c.Params["method"] {
+		case "Page.getNavigationHistory":
+			return map[string]any{"result": map[string]any{"currentIndex": float64(index), "entries": entries}}, nil
+		case "Page.navigateToHistoryEntry":
+			id := c.Params["params"].(map[string]any)["entryId"].(int)
+			went = append(went, id)
+			index = id - 1
+			bt.fake.SetURL(tab, entries[index].(map[string]any)["url"].(string))
+		}
+		return map[string]any{"result": map[string]any{}}, nil
+	})
+	if res := bt.runJSON("back"); res["url"] != "http://localhost:3000/one" || len(went) != 1 || went[0] != 2 {
+		t.Fatalf("back = %v, went %v", res, went)
+	}
+	if _, err := bt.run("back"); jsonCode(err) != "origin_not_allowed" || len(went) != 1 {
+		t.Fatalf("back to a site that is not allowed: %v, went %v", err, went)
+	}
+	if res := bt.runJSON("forward"); res["url"] != "http://localhost:3000/two" {
+		t.Fatalf("forward = %v", res)
+	}
+	if _, err := bt.run("forward"); exitCodeFor(err) != 2 {
+		t.Fatalf("forward at the end: %v", err)
+	}
+}

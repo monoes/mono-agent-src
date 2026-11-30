@@ -86,4 +86,24 @@ describe("create_tab with watch", { skip: browser ? false : why, concurrency: 1 
     assert.ok(requests.some(([p]) => p === "/data.json"), JSON.stringify(requests));
     assert.deepEqual([hits["/start"], hits["/once"], hits["/data.json"]], [1, 1, 1]);
   });
+
+  // What `browser back`, `forward` and `hover` send through the raw relay.
+  it("the history and pointer calls of back, forward and hover work through chrome.debugger", async () => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const tab = (await command("create_tab", 0, { url: `${base}/once?a`, watch: true })).data.tabId;
+    await command("navigate", tab, { url: `${base}/once?b` });
+    const cdp = async (method, params = {}) => {
+      const r = await command("cdp", tab, { method, params });
+      assert.equal(r.success, true, `${method}: ${r.error}`);
+      return r.data.result;
+    };
+    const history = await cdp("Page.getNavigationHistory");
+    const back = history.entries[history.currentIndex - 1];
+    assert.equal(back.url, `${base}/once?a`);
+    await cdp("Page.navigateToHistoryEntry", { entryId: back.id });
+    await sleep(300);
+    await command("wait_load", tab);
+    assert.equal((await command("page_info", tab)).data.url, `${base}/once?a`);
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5, button: "none" });
+  });
 });

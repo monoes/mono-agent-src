@@ -47,6 +47,8 @@ TABS
   browser open <url> [--group <title>]      {tabId,url}
   browser navigate <url>
   browser reload [--hard]
+  browser back | forward                    one step in the tab's history: {tabId,url}. The page it leads to
+                                            follows the same site rules as navigate
   browser close
 
 ACTING ON THE PAGE
@@ -61,6 +63,7 @@ ACTING ON THE PAGE
                                             ("real": false): click the send button instead. An agent's copy and
                                             paste shortcuts are never real keys.
   browser select <selector> <option>...     choose in a <select>, by value or label: {selected}
+  browser hover <sel>                       move the pointer over it (menus that open on hover)
   browser scroll [<sel>] [--by N | --to top|bottom]
                                             the page (default: 600 px down); <sel>: bring it into view,
                                             with --by or --to scroll inside it: {scrollY,height}
@@ -102,7 +105,7 @@ READING THE PAGE
   browser observe [--max N]                 {elements:[{ref,kind,role,label,value,options,checked,href}],
                                             text,scroll,omitted,untrusted}: what can be acted on in the
                                             viewport. Use a ref instead of a selector with --ref on click,
-                                            type, select, scroll, press, text, html and attr
+                                            type, select, scroll, hover, press, text, html and attr
                                             (stale_ref: observe again)
   browser text [<sel>] [--all] [--max N]    {text|items,matches,truncated,untrusted}: the visible text
                                             (default: the whole page); of a field, its value

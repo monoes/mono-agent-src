@@ -262,6 +262,8 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return browserCLIError{error: errInvalidInput("%s", se.Error()), code: "submit_" + se.Status}
 	case errors.As(err, &changed):
 		return browserCLIError{error: errInvalidInput("%s", changed.Error()), code: "submit_changed"}
+	case errors.Is(err, browserctl.ErrNoHistory):
+		return errNotFound("%v", err)
 	case errors.Is(err, browserctl.ErrNoDialog):
 		return browserCLIError{error: errInvalidInput("%v", err), code: "no_dialog"}
 	case errors.Is(err, browserctl.ErrSubmitUnbound):

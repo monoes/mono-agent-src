@@ -9,13 +9,15 @@ import (
 	"github.com/monoes/mono-agent/internal/extension"
 )
 
-// browser select · scroll: choosing in a dropdown and moving about the page.
+// browser select · scroll · hover · back · forward: choosing in a dropdown and
+// moving about the page and its history.
 
 // cmdSelectOption is the extension's choose-in-a-dropdown command.
 const cmdSelectOption = "select_option"
 
 func init() {
-	browserSubcommands = append(browserSubcommands, newBrowserSelectCmd, newBrowserScrollCmd)
+	browserSubcommands = append(browserSubcommands, newBrowserSelectCmd, newBrowserScrollCmd, newBrowserHoverCmd,
+		newBrowserBackCmd, newBrowserForwardCmd)
 }
 
 func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
@@ -138,4 +140,66 @@ func newBrowserScrollCmd(cfg *globalConfig) *cobra.Command {
 	cmd.Flags().StringVar(&to, "to", "", "top or bottom")
 	cmd.Flags().StringVar(&ref, "ref", "", refUsage)
 	return cmd
+}
+
+func newBrowserHoverCmd(cfg *globalConfig) *cobra.Command {
+	var ref string
+	cmd := &cobra.Command{
+		Use:     "hover <selector>",
+		Short:   "Move the pointer over an element (menus and tooltips that open on hover)",
+		Example: `  monoagentcli --profile <id> browser hover "nav .products"`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, err := openBrowser(cmd, cfg, false)
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			var sel string
+			if err := r.act(func() error {
+				var err error
+				if sel, _, err = r.target(ref, args); err != nil {
+					return err
+				}
+				return r.s.Hover(sel)
+			}); err != nil {
+				return err
+			}
+			return r.out(map[string]any{"tabId": r.s.TabID(), "hovered": sel}, func() {
+				fmt.Fprintf(cmd.OutOrStdout(), "Hovering over %s\n", sel)
+			})
+		},
+	}
+	takesRef(cmd, &ref, 0)
+	return cmd
+}
+
+func newBrowserBackCmd(cfg *globalConfig) *cobra.Command {
+	return newBrowserHistoryCmd(cfg, "back", "Go back one page in the tab's history", -1)
+}
+
+func newBrowserForwardCmd(cfg *globalConfig) *cobra.Command {
+	return newBrowserHistoryCmd(cfg, "forward", "Go forward one page in the tab's history", 1)
+}
+
+func newBrowserHistoryCmd(cfg *globalConfig, use, short string, delta int) *cobra.Command {
+	return &cobra.Command{
+		Use:     use,
+		Short:   short,
+		Example: "  monoagentcli --profile <id> --json browser " + use,
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := openBrowser(cmd, cfg, false)
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			if err := r.act(func() error { _, err := r.s.History(delta); return err }); err != nil {
+				return err
+			}
+			if err := r.s.BeforeAct(cmd.Context(), r.db.DB); err != nil {
+				return r.err(err)
+			}
+			return r.printTab("Loaded")
+		},
+	}
 }
