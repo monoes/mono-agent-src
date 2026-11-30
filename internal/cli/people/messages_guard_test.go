@@ -197,7 +197,7 @@ func TestPeopleMessageCardShowsCopiesAndPinsTheConnection(t *testing.T) {
 	out, err := runPeople(t, &testConfig{DBPath: dbPath, ProfileID: "default", JSONOutput: true}, "messages", "compose", "p1", "--connection", "outlook",
 		"--subject", "Hi", "--body", "Hello Alice", "--cc", "eve@example.test", "--bcc", "mallory@example.test")
 	var res queuedResult
-	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !res.Queued || res.Sent || res.ID == "" || runs != 0 {
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !res.Queued || res.Sent || res.HilRef == "" || runs != 0 {
 		t.Fatalf("compose: %q %v (node runs %d), want it held", out, err, runs)
 	}
 	db, err = storage.NewDatabase(dbPath)

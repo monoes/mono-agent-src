@@ -1,14 +1,11 @@
 package people
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
-
-	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -67,8 +64,7 @@ type queuedResult struct {
 	HilID  string   `json:"hil_id"`
 	HilIDs []string `json:"hil_ids,omitempty"` // when the send became several items
 	State  string   `json:"state"`
-	// ID, Status and HilRef are the message's row in the person's history.
-	ID      string `json:"id,omitempty"`
+	// Status and HilRef are those of the message's row in the person's history.
 	Status  string `json:"status"`
 	HilRef  string `json:"hil_ref"`
 	Message string `json:"message"`
@@ -76,7 +72,7 @@ type queuedResult struct {
 
 // reportQueued turns runOutlookNode's error into the command's outcome: a
 // queued send is printed and succeeds, any other error is returned.
-func (d Deps) reportQueued(cmd *cobra.Command, db *sql.DB, err error) error {
+func (d Deps) reportQueued(err error) error {
 	var q *queuedSend
 	if !errors.As(err, &q) {
 		return err
@@ -85,8 +81,6 @@ func (d Deps) reportQueued(cmd *cobra.Command, db *sql.DB, err error) error {
 	if len(q.ids) > 1 {
 		res.HilIDs = q.ids
 	}
-	// Best effort: the row is written when the item is queued (commsync).
-	_ = db.QueryRowContext(cmd.Context(), `SELECT id FROM person_messages WHERE hil_ref = ? AND profile_id = ?`, res.HilID, d.ProfileID()).Scan(&res.ID)
 	if d.JSONOutput() {
 		return json.NewEncoder(os.Stdout).Encode(res)
 	}

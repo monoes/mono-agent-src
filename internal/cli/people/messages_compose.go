@@ -95,7 +95,7 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 				}
 				outputs, err := d.runOutlookNode(cmd, db.DB, connectionID, config)
 				if err != nil {
-					return d.reportQueued(cmd, db.DB, err)
+					return d.reportQueued(err)
 				}
 
 				externalID := outlookResultMessageID(outputs)
@@ -182,7 +182,7 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 			}
 			outputs, err := d.runOutlookNode(cmd, db.DB, connectionID, config)
 			if err != nil {
-				return d.reportQueued(cmd, db.DB, err)
+				return d.reportQueued(err)
 			}
 
 			var externalID string
@@ -303,7 +303,7 @@ func (d Deps) newPeopleMessagesReplyCmd() *cobra.Command {
 			}
 			outputs, err := d.runOutlookNode(cmd, db.DB, resolvedConnectionID, config)
 			if err != nil {
-				return d.reportQueued(cmd, db.DB, err)
+				return d.reportQueued(err)
 			}
 
 			externalID := outlookResultMessageID(outputs)
