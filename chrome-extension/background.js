@@ -181,8 +181,12 @@ const SENSITIVE_COMMANDS = new Set([
   // The coder's commands that read the page or change how it behaves
   // (agent_*.js). list_tabs and tab_group only ask Chrome about tabs.
   "screenshot", "emulate", "watch_tab", "read_console", "read_network", "a11y_tree",
-  "submit_guard", "submit_prompt",
+  "submit_guard", "submit_prompt", "dialog",
 ]);
+
+// The commands that still work on a tab a dialog has stopped; the rest would
+// hang until their timeout.
+const DIALOG_OK_COMMANDS = new Set(["dialog", "watch_tab", "read_console", "read_network"]);
 
 // Commands that mean "the tab the user is looking at" when given no tabId.
 // Resolved before the origin check below, which has no tab to check without
@@ -856,6 +860,10 @@ async function handleCommand(cmd) {
     if (SENSITIVE_COMMANDS.has(cmd.type) && !(await isOriginAuthorized(params.tabId))) {
       throw new Error(await unusableTab(cmd.type, params.tabId));
     }
+    const stopped = SENSITIVE_COMMANDS.has(cmd.type) && !DIALOG_OK_COMMANDS.has(cmd.type) && MonoAgentWatch.openDialog(params.tabId);
+    if (stopped) {
+      throw new Error(`dialog_open: a ${stopped.type} dialog is open on tab ${params.tabId}, and the page is stopped until it is answered`);
+    }
     let result;
     switch (cmd.type) {
       case "create_tab":
@@ -956,6 +964,7 @@ async function handleCommand(cmd) {
       case "a11y_tree":
       case "submit_guard":
       case "submit_prompt":
+      case "dialog":
         result = await MonoAgentCommands.handle(cmd.type, params);
         break;
       default:
@@ -1472,10 +1481,21 @@ async function sendToContent(tabId, cmd) {
 
   // A tab opened before the extension was reloaded or updated has no content
   // script listening: put it in once and ask again (see bridge_resilience.js).
-  return MonoResilience.withReinject(
+  const answer = MonoResilience.withReinject(
     () => sendToContentOnce(tabId, cmd),
     () => chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }),
   );
+  // A click that opens a dialog is not answered until the dialog is: say so at once.
+  const dialog = MonoAgentWatch.nextDialog(tabId);
+  const stopped = dialog.promise.then((d) => {
+    throw new Error(`dialog_open: the page opened a ${d.type} dialog while ${cmd.type} ran, and is stopped until it is answered`);
+  });
+  try {
+    return await Promise.race([answer, stopped]);
+  } finally {
+    dialog.cancel();
+    answer.catch(() => {}); // the dialog's answer came first
+  }
 }
 
 function sendToContentOnce(tabId, cmd) {

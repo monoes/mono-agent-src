@@ -87,6 +87,13 @@ ACTING ON THE PAGE
                                             submit; then browser fill --hil <hil_id>.
                                             Other files (a CV from the profile's documents, an image made
                                             with a gemini.generate_image node): browser upload.
+  browser dialog                            {open,type,message,untrusted}: the alert, confirm, prompt or
+                                            "leave this page?" the page is stopped on (other commands fail
+                                            with dialog_open until it is answered)
+  browser dialog accept [--text T] | dismiss
+                                            An agent's accept on a page that is not local waits for approval
+                                            (exit 3, awaiting_approval); then browser dialog accept --hil <id>
+                                            accepts that same dialog, once. dismiss is never held.
   browser eval <js>                         {result}; an agent only on local and dev pages
                                             (eval_not_allowed elsewhere: a script could
                                             send a form around the approval it needs)
@@ -245,6 +252,9 @@ ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
   submit_unbound       the held submit can't be repeated; ask again
   tab_blank            the tab has no page yet (or is still loading): wait, or browser navigate <url>
   page_not_drivable    a browser, extension or file page: use another tab
+  dialog_open          a dialog stopped the page: browser dialog, then accept or dismiss
+  no_dialog, dialog_changed
+                       nothing to accept, or another dialog opened: look again
 
 EXAMPLE: DEBUG LOOP (a dev server on localhost)
   monoagentcli --profile <id> --json browser open http://localhost:5173      # {"tabId":812,...}

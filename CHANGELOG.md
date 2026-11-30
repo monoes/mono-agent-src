@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **New: `browser dialog [accept|dismiss]`** reads and answers a page's alert, confirm, prompt or leave-page dialog, and a command stopped by one now fails with `dialog_open` instead of timing out. An agent's accept on a page that is not local waits for your approval; dismiss is never held.
 - **New: `browser select` and `browser scroll`, and a richer `browser wait`** (`--text`, `--gone`, `--any`, `--url`, `--load`, `--idle`).
 - **New: `browser observe`** numbers the buttons, links and fields on screen and prints the visible text; `click`, `type`, `press`, `text`, `html` and `attr` take `--ref <id>` instead of a CSS selector. A ref is refused once its element changed or the tab was observed again, and an action by ref goes through the same approval gate as one by selector.
 - **New: `browser text`, `html`, `attr` and `count` read a page** an agent may drive, also on real sites where `eval` is refused. Only visible content; password and hidden values are never returned, secret-looking and card fields show as •••, addresses lose secret query values, output is bounded and marked untrusted. Confined extension and application tasks do not get these commands.
