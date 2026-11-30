@@ -7,16 +7,18 @@ import (
 	"os"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 // queuedHelp is what compose's and reply's help say about a queued send.
-const queuedHelp = "An agent's send waits for the operator's approval in Human in Loop: the command then succeeds " +
-	"with {\"queued\": true, \"sent\": false, \"hil_id\": ...} and nothing has been sent. " +
+const queuedHelp = "An agent's send waits for the operator's approval in Human in Loop, and nothing has been sent. " +
+	"With --json the command then succeeds with {\"queued\": true, \"sent\": false, \"hil_id\": ...}; " +
+	"without it, and in a process a workflow step started, it fails and names the item. " +
 	"Do not retry it; read the outcome with `hil show <hil_id>`."
 
 // queuedSend is runOutlookNode's error for a send the guard queued for the
-// operator's approval instead of running. compose and reply report it as
+// operator's approval instead of running. compose and reply may report it as
 // their outcome (reportQueued); every other caller treats it as an error, so
 // nothing records the message as sent.
 type queuedSend struct {
@@ -70,20 +72,26 @@ type queuedResult struct {
 	Message string `json:"message"`
 }
 
-// reportQueued turns runOutlookNode's error into the command's outcome: a
-// queued send is printed and succeeds, any other error is returned.
+// reportQueued turns runOutlookNode's error into the command's outcome. A
+// queued send succeeds only where a person or an agent reads the result: with
+// --json, which says sent false, and outside a workflow step's own process.
+// Everywhere else, and for any other error, the error is returned, so that
+// what runs on the exit status never takes a queued send for a sent one.
 func (d Deps) reportQueued(err error) error {
 	var q *queuedSend
-	if !errors.As(err, &q) {
+	if !errors.As(err, &q) || !d.JSONOutput() || inWorkflowStep() {
 		return err
 	}
 	res := queuedResult{Queued: true, HilID: q.ids[0], State: q.state, Status: "pending_approval", HilRef: q.ids[0], Message: q.message}
 	if len(q.ids) > 1 {
 		res.HilIDs = q.ids
 	}
-	if d.JSONOutput() {
-		return json.NewEncoder(os.Stdout).Encode(res)
-	}
-	fmt.Fprintf(os.Stdout, "Prepared but NOT sent: it waits for the operator's approval in Human in Loop (item %s). Do not retry or send it another way.\n", strings.Join(q.ids, ", "))
-	return nil
+	return json.NewEncoder(os.Stdout).Encode(res)
+}
+
+// inWorkflowStep reports whether a workflow node started this process, or one
+// of its parents.
+func inWorkflowStep() bool {
+	return os.Getenv(workflow.EnvWorkflowRun) != "" || os.Getenv(workflow.EnvRunToken) != "" ||
+		strings.Contains(operator.Marker(), workflow.EnvWorkflowRun)
 }

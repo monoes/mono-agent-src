@@ -4414,9 +4414,10 @@ either way (`"outbound"` in its node config); one queued before that was
 recorded counts as one that sends, whatever comes after it, so it is the
 user's until decided.
 
-An agent's `people messages compose|reply` is queued the same way and exits 0
-with `{"queued":true,"sent":false,"hil_id":...,"state":"pending"}`: nothing
-was sent. `send-draft` still fails when held. When the user rejects a send they
+An agent's `people messages compose|reply` is queued the same way. With
+`--json` it exits 0 with `{"queued":true,"sent":false,"hil_id":...,
+"state":"pending"}`; without `--json`, and in a process a workflow step
+started, it exits non-zero and names the item. Either way nothing was sent. `send-draft` still fails when held. When the user rejects a send they
 may say why (`hil reject <id> --note "..."` or `hil resolve <id> --reject
 --note "..."`, at most 2000 characters, send items only); the note is on the
 item (`hil show`, MCP `hil_get`).
