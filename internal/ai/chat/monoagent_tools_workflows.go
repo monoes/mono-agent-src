@@ -95,7 +95,7 @@ func (mt *MonoagentTools) getWorkflow(args string) (string, error) {
 				// result crosses the LLM boundary.
 				n.Config = redactConfigSecrets(cfg)
 			} else {
-				n.Config = configStr
+				n.Config = unreadableConfig // it may hold a credential no key names
 			}
 		} else {
 			n.Config = map[string]interface{}{}

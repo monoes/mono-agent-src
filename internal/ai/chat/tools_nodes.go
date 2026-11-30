@@ -65,7 +65,7 @@ func (ct *CanvasTools) getWorkflowState(args string) (string, error) {
 			if err := json.Unmarshal([]byte(configStr), &cfg); err == nil {
 				n.Config = redactConfigSecrets(cfg)
 			} else {
-				n.Config = configStr
+				n.Config = unreadableConfig // it may hold a credential no key names
 			}
 		} else {
 			n.Config = map[string]interface{}{}
@@ -109,6 +109,9 @@ type createWorkflowArgs struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
+
+// unreadableConfig stands for a stored node config that is not JSON.
+const unreadableConfig = "[config could not be read, hidden]"
 
 // redactConfigSecrets masks credential values in a parsed node config
 // (api_key/token/secret/password/authorization/cookie/…) before the state

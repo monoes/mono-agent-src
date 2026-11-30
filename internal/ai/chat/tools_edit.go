@@ -118,11 +118,21 @@ func (ct *CanvasTools) deleteNodes(args string) (string, error) {
 
 	result := map[string]interface{}{
 		"deleted_node_ids":    a.NodeIDs,
-		"deleted_nodes":       snap.Nodes,
+		"deleted_nodes":       redactNodes(snap.Nodes),
 		"deleted_connections": snap.Connections,
 		"backup_path":         backupPath,
 	}
 	return marshalJSON(result)
+}
+
+// redactNodes is nodes as a tool result shows them, their credentials masked
+// (the backup keeps them, so a delete can be undone).
+func redactNodes(nodes []nodeRow) []nodeRow {
+	out := slices.Clone(nodes)
+	for i := range out {
+		out[i].Config = redactConfigSecrets(out[i].Config)
+	}
+	return out
 }
 
 // removeNodes takes the named nodes, and the connections touching them, out of

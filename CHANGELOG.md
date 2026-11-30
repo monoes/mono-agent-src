@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: the workflow builder's `delete_nodes` showed the model the deleted nodes' credentials.** Its result now masks them as every other workflow read does; the backup on disk keeps them, so a delete can still be undone.
 - **Say why you reject a send.** `hil reject <id> --note "..."` and `hil resolve <id> --reject --note "..."` store the reason on the send (at most 2000 characters, granted secret values masked); the agent that prepared it reads it with `hil show` or `hil_get`. Who may reject is unchanged. The desktop app has no note field yet.
 - **Fixed: `people.save` could save a template's own text.** When the configured `introduction`, `category` or `job_title` template rendered empty (the item lacked the key) or failed, the literal `{{ ... }}` was written over the stored value. The field is now left unchanged.
 - **Fixed: nodes an agent or the chat added to a saved workflow were lost.** On a workflow with a file copy (made by `workflow save`, a template or the app), `workflow_node_add` returned a node id for a node that never appeared, and the workflow builder's add, edit, wire and delete had the same fault. These edits now go through the workflow store. As with any save by an agent, the changed definition needs your approval.
