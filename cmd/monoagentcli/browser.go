@@ -214,7 +214,16 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var ask *browserctl.SiteNeedsApprovalError
 	var rejected *browserctl.SiteRejectedError
 	var full *browserctl.SiteAsksFullError
+	var noMatch *browserctl.NoMatchError
+	var badSelector *browserctl.BadSelectorError
+	var unreadable *browserctl.UnreadableAttrError
 	switch {
+	case errors.As(err, &noMatch):
+		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &badSelector):
+		return browserCLIError{error: errInvalidInput("%s", badSelector.Error()), code: "bad_selector"}
+	case errors.As(err, &unreadable):
+		return browserCLIError{error: errInvalidInput("%s", unreadable.Error()), code: "attribute_not_readable"}
 	case errors.As(err, &off):
 		extra := map[string]any{"kind": off.Kind}
 		if off.Declared != "" {

@@ -17,10 +17,10 @@ export async function formLib() {
   return go.slice(start + head.length, end);
 }
 
-/** pageScript is pagejs/<name> as the CLI evaluates it; sub and args fill the placeholders. */
-export async function pageScript(name, { sub = "", args = {} } = {}) {
-  const body = await readFile(join(CTL, "pagejs", name), "utf8");
-  return `(() => {${await formLib()}${body}})()`
+/** pageScript is pagejs/<files> as the CLI evaluates them; sub and args fill the placeholders. */
+export async function pageScript(files, { sub = "", args = {} } = {}) {
+  const bodies = await Promise.all([].concat(files).map((f) => readFile(join(CTL, "pagejs", f), "utf8")));
+  return `(() => {${await formLib()}${bodies.join("")}})()`
     .replaceAll("__MONO_SUB__", () => JSON.stringify(sub))
-    .replaceAll("__MONO_ARGS__", () => JSON.stringify(args));
+    .replace("__MONO_ARGS__", () => JSON.stringify(args));
 }
