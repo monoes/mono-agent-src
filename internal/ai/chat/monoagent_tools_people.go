@@ -328,64 +328,16 @@ func marshalFenced(v interface{}) (string, error) {
 	return fenceUntrusted(string(b)), nil
 }
 
-type messageSummary struct {
-	ID        string `json:"id"`
-	PersonID  string `json:"person_id"`
-	Source    string `json:"source"`
-	Direction string `json:"direction"`
-	Subject   string `json:"subject,omitempty"`
-	Status    string `json:"status"`
-	HilRef    string `json:"hil_ref,omitempty"`
-	CreatedAt string `json:"created_at"`
-}
-
-type listMessagesArgs struct {
-	PersonID string `json:"person_id"`
-	Limit    int    `json:"limit"`
-}
-
 func (mt *MonoagentTools) listMessages(args string) (string, error) {
-	var a listMessagesArgs
-	if args != "" {
-		if err := json.Unmarshal([]byte(args), &a); err != nil {
-			return "", fmt.Errorf("invalid args: %w", err)
-		}
-	}
-	limit := a.Limit
-	if limit <= 0 {
-		limit = 50
-	}
 	storage.EnsureMessagesScrubbed(mt.db, mt.ProfileID())
-	query := `SELECT id, person_id, source, direction, COALESCE(subject,''), status, COALESCE(hil_ref,''), created_at
-	          FROM person_messages WHERE profile_id = ?`
-	params := []interface{}{mt.ProfileID()}
-	if a.PersonID != "" {
-		if err := mt.checkPersonOwnership(a.PersonID); err != nil {
-			return "", err
-		}
-		query += " AND person_id = ?"
-		params = append(params, a.PersonID)
-	}
-	query += " ORDER BY created_at DESC LIMIT ?"
-	params = append(params, limit)
-
-	rows, err := mt.db.Query(query, params...)
+	page, err := mt.listMessagesPage(args)
 	if err != nil {
-		return "", fmt.Errorf("query messages: %w", err)
-	}
-	defer rows.Close()
-	out := make([]messageSummary, 0)
-	for rows.Next() {
-		var m messageSummary
-		if err := rows.Scan(&m.ID, &m.PersonID, &m.Source, &m.Direction, &m.Subject, &m.Status, &m.HilRef, &m.CreatedAt); err != nil {
-			return "", fmt.Errorf("scan message: %w", err)
-		}
-		out = append(out, m)
+		return "", err
 	}
 	// Synced communications entered the session's context — arm the
 	// run-tool injection guard for the rest of this session.
 	mt.markSyncedCommsSeen()
-	return marshalFenced(map[string]interface{}{"messages": out})
+	return marshalFenced(page)
 }
 
 type messageIDArgs struct {
@@ -397,22 +349,27 @@ func (mt *MonoagentTools) getMessage(args string) (string, error) {
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
-	var id, personID, source, direction, subject, body, status, hilRef, createdAt string
+	var id, personID, source, direction, sender, subject, body, status, hilRef, sentAt, createdAt, metadata string
 	storage.EnsureMessagesScrubbed(mt.db, mt.ProfileID())
 	if err := mt.db.QueryRow(
-		`SELECT id, person_id, source, direction, COALESCE(subject,''), COALESCE(body,''), status, COALESCE(hil_ref,''), created_at
+		`SELECT id, person_id, source, direction, COALESCE(sender,''), COALESCE(subject,''), COALESCE(body,''), status, COALESCE(hil_ref,''),
+		        COALESCE(CAST(sent_at AS TEXT),''), created_at, COALESCE(metadata,'')
 		 FROM person_messages WHERE id = ? AND profile_id = ?`, a.MessageID, mt.ProfileID(),
-	).Scan(&id, &personID, &source, &direction, &subject, &body, &status, &hilRef, &createdAt); err != nil {
+	).Scan(&id, &personID, &source, &direction, &sender, &subject, &body, &status, &hilRef, &sentAt, &createdAt, &metadata); err != nil {
 		if err == sql.ErrNoRows {
 			return "", fmt.Errorf("message %s not found", a.MessageID)
 		}
 		return "", fmt.Errorf("query message: %w", err)
 	}
 	mt.markSyncedCommsSeen()
-	return marshalFenced(map[string]interface{}{
-		"id": id, "person_id": personID, "source": source, "direction": direction,
-		"subject": subject, "body": body, "status": status, "hil_ref": hilRef, "created_at": createdAt,
-	})
+	doc := map[string]interface{}{
+		"id": id, "person_id": personID, "source": source, "direction": direction, "sender": sender,
+		"subject": subject, "body": body, "status": status, "hil_ref": hilRef, "sent_at": sentAt, "created_at": createdAt,
+	}
+	if files := messageAttachments(metadata); files != nil {
+		doc["attachments"] = files
+	}
+	return marshalFenced(doc)
 }
 
 // ---------------------------------------------------------------------------

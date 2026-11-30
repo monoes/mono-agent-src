@@ -138,10 +138,7 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		}, []string{"person_id"}),
 
 		// Communications
-		def("list_messages", "List message/interaction history, optionally for one person", map[string]interface{}{
-			"person_id": strParam("Optional: limit to one person"),
-			"limit":     intParam("Max results (default 50)"),
-		}, nil),
+		def("list_messages", "List message/interaction history, newest first, with sender and a snippet of each; filter and page it. truncated:true means more match", messageListParams(), nil),
 		def("get_message", "Get a single message's full body", map[string]interface{}{
 			"message_id": strParam("Message ID"),
 		}, []string{"message_id"}),

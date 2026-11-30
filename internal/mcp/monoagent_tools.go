@@ -64,17 +64,14 @@ func monoagentAdaptedTools() []tool {
 	tools := []tool{
 		{
 			name:        "message_list",
-			description: "List message/interaction history, optionally for one person. Results carry an untrusted-content provenance fence.",
-			schema: objSchema(map[string]interface{}{
-				"person_id": strParam("Optional: limit to one person"),
-				"limit":     intParam("Max results (default 50)"),
-			}),
+			description: "List message/interaction history, newest first, with sender and a snippet of each: {messages, truncated}; filter and page it (offset). Results carry an untrusted-content provenance fence.",
+			schema:      objSchema(aichat.MessageListParams()),
 			annotations: map[string]bool{"readOnlyHint": true},
 			handler:     chatToolHandler("list_messages"),
 		},
 		{
 			name:        "message_get",
-			description: "Get a single message's full body. Result carries an untrusted-content provenance fence.",
+			description: "Get a single message: full body, sender, sent time and attachment file paths. Result carries an untrusted-content provenance fence.",
 			schema: objSchema(map[string]interface{}{
 				"message_id": strParam("Message ID"),
 			}, "message_id"),
