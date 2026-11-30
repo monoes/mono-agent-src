@@ -884,7 +884,10 @@ existing MCP client config that relies on them.
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
-  no hidden file of the home)
+  no hidden file of the home). Both resolve the config as a workflow step
+  does (`workflow.ResolveStep`): expressions (`$json` is the first input
+  item; `$node[...]` is empty), `execute_once[_per_item]`, `@img-` and
+  `@secret:` references under the rules above
 - `workflow_generate`, the MCP side of `monoagentcli workflow generate
   "<description>" [--runtime auto|claude|codex|...] [--model M] [--name N]
   [--max-attempts N] [--no-save]`: a local AI agent (monomind) writes the

@@ -27,6 +27,7 @@ func nodeRunTool() tool {
 		name: "node_run",
 		description: "Execute one node type directly with a config and input items, as `monoagentcli node run`, and return its outputs by handle (credential fields redacted). " +
 			"Credentials resolve from the profile's connections (credential, else config.credential_id, else the node type's platform). " +
+			"Config resolves as in a workflow step: {{ }} expressions ($json is the first input item; $node[...] has no earlier outputs here), @img- and @secret: references (a secret only under the profile's agent access). " +
 			"Browser and social nodes need a browser session, which this server does not open: they return that error, and run through the CLI or the daemon instead.",
 		schema: objSchema(map[string]interface{}{
 			"type":       strParam("Node type, e.g. http.request (node_list lists them)"),
@@ -79,11 +80,6 @@ func toolNodeRun(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	if err != nil {
 		return nil, err
 	}
-	// An AI wrote the config: the connection's secret goes only to the
-	// hosts the connection names (workflow.CheckCredentialDestinations).
-	if err := workflow.CheckCredentialDestinations(factory(), cred, false, config, config); err != nil {
-		return nil, fmt.Errorf("node %s: %w", a.Type, err)
-	}
 	items, err := parseInputItems(a.Input)
 	if err != nil {
 		return nil, err
@@ -95,12 +91,7 @@ func toolNodeRun(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	// computer, no hidden files in the user's home outside the project
 	// folder, approvals for what needs the user's).
 	ctx = workflow.WithUnapprovedStep(ctx, profiledir.Root(rt.db.DB, profileOf(ctx)), "node_run")
-	if queued, handled, gerr := workflow.RunExecGuardFor(ctx, factory(), workflow.NodeInput{Items: items}, config); handled {
-		if gerr != nil {
-			return nil, fmt.Errorf("node %s failed: %w", a.Type, gerr)
-		}
-		return renderOutputs(queued, workflow.NewReplyRedactor(ctx, rt.db.DB)), nil
-	}
+	executor := factory()
 	input := workflow.NodeInput{
 		Items:       items,
 		NodeOutputs: map[string][]workflow.Item{},
@@ -110,26 +101,54 @@ func toolNodeRun(ctx context.Context, s *Server, args json.RawMessage) (interfac
 		NodeName:    a.Type,
 	}
 	ctx = secrets.WithAccessNodeType(secrets.WithAccessNode(ctx, input.NodeID, input.NodeName), a.Type)
-	outputs, err := factory().Execute(ctx, input, config)
-	outputs = workflow.MaskAgentNodeOutputs(ctx, outputs)
-	err = workflow.MaskAgentNodeError(ctx, err)
-	recordPublications(ctx, rt, a.Type, config, input, outputs)
-	if errors.Is(err, nodes.ErrUserOnlyBrowserRun) {
-		return nil, fmt.Errorf("operator_only: %w", err)
-	}
-	if errors.Is(err, workflow.ErrUnapprovedProgram) {
-		return nil, fmt.Errorf("node %s runs a program on this computer, which node_run never does for an AI: "+
-			"put the step in a workflow and have the user save or activate it in the app or their own terminal", a.Type)
-	}
 	// An agent reaches this server: reply tokens in the node's outputs or
-	// error are hidden from it (workflow.ReplyRedactor).
-	rr := workflow.NewReplyRedactor(ctx, rt.db.DB, input.ExecutionID)
-	if err != nil {
+	// error are hidden from it (workflow.ReplyRedactor), and so is every
+	// secret value the step read.
+	failed := func(err error) error {
+		err = workflow.MaskAgentNodeError(ctx, err)
+		rr := workflow.NewReplyRedactor(ctx, rt.db.DB, input.ExecutionID)
 		if msg := rr.String(err.Error()); msg != err.Error() {
-			return nil, fmt.Errorf("node %s failed: %s", a.Type, msg)
+			return fmt.Errorf("node %s failed: %s", a.Type, msg)
 		}
-		return nil, fmt.Errorf("node %s failed: %w", a.Type, err)
+		return fmt.Errorf("node %s failed: %w", a.Type, err)
 	}
+	// The config resolves as a workflow step's does: expressions, @img and
+	// @secret references, as ctx allows them. An AI wrote it: the connection's
+	// secret goes only to the hosts the connection names.
+	steps, err := workflow.ResolveStep(ctx, executor, input, cred, config)
+	if err != nil {
+		return nil, failed(err)
+	}
+	var outputs []workflow.NodeOutput
+	var pending []workflow.Step
+	for _, step := range steps {
+		queued, handled, gerr := workflow.RunExecGuardFor(ctx, factory(), workflow.NodeInput{Items: step.Input.Items}, step.Config)
+		if !handled {
+			pending = append(pending, step)
+			continue
+		}
+		if gerr != nil {
+			return nil, failed(gerr)
+		}
+		outputs = workflow.MergeOutputs(outputs, workflow.MaskAgentNodeOutputs(ctx, queued))
+	}
+	for _, step := range pending {
+		ran, err := executor.Execute(ctx, step.Input, step.Config)
+		ran = workflow.MaskAgentNodeOutputs(ctx, ran)
+		recordPublications(ctx, rt, a.Type, step.Config, step.Input, ran)
+		if errors.Is(err, nodes.ErrUserOnlyBrowserRun) {
+			return nil, fmt.Errorf("operator_only: %w", err)
+		}
+		if errors.Is(err, workflow.ErrUnapprovedProgram) {
+			return nil, fmt.Errorf("node %s runs a program on this computer, which node_run never does for an AI: "+
+				"put the step in a workflow and have the user save or activate it in the app or their own terminal", a.Type)
+		}
+		if err != nil {
+			return nil, failed(err)
+		}
+		outputs = workflow.MergeOutputs(outputs, ran)
+	}
+	rr := workflow.NewReplyRedactor(ctx, rt.db.DB, input.ExecutionID)
 	if a.Type == "vault.secret_get" {
 		// This node explicitly returns plaintext under the profile's Reveal
 		// grant; key-name credential masking would hide the requested value.

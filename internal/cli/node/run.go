@@ -66,6 +66,12 @@ GEMINI NODES — NO API KEY REQUIRED:
 Browser/social nodes (instagram, linkedin, gemini, etc.) require a saved session.
 Run 'monoagentcli login <platform>' to create one.
 
+The config resolves as it does for a node in a workflow: {{ }} expressions
+($json is the first input item; $node[...] has no earlier outputs here),
+@img-NNN references and @secret:<name> references. Run by an agent, the node is
+a step the user has not approved: it reads a secret only under the profile's
+agent access (monoagentcli secret agent-access).
+
 Credentials are resolved automatically from stored connections when credential_id
 is not provided in config. You can also pass --credential with a connection ID or
 platform name to override. Token refresh is handled automatically for OAuth connections.`,
@@ -271,17 +277,52 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 				inputItems = []workflow.Item{{JSON: map[string]interface{}{}}}
 			}
 
-			logger := logging.Zerolog()
-			if d.Verbose() {
-				logger = logger.Level(zerolog.TraceLevel)
+			executor := factory()
+			input := workflow.NodeInput{
+				Items:       inputItems,
+				NodeOutputs: map[string][]workflow.Item{},
+				WorkflowID:  "cli",
+				ExecutionID: "cli-" + uuid.NewString(),
+				NodeID:      "cli-node",
+				NodeName:    nodeType,
 			}
-			_ = logger
 
-			// The connection's secret goes only to the hosts it names, or, from
-			// the user's own terminal, to one the config names; an agent's step
-			// gets no host of its own, card or always-allow rule alike.
-			if err := workflow.CheckCredentialDestinations(factory(), cred, callerWhy == "", config, config); err != nil {
-				return fmt.Errorf("node %s: %w", nodeType, err)
+			// The real engine injects these into ctx before every node's
+			// Execute (internal/workflow/engine.go's runExecution) — without
+			// them here too, any node touching the vault (image or
+			// credential save/get) fails with "no database in context"
+			// under `node run`, even with rawDB successfully open, since it
+			// reads the DB handle from ctx, not from a package-level var.
+			ctx := context.Background()
+			if rawDB != nil {
+				ctx = vault.ContextWithDB(ctx, rawDB)
+				ctx = vault.ContextWithProfileID(ctx, d.ProfileID())
+			}
+			// These environment fields are set by monomind for an org role's
+			// local tool process; they are not read from the user's node payload.
+			if org, role := os.Getenv("MONOMIND_ORG_NAME"), os.Getenv("MONOMIND_ORG_ROLE"); org != "" && role != "" {
+				ctx = workflow.WithTrigger(ctx, workflow.TriggerTypeOrgTool, map[string]interface{}{"org": map[string]interface{}{"name": org, "role": role}})
+			}
+			// What an agent, the chat or a workflow runs here was written by
+			// them, not approved by the user: it runs as a step of a workflow
+			// the user hasn't approved, honoring its profile's vault access
+			// grant and file/program restrictions, as MCP node_run does.
+			if callerWhy != "" {
+				ctx = workflow.WithUnapprovedStep(ctx, profiledir.Root(rawDB, d.ProfileID()), "node run")
+			}
+			ctx = secrets.WithAccessNodeType(secrets.WithAccessNode(ctx, input.NodeID, input.NodeName), nodeType)
+			// A node that tells an agent's run from the user's by more than the marker (the browser
+			// packages' run gate, publication.register) takes this command's verdict from ctx.
+			ctx = workflow.WithAgentCaller(ctx, callerWhy)
+
+			// The config resolves as a workflow step's does: expressions,
+			// @img and @secret references, as ctx allows them. The connection's
+			// secret goes only to the hosts it names, or, from the user's own
+			// terminal, to one the config names as written; an agent's step gets
+			// no host of its own, card or always-allow rule alike.
+			steps, err := workflow.ResolveStep(ctx, executor, input, cred, config)
+			if err != nil {
+				return fmt.Errorf("node %s: %w", nodeType, workflow.MaskAgentNodeError(ctx, err))
 			}
 
 			// An outbound send started by an agent is queued for approval instead
@@ -298,11 +339,26 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 				// approved workflow's node started, and the user's terminal, are asked as before.
 				guardCtx = workflow.WithAIAuthored(guardCtx)
 			}
-			if queued, handled, gerr := workflow.RunExecGuardFor(guardCtx, factory(), workflow.NodeInput{Items: inputItems}, config); handled {
-				if gerr != nil {
-					return fmt.Errorf("node %s failed: %w", nodeType, gerr)
+			if secrets.RunHasRead(ctx) {
+				// A step that read a granted secret is judged where the grant is known, as in a run:
+				// nothing publishes it, and a card holds a reference to it, never the value.
+				guardCtx = ctx
+			}
+			var outputs []workflow.NodeOutput
+			var pending []workflow.Step
+			for _, step := range steps {
+				queued, handled, gerr := workflow.RunExecGuardFor(guardCtx, factory(), workflow.NodeInput{Items: step.Input.Items}, step.Config)
+				if !handled {
+					pending = append(pending, step)
+					continue
 				}
-				return renderNodeOutputs(outputFmt, queued)
+				if gerr != nil {
+					return fmt.Errorf("node %s failed: %w", nodeType, workflow.MaskAgentNodeError(ctx, gerr))
+				}
+				outputs = workflow.MergeOutputs(outputs, workflow.MaskAgentNodeOutputs(ctx, queued))
+			}
+			if len(pending) == 0 {
+				return renderNodeOutputs(outputFmt, outputs)
 			}
 
 			// A browser action of a package that isn't built-in is the user's
@@ -348,76 +404,45 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 				nodes.SetGlobalConfigMgr(&cfgpkg.ConfigManagerAdapter{Mgr: rawCfgMgr})
 			}
 
-			executor := factory()
-			input := workflow.NodeInput{
-				Items:       inputItems,
-				NodeOutputs: map[string][]workflow.Item{},
-				WorkflowID:  "cli",
-				ExecutionID: "cli-" + uuid.NewString(),
-				NodeID:      "cli-node",
-				NodeName:    nodeType,
-			}
-
-			// The real engine injects these into ctx before every node's
-			// Execute (internal/workflow/engine.go's runExecution) — without
-			// them here too, any node touching the vault (image or
-			// credential save/get) fails with "no database in context"
-			// under `node run`, even with rawDB successfully open, since it
-			// reads the DB handle from ctx, not from a package-level var.
-			ctx := context.Background()
-			if rawDB != nil {
-				ctx = vault.ContextWithDB(ctx, rawDB)
-				ctx = vault.ContextWithProfileID(ctx, d.ProfileID())
-			}
-			// These environment fields are set by monomind for an org role's
-			// local tool process; they are not read from the user's node payload.
-			if org, role := os.Getenv("MONOMIND_ORG_NAME"), os.Getenv("MONOMIND_ORG_ROLE"); org != "" && role != "" {
-				ctx = workflow.WithTrigger(ctx, workflow.TriggerTypeOrgTool, map[string]interface{}{"org": map[string]interface{}{"name": org, "role": role}})
-			}
-			// What an agent, the chat or a workflow runs here was written by
-			// them, not approved by the user: it runs as a step of a workflow
-			// the user hasn't approved, honoring its profile's vault access
-			// grant and file/program restrictions, as MCP node_run does.
-			if callerWhy != "" {
-				ctx = workflow.WithUnapprovedStep(ctx, profiledir.Root(rawDB, d.ProfileID()), "node run")
-				ctx = secrets.WithAccessNodeType(secrets.WithAccessNode(ctx, input.NodeID, input.NodeName), nodeType)
-			}
-			// A node that tells an agent's run from the user's by more than the marker (the browser
-			// packages' run gate, publication.register) takes this command's verdict from ctx.
-			ctx = workflow.WithAgentCaller(ctx, callerWhy)
-			outputs, err := executor.Execute(ctx, input, config)
-			outputs = workflow.MaskAgentNodeOutputs(ctx, outputs)
-			err = workflow.MaskAgentNodeError(ctx, err)
-			if rawDB != nil {
-				pubOutputs := make([]publication.Output, 0, len(outputs))
-				for _, out := range outputs {
-					items := make([]map[string]interface{}, 0, len(out.Items))
-					for _, item := range out.Items {
-						items = append(items, item.JSON)
+			var ran []workflow.NodeOutput
+			for _, step := range pending {
+				stepOutputs, err := executor.Execute(ctx, step.Input, step.Config)
+				stepOutputs = workflow.MaskAgentNodeOutputs(ctx, stepOutputs)
+				err = workflow.MaskAgentNodeError(ctx, err)
+				if rawDB != nil {
+					pubOutputs := make([]publication.Output, 0, len(stepOutputs))
+					for _, out := range stepOutputs {
+						items := make([]map[string]interface{}, 0, len(out.Items))
+						for _, item := range out.Items {
+							items = append(items, item.JSON)
+						}
+						pubOutputs = append(pubOutputs, publication.Output{Handle: out.Handle, Items: items})
 					}
-					pubOutputs = append(pubOutputs, publication.Output{Handle: out.Handle, Items: items})
+					entries := publication.Normalize(publication.CaptureInput{NodeType: nodeType, Config: step.Config, Outputs: pubOutputs,
+						Source: workflow.PublicationSource(ctx, step.Input)})
+					hilsend.Attribute(ctx, rawDB, d.ProfileID(), entries)
+					recorded := publication.Record(ctx, publication.NewStore(rawDB, d.ProfileID()), entries, func(msg string) { fmt.Fprintln(os.Stderr, "Warning:", msg) })
+					// An approved send's run registered its publication itself, and
+					// so spends the approval on it; when tracking failed, the
+					// approval is left for registering it by hand.
+					hilsend.ConsumeForSend(ctx, rawDB, d.ProfileID(), recorded)
 				}
-				entries := publication.Normalize(publication.CaptureInput{NodeType: nodeType, Config: config, Outputs: pubOutputs,
-					Source: workflow.PublicationSource(ctx, input)})
-				hilsend.Attribute(ctx, rawDB, d.ProfileID(), entries)
-				recorded := publication.Record(ctx, publication.NewStore(rawDB, d.ProfileID()), entries, func(msg string) { fmt.Fprintln(os.Stderr, "Warning:", msg) })
-				// An approved send's run registered its publication itself, and
-				// so spends the approval on it; when tracking failed, the
-				// approval is left for registering it by hand.
-				hilsend.ConsumeForSend(ctx, rawDB, d.ProfileID(), recorded)
-			}
 
-			if errors.Is(err, nodes.ErrUserOnlyBrowserRun) {
-				return clicore.OperatorOnly("node %s: %v", nodeType, err)
+				if errors.Is(err, nodes.ErrUserOnlyBrowserRun) {
+					return clicore.OperatorOnly("node %s: %v", nodeType, err)
+				}
+				if err != nil {
+					return fmt.Errorf("node %s failed: %w", nodeType, err)
+				}
+				ran = workflow.MergeOutputs(ran, stepOutputs)
 			}
-			if err != nil {
-				return fmt.Errorf("node %s failed: %w", nodeType, err)
-			}
+			// What the steps that ran put out; config is what the first of them ran with.
+			config = pending[0].Config
 
 			// Auto-save to people table for profile-scraping nodes.
 			if strings.HasSuffix(nodeType, "scrape_profile_info") && rawDB != nil {
 				var allItems []workflow.Item
-				for _, o := range outputs {
+				for _, o := range ran {
 					allItems = append(allItems, o.Items...)
 				}
 				if len(allItems) > 0 {
@@ -435,7 +460,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			// Auto-save posts to posts table after list_user_posts.
 			if strings.HasSuffix(nodeType, "list_user_posts") && rawDB != nil {
 				var allItems []workflow.Item
-				for _, o := range outputs {
+				for _, o := range ran {
 					allItems = append(allItems, o.Items...)
 				}
 				if len(allItems) > 0 && d.ProfileID() == "" {
@@ -449,7 +474,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			// Auto-save comments to post_comments table after list_post_comments.
 			if strings.HasSuffix(nodeType, "list_post_comments") && rawDB != nil {
 				var allItems []workflow.Item
-				for _, o := range outputs {
+				for _, o := range ran {
 					allItems = append(allItems, o.Items...)
 				}
 				if len(allItems) > 0 {
@@ -462,7 +487,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			if d.JSONOutput != nil && d.JSONOutput() && !cmd.Flags().Changed("output") {
 				outputFmt = "json"
 			}
-			return renderNodeOutputs(outputFmt, outputs)
+			return renderNodeOutputs(outputFmt, workflow.MergeOutputs(outputs, ran))
 		},
 	}
 
