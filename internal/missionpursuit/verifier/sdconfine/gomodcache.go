@@ -24,6 +24,26 @@ func UserGoModCache(getenv func(string) string, home string) string {
 	return ""
 }
 
+// PrivateModules says why the module cache may hold private modules, or "" where nothing says so: GOPRIVATE, GONOSUMDB or
+// GONOPROXY set, or named in GOFLAGS, in the app's environment or in go's settings file. getenv is the app's environment.
+func PrivateModules(getenv func(string) string, home string) string {
+	file := goEnvFile(getenv, home)
+	for _, src := range []struct {
+		where string
+		get   func(string) string
+	}{{"the app's environment", getenv}, {"go's settings file", func(k string) string { return file[k] }}} {
+		for _, k := range []string{"GOPRIVATE", "GONOSUMDB", "GONOPROXY"} {
+			if strings.TrimSpace(src.get(k)) != "" {
+				return k + " is set in " + src.where
+			}
+			if strings.Contains(strings.ToUpper(src.get("GOFLAGS")), k) {
+				return "GOFLAGS names " + k + " in " + src.where
+			}
+		}
+	}
+	return ""
+}
+
 // goSetting is the absolute value of k from the environment, else from go's settings file ("" for neither).
 func goSetting(getenv func(string) string, file map[string]string, k string) string {
 	v := getenv(k)

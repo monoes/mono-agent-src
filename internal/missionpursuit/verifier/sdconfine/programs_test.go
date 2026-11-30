@@ -94,16 +94,220 @@ func TestAProgramOutsideTheHomeNeedsNothingNew(t *testing.T) {
 	}
 }
 
-func TestAPlainProgramUnderTheHomeGetsOnlyItsOwnFolder(t *testing.T) {
+// The allowlist: only a toolchain root under the home is ever shown; everything else under a home is refused, naming the rule.
+const allowRuleText = "outside the toolchain folders a unit may see"
+
+func TestAPlainProgramUnderTheHomeIsRefusedByTheAllowlist(t *testing.T) {
 	h := newFakeHome(t)
-	tool := filepath.Join(h.home, "tools", "rg", "rg")
+	repo := filepath.Join(h.home, "src", "repo")
+	writeExe(t, filepath.Join(repo, "tool"))
+	link := filepath.Join(h.home, ".local", "bin", "tool")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(repo, "tool"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(h.home, "tools", "rg", "rg"),                         // ~/tools
+		filepath.Join(h.home, ".local", "bin", "monoagentcli"),             // ~/.local/bin
+		filepath.Join(h.home, ".local", "share", "monoagent", "monoagent"), // ~/.local/share, not mise installs
+		filepath.Join(h.home, ".local", "share", "mise", "bin", "x"),       // mise, not an install
+	} {
+		writeExe(t, p)
+		refused(t, p, h, h.rules(), allowRuleText)
+	}
+	refused(t, link, h, h.rules(), allowRuleText) // a link into a repo
+}
+
+func TestAMiseInstallGetsItsVersionFolder(t *testing.T) {
+	h := newFakeHome(t)
+	ver := filepath.Join(h.home, ".local", "share", "mise", "installs", "ripgrep", "14.1.0")
+	tool := filepath.Join(ver, "ripgrep-14.1.0-x86_64", "rg")
 	writeExe(t, tool)
 	acc, err := programBinds(tool, h.work, h.rules())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(acc.binds, []string{filepath.Dir(tool)}) || len(acc.env) != 0 {
+	if !reflect.DeepEqual(acc.binds, []string{ver}) || len(acc.env) != 0 || acc.pathDir != filepath.Dir(tool) {
 		t.Fatalf("%+v", acc)
+	}
+}
+
+func TestAGoRootInSdkOrTheToolchainCacheGetsTheGoRoot(t *testing.T) {
+	h := newFakeHome(t)
+	for _, root := range []string{
+		filepath.Join(h.home, "sdk", "go1.27.4"),
+		filepath.Join(h.home, "go", "pkg", "mod", "golang.org", "toolchain@v0.0.1-go1.27.4.linux-amd64"),
+	} {
+		writeExe(t, filepath.Join(root, "bin", "go"))
+		writeExe(t, filepath.Join(root, "bin", "gofmt"))
+		if err := os.MkdirAll(filepath.Join(root, "pkg", "tool"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, prog := range []string{"go", "gofmt"} {
+			acc, err := programBinds(filepath.Join(root, "bin", prog), h.work, h.rules())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if acc.binds[0] != root {
+				t.Fatalf("%s: binds %v", prog, acc.binds)
+			}
+		}
+	}
+	// a folder with bin/go but no pkg/tool, or one outside the allowed places, is not a Go root
+	for _, root := range []string{filepath.Join(h.home, "sdk", "notgo"), filepath.Join(h.home, "sdk", "go1.0", "nested")} {
+		writeExe(t, filepath.Join(root, "bin", "go"))
+		if err := os.MkdirAll(filepath.Join(root, "pkg", "tool"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, filepath.Join(root, "bin", "go"), h, h.rules(), allowRuleText)
+	}
+	writeExe(t, filepath.Join(h.home, "sdk", "go1.9", "bin", "go"))
+	refused(t, filepath.Join(h.home, "sdk", "go1.9", "bin", "go"), h, h.rules(), allowRuleText)
+}
+
+func TestGoBinAndCargoBinBindOnlyTheOneProgram(t *testing.T) {
+	h := newFakeHome(t)
+	for _, tool := range []string{filepath.Join(h.home, "go", "bin", "gotestsum"), filepath.Join(h.home, ".cargo", "bin", "cargo-nextest")} {
+		writeExe(t, tool)
+		acc, err := programBinds(tool, h.work, h.rules())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(acc.binds, []string{tool}) || acc.pathDir != filepath.Dir(tool) {
+			t.Fatalf("%s: %+v", tool, acc)
+		}
+	}
+	// a program one folder deeper is not one of ~/go/bin or ~/.cargo/bin
+	deep := filepath.Join(h.home, ".cargo", "bin", "sub", "x")
+	writeExe(t, deep)
+	refused(t, deep, h, h.rules(), allowRuleText)
+}
+
+func TestAMiseShimIsRefusedWithAHint(t *testing.T) {
+	h := newFakeHome(t)
+	mise := filepath.Join(h.home, ".local", "bin", "mise")
+	writeExe(t, mise)
+	shim := filepath.Join(h.home, ".local", "share", "mise", "shims", "go")
+	if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mise, shim); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, shim, h, h.rules(), "mise shim")
+	refused(t, shim, h, h.rules(), "version bin folder")
+	// a shim to a mise outside the home is refused too: mise would run in the unit, not the tool
+	sys := filepath.Join(filepath.Dir(h.home), "usr", "bin", "mise")
+	writeExe(t, sys)
+	shim2 := filepath.Join(h.home, ".local", "share", "mise", "shims", "rg")
+	if err := os.Symlink(sys, shim2); err != nil {
+		t.Fatal(err)
+	}
+	r := h.rules()
+	refused(t, shim2, h, r, "mise shim")
+	// a file shim in the shims folder says the same
+	fileShim := filepath.Join(h.home, ".local", "share", "mise", "shims", "node")
+	writeExe(t, fileShim)
+	refused(t, fileShim, h, r, "mise shim")
+}
+
+func TestTheNewSecretFoldersAreDenied(t *testing.T) {
+	h := newFakeHome(t)
+	for _, s := range []string{".claude", ".codex", ".kube", ".password-store", ".mozilla", ".npmrc", ".pypirc", ".terraform.d"} {
+		b := filepath.Join(h.home, s, "x")
+		if err := h.rules().refuse(b, h.work); err == nil || !strings.Contains(err.Error(), s) {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+}
+
+func TestABoundPathSwappedAfterTheCheckIsRefused(t *testing.T) {
+	h := newFakeHome(t)
+	acc, err := programBinds(h.gobin, h.work, h.rules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acc.recheck(); err != nil {
+		t.Fatalf("unchanged: %v", err)
+	}
+	// the version folder renamed away and a link put in its place
+	if err := os.Rename(h.goroot, h.goroot+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(h.goroot+".old", h.goroot); err != nil {
+		t.Fatal(err)
+	}
+	if err := acc.recheck(); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("a link in place of the version folder: %v", err)
+	}
+	// another folder of the same name
+	if err := os.Remove(h.goroot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(h.goroot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := acc.recheck(); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("another folder: %v", err)
+	}
+}
+
+func TestEveryFolderFromTheModuleCacheUpToTheHomeIsChecked(t *testing.T) {
+	h := newFakeHome(t)
+	if err := os.Chmod(filepath.Join(h.home, "go"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, h.gobin, h, h.rules(), "written by others")
+}
+
+func TestTheModuleCacheIsWithheldWhenItMayHoldPrivateModules(t *testing.T) {
+	h := newFakeHome(t)
+	r := h.rules()
+	r.modCacheWithheld = "GOPRIVATE is set in the app's environment"
+	acc, err := programBinds(h.gobin, h.work, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(acc.binds, []string{h.goroot}) {
+		t.Fatalf("binds %v", acc.binds)
+	}
+	tmp := filepath.Join(h.work, "scratch", "tmp")
+	if got := strings.Join(acc.env, " "); strings.Contains(got, h.modCache) || !strings.Contains(got, "GOMODCACHE="+filepath.Join(tmp, "gomod")) || !strings.Contains(got, "GOPROXY=off") {
+		t.Fatalf("env %v", acc.env)
+	}
+	if !strings.Contains(acc.note, "GOPRIVATE") || !strings.Contains(acc.note, "vendored") {
+		t.Fatalf("note %q", acc.note)
+	}
+}
+
+func TestPrivateModulesIsFoundInTheEnvironmentGoFlagsAndTheSettingsFile(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{}
+	get := func(k string) string { return env[k] }
+	if got := PrivateModules(get, home); got != "" {
+		t.Fatalf("none set: %q", got)
+	}
+	for _, k := range []string{"GOPRIVATE", "GONOSUMDB", "GONOPROXY"} {
+		env = map[string]string{k: "example.com/*"}
+		if got := PrivateModules(get, home); !strings.Contains(got, k) || !strings.Contains(got, "environment") {
+			t.Fatalf("%s: %q", k, got)
+		}
+	}
+	env = map[string]string{"GOFLAGS": "-mod=mod -modcacherw GONOSUMDB=x"}
+	if got := PrivateModules(get, home); !strings.Contains(got, "GOFLAGS") {
+		t.Fatalf("GOFLAGS: %q", got)
+	}
+	env = map[string]string{}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "go", "env"), []byte("GOPRIVATE=git.corp/*\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := PrivateModules(get, home); !strings.Contains(got, "GOPRIVATE") || !strings.Contains(got, "settings file") {
+		t.Fatalf("settings file: %q", got)
 	}
 }
 
@@ -132,7 +336,10 @@ func TestTheHomeItselfIsNeverBound(t *testing.T) {
 	h := newFakeHome(t)
 	tool := filepath.Join(h.home, "tool")
 	writeExe(t, tool)
-	refused(t, tool, h, h.rules(), "holds the home folder")
+	refused(t, tool, h, h.rules(), allowRuleText)
+	if err := h.rules().refuse(h.home, h.work); err == nil || !strings.Contains(err.Error(), "holds the home folder") {
+		t.Fatalf("the home: %v", err)
+	}
 }
 
 func TestAFolderHoldingDotSSHIsNeverBound(t *testing.T) {
@@ -141,14 +348,17 @@ func TestAFolderHoldingDotSSHIsNeverBound(t *testing.T) {
 	if err := h.rules().refuse(filepath.Dir(h.home), h.work); err == nil || !strings.Contains(err.Error(), "holds the home folder") {
 		t.Fatalf("the folder above the home: %v", err)
 	}
-	// ~/.local/share holds the keyrings
-	tool := filepath.Join(h.home, ".local", "share", "tool")
-	writeExe(t, tool)
-	refused(t, tool, h, h.rules(), "keyrings")
+	// ~/.local/share holds the keyrings (the second layer, behind the allowlist)
+	if err := h.rules().refuse(filepath.Join(h.home, ".local", "share"), h.work); err == nil || !strings.Contains(err.Error(), "keyrings") {
+		t.Fatalf("~/.local/share: %v", err)
+	}
 	// and a folder inside a secret one
-	tool = filepath.Join(h.home, ".ssh", "bin", "tool")
+	if err := h.rules().refuse(filepath.Join(h.home, ".ssh", "bin"), h.work); err == nil || !strings.Contains(err.Error(), ".ssh") {
+		t.Fatalf("~/.ssh/bin: %v", err)
+	}
+	tool := filepath.Join(h.home, ".ssh", "bin", "tool")
 	writeExe(t, tool)
-	refused(t, tool, h, h.rules(), ".ssh")
+	refused(t, tool, h, h.rules(), allowRuleText)
 }
 
 func TestASymlinkIntoASecretFolderIsRefused(t *testing.T) {
@@ -162,7 +372,7 @@ func TestASymlinkIntoASecretFolderIsRefused(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, link, h, h.rules(), ".config")
+	refused(t, link, h, h.rules(), allowRuleText)
 	// a link from the system folders into the home is followed the same way
 	r := h.rules()
 	r.modCache = filepath.Join(h.home, ".config", "gomod")
@@ -199,15 +409,14 @@ func TestAProgramOfAnotherOwnerIsRefused(t *testing.T) {
 
 func TestTheDatabaseProjectAndScratchFoldersAreNeverBound(t *testing.T) {
 	h := newFakeHome(t)
-	db := filepath.Join(h.home, "data", "monoagent")
-	tool := filepath.Join(h.home, "data", "tool")
-	writeExe(t, tool)
+	db := filepath.Join(h.home, ".local", "share", "mise")
 	r := h.rules()
 	r.protect = []string{db}
-	refused(t, tool, h, r, db)
-	tool = filepath.Join(h.work, "tool") // the working area
-	writeExe(t, tool)
-	refused(t, tool, h, h.rules(), h.work)
+	refused(t, h.gobin, h, r, db)
+	work := filepath.Join(h.goroot, "work") // the working area inside the folder to bind
+	if err := h.rules().refuse(h.goroot, work); err == nil || !strings.Contains(err.Error(), work) {
+		t.Fatalf("the working area: %v", err)
+	}
 }
 
 func TestAnUnknownHomeRefusesEveryProgramUnderAHome(t *testing.T) {

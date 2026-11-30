@@ -48,6 +48,10 @@ func (k *Checker) runCriteria(ctx context.Context, sb finish.Sandbox, conf Confi
 			if ir != nil {
 				ir.TakeInfra()
 			}
+			nr, _ := conf.(Noter)
+			if nr != nil {
+				nr.TakeNotes()
+			}
 			m := sb.Run(ctx, snap, tree, plan)
 			if ir != nil {
 				if infra := ir.TakeInfra(); len(infra) > 0 && isProgram(c.Kind) {
@@ -60,6 +64,11 @@ func (k *Checker) runCriteria(ctx context.Context, sb finish.Sandbox, conf Confi
 			cr.ExitCode, cr.StdoutDigest, cr.StderrDigest = m.ExitCode, m.StdoutDigest, m.StderrDigest
 			cr.Stdout, cr.Stderr = Excerpt(m.Stdout, ExcerptCap), Excerpt(m.Stderr, ExcerptCap)
 			cr.Detail, cr.Net, cr.RunsSubjectCode = Excerpt(m.Detail, detailCap), Excerpt(m.Net, 64), m.RunsSubjectCode
+			if nr != nil {
+				if notes := nr.TakeNotes(); len(notes) > 0 {
+					cr.Detail = Excerpt(strings.TrimPrefix(m.Detail+"; "+strings.Join(notes, "; "), "; "), detailCap)
+				}
+			}
 		}
 		res.Criteria = append(res.Criteria, cr)
 	}

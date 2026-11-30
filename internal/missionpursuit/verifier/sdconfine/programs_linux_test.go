@@ -65,3 +65,28 @@ func TestPlaceRefusesAProgramItMayNotShow(t *testing.T) {
 		t.Fatal("go under a home was placed with no home known")
 	}
 }
+
+// Where the module cache may hold private modules, Place does not bind it and the criterion's result says why.
+func TestPlaceWithholdsAPrivateModuleCacheAndSaysWhy(t *testing.T) {
+	h := newFakeHome(t)
+	f := newFakeSys()
+	c := newConfiner(t, f, Config{Home: h.home, GoModCache: h.modCache, GoModCacheWithheld: "GOPRIVATE is set in go's settings file"})
+	c.sys.uid = os.Getuid()
+	c.TakeNotes()
+	cmd := sandboxCmd(h.gobin, "test", "./...")
+	if _, err := c.Place(cmd); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range cmd.Args {
+		if strings.Contains(a, h.modCache) {
+			t.Fatalf("the module cache reaches the unit: %s", a)
+		}
+	}
+	notes := c.TakeNotes()
+	if len(notes) != 1 || !strings.Contains(notes[0], "GOPRIVATE") {
+		t.Fatalf("notes %v", notes)
+	}
+	if c.TakeNotes() != nil {
+		t.Fatal("the notes are not cleared")
+	}
+}

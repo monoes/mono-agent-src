@@ -187,6 +187,49 @@ func TestAnInfrastructureFailureOfTheConfinerIsAnErrorNotACriterionVerdict(t *te
 	}
 }
 
+// noteConf withholds something from the program on purpose and says so: the criterion keeps its verdict and its detail says why.
+type noteConf struct {
+	FakeConfiner
+	mu    sync.Mutex
+	takes int
+	notes []string
+}
+
+func (c *noteConf) TakeNotes() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.takes++
+	out := c.notes
+	c.notes = nil
+	return out
+}
+
+func (c *noteConf) Place(cmd *exec.Cmd) (func(), error) {
+	c.mu.Lock()
+	c.notes = append(c.notes, "the module cache is not shown to go")
+	c.mu.Unlock()
+	return c.FakeConfiner.Place(cmd)
+}
+
+func TestANoteOfTheConfinerIsInTheCriterionsDetail(t *testing.T) {
+	needsRealSandbox(t)
+	r := newRig(t, true)
+	r.cfg.NetDenyAvailable = nil
+	c := &noteConf{}
+	c.mu.Lock()
+	c.notes = []string{"a stale note from before the run"}
+	c.mu.Unlock()
+	r.cfg.Confiner = c
+	got := r.run(crit("c1", "command", "true", "exit:0"))
+	cr := got.Criteria[0]
+	if cr.Result != ResPass || !strings.Contains(cr.Detail, "module cache is not shown") || strings.Contains(cr.Detail, "stale") {
+		t.Fatalf("%s", dump(got))
+	}
+	if c.takes < 2 {
+		t.Fatalf("the notes are cleared before the run and read after it (%d takes)", c.takes)
+	}
+}
+
 // The reason a self test failed is in the result, bounded and stripped, beside the closed reason.
 func TestASelfTestFailureKeepsItsReasonInTheResult(t *testing.T) {
 	r := newRig(t, true)

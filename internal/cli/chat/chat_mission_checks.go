@@ -59,7 +59,8 @@ var buildConfiner = func(ctx context.Context, scratch string) (verifier.Confiner
 	dbDir := filepath.Dir(filepath.Dir(scratch))
 	cctx, cancel := context.WithTimeout(ctx, confinerBuildTimeout)
 	defer cancel()
-	c, err := sdconfine.New(cctx, sdconfine.Config{ScratchBase: scratch, Home: home, Protect: []string{dbDir}, GoModCache: sdconfine.UserGoModCache(os.Getenv, home)})
+	c, err := sdconfine.New(cctx, sdconfine.Config{ScratchBase: scratch, Home: home, Protect: []string{dbDir}, GoModCache: sdconfine.UserGoModCache(os.Getenv, home),
+		GoModCacheWithheld: sdconfine.PrivateModules(os.Getenv, home)})
 	if err != nil {
 		if ctx.Err() == nil && cctx.Err() != nil {
 			// A slow computer now, not an answer about this one: the caller tries again later.
