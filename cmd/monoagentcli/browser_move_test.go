@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +189,17 @@ func TestBrowserOpenInTheBackground(t *testing.T) {
 	got := paramsOf(bt, extension.CmdCreateTab)
 	if _, set := got[0]["active"]; set || got[1]["active"] != false {
 		t.Fatalf("create_tab params = %v", got)
+	}
+}
+
+func TestBrowserWaitEndsAtOnceOnADialog(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	bt.fake.AddTab("http://localhost:3000/", "Coder · Agent", true)
+	bt.fake.On("eval_cdp", func(*extension.Command) (any, error) {
+		return nil, errors.New("dialog_open: a confirm dialog is open on tab 101")
+	})
+	start := time.Now()
+	if _, err := bt.run("wait", "--text", "Done", "--timeout", "30s"); jsonCode(err) != "dialog_open" || time.Since(start) > 10*time.Second {
+		t.Fatalf("wait on a stopped page: %v after %s", err, time.Since(start))
 	}
 }

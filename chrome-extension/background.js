@@ -185,8 +185,18 @@ const SENSITIVE_COMMANDS = new Set([
 ]);
 
 // The commands that still work on a tab a dialog has stopped; the rest would
-// hang until their timeout.
-const DIALOG_OK_COMMANDS = new Set(["dialog", "watch_tab", "read_console", "read_network"]);
+// hang until their timeout. Of the raw relay only what waits for the page is
+// refused: a relay client can still answer its own dialogs.
+const DIALOG_OK_COMMANDS = new Set(["dialog", "watch_tab", "read_console", "read_network", "cdp_attach", "cdp_detach"]);
+const DIALOG_BLOCKED_CDP = /^(Runtime|Input|DOM|Accessibility|Page)\./;
+
+/** stoppedByDialog is whether cmdType cannot run while a dialog holds the page. */
+function stoppedByDialog(cmdType, params) {
+  if (!SENSITIVE_COMMANDS.has(cmdType) || DIALOG_OK_COMMANDS.has(cmdType)) return false;
+  if (cmdType !== "cdp") return true;
+  const method = String(params.method || "");
+  return method !== "Page.handleJavaScriptDialog" && DIALOG_BLOCKED_CDP.test(method);
+}
 
 // Commands that mean "the tab the user is looking at" when given no tabId.
 // Resolved before the origin check below, which has no tab to check without
@@ -860,7 +870,7 @@ async function handleCommand(cmd) {
     if (SENSITIVE_COMMANDS.has(cmd.type) && !(await isOriginAuthorized(params.tabId))) {
       throw new Error(await unusableTab(cmd.type, params.tabId));
     }
-    const stopped = SENSITIVE_COMMANDS.has(cmd.type) && !DIALOG_OK_COMMANDS.has(cmd.type) && MonoAgentWatch.openDialog(params.tabId);
+    const stopped = stoppedByDialog(cmd.type, params) && MonoAgentWatch.openDialog(params.tabId);
     if (stopped) {
       throw new Error(`dialog_open: a ${stopped.type} dialog is open on tab ${params.tabId}, and the page is stopped until it is answered`);
     }

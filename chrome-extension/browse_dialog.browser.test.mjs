@@ -74,6 +74,10 @@ describe("a page's dialog", { skip: browser ? false : why, concurrency: 1 }, () 
     assert.ok(Date.now() - started < 10000, "the click did not wait for its timeout");
     const other = await command("text", tab, { selector: "#del" });
     assert.match(other.error || "", /^dialog_open: a confirm dialog is open/);
+    const script = await command("cdp", tab, { method: "Runtime.evaluate", params: { expression: "1" } });
+    assert.match(script.error || "", /^dialog_open/);
+    const frames = await command("cdp", tab, { method: "Page.getFrameTree" });
+    assert.match(frames.error || "", /^dialog_open/, "the frame tree waits for the page too");
     const status = (await command("dialog", tab, { action: "status" })).data;
     assert.deepEqual([status.open, status.type, status.message], [true, "confirm", "Delete it?"]);
     const wrong = await command("dialog", tab, { action: "accept", seq: status.seq + 1 });

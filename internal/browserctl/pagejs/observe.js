@@ -21,8 +21,10 @@
       const secret = field ? secretField(e, typeOf(e), String(e.value || "")) : editor && secretEditor(e);
       let label = String(first.label || "");
       if (kind === "select" && label.includes(" → ")) label = label.slice(0, label.indexOf(" → "));
-      // The snapshot names a box with no label by its content.
+      // The snapshot names a box with no label by its content, and a control by
+      // what is inside it: neither may carry what a box holds.
       if (field || editor) label = nameOf(e) || first.role || "";
+      else if (e.querySelector("input,textarea,select,[contenteditable]")) label = ownName(e) || first.role || "";
       const item = { kind, role: first.role || "", label: cut(label, 200), selector: cssPath(e), sig: signature(e) };
       if (kind === "select") {
         item.value = fieldValue(e).slice(0, 200);

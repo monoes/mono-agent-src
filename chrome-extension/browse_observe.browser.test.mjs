@@ -33,6 +33,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Shop</title>
   <label>Size <select id="size"><option>S</option><option selected>M</option></select></label>
   <input type="checkbox" id="gift" aria-label="Gift">
   <button type="button" id="buy">Buy now</button>
+  <div role="button" tabindex="0" id="wrap">Edit <textarea name="secret_pin">SECRET-in-control</textarea></div>
 </form>
 <div style="height:3000px"></div><button id="far">Below the fold</button>`;
 

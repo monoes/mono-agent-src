@@ -92,6 +92,9 @@ func (s *Session) Wait(ctx context.Context, w WaitFor, timeout time.Duration) (s
 			}
 			// A page that is navigating answers with an error: look again.
 			last = s.runPageJS(waitJS, map[string]any{"selector": w.Selector, "text": w.Text, "gone": w.Gone, "any": w.Any}, &got)
+			if last != nil && strings.Contains(last.Error(), "dialog_open:") {
+				return "", last // the page will not answer until the dialog is
+			}
 			if got.BadSelector != "" {
 				return "", &BadSelectorError{Reason: clean(got.BadSelector, 300)}
 			}
