@@ -58,9 +58,8 @@ const maxMarshalDepth = 10000
 
 // MaxOutputItemBytes caps a single output item included in execution
 // summaries (`workflow run --json`, MCP workflow_run/workflow_status);
-// larger items are replaced by a stub with their keys and the start of their
-// JSON (PageItem reads the rest) so one huge scrape doesn't make the summary
-// unusable. Item counts are always preserved (the array shape never
+// larger items are replaced by a stub with their size and keys (PageItem reads
+// them) so one huge scrape doesn't make the summary unusable. Item counts are always preserved (the array shape never
 // changes).
 const MaxOutputItemBytes = 4 * 1024
 
@@ -160,11 +159,17 @@ func RedactItemJSON(item Item) Item {
 
 // TruncateItems returns items with any single item whose JSON encoding
 // exceeds MaxOutputItemBytes (or that fails to encode) replaced by a stub
-// noting the original size, with the item's keys and the start of its JSON:
-// mask items before this cut, not after. The input is never mutated. Cyclic values are
+// noting the original size and the item's keys, and none of its content: what
+// an agent's views show. Mask items before this cut, not after. The input is never mutated. Cyclic values are
 // detected by marshalItem's pre-walk, so a cyclic item becomes a stub
 // instead of relying solely on encoding/json internals.
-func TruncateItems(items []Item) []Item {
+func TruncateItems(items []Item) []Item { return truncateItems(items, false) }
+
+// TruncateItemsWithHead is TruncateItems whose stubs also keep the start of
+// the item's JSON, for the command line.
+func TruncateItemsWithHead(items []Item) []Item { return truncateItems(items, true) }
+
+func truncateItems(items []Item, head bool) []Item {
 	out := make([]Item, len(items))
 	for i, it := range items {
 		b, err := marshalItem(it)
@@ -179,7 +184,7 @@ func TruncateItems(items []Item) []Item {
 				note = fmt.Sprintf("output item contained a cycle (%s) and was truncated", CycleMarker)
 			}
 		}
-		out[i] = Item{JSON: truncatedStub(it, len(b), note)}
+		out[i] = Item{JSON: truncatedStub(it, len(b), note, head)}
 	}
 	return out
 }

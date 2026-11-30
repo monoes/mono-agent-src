@@ -20,7 +20,11 @@ func TestWorkflowExecutionFiltersAndPages(t *testing.T) {
 		('en2','e-done','n2','Send','FAILED','[]','[]','boom','2026-09-26 10:00:02')`, string(items)); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runWorkflowCmdIn(t, cfg, "", "execution", "e-done", "--failed", "--no-items")
+	out, err := runWorkflowCmdIn(t, cfg, "", "execution", "e-done")
+	if err != nil || !strings.Contains(out, `"head"`) || strings.Contains(out, "pw-secret") {
+		t.Fatalf("the command line shows the head of a cut item: %v\n%s", err, out)
+	}
+	out, err = runWorkflowCmdIn(t, cfg, "", "execution", "e-done", "--failed", "--no-items")
 	if err != nil || strings.Contains(out, "Fetch") || !strings.Contains(out, "boom") || strings.Contains(out, "output_items") {
 		t.Fatalf("--failed --no-items: %v\n%s", err, out)
 	}

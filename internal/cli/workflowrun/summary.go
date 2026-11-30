@@ -159,7 +159,7 @@ func redactOutputItems(items []workflow.Item) []workflow.Item {
 // truncateOutputItems is the thin cmd-side wrapper over the canonical
 // workflow.TruncateItems (kept so existing callers/tests stay stable).
 func truncateOutputItems(items []workflow.Item) []workflow.Item {
-	return workflow.TruncateItems(items)
+	return workflow.TruncateItemsWithHead(items)
 }
 
 // replyRedactor hides the reply tokens of executionID's data from a marked

@@ -217,7 +217,7 @@ func executionDetail(ctx context.Context, db *sql.DB, profileID, executionID str
 func redactedItemsJSON(raw string, rr *workflow.ReplyRedactor) json.RawMessage {
 	var items []workflow.Item
 	if err := json.Unmarshal([]byte(raw), &items); err == nil {
-		if b, err := json.Marshal(workflow.ShownItems(items, rr)); err == nil {
+		if b, err := json.Marshal(workflow.ShownItemsWithHead(items, rr)); err == nil {
 			return b
 		}
 	}

@@ -29,11 +29,17 @@ const (
 // ShownItems is items as every execution-output surface shows them:
 // credential keys masked, reply tokens hidden (rr; nil for the user's own
 // terminal), then each oversized item cut to a stub (TruncateItems).
-func ShownItems(items []Item, rr *ReplyRedactor) []Item {
+func ShownItems(items []Item, rr *ReplyRedactor) []Item { return shownItems(items, rr, false) }
+
+// ShownItemsWithHead is ShownItems for the command line: a cut item's stub
+// also keeps the start of its JSON.
+func ShownItemsWithHead(items []Item, rr *ReplyRedactor) []Item { return shownItems(items, rr, true) }
+
+func shownItems(items []Item, rr *ReplyRedactor, head bool) []Item {
 	if items == nil {
 		return nil
 	}
-	return TruncateItems(rr.Items(redactEach(items)))
+	return truncateItems(rr.Items(redactEach(items)), head)
 }
 
 // redactEach is items with their credential keys masked.
@@ -45,16 +51,18 @@ func redactEach(items []Item) []Item {
 	return out
 }
 
-// truncatedStub stands for an item too large to show: what it was, its keys
-// and the start of its JSON.
-func truncatedStub(it Item, size int, note string) map[string]interface{} {
+// truncatedStub stands for an item too large to show: what it was and its
+// keys, and with head the start of its JSON.
+func truncatedStub(it Item, size int, note string, head bool) map[string]interface{} {
 	stub := map[string]interface{}{"truncated": true, "original_bytes": size, "note": note}
 	if size == 0 {
 		return stub // it could not be encoded
 	}
 	if raw, err := json.Marshal(it.JSON); err == nil {
 		stub["keys"] = shownKeys(it.JSON)
-		stub["head"] = string(raw[:runeStart(string(raw), truncatedHeadBytes)])
+		if head {
+			stub["head"] = string(raw[:runeStart(string(raw), truncatedHeadBytes)])
+		}
 	}
 	return stub
 }

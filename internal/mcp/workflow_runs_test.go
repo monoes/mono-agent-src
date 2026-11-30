@@ -30,7 +30,7 @@ func TestWorkflowOutputReadsACutItemWhole(t *testing.T) {
 	}
 
 	text, err := callNamed(t, s, "workflow_status", map[string]interface{}{"execution_id": "ex-1"})
-	if err != nil || strings.Contains(text, "THE-END") || !strings.Contains(text, `"head"`) ||
+	if err != nil || strings.Contains(text, "THE-END") || !strings.Contains(text, `"keys"`) ||
 		strings.Contains(text, "pw-secret") || strings.Contains(text, "in-secret") {
 		t.Fatalf("workflow_status: %v\n%s", err, text)
 	}
@@ -95,6 +95,55 @@ func TestWorkflowOutputArmsTheInjectionGate(t *testing.T) {
 	for _, profile := range []string{testProfile, "other"} {
 		if err := create(profile); err == nil || !strings.Contains(err.Error(), "possible prompt-injection vector") {
 			t.Errorf("workflow_create for %s after workflow_output: %v, want the injection gate's refusal", profile, err)
+		}
+	}
+}
+
+// The views that leave the injection gate open show no content of an item they
+// cut: its size and keys, and how to read it with workflow_output.
+func TestUngatedViewsShowNoContentOfACutItem(t *testing.T) {
+	s := newTestServerAllowMutations(t, true)
+	blob := "CUT-CONTENT " + strings.Repeat("a", 9000)
+	input := map[string]interface{}{"blob": blob}
+	id := seedMCPWorkflow(t, s, "data.crypto", `{"operation":"hash","type":"SHA256","value":"v"}`, true)
+
+	run, err := callNamed(t, s, "workflow_run", map[string]interface{}{"id": id, "input": input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran struct {
+		ID string `json:"execution_id"`
+	}
+	if err := json.Unmarshal([]byte(run), &ran); err != nil {
+		t.Fatal(err)
+	}
+	views := map[string]string{"workflow_run": run}
+	for tool, args := range map[string]map[string]interface{}{
+		"workflow_retry": {"execution_id": ran.ID},
+		"node_run":       {"type": "data.crypto", "config": map[string]interface{}{"operation": "hash", "type": "SHA256", "value": "v"}, "input": input},
+	} {
+		if views[tool], err = callNamed(t, s, tool, args); err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+	}
+	// workflow_status also returns the trigger data, as it did: look at the nodes.
+	status, err := callNamed(t, s, "workflow_status", map[string]interface{}{"execution_id": ran.ID})
+	var record struct {
+		Nodes json.RawMessage `json:"nodes"`
+	}
+	if err != nil || json.Unmarshal([]byte(status), &record) != nil {
+		t.Fatalf("workflow_status: %v\n%s", err, status)
+	}
+	views["workflow_status"] = string(record.Nodes)
+	if views["workflow_executions"], err = callNamed(t, s, "workflow_executions", map[string]interface{}{}); err != nil {
+		t.Fatal(err)
+	}
+	for tool, text := range views {
+		if strings.Contains(text, "CUT-CONTENT") || strings.Contains(text, `"head"`) {
+			t.Errorf("%s shows content of a cut item: %.600s", tool, text)
+		}
+		if tool != "workflow_executions" && (!strings.Contains(text, `"blob"`) || !strings.Contains(text, "original_bytes") || !strings.Contains(text, "workflow_output")) {
+			t.Errorf("%s does not say what was cut and how to read it: %.600s", tool, text)
 		}
 	}
 }
