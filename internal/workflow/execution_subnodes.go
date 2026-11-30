@@ -102,6 +102,9 @@ func (r *runner) callTool(ctx context.Context, n WorkflowNode, base ExpressionCo
 		return nil, fmt.Errorf("tool %q: unknown node type %q", n.Name, n.Type)
 	}
 	executor := factory()
+	if err := refuseDetachedBrowser(r.exec.TriggerData, n, executor); err != nil {
+		return nil, fmt.Errorf("tool %q: %w", n.Name, err)
+	}
 	cfg, _ := cloneConfigValue(n.Config).(map[string]interface{})
 	if cfg == nil {
 		cfg = map[string]interface{}{}

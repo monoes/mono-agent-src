@@ -128,6 +128,7 @@ func toolWorkflowExecutions(ctx context.Context, s *Server, args json.RawMessage
 	var a struct {
 		WorkflowID string `json:"workflow_id"`
 		Limit      *int   `json:"limit"`
+		Status     string `json:"status"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -140,8 +141,14 @@ func toolWorkflowExecutions(ctx context.Context, s *Server, args json.RawMessage
 	if err != nil {
 		return nil, err
 	}
+	// With a status to match, every execution is read and the matches counted.
+	fetch := limit
+	if a.Status != "" {
+		fetch = 0
+	}
+	matches := func(status string) bool { return a.Status == "" || strings.EqualFold(status, a.Status) }
 	if a.WorkflowID == "" {
-		n := limit
+		n := fetch
 		if n <= 0 {
 			n = -1 // SQLite: no limit
 		}
@@ -149,9 +156,7 @@ func toolWorkflowExecutions(ctx context.Context, s *Server, args json.RawMessage
 		if err != nil {
 			return nil, fmt.Errorf("list executions: %w", err)
 		}
-		if rows == nil {
-			rows = []summary.ExecRow{}
-		}
+		rows = firstMatching(rows, limit, func(r summary.ExecRow) bool { return matches(r.Status) })
 		ids := make([]string, len(rows))
 		for i, r := range rows {
 			ids[i] = r.ID
@@ -165,13 +170,11 @@ func toolWorkflowExecutions(ctx context.Context, s *Server, args json.RawMessage
 	if _, err := ownedWorkflow(ctx, rt, a.WorkflowID); err != nil {
 		return nil, err
 	}
-	execs, err := rt.store.ListExecutions(ctx, a.WorkflowID, limit)
+	execs, err := rt.store.ListExecutions(ctx, a.WorkflowID, fetch)
 	if err != nil {
 		return nil, fmt.Errorf("list executions: %w", err)
 	}
-	if execs == nil {
-		execs = []workflow.WorkflowExecution{}
-	}
+	execs = firstMatching(execs, limit, func(e workflow.WorkflowExecution) bool { return matches(e.Status) })
 	ids := make([]string, len(execs))
 	for i, e := range execs {
 		ids[i] = e.ID

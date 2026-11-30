@@ -42,13 +42,19 @@ type CredentialUse struct {
 
 // CheckCredentialDestinations refuses a step whose config sends use's
 // secret elsewhere than use names, for executor's destination keys
-// (CheckDestinationKeys). A nil use checks nothing.
+// (CheckDestinationKeys), and, in a step nobody approved, one whose node
+// takes no connection of use's platform (CheckCredentialPlatform). A nil use
+// checks nothing.
 func CheckCredentialDestinations(executor NodeExecutor, use *CredentialUse, approved bool, stored, resolved map[string]interface{}) error {
-	d, ok := executor.(CredentialDestinations)
-	if !ok {
+	if d, ok := executor.(CredentialDestinations); ok {
+		if err := CheckDestinationKeys(d.CredentialDestinationKeys(), use, approved, stored, resolved); err != nil {
+			return err
+		}
+	}
+	if approved {
 		return nil
 	}
-	return CheckDestinationKeys(d.CredentialDestinationKeys(), use, approved, stored, resolved)
+	return CheckCredentialPlatform(executor, use, resolved)
 }
 
 // CheckDestinationKeys refuses a config that sends use's secret elsewhere

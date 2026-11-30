@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/revealgate"
 	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/secrets"
+	"github.com/monoes/mono-agent/internal/workflow"
 	"github.com/spf13/cobra"
 )
 
@@ -164,9 +166,28 @@ var serviceNodePlatforms = []string{
 	"slack", "stripe", "telegram", "twilio", "whatsapp", "youtube",
 }
 
+// connectionsForNode is the profile's connections nodeType can use. A node
+// type that names no platform takes any connection, except an app.* one,
+// whose package would have named it: it takes none.
+func connectionsForNode(ctx context.Context, mgr *connections.Manager, nodeType, profileID string) ([]connections.Connection, error) {
+	platform := nodeCredentialPlatform(nodeType)
+	if platform == "" && strings.HasPrefix(nodeType, "app.") {
+		return []connections.Connection{}, nil
+	}
+	return mgr.ListUsable(ctx, platform, profileID)
+}
+
 // nodeCredentialPlatform is the connection platform a workflow node type
-// uses, or "" when it names none (every connection is then a candidate).
+// uses, or "" when it names none. An app.* node's package names it in the
+// node's schema; the other types are matched by the name lists.
 func nodeCredentialPlatform(nodeType string) string {
+	if strings.HasPrefix(nodeType, "app.") {
+		// Never guessed from the name: "app.linearb" is not Linear.
+		if schema, err := workflow.LoadDefaultSchema(nodeType); err == nil && schema.CredentialPlatform != nil {
+			return *schema.CredentialPlatform
+		}
+		return ""
+	}
 	lower := strings.ToLower(nodeType)
 	segments := strings.Split(lower, ".")
 	for _, sp := range socialNodePlatforms {
@@ -205,12 +226,11 @@ func (d Deps) newConnectForNodeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			platform := nodeCredentialPlatform(args[0])
 			pid, perr := d.requireProfile()
 			if perr != nil {
 				return perr
 			}
-			conns, err := mgr.ListUsable(cmd.Context(), platform, pid)
+			conns, err := connectionsForNode(cmd.Context(), mgr, args[0], pid)
 			if err != nil {
 				return err
 			}
@@ -342,6 +362,9 @@ func (d Deps) newConnectOAuthCmd() *cobra.Command {
 					b, _ := json.Marshal(oauthProgress{Message: msg, Kind: kind})
 					fmt.Fprintln(errOut, string(b))
 					return
+				}
+				if kind == "url" {
+					msg = "Open this URL to authorize: " + msg
 				}
 				fmt.Fprintln(errOut, msg)
 			}

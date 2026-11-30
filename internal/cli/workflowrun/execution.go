@@ -48,8 +48,8 @@ type executionDetailNodeJSON struct {
 	ErrorMessage string          `json:"error_message"`
 	StartedAt    string          `json:"started_at"`
 	FinishedAt   string          `json:"finished_at"`
-	InputItems   json.RawMessage `json:"input_items"`
-	OutputItems  json.RawMessage `json:"output_items"`
+	InputItems   json.RawMessage `json:"input_items,omitempty"` // absent with --no-items
+	OutputItems  json.RawMessage `json:"output_items,omitempty"`
 	RetryCount   int             `json:"retry_count"`
 	ErrorClass   string          `json:"error_class,omitempty"`
 	ErrorHint    string          `json:"error_hint,omitempty"`
@@ -57,12 +57,18 @@ type executionDetailNodeJSON struct {
 
 // newWorkflowExecutionCmd prints one execution with its per-node status.
 func (d Deps) newExecutionCmd() *cobra.Command {
-	return &cobra.Command{
+	var read executionRead
+	cmd := &cobra.Command{
 		Use:   "execution <execution-id>",
 		Short: "Show one execution with the status and items of every node",
 		Long: "Shows an execution of the profile named by --profile and every node it ran. Items " +
 			"are redacted (credential-like keys become ***) and truncated the same way " +
-			"as `workflow run --json`.",
+			"as `workflow run --json`: an item over 4KB shows its keys and the start of " +
+			"its JSON. --node, --failed and --no-items narrow what is shown. --node with " +
+			"--item reads one item whole, redacted the same way, a page at a time " +
+			"(--offset, --limit, --field).",
+		Example: "  monoagentcli --profile work workflow execution <id> --failed --json\n" +
+			"  monoagentcli --profile work workflow execution <id> --node fetch --item 0 --field body --json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := d.OpenDB()
@@ -71,8 +77,25 @@ func (d Deps) newExecutionCmd() *cobra.Command {
 			}
 			defer db.Close()
 
+			if wantsPage(cmd.Flags().Changed) {
+				if read.node == "" {
+					return clicore.InvalidInput("--%s reads one item: name its node with --node", strings.Join(pageFlags, ", --"))
+				}
+				page, err := read.readPage(cmd.Context(), db.DB, d.ProfileID(), args[0])
+				if err != nil {
+					return err
+				}
+				if d.JSONOutput() {
+					return printJSON(os.Stdout, page)
+				}
+				page.print(os.Stdout)
+				return nil
+			}
 			detail, err := executionDetail(cmd.Context(), db.DB, d.ProfileID(), args[0])
 			if err != nil {
+				return err
+			}
+			if err := read.filter(&detail); err != nil {
 				return err
 			}
 			if d.JSONOutput() {
@@ -115,6 +138,8 @@ func (d Deps) newExecutionCmd() *cobra.Command {
 			return nil
 		},
 	}
+	read.bind(cmd.Flags())
+	return cmd
 }
 
 // executionDetail loads an execution of profileID and its node runs.
@@ -192,7 +217,7 @@ func executionDetail(ctx context.Context, db *sql.DB, profileID, executionID str
 func redactedItemsJSON(raw string, rr *workflow.ReplyRedactor) json.RawMessage {
 	var items []workflow.Item
 	if err := json.Unmarshal([]byte(raw), &items); err == nil {
-		if b, err := json.Marshal(rr.Items(workflow.RedactAndTruncateItems(items))); err == nil {
+		if b, err := json.Marshal(workflow.ShownItems(items, rr)); err == nil {
 			return b
 		}
 	}
@@ -267,6 +292,20 @@ func (d Deps) newCancelCmd() *cobra.Command {
 //
 // A failed verification is returned and nothing is marked cancelled.
 func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID string) (cancelResultJSON, error) {
+	return cancelAs(ctx, db, profileID, executionID, canceller{signal: true})
+}
+
+// canceller is how much a cancel may do besides marking the runs CANCELLED.
+type canceller struct {
+	// signal stops the process recorded for a run (SIGTERM). A running
+	// engine stops a run marked CANCELLED without it.
+	signal bool
+	// mayReject, when set, is asked for each pending human review of the run:
+	// one it refuses stays pending.
+	mayReject func(ctx context.Context, itemID string) bool
+}
+
+func cancelAs(ctx context.Context, db *sql.DB, profileID, executionID string, how canceller) (cancelResultJSON, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -286,7 +325,7 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, nil
 	}
 
-	if res.PID > 0 && res.PID != os.Getpid() && !isDaemonPID(res.PID) {
+	if how.signal && res.PID > 0 && res.PID != os.Getpid() && !isDaemonPID(res.PID) {
 		signalled, err := signalWorkflowPIDStartedAt(res.PID, parseStoredTime(startedAt))
 		if err != nil {
 			return res, err
@@ -299,11 +338,14 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, fmt.Errorf("mark execution cancelled: %w", err)
 	}
 	// A cancelled run's pending reviews would otherwise stay open forever.
-	if _, err := db.ExecContext(ctx, `UPDATE hil_pending SET status='rejected', updated_at=CURRENT_TIMESTAMP WHERE execution_id=? AND status='pending' AND profile_id = ?`,
-		executionID, profileID); err != nil {
+	if err := rejectReviews(ctx, db, profileID, executionID, how.mayReject); err != nil {
 		return res, fmt.Errorf("reject pending reviews: %w", err)
 	}
-	_ = commsync.SetStatusForExecution(ctx, db, executionID, commsync.Rejected)
+	if how.mayReject == nil {
+		_ = commsync.SetStatusForExecution(ctx, db, executionID, commsync.Rejected)
+	} else {
+		_ = commsync.SetStatusForRejected(ctx, db) // only the messages of the reviews rejected above
+	}
 	res.Status = "CANCELLED"
 	// A parent waiting on this run becomes due for resume now rather than on
 	// its poll, and the run's own sub-workflow children stop with it.
@@ -315,7 +357,7 @@ func cancelExecution(ctx context.Context, db *sql.DB, profileID, executionID str
 		return res, err
 	}
 	for _, id := range children {
-		if _, err := cancelExecution(ctx, db, profileID, id); err != nil {
+		if _, err := cancelAs(ctx, db, profileID, id, how); err != nil {
 			return res, fmt.Errorf("cancel sub-workflow execution %s: %w", id, err)
 		}
 	}

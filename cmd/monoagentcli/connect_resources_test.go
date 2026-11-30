@@ -136,7 +136,7 @@ func TestConnectResourcesListsEachType(t *testing.T) {
 	want := resAccess
 	fakeProviders(t, &want)
 	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
-	google := e.seedConnection(t, "work", "google_sheets", map[string]interface{}{
+	google := e.seedConnection(t, "work", "google", map[string]interface{}{
 		"access_token": resAccess, "refresh_token": resRefresh, "expires_at": future,
 	})
 	slack := e.seedConnection(t, "work", "slack", map[string]interface{}{"bot_token": resSlack})
@@ -177,7 +177,7 @@ func TestConnectResourcesCreate(t *testing.T) {
 	e := newSessionsTestEnv(t)
 	want := resAccess
 	fakeProviders(t, &want)
-	id := e.seedConnection(t, "work", "google_sheets", map[string]interface{}{"access_token": resAccess})
+	id := e.seedConnection(t, "work", "google", map[string]interface{}{"access_token": resAccess})
 
 	for _, tc := range []struct{ platform, typ, want string }{
 		{"google_sheets", "spreadsheets", `{"item":{"id":"sheet-new","name":"Budget \"26\""}}`},
@@ -194,8 +194,9 @@ func TestConnectResourcesCreate(t *testing.T) {
 		}
 	}
 
+	slack := e.seedConnection(t, "work", "slack", map[string]interface{}{"bot_token": resSlack})
 	if _, errOut, code := e.runFlagsFirst(t, "--profile", "work", "--json", "connect", "resources", "create",
-		"--platform", "slack", "--name", "x", id); code != 3 || !strings.Contains(errOut, `create not supported for platform "slack"`) {
+		"--platform", "slack", "--name", "x", slack); code != 3 || !strings.Contains(errOut, `create not supported for platform "slack"`) {
 		t.Fatalf("slack create: code %d, stderr %s", code, errOut)
 	}
 	if _, _, code := e.runFlagsFirst(t, "--profile", "work", "--json", "connect", "resources", "create",
@@ -226,8 +227,9 @@ func TestConnectResourcesScopesToActiveProfile(t *testing.T) {
 	if len(*seen) != 0 {
 		t.Fatalf("provider called for a foreign credential: %v", *seen)
 	}
+	dropbox := e.seedConnection(t, "work", "dropbox", map[string]interface{}{"access_token": resAccess})
 	if _, errOut, code := e.runFlagsFirst(t, "--profile", "work", "--json", "connect", "resources",
-		"--platform", "dropbox", "--type", "files", id); code != 3 || !strings.Contains(errOut, `platform "dropbox" not supported`) {
+		"--platform", "dropbox", "--type", "files", dropbox); code != 3 || !strings.Contains(errOut, `platform "dropbox" not supported`) {
 		t.Fatalf("unsupported platform: code %d, stderr %s", code, errOut)
 	}
 }
@@ -255,7 +257,7 @@ func TestConnectResourcesRefreshesExpiringToken(t *testing.T) {
 	})
 
 	out, errOut, code := e.runFlagsFirst(t, "--profile", "work", "--json", "connect", "resources",
-		"--platform", "gmail", "--type", "labels", "--", id)
+		"--platform", "google_sheets", "--type", "spreadsheets", "--query=Q3 'plan'", "--", id)
 	if code != 0 {
 		t.Fatalf("code %d, stderr %s", code, errOut)
 	}
@@ -326,4 +328,32 @@ func compactJSON(t *testing.T, s string) string {
 	}
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A connection's credential goes only to its own service: the platform is the
+// caller's choice, and another provider's is refused before any request.
+func TestConnectResourcesRefusesAnotherPlatformsConnection(t *testing.T) {
+	e := newSessionsTestEnv(t)
+	want := resAccess
+	seen := fakeProviders(t, &want)
+	github := e.seedConnection(t, "work", "github", map[string]interface{}{"access_token": resAccess, "refresh_token": resRefresh,
+		"expires_at": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)})
+	for _, args := range [][]string{
+		{"--platform", "slack", "--type", "channels"},
+		{"--platform", "google_drive", "--type", "folders"},
+		{"--platform", "google_sheets", "--type", "spreadsheets"},
+		{"--platform", "gmail", "--type", "labels"},
+	} {
+		for _, verb := range [][]string{{"connect", "resources"}, {"connect", "resources", "create", "--name=x"}} {
+			full := append(append([]string{"--profile", "work", "--json"}, verb...), args...)
+			out, errOut, code := e.runFlagsFirst(t, append(full, "--", github)...)
+			if code != 3 || !strings.Contains(errOut, "goes only to its own service") {
+				t.Errorf("%v: code %d, stderr %s", full, code, errOut)
+			}
+			assertNoSecrets(t, out, errOut)
+		}
+	}
+	if n := len(*seen); n != 0 {
+		t.Fatalf("%d request(s) reached a provider: %v", n, *seen)
+	}
 }

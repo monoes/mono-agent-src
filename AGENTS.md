@@ -270,7 +270,10 @@ The desktop app does everything through these commands; they are equally usable 
 - **Workflows:**
   - `workflow save` creates or replaces a workflow from the editor's document on stdin.
   - `workflow execution <id>` shows run detail with redacted items; a WAITING run
-    lists its resume or reply URLs (`waiting_for` in --json).
+    lists its resume or reply URLs (`waiting_for` in --json). `--node`,
+    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head,
+    and `--node <node> --item <n> [--offset --limit --field]` reads it whole
+    (MCP `workflow_output`), masked the same way.
   - `workflow cancel <execution-id>` stops the recorded process (never the daemon), marks the run cancelled and rejects its pending HIL items. It leaves a finished run alone.
   - `workflow retry <execution-id> [--json] [--timeout]` runs a finished execution again with its trigger data (a new execution, current workflow version) and waits like `workflow run`. A queued, running or waiting execution, or one an org started, is refused (exit 3).
   - `workflow evaluate <id> [--dataset <table>] [--timeout] [--json]` runs an n8n-style evaluation: one execution per row of the dataset its `trigger.evaluation` node names (a data table or a Google Sheet), where `core.evaluation` nodes record each case's inputs, outputs (written back into the row) and metrics; the run keeps each metric's mean. A run that cannot start (no evaluation trigger, no setMetrics node, no rows) is stored with its error code and exits 1. `workflow evaluations <id> [--run <run-id>]` lists past runs or shows one with its cases. A manual run never fires `trigger.evaluation`.
@@ -701,12 +704,17 @@ dangerous calls.
 **Read-only, always exposed:**
 
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
-  `workflow validate --json`, with `issues[]`), `workflow_status`
+  `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
+  `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
+  whole, a page at a time)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one
   workflow or all), `workflow_template_list`, `workflow_template_show` (bundled
   workflow templates; `template_list` below is message templates)
+- `connection_list`, `connection_for_node` (the profile's connections, no
+  credentials; `connection_test` and `connection_resources` use one at its
+  service and need mutations allowed)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
   description for values), `node_schema`
@@ -789,6 +797,14 @@ dangerous calls.
   or a saved session implements `workflow.LiteralConfigResolver`; one whose
   config fields decide where a saved connection's secret goes (a relay, an
   instance, a base URL, brokers) implements `workflow.CredentialDestinations`.
+  A step nobody approved also takes only a connection of its node's service
+  (`workflow.CheckCredentialPlatform`; a node that decides it from its config
+  implements `workflow.CredentialPlatforms`), and `connect resources`, a
+  Sheets dataset, an app webhook and `people messages compose` refuse another
+  platform's connection whoever asks (`Connection.CheckPlatform`). A new
+  function that takes hold of a saved credential fails
+  `internal/connections/credential_use_lint_test.go` until it is listed with
+  its guard.
   Such a field comes from the connection when the connection names it.
   Otherwise it must be written in an approved workflow
   (`internal/noderegistry/credential_hosts_test.go` fails for a host-like
@@ -875,16 +891,29 @@ existing MCP client config that relies on them.
   `wait_through_subworkflows: true` it waits through that pause, as the server
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
+  `workflow_cancel` (stops no process; refused while the run holds a review
+  only the user decides) and `workflow_retry` (active workflows only, an
+  agent's run) control a run.
+  `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
+  inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
+  (`daemon_running` in the result), so it outlives the server; such a run uses
+  no browser (a browser step is refused, its sub-workflows and error workflow
+  included). `notifications/cancelled` ends a call's wait, not the run, and
+  does not stop any other call that changes something.
 - authoring, each the same steps as its command: `workflow_connect` /
   `workflow_disconnect` (`workflow connect|disconnect`), `workflow_node_update`
   (config replace, or `merge: true`) / `workflow_node_delete` (`workflow node
   set|remove`), `workflow_save` (create or replace a whole workflow document,
   `workflow save`), `workflow_template_instantiate` (a new inactive workflow
   from a template, `workflow templates use`)
+  Each authoring tool answers with `issues[]` for what it wrote.
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
-  no hidden file of the home)
+  no hidden file of the home). Both resolve the config as a workflow step
+  does (`workflow.ResolveStep`): expressions (`$json` is the first input
+  item; `$node[...]` is empty), `execute_once[_per_item]`, `@img-` and
+  `@secret:` references under the rules above
 - `workflow_generate`, the MCP side of `monoagentcli workflow generate
   "<description>" [--runtime auto|claude|codex|...] [--model M] [--name N]
   [--max-attempts N] [--no-save]`: a local AI agent (monomind) writes the

@@ -200,6 +200,10 @@ func (r *runner) prepare(node WorkflowNode) (*nodeTask, error) {
 		return nil, err
 	}
 	executor := factory()
+	if err := refuseDetachedBrowser(r.exec.TriggerData, node, executor); err != nil {
+		r.recordNotStarted(node, inputItems, err)
+		return nil, err
+	}
 
 	if executeOnce(config) && len(inputItems) > 1 {
 		inputItems = inputItems[:1]
