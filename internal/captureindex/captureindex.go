@@ -89,8 +89,8 @@ type Options struct {
 	Force bool
 	// Documents also indexes the rows that are no capture (uploads, saved
 	// and discovered files) and are not indexed or have changed since.
-	// Only a person's or an agent's own backfill sets it: the bridge never
-	// indexes the profile folder by itself.
+	// Only an explicit request sets it (`documents index --all --documents`):
+	// neither the bridge nor --all indexes the profile folder by itself.
 	Documents bool
 }
 

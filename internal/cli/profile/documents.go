@@ -245,20 +245,26 @@ func (d Deps) newProfileDocumentsRmCmd() *cobra.Command {
 // internal/captureindex). --all is the backfill: every capture of the
 // profile that is not indexed, has changed, or failed before.
 func (d Deps) newProfileDocumentsIndexCmd() *cobra.Command {
-	var all, allProfiles bool
+	var all, allProfiles, documents bool
 	cmd := &cobra.Command{
 		Use:   "index <id> | --all",
 		Short: "Index (or re-index) a profile document for knowledge search",
-		Long: "Index one document by id, or with --all every document of the profile (browser\n" +
-			"captures, uploads and files found in the profile folder) that is not indexed\n" +
-			"yet, has changed since, or failed before. Captures are indexed automatically\n" +
-			"by the extension bridge when they land, and a document an agent saves is\n" +
-			"indexed as it is saved; --all is the backfill for the rest.\n" +
-			"--all-profiles does the same for every profile.",
+		Long: "Index one document by id, or with --all every browser capture of the profile\n" +
+			"that is not indexed yet, has changed since, or failed before. Captures are\n" +
+			"indexed automatically by the extension bridge when they land; --all is the\n" +
+			"backfill for captures saved before that, or while the bridge was not running.\n" +
+			"--all-profiles does the same for every profile.\n\n" +
+			"--documents adds every other document of the profile (uploads, saved files and\n" +
+			"every file found in the profile folder) to --all or --all-profiles. With a\n" +
+			"large folder that is many files and takes long.",
 		Example: `  monoagentcli profile documents index doc-003
   monoagentcli profile documents index --all
-  monoagentcli profile documents index --all --all-profiles`,
+  monoagentcli profile documents index --all --all-profiles
+  monoagentcli profile documents index --all --documents`,
 		Args: func(cmd *cobra.Command, args []string) error {
+			if documents && !all && !allProfiles {
+				return d.InvalidInput("--documents goes with --all or --all-profiles")
+			}
 			if all || allProfiles {
 				if len(args) > 0 {
 					return d.InvalidInput("give a document id or --all, not both")
@@ -266,7 +272,7 @@ func (d Deps) newProfileDocumentsIndexCmd() *cobra.Command {
 				return nil
 			}
 			if len(args) != 1 {
-				return d.InvalidInput("give a document id, or --all for every document")
+				return d.InvalidInput("give a document id, or --all for every capture")
 			}
 			return nil
 		},
@@ -278,7 +284,7 @@ func (d Deps) newProfileDocumentsIndexCmd() *cobra.Command {
 			defer db.DB.Close()
 
 			if all || allProfiles {
-				return d.runIndexAll(cmd, db.DB, allProfiles)
+				return d.runIndexAll(cmd, db.DB, allProfiles, documents)
 			}
 
 			doc, err := vault.GetDocument(cmd.Context(), db.DB, d.ProfileID(), args[0])
@@ -328,15 +334,16 @@ func (d Deps) newProfileDocumentsIndexCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "Index every document and browser capture of the profile that is not indexed, has changed, or failed before")
+	cmd.Flags().BoolVar(&all, "all", false, "Index every browser capture of the profile that is not indexed, has changed, or failed before")
+	cmd.Flags().BoolVar(&documents, "documents", false, "With --all: also index the profile's other documents, every file found in its folder included")
 	cmd.Flags().BoolVar(&allProfiles, "all-profiles", false, "With --all: every profile, not only the profile named by --profile")
 	return cmd
 }
 
 // runIndexAll is `profile documents index --all`: one retrying pass per
-// profile over its captures and documents. Exit 1 when any could not be
-// indexed, so a script can tell.
-func (d Deps) runIndexAll(cmd *cobra.Command, db *sql.DB, allProfiles bool) error {
+// profile over its captures, and with documents over its other documents too.
+// Exit 1 when any could not be indexed, so a script can tell.
+func (d Deps) runIndexAll(cmd *cobra.Command, db *sql.DB, allProfiles, documents bool) error {
 	ids := []string{d.ProfileID()}
 	if allProfiles {
 		profiles, err := profiledir.List(cmd.Context(), db)
@@ -352,9 +359,9 @@ func (d Deps) runIndexAll(cmd *cobra.Command, db *sql.DB, allProfiles bool) erro
 	reports := make([]*captureindex.Report, 0, len(ids))
 	failed := 0
 	for _, id := range ids {
-		rep, err := ix.IndexProfile(cmd.Context(), db, id, captureindex.Options{RetryFailed: true, Documents: true})
+		rep, err := ix.IndexProfile(cmd.Context(), db, id, captureindex.Options{RetryFailed: true, Documents: documents})
 		if err != nil {
-			return fmt.Errorf("indexing documents of %s: %w", id, err)
+			return fmt.Errorf("indexing captures of %s: %w", id, err)
 		}
 		reports = append(reports, rep)
 		failed += rep.Failed
@@ -377,7 +384,11 @@ func (d Deps) runIndexAll(cmd *cobra.Command, db *sql.DB, allProfiles bool) erro
 		}
 	}
 	if failed > 0 {
-		return d.Reported(fmt.Errorf("%d document(s) could not be indexed", failed))
+		what := "capture"
+		if documents {
+			what = "document"
+		}
+		return d.Reported(fmt.Errorf("%d %s(s) could not be indexed", failed, what))
 	}
 	return nil
 }
