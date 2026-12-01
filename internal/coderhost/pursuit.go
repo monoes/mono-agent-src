@@ -68,6 +68,9 @@ const (
 	pursuitWaitingPin    = "judge-pin"
 	pursuitWaitingNoChat = "no-chat"
 	pursuitWaitingOver   = "over-committed"
+	// pursuitWaitingBlocked: nothing is workable and a task is blocked, so every task left waits on the person (the blocked
+	// task's person item): a judge call or a wake-up could start nothing.
+	pursuitWaitingBlocked = "blocked"
 )
 
 // PursuitDeps turns the loop on. Model is the judge (resolved by the caller for the judging purpose) and Refuse its
@@ -436,6 +439,9 @@ func (h *Host) pursuitGate(ctx context.Context, rd *inputs.Reader, m pursuitMiss
 	waiting := awayReason(away, snap.Budget.Known, max(st.WakesSince-selfWakes, 0), pur.WakesMax)
 	if waiting == "" {
 		waiting = h.pursuitStopReason(m, st)
+	}
+	if t := snap.Tasks; waiting == "" && t.Workable == 0 && t.Blocked > 0 {
+		waiting = pursuitWaitingBlocked
 	}
 	if waiting == "" {
 		waiting = h.pursuitCheckWaiting(ctx, m, st, snap)

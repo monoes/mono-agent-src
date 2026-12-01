@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,7 +97,7 @@ func TestMissionVerifyStartsADifferentAgentReadOnlyAndBound(t *testing.T) {
 	if o.Env["MONOAGENT_TASK_ROLE"] != "verifier" || o.Env["MONOAGENT_TASK_ID"] != strconv.FormatInt(a.ID, 10) || o.Env["MONOAGENT_ACTOR"] != "v1-t1" {
 		t.Errorf("verifier env %v", o.Env)
 	}
-	if !strings.Contains(o.Prompt, "criteria of a") || !strings.Contains(o.Prompt, "report for task") || !strings.Contains(o.Prompt, "task verify") {
+	if !strings.Contains(o.Prompt, "criteria of a") || !strings.Contains(o.Prompt, "report for task") || !strings.Contains(o.Prompt, ToolMissionVerdict) {
 		t.Errorf("brief lacks acceptance, the executor's report or the verify command:\n%s", o.Prompt)
 	}
 	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
@@ -268,18 +269,85 @@ func TestMissionCodeTaskWithoutEvidenceIsGivenBack(t *testing.T) {
 
 func TestVerifierForPrefersAnotherReadyModel(t *testing.T) {
 	s := &Staffer{Roster: []Model{opus, haiku}, Lead: opus}
-	if m, same, _ := VerifierFor(s, haiku); m.Model != "opus" || same {
+	if m, same, _ := verifierOf(s, haiku); m.Model != "opus" || same {
 		t.Errorf("executor haiku: %+v %v", m, same)
 	}
-	if m, same, _ := VerifierFor(s, opus); m.Model != "haiku" || same {
+	if m, same, _ := verifierOf(s, opus); m.Model != "haiku" || same {
 		t.Errorf("executor opus: %+v %v", m, same)
 	}
-	if m, same, _ := VerifierFor(s, Model{}); m.Model != "haiku" || same {
+	if m, same, _ := verifierOf(s, Model{}); m.Model != "haiku" || same {
 		t.Errorf("unknown executor counts as the lead: %+v %v", m, same)
 	}
 	stale := haiku
 	stale.Stale = true
-	if m, same, _ := VerifierFor(&Staffer{Roster: []Model{opus, stale}, Lead: opus}, opus); m.Model != "opus" || !same {
+	if m, same, _ := verifierOf(&Staffer{Roster: []Model{opus, stale}, Lead: opus}, opus); m.Model != "opus" || !same {
 		t.Errorf("only the executor's model is ready: %+v %v", m, same)
+	}
+}
+
+// tooled is m taking caller tools at read and full access.
+func tooled(m Model) Model { m.CallerTools, m.CallerToolsFull = true, true; return m }
+
+// verifierOf is VerifierFor over the same staffer with every model taking caller tools (the shared
+// fixtures take none), so a test looks at the choice of model alone.
+func verifierOf(s *Staffer, executor Model) (Model, bool, error) {
+	c := *s
+	c.Roster = nil
+	for _, m := range s.Roster {
+		c.Roster = append(c.Roster, tooled(m))
+	}
+	c.Lead = tooled(s.Lead)
+	if executor.Runtime != "" {
+		executor = tooled(executor)
+	}
+	return VerifierFor(&c, executor, true)
+}
+
+// Only a model that takes caller tools where the verifier runs can record its verdict, so only such
+// a model is picked; with none the choice is refused.
+func TestVerifierForPicksOnlyAModelThatTakesTheVerdictTool(t *testing.T) {
+	readOnly := opus // takes caller tools at --access read only
+	readOnly.CallerTools = true
+	fullOnly := haiku // takes caller tools under full access only
+	fullOnly.CallerToolsFull = true
+	s := &Staffer{Roster: []Model{fullOnly, readOnly}, Lead: gpt}
+	if m, _, err := VerifierFor(s, gpt, true); err != nil || m.Key() != readOnly.Key() {
+		t.Errorf("with --access read: %s %v, want %s", m.Key(), err, readOnly.Key())
+	}
+	if m, _, err := VerifierFor(s, gpt, false); err != nil || m.Key() != fullOnly.Key() {
+		t.Errorf("without --access read (full access, confined otherwise): %s %v, want %s", m.Key(), err, fullOnly.Key())
+	}
+	_, _, err := VerifierFor(&Staffer{Roster: []Model{opus, haiku}, Lead: opus}, opus, true)
+	if !errors.Is(err, errNoVerdictModel) || !strings.Contains(err.Error(), "caller tools") {
+		t.Errorf("no model takes caller tools: %v", err)
+	}
+	// the executor's own model is the fallback only when it takes them
+	if m, same, err := VerifierFor(&Staffer{Roster: []Model{readOnly}, Lead: readOnly}, readOnly, true); err != nil || !same || m.Key() != readOnly.Key() {
+		t.Errorf("a lone executor that takes tools: %s %v %v", m.Key(), same, err)
+	}
+}
+
+// With no model that can record a verdict, mission_verify starts no verifier and spends no attempt:
+// the task is blocked for the person with the reason.
+func TestMissionVerifyWithNoVerdictModelBlocksForThePerson(t *testing.T) {
+	r := newRig(t, rigOpts{noTools: true})
+	a := r.add(spec{title: "a", files: "a.go"})
+	r.approve()
+	r.toReview(a.ID)
+	_, err := r.verify(a.ID)
+	if err == nil || !strings.Contains(err.Error(), "blocked for the person") || !strings.Contains(err.Error(), "caller tools") {
+		t.Fatalf("verify: %v", err)
+	}
+	if tk := r.task(a.ID); !tk.Blocked || tk.Verified || tk.Status != tasks.StatusReview {
+		t.Fatalf("task %+v: want blocked in Review", tk)
+	}
+	if n := r.verifierRuns(a.ID); n != 0 || r.noVerdictComments(a.ID) != 0 {
+		t.Fatalf("verifier runs %d, attempts %d: want none", n, r.noVerdictComments(a.ID))
+	}
+	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+	for _, e := range d.Events {
+		if e.Kind == "comment" && strings.Contains(e.Note, verifierStartedMarker) {
+			t.Fatalf("a verifier start was recorded: %+v", e)
+		}
 	}
 }

@@ -283,7 +283,7 @@ func TestDifferentFromAuthor(t *testing.T) {
 func TestTheVerifierDrawsFromTheReviewSet(t *testing.T) {
 	s := &Staffer{Roster: []Model{opus, haiku, gpt}, Lead: opus,
 		Purposes: map[string]agentpurposes.Setting{"review": set("any", "codex/gpt-5.5")}}
-	if m, same, _ := VerifierFor(s, opus); m.Key() != "codex/gpt-5.5" || same {
+	if m, same, _ := verifierOf(s, opus); m.Key() != "codex/gpt-5.5" || same {
 		t.Errorf("verifier = %s same=%v", m.Key(), same)
 	}
 	// Its own staffing still passes the set.
@@ -380,11 +380,11 @@ func TestASetNarrowedBetweenTwoSpawnsAppliesToTheSecond(t *testing.T) {
 		t.Errorf("a restored set: %s", st.Model.Key())
 	}
 	l.sets["review"] = set("any", "codex/gpt-5.5")
-	if m, _, err := VerifierFor(s, opus); err != nil || m.Key() != "codex/gpt-5.5" {
+	if m, _, err := verifierOf(s, opus); err != nil || m.Key() != "codex/gpt-5.5" {
 		t.Errorf("verifier = %s %v", m.Key(), err)
 	}
 	l.sets["review"] = set("any", "claude/haiku")
-	if m, _, err := VerifierFor(s, opus); err != nil || m.Key() != "claude/haiku" {
+	if m, _, err := verifierOf(s, opus); err != nil || m.Key() != "claude/haiku" {
 		t.Errorf("verifier after the change = %s %v", m.Key(), err)
 	}
 }
@@ -399,7 +399,7 @@ func TestARowCorruptedAfterTheFirstSpawnFailsClosed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "agent purposes reset PURPOSE") {
 		t.Errorf("an unreadable set spawned: %v", err)
 	}
-	if _, _, err := VerifierFor(s, opus); err == nil {
+	if _, _, err := verifierOf(s, opus); err == nil {
 		t.Error("the verifier chose a model while the sets were unreadable")
 	}
 }
@@ -492,12 +492,12 @@ func TestAStaleModelIsNeverStaffedUnderAPurposeSet(t *testing.T) {
 func TestNoAllowedVerifierIsAnErrorNotTheExecutor(t *testing.T) {
 	s := &Staffer{Roster: []Model{opus, haiku}, Lead: opus,
 		Purposes: map[string]agentpurposes.Setting{"review": set("any", "codex/gpt-5.5")}}
-	if m, same, err := VerifierFor(s, opus); err == nil || m.Runtime != "" {
+	if m, same, err := verifierOf(s, opus); err == nil || m.Runtime != "" {
 		t.Errorf("verifier = %s same=%v err=%v", m.Key(), same, err)
 	}
 	// The executor itself is fine when the set allows it and it is alone.
 	s.Purposes = map[string]agentpurposes.Setting{"review": set("any", "claude/opus")}
-	if m, same, err := VerifierFor(s, opus); err != nil || m.Key() != "claude/opus" || !same {
+	if m, same, err := verifierOf(s, opus); err != nil || m.Key() != "claude/opus" || !same {
 		t.Errorf("an allowed lone executor: %s same=%v err=%v", m.Key(), same, err)
 	}
 }
@@ -524,7 +524,7 @@ func TestAStaleModelIsNotTheFallbackOfAnyCaller(t *testing.T) {
 	}
 	// The verifier: the executor went stale, nothing else is validated.
 	s.Purposes = all
-	if m, _, err := VerifierFor(s, stale); err == nil {
+	if m, _, err := verifierOf(s, stale); err == nil {
 		t.Errorf("a stale executor verified its own task: %s", m.Key())
 	}
 	// A veteran whose model went stale does not run again under a restriction.
@@ -568,7 +568,7 @@ func TestDifferentFromAuthorRefusesWithoutTheFallback(t *testing.T) {
 	if _, err := one.Staff(context.Background(), SpawnRequest{Brief: reviewBrief, Runtime: "claude", Model: "opus"}); err == nil {
 		t.Error("naming the author's own model got around the rule")
 	}
-	if _, _, err := VerifierFor(one, opus); err != nil {
+	if _, _, err := verifierOf(one, opus); err != nil {
 		t.Fatal(err) // the choice is made by VerifierFor; the refusal is at staffing
 	}
 	diff.Fallback = agentpurposes.FallbackAny

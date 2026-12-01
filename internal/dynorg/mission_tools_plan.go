@@ -28,7 +28,8 @@ const (
 // IsMissionPlanTool says whether name is one of the tools above.
 func IsMissionPlanTool(name string) bool {
 	switch name {
-	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus:
+	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus,
+		ToolMissionTaskDropPropose:
 		return true
 	}
 	return false
@@ -95,6 +96,7 @@ func MissionPlanToolSpecs(m *MissionConfig) []monomind.ToolSpec {
 		monomind.ToolSpec{Name: ToolMissionReplan,
 			Description: "Revise the draft after the plan review: add tasks, split tasks and edit the title, notes or acceptance of tasks that have not begun, in one call, with a note on why. At most 2 review rounds; after that the plan stands for the operator.",
 			Schema:      obj(map[string]any{"note": str("Why the plan changes (the reviewer's points you accepted)."), "add": planTaskSchema(), "split": splitsSchema(), "edit": editsSchema()}, "note")},
+		missionDropToolSpec(),
 	)
 }
 
@@ -146,6 +148,8 @@ func (c *Conductor) handleMission(ctx context.Context, name string, args json.Ra
 		return c.missionStatus(ctx, m)
 	case ToolMissionReplan:
 		return c.missionReplan(ctx, m, args)
+	case ToolMissionTaskDropPropose:
+		return c.missionTaskDropPropose(ctx, m, args)
 	}
 	return "", fmt.Errorf("unknown org tool %q", name)
 }

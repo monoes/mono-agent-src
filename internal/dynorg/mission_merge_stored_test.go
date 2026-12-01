@@ -25,7 +25,7 @@ func branchWith(t *testing.T, repo, branch, file, text string) {
 }
 
 func (r *missionRig) isolatedConductor(repo, turn string) *Conductor {
-	c := New(tbg, Config{Cwd: repo, Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{opus}, Lead: opus},
+	c := New(tbg, Config{Cwd: repo, Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{tooled(opus)}, Lead: tooled(opus)},
 		ReadAccess: true, Exec: r.ex.exec, Emit: r.em, Missions: r.mc, Writers: WritersIsolated, TurnID: turn})
 	r.t.Cleanup(c.Close)
 	if !c.Isolated() {

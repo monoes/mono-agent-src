@@ -38,8 +38,12 @@ type TaskCounts struct {
 	Unknown    int // a status this code does not know
 	Blocked    int // open tasks (not done, not archived) flagged blocked
 	// Workable counts the tasks the lead can still move: not an epic, not done or archived, not blocked, and not verified
-	// and waiting in review (the settled test of the mission close). Zero means the mission has no unsettled work.
+	// and waiting in review (the settled test of the mission close), and not waiting on a blocked task. Zero means the mission
+	// has no work the lead can move.
 	Workable int
+	// Held counts the tasks that would be workable but wait, directly or through other tasks, on a blocked one
+	// (missionpursuit.HeldByBlockedCTE): nothing can start them until the person acts on the blocked task.
+	Held int
 	// NonEpic counts the tasks that are not epics and not archived: a mission with none has nothing to check.
 	NonEpic int
 }

@@ -22,6 +22,9 @@ import (
 // file secret store), the real finish engine, the boss registry of the database, and the ops package's enforcement. Fakes
 // are the model (monomind.Exec), the clock, and the kernel/service manager of wire_test.go.
 
+// judgeExec is the runner's exec as the judge calls it.
+type judgeExec = func(ctx context.Context, opts monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error)
+
 // fakeJudge answers the judging turns of the runner.
 type fakeJudge struct {
 	mu      sync.Mutex
@@ -86,6 +89,13 @@ func noHits(context.Context, string) ([]novelty.Hit, error) { return nil, nil }
 // epoch engine, whose timer counts from then.
 func newStratRig(t *testing.T, charter string, mut func(*StrategyHostDeps)) *stratRig {
 	t.Helper()
+	return newStratRigWith(t, charter, nil, mut)
+}
+
+// newStratRigWith is newStratRig with the judge's exec wrapped by wrap (nil: the fake judge as it is) and a quick watch of the
+// run's state for a judge call in flight.
+func newStratRigWith(t *testing.T, charter string, wrap func(judgeExec) judgeExec, mut func(*StrategyHostDeps)) *stratRig {
+	t.Helper()
 	fr := newFinRig(t, charter)
 	r := &stratRig{finRig: fr, clock: epoch.NewFakeClock(time.Unix(1_800_000_000, 0)), judge: &fakeJudge{status: types.CritProgressing}}
 	r.top = fr.topLead(t, "conv-boss")
@@ -93,7 +103,11 @@ func newStratRig(t *testing.T, charter string, mut func(*StrategyHostDeps)) *str
 	if err := fr.boss(t, r.top); err != nil {
 		t.Fatal(err)
 	}
-	d, err := fr.w.StrategyHostDeps(bg, StrategyExtras{JudgeExec: r.judge.exec, Clock: r.clock, Similar: noHits})
+	exec := judgeExec(r.judge.exec)
+	if wrap != nil {
+		exec = wrap(exec)
+	}
+	d, err := fr.w.StrategyHostDeps(bg, StrategyExtras{JudgeExec: exec, Clock: r.clock, Similar: noHits, JudgeStopPoll: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,10 +62,11 @@ func TestOnlyTheHostFlagWiringImportsTheJudgeModel(t *testing.T) {
 	}
 }
 
-// The cost context helper is the only seam between the judge model and the host's meter: two files use it.
+// The cost context helper is the only seam between a judge model and the meter that charges it: the pursuit's adapter and
+// meter, and the open-ended run's strategy judge, which is both adapter and meter for its run's budget (one file).
 func TestOnlyTheAdapterAndTheMeterUseTheCostContext(t *testing.T) {
 	got, visited := importersOf(t, "/internal/missionpursuit/judgecost", "internal/missionpursuit/judgecost/")
-	want := "internal/coderhost/pursuit_meter.go,internal/missionpursuit/judgemodel/judgemodel.go"
+	want := "internal/cli/doomsday/strategyengine.go,internal/coderhost/pursuit_meter.go,internal/missionpursuit/judgemodel/judgemodel.go"
 	if visited < 500 || strings.Join(got, ",") != want {
 		t.Fatalf("importers %v (visited %d), want %s", got, visited, want)
 	}

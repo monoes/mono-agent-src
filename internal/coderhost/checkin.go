@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -43,14 +44,39 @@ type snapshot struct {
 	// EnqFail marks a snapshot kept after a check-in that could not be queued: its changes are still unannounced, so
 	// the next try is by the timer (the interval), not at once by an event.
 	EnqFail bool `json:"enqFail,omitempty"`
+	// Rewake counts the wake-ups of a stuck mission lead with nothing changed since (checkin_rewake.go). It is kept
+	// here so a host restart neither resets nor loses it, and is not part of the change signal.
+	Rewake int `json:"rewake,omitempty"`
+	// Boss is the tree of an open-ended run's boss (checkin_boss.go), with its count of wakes that found nothing new.
+	Boss *bossFact `json:"boss,omitempty"`
+	// Wait says why a stuck lead that was due a retry was not woken (waitBudget: its turn would be refused). It is
+	// not part of the change signal.
+	Wait string `json:"wait,omitempty"`
 }
+
+// waitBudget is snapshot.Wait for a lead whose next turn the budget would refuse.
+const waitBudget = "budget"
 
 // checkinPass looks at every master once. It never runs a turn: it queues a send.
 func (h *Host) checkinPass(now time.Time) {
+	if err := h.Store.RaiseBlockedTaskItems(); err != nil {
+		h.logf("coder host: check-in: raising the blocked tasks' person items: %v", err)
+	}
 	sessions, err := h.Store.ListSessions("")
 	if err != nil {
 		h.logf("coder host: check-in: %v", err)
 		return
+	}
+	// A boss's conversation is checked in on by the boss's own rules while its run is running, and not at all after. When
+	// that does not read, every boss's conversation is left out of this pass (never looked at as an attended chat) and the
+	// others are still looked at; when not even that reads, the pass ends.
+	bosses, err := h.Store.bossRows("")
+	if err != nil {
+		h.logf("coder host: check-in: the bosses do not read: %v", err)
+		if bosses, err = h.Store.bossConversations(); err != nil {
+			h.logf("coder host: check-in: the bosses' conversations do not read: %v", err)
+			return
+		}
 	}
 	kids := map[string][]Session{}
 	for _, x := range sessions {
@@ -60,6 +86,12 @@ func (h *Host) checkinPass(now time.Time) {
 	}
 	for _, m := range sessions {
 		children := kids[m.ProfileID+"\x00"+m.ConversationID]
+		if boss, ok := bosses[m.ProfileID+"\x00"+m.ConversationID]; ok {
+			if boss != 0 {
+				h.bossCheckin(now, m, children, boss)
+			}
+			continue
+		}
 		if m.Role == "child" || (len(children) > 0 && m.Role != "master") {
 			continue
 		}
@@ -133,10 +165,10 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	if now.Sub(last) < MinCheckinGap || (!lastTurnEnd.IsZero() && now.Sub(lastTurnEnd) < MinCheckinGap) || !withinActiveHours(settings.ActiveHours, now) {
 		return
 	}
-	// Enough check-ins in a row with nobody having written to this master: it waits for a person.
-	if streak >= settings.CheckinLimit {
-		return
-	}
+	// Enough check-ins in a row with nobody having written to this master: it waits for a person (checkinLimitOf). A stuck
+	// lead that was woken as often as it may be is still reported first, so a low limit does not hide it.
+	atLimit, stop := h.Store.streakLimit(m.ProfileID, m.ConversationID, settings, streak)
+	atLimit = atLimit || stop != ""
 	withMission()
 	var before snapshot
 	_ = json.Unmarshal([]byte(prev.Snapshot), &before)
@@ -147,10 +179,49 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	interval := time.Duration(settings.CheckinMinutes) * time.Minute
 	due := settings.CheckinMinutes > 0 && now.Sub(last) >= interval && (!lastFailed || now.Sub(lastTurnEnd) >= interval)
 	changed := lookChanged(cur, prev.Snapshot)
+	// The stuck-lead count carries over an unchanged look; a change or a person's turn (streak 0) resets it.
+	if !changed && streak > 0 {
+		cur.Rewake = before.Rewake
+	}
+	if before.Rewake > 0 && cur.Rewake == 0 {
+		h.Store.dropStalled(m.ProfileID, m.ConversationID)
+	}
+	curJSON, _ = json.Marshal(cur)
+	stuck := settings.SkipIfUnchanged && settings.CheckinMinutes > 0 && !changed && len(events) == 0 && len(children) == 0 &&
+		!lastTurnEnd.IsZero() && cur.Mission.stuck()
+	rewake := false
 
+	if stuck && cur.Rewake >= MaxRewakes {
+		// Woken as often as it may be with nothing moving: it waits for the person, who is told.
+		if err := h.Store.raiseStalled(m.ProfileID, m.ConversationID, cur.Mission.Sess); err != nil {
+			h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+		}
+		if due && !lastFailed && !atLimit {
+			if err := remember(); err != nil {
+				h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+			}
+		}
+		return
+	}
+	if atLimit {
+		return
+	}
 	switch {
 	case len(events) > 0:
 	case due && (!settings.SkipIfUnchanged || changed):
+	case stuck && now.Sub(lastTurnEnd) >= RewakeBackoff[cur.Rewake]:
+		if _, _, err := h.Store.TurnCap(m.ProfileID, m.ConversationID); errors.Is(err, errBudgetUsedUp) {
+			// The turn would be refused: no retry is spent on it. The look records why the lead waits, and the
+			// retry comes once the budget allows a turn again.
+			cur.Wait = waitBudget
+			curJSON, _ = json.Marshal(cur)
+			h.logf("coder host: check-in for %s: the stuck lead is not woken: %v", m.ConversationID, err)
+			if err := remember(); err != nil {
+				h.logf("coder host: check-in for %s: %v", m.ConversationID, err)
+			}
+			return
+		}
+		rewake = true
 	case due && !lastFailed:
 		// Nothing changed and the settings say skip: this counts as a look.
 		if err := remember(); err != nil {
@@ -169,6 +240,11 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	reason := "scheduled"
 	if len(events) > 0 {
 		reason = strings.Join(events, ", ")
+	}
+	if rewake {
+		cur.Rewake++
+		curJSON, _ = json.Marshal(cur)
+		reason = fmt.Sprintf("no progress since the last check-in, retry %d of %d", cur.Rewake, MaxRewakes)
 	}
 	turn := make([]byte, 8)
 	_, _ = rand.Read(turn)
@@ -272,6 +348,18 @@ func digestText(reason string, s snapshot) string {
 	} else {
 		fmt.Fprintf(&b, "[CHECK-IN] Progress check (%s). The sessions you coordinate, as the host sees them now:\n", reason)
 	}
+	childLines(&b, s)
+	b.WriteString(missionLine(s.Mission))
+	if len(s.Children) == 0 {
+		b.WriteString("Read mission_status and move the open tasks forward. Do not redo finished work. This message was written by the host, not by the person.")
+		return b.String()
+	}
+	b.WriteString("Review them and give each the direction it needs. Do not redo finished work. This message was written by the host, not by the person or by any of these sessions.")
+	return b.String()
+}
+
+// childLines writes one line per child: its state, its last turn's status and what is queued for it.
+func childLines(b *strings.Builder, s snapshot) {
 	for _, c := range s.Children {
 		last := "no turn yet"
 		switch c.Status {
@@ -281,19 +369,12 @@ func digestText(reason string, s snapshot) string {
 		default:
 			last = "unknown"
 		}
-		fmt.Fprintf(&b, "- %s: %s; last turn %s; %d message(s) queued", c.ID, c.State, last, c.Queued)
+		fmt.Fprintf(b, "- %s: %s; last turn %s; %d message(s) queued", c.ID, c.State, last, c.Queued)
 		if c.Silent {
-			fmt.Fprintf(&b, "; no activity for %d min", c.SilentMi)
+			fmt.Fprintf(b, "; no activity for %d min", c.SilentMi)
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString(missionLine(s.Mission))
-	if len(s.Children) == 0 {
-		b.WriteString("Read mission_status and move the open tasks forward. Do not redo finished work. This message was written by the host, not by the person.")
-		return b.String()
-	}
-	b.WriteString("Review them and give each the direction it needs. Do not redo finished work. This message was written by the host, not by the person or by any of these sessions.")
-	return b.String()
 }
 
 // withinActiveHours says whether now falls in "HH:MM-HH:MM" (local time; a window

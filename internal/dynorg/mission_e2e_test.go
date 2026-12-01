@@ -86,7 +86,7 @@ func (e *e2eRig) exec(ctx context.Context, o monomind.ExecOptions, on func(monom
 }
 
 func (e *e2eRig) conductorOf(m *MissionConfig) *Conductor {
-	cfg := Config{Cwd: "/w", Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{opus, haiku}, Lead: opus},
+	cfg := Config{Cwd: "/w", Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{tooled(opus), tooled(haiku)}, Lead: tooled(opus)},
 		ReadAccess: true, Exec: e.exec, Emit: e.em, Missions: e.mc, Mission: m}
 	if e.repo != "" {
 		e.turns++
@@ -107,7 +107,7 @@ func newE2E(t *testing.T) *e2eRig {
 	store := tasks.NewStore(db)
 	r := &missionRig{t: t, db: db, store: store, clk: &missionClock{t: time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)}, ex: newGateExec(), em: &recEmitter{}}
 	store.SetClock(r.clk.now)
-	r.mc = &MissionRun{Store: store, ProfileID: "default", Tokens: agenttokens.NewStore(db), Poll: 10 * time.Millisecond, Lease: time.Minute}
+	r.mc = &MissionRun{Store: store, ProfileID: "default", Tokens: agenttokens.NewStore(db), Poll: 10 * time.Millisecond, Lease: time.Minute, Checks: &fakeChecks{}}
 	e := &e2eRig{missionRig: r}
 	// another conversation's mission, with a task ready to take
 	se, err := store.CreateSession(tbg, "default", tasks.SessionInput{Title: "someone else's", Goal: "g", ConversationID: "conv-other"}, operator)

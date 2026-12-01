@@ -538,8 +538,10 @@ task session person answer-ask
 task session person approve
 task session person ask
 task session person deny
+task session person drop
 task session person full
 task session person inbox
+task session person keep
 task session plan
 task session pursuit allow-unconfined-checks
 task session pursuit begin

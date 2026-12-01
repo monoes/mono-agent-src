@@ -268,7 +268,10 @@ func TestReportIsTheLastProseOfTheChildsNewestTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := mc.Report(context.Background(), m.master); got != "I changed a.go." {
+	if _, _, err := store.FinalizeTurn("default", m.master, "t-1", chatevents.StatusCompleted, "end_turn", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := mc.Report(context.Background(), m.master); got.Text != "I changed a.go." || !got.Completed() {
 		t.Fatalf("report = %q", got)
 	}
 	// A Stop's notice is the chat's newest turn, and still not the child's report.
@@ -276,11 +279,31 @@ func TestReportIsTheLastProseOfTheChildsNewestTurn(t *testing.T) {
 	if err := store.RecordSystemNotice("default", m.master, "doomsday.stopped", "Open-ended run stopped by you at T: stopped"); err != nil {
 		t.Fatal(err)
 	}
-	if got := mc.Report(context.Background(), m.master); got != "I changed a.go." {
+	if got := mc.Report(context.Background(), m.master); got.Text != "I changed a.go." || !got.Completed() {
 		t.Fatalf("report after a system notice = %q", got)
 	}
-	if got := mc.Report(context.Background(), "no-such"); got != "" {
+	if got := mc.Report(context.Background(), "no-such"); got != (dynorg.ChildReport{}) {
 		t.Fatalf("report of nothing = %q", got)
+	}
+}
+
+// A turn that failed, was stopped or never finished is not the child's report: its prose is no result.
+func TestReportOfATurnThatDidNotCompleteIsNoResult(t *testing.T) {
+	m := newMasterTurn(t)
+	mc := missionReady(t, m)
+	store := openTestChatStore(t, m.dbPath)
+	if _, _, err := store.CreateTurn(m.master, "default", "t-1", "inst", "p"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendEvent("default", m.master, "t-1", chatevents.EventAssistantDelta, chatevents.AssistantDeltaPayload{PartID: "p1", Text: "All done, the tests pass."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.FinalizeTurn("default", m.master, "t-1", chatevents.StatusFailed, "the runtime stopped: rate limited", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	got := mc.Report(context.Background(), m.master)
+	if got.Completed() || got.Status != "failed" || got.Reason != "the runtime stopped: rate limited" || got.Text != "All done, the tests pass." {
+		t.Fatalf("a failed turn's report = %+v", got)
 	}
 }
 
