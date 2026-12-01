@@ -18,6 +18,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/workflowio"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -396,8 +397,12 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		// prompt-injected instruction hidden in one could otherwise
 		// try to walk the model into running something well outside
 		// what "help me create an org" ever needs.
-		opts.AllowBashPrefixes = chatBashPrefixes
+		opts.AllowBashPrefixes = chatShellPrefixes(wantRuns)
 		systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
+		if !wantRuns {
+			opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
+			systemPromptParts = append(systemPromptParts, chatNoRunsBashPrompt)
+		}
 	}
 	// Only the EMPTY case gets extra framing. An earlier version also
 	// added a "you might have no tools, be careful" caution AND a
