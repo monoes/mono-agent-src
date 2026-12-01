@@ -45,7 +45,8 @@ var helperActions = map[string]func(ctx context.Context, h *HybridWorkflowStore,
 		return h.SetWorkflowActive(WithApproval(ctx), "wf-c", round%2 == 0)
 	},
 	"delete": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
-		return h.DeleteWorkflow(ctx, "wf-c")
+		// An approved workflow is the operator's to delete.
+		return h.DeleteWorkflow(WithApproval(ctx), "wf-c")
 	},
 	"update": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
 		cur.Description = "updated-" + os.Getenv("WF_HELPER_VALUE")

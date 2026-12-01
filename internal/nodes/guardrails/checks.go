@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // ── keywords ────────────────────────────────────────────────────────────
@@ -193,22 +195,25 @@ func (r urlRules) checkURL(raw string) string {
 }
 
 func (r urlRules) hostAllowed(u *url.URL) bool {
-	host := strings.ToLower(u.Hostname())
+	// ASCII case only: Unicode lowercasing would make an allowed name of another one (credhttp.LowerHost).
+	host := credhttp.LowerHost(u.Hostname())
 	for _, entry := range r.allowed {
-		entry = strings.ToLower(strings.TrimSpace(entry))
+		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		if strings.Contains(entry, "://") {
 			a, err := url.Parse(entry)
-			if err != nil || strings.ToLower(a.Hostname()) != host {
+			if err != nil || credhttp.LowerHost(a.Hostname()) != host {
 				continue
 			}
-			if a.Path == "" || a.Path == "/" || strings.HasPrefix(u.Path, a.Path) {
+			// The entry's path is read in lowercase, as before.
+			if p := strings.ToLower(a.Path); p == "" || p == "/" || strings.HasPrefix(u.Path, p) {
 				return true
 			}
 			continue
 		}
+		entry = credhttp.LowerHost(entry)
 		if _, cidr, err := net.ParseCIDR(entry); err == nil {
 			if ip := net.ParseIP(host); ip != nil && cidr.Contains(ip) {
 				return true

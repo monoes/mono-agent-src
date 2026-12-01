@@ -65,6 +65,11 @@ func canonHost(host string) (string, bool) {
 	return strings.TrimRight(h, "."), ok
 }
 
+// CanonicalHost is host in the form the browser resolves it and rules match
+// on (asciiHost, trailing dots trimmed); ok is false for a name the browser
+// could read differently.
+func CanonicalHost(host string) (string, bool) { return canonHost(host) }
+
 // canonOrigin is u's origin in matching form: scheme://canonHost[:port],
 // the scheme's default port dropped.
 func canonOrigin(u *url.URL) (string, bool) {
