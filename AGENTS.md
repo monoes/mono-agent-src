@@ -832,7 +832,8 @@ dangerous calls.
     unredacted outputs;
   - `http.request` and `http.graphql` resolve their address per item, so in
     a run nobody approved every request keeps a saved connection to the
-    connection's own hosts (`workflow.CredentialSendGuard`; a new node with
+    connection's own hosts over a verified certificate
+    (`workflow.CredentialSendGuard`; a new node with
     a per-item destination fails
     `internal/noderegistry/credential_hosts_test.go` without it). An
     approved workflow's address is checked as written;

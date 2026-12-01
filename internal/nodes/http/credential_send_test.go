@@ -3,8 +3,10 @@ package httpnodes
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -154,5 +156,41 @@ func TestCredentialSendGuard(t *testing.T) {
 	}
 	if workflow.CredentialSendGuard(unapproved(), &RequestNode{}, map[string]interface{}{"url": "https://evil.io"}) != nil {
 		t.Error("a step with no connection is guarded")
+	}
+}
+
+// In a run nobody approved, a step carrying a saved connection sends nothing
+// with certificate checks off; a step without one, and an approved run, do.
+func TestUnapprovedCredentialIsNotSentOverAnUncheckedCertificate(t *testing.T) {
+	var arrived atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		arrived.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	for _, node := range []workflow.NodeExecutor{&RequestNode{}, &GraphQLNode{}} {
+		config := func(with bool, flag interface{}) map[string]interface{} {
+			cfg := map[string]interface{}{"url": srv.URL, "endpoint": srv.URL, "query": "{ a }", "allow_unauthorized_certs": flag}
+			if with {
+				cfg["credential_id"] = "conn-1"
+				cfg["credential"] = map[string]interface{}{"access_token": "tok", "base_url": srv.URL}
+			}
+			return cfg
+		}
+		for _, flag := range []interface{}{true, "true"} {
+			_, errs := executeCtx(t, unapproved(), node, config(true, flag))
+			if len(errs) != 1 || !strings.Contains(errs[0].JSON["error"].(string), "certificate") || arrived.Load() != 0 {
+				t.Errorf("%s, flag %v: %v, %d request(s) arrived", node.Type(), flag, errs, arrived.Load())
+			}
+		}
+		for name, run := range map[string]func() []workflow.Item{
+			"unapproved without a connection": func() []workflow.Item { _, e := executeCtx(t, unapproved(), node, config(false, true)); return e },
+			"approved with one":               func() []workflow.Item { _, e := execute(t, node, config(true, true)); return e },
+		} {
+			if errs := run(); len(errs) != 0 || arrived.Swap(0) != 1 {
+				t.Errorf("%s, %s: %v", node.Type(), name, errs)
+			}
+		}
 	}
 }

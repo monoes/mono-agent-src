@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -44,6 +46,9 @@ func CredentialSendGuard(ctx context.Context, executor NodeExecutor, config map[
 		}
 		for _, h := range hosts {
 			to := map[string]interface{}{key: u.Scheme + "://" + h}
+			for _, k := range []string{"allow_unauthorized_certs", "reject_unauthorized"} {
+				to[k] = config[k]
+			}
 			if proxy != nil {
 				to["proxy"] = proxy.String()
 			}
@@ -53,4 +58,51 @@ func CredentialSendGuard(ctx context.Context, executor NodeExecutor, config map[
 		}
 		return nil
 	}
+}
+
+// refuseUncheckedCertificate refuses use, in a step nobody approved, when config
+// or the connection itself turns certificate checks off: whoever answers for the
+// host would get the secret. A value that cannot be read as true or false counts
+// as turning them off.
+func refuseUncheckedCertificate(use *CredentialUse, config map[string]interface{}) error {
+	if use == nil {
+		return nil
+	}
+	field := ""
+	for _, from := range []map[string]interface{}{config, use.Data} {
+		if on, set := configFlagValue(from["allow_unauthorized_certs"]); set && on {
+			field = "allow_unauthorized_certs"
+		}
+		if on, set := configFlagValue(from["reject_unauthorized"]); set && !on {
+			field = "reject_unauthorized"
+		}
+	}
+	if field == "" {
+		return nil
+	}
+	return fmt.Errorf("%q: in a workflow you haven't approved, or a step an AI runs on its own, the saved connection %q goes only over a verified certificate (turn certificate checks back on): %w",
+		field, use.Name, ErrCredentialDestination)
+}
+
+// configFlagValue reads a true/false config value; set is false for an absent or
+// empty one. Anything else unreadable is true.
+func configFlagValue(v interface{}) (on, set bool) {
+	switch t := v.(type) {
+	case nil:
+		return false, false
+	case bool:
+		return t, true
+	case float64:
+		return t != 0, true
+	case int:
+		return t != 0, true
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return false, false
+		}
+		b, err := strconv.ParseBool(strings.ToLower(s))
+		return err != nil || b, true
+	}
+	return true, true
 }
