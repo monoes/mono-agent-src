@@ -296,7 +296,7 @@ type SubmitTarget struct {
 	// focuses.
 	Says  bool        `json:"says,omitempty"`
 	Field bool        `json:"field,omitempty"`
-	Form   FormSummary `json:"form"`
+	Form  FormSummary `json:"form"`
 }
 
 // ProbeSubmit reports whether clicking selector is submit-like: an
