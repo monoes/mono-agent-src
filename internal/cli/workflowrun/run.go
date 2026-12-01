@@ -187,7 +187,8 @@ func (d Deps) newTemplatesRunCmd() *cobra.Command {
 			}
 			if !keep {
 				defer func() {
-					if err := engine.DeleteWorkflow(context.Background(), wf.ID); err != nil {
+					// The user's own cleanup carries their approval, which their approved, active workflow needs.
+					if err := engine.DeleteWorkflow(actx, wf.ID); err != nil {
 						fmt.Fprintf(os.Stderr, "warning: could not delete temporary workflow %s: %v\n", wf.ID, err)
 					}
 				}()
