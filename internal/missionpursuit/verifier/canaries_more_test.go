@@ -164,3 +164,37 @@ func TestSecretProbesOfAFolderThatHoldsTheScratchBase(t *testing.T) {
 		t.Fatalf("a linked secret folder: probes %v, want both forms", got)
 	}
 }
+
+// Hiding a secret folder does not hide a file it only links to: C4 probes the target of a link inside it (a database or a
+// credentials file kept elsewhere), but not one in the system's own folders, which every unit shows and which is no secret.
+func TestSecretProbesFollowLinksOutOfASecretFolder(t *testing.T) {
+	home := t.TempDir()
+	app := filepath.Join(home, ".monoagent")
+	if err := os.Mkdir(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(t.TempDir(), "monoagent.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(db, filepath.Join(app, "monoagent.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share", filepath.Join(app, "share")); err != nil {
+		t.Fatal(err)
+	}
+	rdb, _ := filepath.EvalSymlinks(db)
+	got := secretProbes(app, filepath.Join(t.TempDir(), "scratch"))
+	if strings.Join(got, ",") != app+","+rdb {
+		t.Fatalf("probes %v, want the folder and the database it links to", got)
+	}
+	// a scratch folder that holds the way to the work area: its entries are probed where they lie too
+	scratch := filepath.Join(app, "scratch", "acceptance")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got = secretProbes(app, scratch)
+	if !strings.Contains(","+strings.Join(got, ",")+",", ","+rdb+",") {
+		t.Fatalf("probes %v, want the linked database where it lies", got)
+	}
+}

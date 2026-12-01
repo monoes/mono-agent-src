@@ -89,21 +89,36 @@ func startAcceptanceProbe(ctx context.Context, scratch string, logf func(string,
 	}
 	go func() {
 		// The probe runs the canaries a check runs before its commands (SelfTest), so it says ok only where a check can run.
-		next := acceptanceSandbox{State: sandboxOK}
-		conf, err := buildConfiner(ctx, scratch)
-		if err == nil {
-			err = conf.SelfTest(ctx)
+		// A failure is probed again every probeRetry: a self test that failed once (a slow or busy computer) does not take
+		// the checks away until the host restarts.
+		for {
+			next := acceptanceSandbox{State: sandboxOK}
+			conf, err := buildConfiner(ctx, scratch)
+			if err == nil {
+				err = conf.SelfTest(ctx)
+			}
+			if err != nil {
+				next = acceptanceSandbox{State: sandboxUnavailable, Reason: boundReason(err.Error())}
+				logf("coder host: no sandbox for mission acceptance commands: %s", next.Reason)
+			}
+			p.mu.Lock()
+			p.cur = next
+			p.mu.Unlock()
+			if err == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(probeRetry):
+			}
 		}
-		if err != nil {
-			next = acceptanceSandbox{State: sandboxUnavailable, Reason: boundReason(err.Error())}
-			logf("coder host: no sandbox for mission acceptance commands: %s", next.Reason)
-		}
-		p.mu.Lock()
-		p.cur = next
-		p.mu.Unlock()
 	}()
 	return p
 }
+
+// probeRetry is how long the host waits before probing a sandbox that failed again; a variable for tests.
+var probeRetry = 10 * time.Minute
 
 func (p *hostSandboxProbe) status() *acceptanceSandbox {
 	p.mu.Lock()

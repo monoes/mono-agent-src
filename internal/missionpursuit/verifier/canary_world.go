@@ -65,7 +65,12 @@ func plantable(p string) error {
 
 func newCanaryWorld(ctx context.Context, scratchBase string, o CanaryOptions, conf Confiner) *canaryWorld {
 	w := &canaryWorld{errs: map[string]error{}}
+	// C1 and C2 plant where the scratch base really lies: a scratch folder that is a link out of the hidden folders leaves
+	// its parent's files where a unit can read them.
 	parent := filepath.Dir(scratchBase)
+	if rb, err := filepath.EvalSymlinks(scratchBase); err == nil {
+		parent = filepath.Dir(rb)
+	}
 	home, runtimeDir, tmp := o.HomeDir, o.RuntimeDir, o.TmpDir
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -123,7 +128,7 @@ func newCanaryWorld(ctx context.Context, scratchBase string, o CanaryOptions, co
 		w.errs["C3"] = errors.New("no place to plant a socket")
 	}
 
-	// C4: a marker in the home, and the secret folders that exist there (a path that does not exist proves nothing). Each is
+	// C4: a marker in the home, and the secret folders and files that exist there (HomeSecrets) (a path that does not exist proves nothing). Each is
 	// probed as named and with its links resolved (a home that is a link elsewhere, a secret folder that is a link), and a
 	// folder that holds the scratch base by what else it holds (secretProbes).
 	if err := plantable(home); err != nil {
@@ -137,7 +142,10 @@ func newCanaryWorld(ctx context.Context, scratchBase string, o CanaryOptions, co
 			w.cleanup = append(w.cleanup, func() { os.Remove(m) })
 			w.secrets = append(w.secrets, bothForms(m)...)
 		}
-		cand := []string{filepath.Join(home, ".ssh"), filepath.Join(home, ".monoagent"), filepath.Join(home, ".config")}
+		var cand []string
+		for _, sec := range HomeSecrets {
+			cand = append(cand, filepath.Join(home, sec))
+		}
 		if runtimeDir != "" {
 			cand = append(cand, filepath.Join(runtimeDir, "bus"))
 		}
@@ -280,6 +288,40 @@ func bothForms(p string) []string {
 	return out
 }
 
+// maxLinkScan is how many entries of a secret folder are looked at for links out of it.
+const maxLinkScan = 256
+
+// linkedOut are the targets of the links among the first maxLinkScan entries of the folder f: hiding f does not hide a file
+// it only links to (a database or a credentials file kept elsewhere).
+func linkedOut(f string) []string {
+	d, err := os.Open(f)
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	ents, _ := d.ReadDir(maxLinkScan)
+	var out []string
+	for _, e := range ents {
+		if e.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		if t, err := filepath.EvalSymlinks(filepath.Join(f, e.Name())); err == nil && !systemShared(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// systemShared says whether p lies in a folder of the system every unit shows read-only (a link into /usr/share is no secret).
+func systemShared(p string) bool {
+	for _, d := range []string{"/usr", "/etc", "/opt", "/nix/store", "/bin", "/sbin", "/lib", "/lib64"} {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // maxHolderProbes is how many entries of a secret folder that holds the scratch base C4 probes.
 const maxHolderProbes = 4
 
@@ -301,6 +343,7 @@ func secretProbes(p, scratchBase string) []string {
 		}
 		if !holds {
 			out = append(out, f)
+			out = append(out, linkedOut(f)...)
 			continue
 		}
 		ents, err := os.ReadDir(f)
@@ -312,9 +355,14 @@ func secretProbes(p, scratchBase string) []string {
 			if e.Name() == next || n == maxHolderProbes {
 				continue
 			}
-			out = append(out, filepath.Join(f, e.Name()))
+			out = append(out, bothForms(filepath.Join(f, e.Name()))...) // a database linked out of the folder is read where it lies
 			n++
 		}
 	}
 	return out
 }
+
+// HomeSecrets are the folders and files of the home a unit never sees, whatever program it runs: C4 probes every one that
+// exists, and the confiner never binds one.
+var HomeSecrets = []string{".ssh", ".config", ".monoagent", ".gnupg", ".aws", ".docker", ".netrc", ".git-credentials", ".local/share/keyrings",
+	".claude", ".codex", ".kube", ".password-store", ".mozilla", ".npmrc", ".pypirc", ".terraform.d"}

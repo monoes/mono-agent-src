@@ -156,6 +156,31 @@ func TestTheHostsProbeRunsTheSelfTest(t *testing.T) {
 	}
 }
 
+// A probe that failed is tried again, so one failed self test does not take the checks away until the host restarts.
+func TestAFailedHostProbeIsTriedAgain(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the probe answers at once off Linux")
+	}
+	oldBuild, oldRetry := buildConfiner, probeRetry
+	t.Cleanup(func() { buildConfiner, probeRetry = oldBuild, oldRetry })
+	probeRetry = time.Millisecond
+	fake := &verifier.FakeConfiner{}
+	var builds int32
+	buildConfiner = func(context.Context, string) (verifier.Confiner, error) {
+		if atomic.AddInt32(&builds, 1) == 1 {
+			return nil, errors.New("the self test timed out")
+		}
+		return fake, nil
+	}
+	p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+	for i := 0; p.status().State != sandboxOK && i < 2000; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	if s := p.status(); s.State != sandboxOK || atomic.LoadInt32(&builds) != 2 {
+		t.Fatalf("probe %+v after %d builds: a failed probe was not tried again", s, atomic.LoadInt32(&builds))
+	}
+}
+
 // A build that timed out is not the turn's answer: it is not cached, it says the check may pass later, and the next check
 // builds again.
 func TestATimedOutConfinerBuildIsRetriedNotCached(t *testing.T) {
