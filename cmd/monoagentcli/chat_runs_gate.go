@@ -10,9 +10,10 @@ import (
 )
 
 // installChatRunsGate refuses a chat turn that was started without run
-// execution (operator.ChatWithoutRuns) every command but those that read or
-// stop (operator.ChatNoRunsCommand): its shell must not do what its tools
-// refuse. A group, which only prints its help, is left alone.
+// execution (operator.ChatWithoutRuns) every command but those that read, stop
+// or change something that starts nothing (operator.ChatNoRunsCommand): its
+// shell must not do what its tools refuse. A group, which only prints its help,
+// is left alone.
 func installChatRunsGate(root *cobra.Command) {
 	for _, c := range root.Commands() {
 		gateChatRuns(c, root.Name()+" ")
@@ -34,9 +35,9 @@ func gateChatRuns(c *cobra.Command, rootPrefix string) {
 			allowed, _ = cmd.Flags().GetBool(flag)
 		}
 		if !allowed && operator.ChatWithoutRuns() {
-			return errInvalidInput("%q is refused: this chat was started without run execution, so its shell only reads and stops. "+
-				"Use the chat's tools, or ask the user to restart the chat with runs enabled (CLI: --tools monoagent,runs; "+
-				"app: the run-execution setting) or to run it in their own terminal", path)
+			return errInvalidInput("%q is refused: this chat was started without run execution, and this command starts, arms or wakes "+
+				"a run, or has not been cleared for such a chat. Ask the user to restart the chat with runs enabled (CLI: --tools "+
+				"monoagent,runs; app: the run-execution setting) or to run it in their own terminal", path)
 		}
 		if runE != nil {
 			return runE(cmd, args)

@@ -398,11 +398,10 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		// try to walk the model into running something well outside
 		// what "help me create an org" ever needs.
 		opts.AllowBashPrefixes = chatShellPrefixes(wantRuns)
-		if wantRuns {
-			systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
-		} else {
+		systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
+		if !wantRuns {
 			opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
-			systemPromptParts = append(systemPromptParts, chatNoRunsBashPrompt(projectRoot, profileID))
+			systemPromptParts = append(systemPromptParts, chatNoRunsNote)
 		}
 	}
 	// Only the EMPTY case gets extra framing. An earlier version also

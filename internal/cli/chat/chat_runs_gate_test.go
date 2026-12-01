@@ -70,19 +70,18 @@ var chatRunShellCommands = []string{
 	"monoagentcli org deny x r a",
 	"monoagentcli org gate-reject x gate-1",
 	"monoagentcli org chat deny x gate-1",
-	"monoagentcli org create-json x --json {}",
 	"monoagentcli org reload x",
-	"monoagentcli workflow create x",
-	"monoagentcli workflow save --file x",
-	"monoagentcli workflow import --file x",
 	"monoagentcli workflow generate x",
-	"monoagentcli workflow versions restore x 1",
-	"monoagentcli workflow versions prune x",
 	"monomind org deny x r a",
 	"monomind org gate-reject x g",
 	"monomind org reload x",
-	"monomind org memory rollback x r",
-	"monomind org delete x",
+	"monoagentcli workflow migrate",
+	"monoagentcli org legacy move x",
+	"monoagentcli org automation-role add x",
+	"monomind org mark-complete x",
+	"monomind org migrate x",
+	"monoagentcli org sign x",
+	"monoagentcli org budget x",
 	"monoagentcli org answer x q yes",
 	"monoagentcli org chat answer x q -- yes",
 	"monoagentcli org chat dismiss x q",
@@ -100,20 +99,46 @@ func TestChatShellWithoutRuns(t *testing.T) {
 			t.Errorf("the shell admits %q", c)
 		}
 	}
-	// It still reads and stops.
+	// It still reads, stops and builds.
 	for _, c := range []string{
 		"monoagentcli workflow list", "monoagentcli workflow get abc", "monoagentcli workflow node list abc",
 		"monoagentcli workflow templates list", "monoagentcli workflow executions abc", "monoagentcli workflow deactivate abc",
+		"monoagentcli workflow create n --profile p", "monoagentcli workflow node add abc", "monoagentcli workflow save --file f",
+		"monoagentcli workflow import --file f", "monoagentcli workflow versions abc", "monoagentcli workflow --help",
+		"monoagentcli workflow run --dry-run abc", "monoagentcli org run --dry-run x", "monoagentcli org serve --stop",
 		"monoagentcli org list", "monoagentcli org chat history x", "monoagentcli org stop x", "monoagentcli org group status x",
-		"monoagentcli org group stop x", "monomind org list", "monomind org stop x",
+		"monoagentcli org group stop x", "monoagentcli org create-json n", "monoagentcli org rename a b", "monoagentcli org delete x",
+		"monomind org list", "monomind org stop x", "monomind org delete x",
 	} {
 		if !admits(prefixes, c) {
 			t.Errorf("the shell denies %q", c)
 		}
 	}
+	// Never more than the shell of a chat with runs.
+	for _, p := range prefixes {
+		if !admits(chatBashPrefixes, p) {
+			t.Errorf("the shell admits %q, which a chat with runs does not", p)
+		}
+	}
+	// No command listed as refused gets through a prefix.
+	listed, err := os.ReadFile(filepath.Join("..", "..", "..", "cmd", "monoagentcli", "testdata", "chat_runs_refused.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(listed), "\n") {
+		if (strings.HasPrefix(line, "org ") || strings.HasPrefix(line, "workflow ")) && admits(prefixes, "monoagentcli "+line) {
+			t.Errorf("the shell admits the refused %q", line)
+		}
+	}
+	// Each write is a command the shell had before.
+	for _, p := range operator.ChatNoRunsWrites() {
+		if !admits(chatBashPrefixes, "monoagentcli "+p) {
+			t.Errorf("%q is cleared as a write but a chat's shell never had it", p)
+		}
+	}
 	// The commands the prompt names are ones it admits.
-	for _, c := range promptCommand.FindAllString(chatNoRunsBashPrompt("/home/u/project", "p"), -1) {
-		if !admits(prefixes, c) {
+	for _, c := range promptCommand.FindAllString(chatBashPrompt("/home/u/project", "p")+chatNoRunsNote, -1) {
+		if !admits(prefixes, c) && admits(chatBashPrefixes, c) {
 			t.Errorf("the prompt shows %q, which the shell denies", c)
 		}
 	}

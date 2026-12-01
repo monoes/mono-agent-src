@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/cli/orgenv"
 	"github.com/monoes/mono-agent/internal/cli/profilegate"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/operator"
@@ -103,8 +107,7 @@ func TestAChatWithoutRunsCannotRunAWorkflowFromItsShell(t *testing.T) {
 }
 
 // Whatever can start, wake or arm a run is refused to a chat without run
-// execution, before it opens or starts anything, and so is every change: its
-// shell only reads and stops.
+// execution, before it opens or starts anything.
 func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 	home, cfg := persistTestEnv(t)
 	chatShell(t, false)
@@ -114,11 +117,8 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"workflow", "evaluate", "x"},
 		{"workflow", "templates", "run", "x"},
 		{"workflow", "activate", "x"},
-		{"workflow", "create", "armed", "--active"},
-		{"workflow", "save", "--file", "x.json"},
-		{"workflow", "import", "--file", "x.json"},
 		{"workflow", "generate", "x"},
-		{"workflow", "versions", "restore", "x", "1"},
+		{"workflow", "migrate"},
 		{"node", "run", "core.set"},
 		{"org", "run", "x"},
 		{"org", "serve"},
@@ -132,8 +132,12 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"org", "deny", "x", "role", "act"},
 		{"org", "gate-reject", "x", "gate-1"},
 		{"org", "chat", "deny", "x", "gate-1"},
-		{"org", "create-json", "x", "--json", "{}"},
 		{"org", "reload", "x"},
+		{"org", "legacy", "move", "x"},
+		{"org", "automation-role", "add", "x", "--alias", "a", "--reports-to", "boss"},
+		{"org", "automation-role", "rotate", "x", "--role", "r"},
+		{"org", "run", "x", "--dry-run=false"},
+		{"org", "serve", "--stop", "--stop=false"},
 		{"daemon"},
 		{"record", "replay", "x"},
 		{"automation", "test", "x"},
@@ -190,11 +194,13 @@ func TestEveryCommandIsClassifiedForAChatWithoutRuns(t *testing.T) {
 		seen[path] = true
 		flag, allowed := operator.ChatNoRunsCommand(path)
 		switch {
+		case slices.Contains(operator.ChatNoRunsClassTwice(), path):
+			t.Errorf("%q is classified both as a read and as a write", path)
 		case allowed && refused[path]:
 			t.Errorf("%q is both allowed and listed as refused", path)
 		case !allowed && !refused[path]:
-			t.Errorf("%q is not classified for a chat without run execution: add it to operator.chatNoRunsCommands only if it "+
-				"reads or stops something, else to testdata/chat_runs_refused.txt", path)
+			t.Errorf("%q is not classified for a chat without run execution: add it to operator.chatNoRunsReads if it only reads "+
+				"or stops, to chatNoRunsWrites only if what it changes can't start, arm or wake a run, else to testdata/chat_runs_refused.txt", path)
 		case flag != "" && c.Flags().Lookup(flag) == nil:
 			t.Errorf("%q has no --%s", path, flag)
 		}
@@ -205,5 +211,89 @@ func TestEveryCommandIsClassifiedForAChatWithoutRuns(t *testing.T) {
 		if !seen[path] {
 			t.Errorf("%q is allowed but names no command", path)
 		}
+	}
+}
+
+// A chat without run execution still builds through its shell what it could
+// before, and nothing it builds is switched on.
+func TestAChatWithoutRunsStillBuildsFromItsShell(t *testing.T) {
+	home, cfg := persistTestEnv(t)
+	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
+	prev := orgenv.SigningOn
+	t.Cleanup(func() { orgenv.SigningOn = prev })
+	orgenv.SigningOn = func(context.Context, string) bool { return true }
+	chatShell(t, false)
+	do := func(args ...string) string {
+		t.Helper()
+		out, err := chatCLI(t, home, cfg.DBPath, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	id := func(out string) string {
+		t.Helper()
+		var v struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(out), &v); err != nil || v.ID == "" {
+			t.Fatalf("no id in %q (%v)", out, err)
+		}
+		return v.ID
+	}
+	file := func(name, doc string) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	wf := id(do("workflow", "create", "built", "--json"))
+	start := id(do("workflow", "node", "add", wf, "--type", "trigger.manual", "--name", "Start", "--json"))
+	set := id(do("workflow", "node", "add", wf, "--type", "core.set", "--name", "Set", "--json"))
+	do("workflow", "connect", wf, "--from", start+":main", "--to", set+":main")
+	do("workflow", "node", "set", wf, set, "--name", "Renamed")
+	do("workflow", "node", "remove", wf, set)
+	do("workflow", "validate", wf)
+	armed := `{"name":%q,"is_active":true,"nodes":[{"id":"t","type":"trigger.schedule","name":"S","config":{"cron":"* * * * *"}}],"connections":[]}`
+	do("workflow", "save", "--file", file("save.json", fmt.Sprintf(armed, "saved")))
+	do("workflow", "import", "--file", file("import.json", fmt.Sprintf(armed, "imported")))
+	do("workflow", "create", "asked-active", "--active")
+	do("workflow", "templates", "use", workflow.ListTemplates()[0].ID)
+	do("workflow", "delete", wf, "--yes")
+
+	do("org", "create-json", "team", "--json", `{"name":"team","goal":"g","status":"stopped","schedule":"1h","roles":[{"id":"boss","title":"Boss","type":"coordinator","reports_to":null}]}`)
+	do("org", "rename", "team", "crew")
+
+	db, err := storage.NewDatabase(cfg.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var total, active int
+	if err := db.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(is_active), 0) FROM workflows`).Scan(&total, &active); err != nil {
+		t.Fatal(err)
+	}
+	if total < 4 || active != 0 {
+		t.Errorf("%d workflows, %d switched on; want at least 4 and none", total, active)
+	}
+	files, err := filepath.Glob(filepath.Join(home, ".monoagent", "workflows", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflow files (%v)", err)
+	}
+	for _, f := range files {
+		var doc struct {
+			IsActive bool `json:"is_active"`
+		}
+		b, err := os.ReadFile(f)
+		if err != nil || json.Unmarshal(b, &doc) != nil || doc.IsActive {
+			t.Errorf("%s: switched on or unreadable (%v)", f, err)
+		}
+	}
+
+	// Where monomind runs unsigned orgs, writing one is refused.
+	orgenv.SigningOn = func(context.Context, string) bool { return false }
+	if out, err := chatCLI(t, home, cfg.DBPath, "org", "create-json", "old", "--json", `{"name":"old"}`); err == nil || !strings.Contains(err.Error(), "without run execution") {
+		t.Errorf("create-json on an old monomind: %v\n%s", err, out)
 	}
 }

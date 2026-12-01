@@ -1,5 +1,5 @@
 # Commands a chat without run execution is refused (chat_runs_gate.go), one path per line below monoagentcli.
-# A command that only reads or stops belongs in operator.chatNoRunsCommands instead.
+# A command that only reads or stops, or changes something that starts nothing, goes into operator's maps instead.
 account login
 account logout
 account status
@@ -362,10 +362,7 @@ nodejs status
 nodejs update
 org answer
 org approve
-org automation add
-org automation remove
 org automation-role add
-org automation-role remove
 org automation-role rotate
 org autonomy resume
 org autonomy set
@@ -374,22 +371,16 @@ org chat approve
 org chat deny
 org chat dismiss
 org chat send
-org create-json
-org delete
 org deny
 org gate-approve
 org gate-reject
 org grant add
-org grant remove
 org group start
 org legacy move
 org proposal confirm
 org proposal create
 org proposal decline
-org reconcile
-org reconcile-doc
 org reload
-org rename
 org resume
 org role set-access
 org send
@@ -574,21 +565,9 @@ task verify
 update
 workflow activate
 workflow apply-fix
-workflow connect
-workflow create
-workflow delete
-workflow disconnect
 workflow evaluate
 workflow generate
-workflow import
 workflow migrate
-workflow node add
-workflow node remove
-workflow node set
 workflow retry
-workflow save
 workflow save-draft
 workflow templates run
-workflow templates use
-workflow versions prune
-workflow versions restore
