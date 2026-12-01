@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/extension"
@@ -34,20 +33,6 @@ const (
 	ViaType   = "type"
 	ViaSelect = "select"
 )
-
-// submitWords are the words a click is held for (probeSubmitJS).
-var submitWords = regexp.MustCompile(`(?i)\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b`)
-
-// SubmitWords reports whether any of texts says submit, send, post, publish,
-// pay, buy, confirm, order, sign up or apply.
-func SubmitWords(texts ...string) bool {
-	for _, t := range texts {
-		if submitWords.MatchString(t) {
-			return true
-		}
-	}
-	return false
-}
 
 // lineBreaks are the characters a page may take for a new line.
 const lineBreaks = "\n\r\v\f\u0085\u2028\u2029"
@@ -111,8 +96,10 @@ type heldAction struct {
 	append        bool     // ViaType, ViaSelect
 }
 
+// digest binds an approval to the action, the page, the element and what it
+// holds, and to the label and value of every option it chooses.
 func (a heldAction) digest(t actTarget, pageURL string) string {
-	raw, _ := json.Marshal([]any{a.via, a.selector, a.key, a.text, a.values, a.append, t.Digest, pagePath(pageURL)})
+	raw, _ := json.Marshal([]any{a.via, a.selector, a.key, a.text, a.values, a.append, t.Digest, t.Choices, pagePath(pageURL)})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -254,8 +241,9 @@ func (s *Session) GuardChoice(ctx context.Context, db *sql.DB, selector string, 
 }
 
 // PerformHeld does what an approved Enter, text or choice item holds, once the
-// tab is still on its page and the element still holds what was approved. A
-// form submit the action itself sets off is let through once. Errors wrapping
+// tab is still on its page and the element still holds what was approved. The
+// approval is for that action only: on a gated tab the submit guard is armed,
+// so a form submit it sets off is held for its own approval. Errors wrapping
 // ErrNotSent reached nothing on the page.
 func (s *Session) PerformHeld(it SubmitItem, via string) error {
 	if it.Via != via {
@@ -285,17 +273,10 @@ func (s *Session) PerformHeld(it SubmitItem, via string) error {
 			return fmt.Errorf("%w: the item holds no Enter", ErrNotSent)
 		}
 	}
-	p := s.Page()
-	if _, err := p.SubmitGuard(extension.SubmitGuardArm); err != nil {
-		return fmt.Errorf("%w: arming the page's submit guard: %v", ErrNotSent, err)
-	}
-	// Whatever happens, an allowance the page did not use goes.
-	defer func() {
-		_, _ = p.SubmitGuard(extension.SubmitGuardDisarm)
-		_, _ = p.SubmitGuard(extension.SubmitGuardArm)
-	}()
-	if _, err := p.SubmitGuardAllowOnce(0, ""); err != nil {
-		return fmt.Errorf("%w: letting its submit through: %v", ErrNotSent, err)
+	if s.Gated() {
+		if err := s.arm(); err != nil {
+			return fmt.Errorf("%w: %v", ErrNotSent, err)
+		}
 	}
 	switch a.via {
 	case ViaEnter:

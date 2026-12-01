@@ -93,9 +93,33 @@
     setter.call(el, value);
   }
 
-  // The words a click is held for (internal/browserctl submitWords): on a page
-  // that saves by itself, choosing such an option is sending.
-  const SUBMIT_WORDS = /\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i;
+  // The words a click is held for: on a page that saves by itself, choosing such
+  // an option is sending. The list and the test are internal/browserctl's
+  // (holdwords.go, pagejs/holdwords.js); a test compares them.
+  const HOLD_WORDS = new Set([
+    "submit", "submits", "submitted", "submitting", "resubmit", "resubmits", "resubmitted", "resubmitting",
+    "send", "sends", "sent", "sending", "resend", "resends", "resent", "resending",
+    "post", "posts", "posted", "posting", "repost", "reposts", "reposted", "reposting",
+    "publish", "publishes", "published", "publishing", "republish", "republishes", "republished", "republishing",
+    "unpublish", "unpublishes", "unpublished", "unpublishing",
+    "pay", "pays", "paid", "paying", "repay", "prepay",
+    "buy", "buys", "bought", "buying",
+    "confirm", "confirms", "confirmed", "confirming",
+    "order", "orders", "ordered", "ordering", "reorder", "reorders", "reordered", "reordering",
+    "apply", "applies", "applied", "applying", "reapply",
+    "signup", "signups", "signedup", "signingup", "signsup",
+  ]);
+  const holdsWord = (text) => {
+    // Invisible characters (a zero-width space, a soft hyphen) hide no word.
+    const s = String(text == null ? "" : text).replace(/\p{Cf}/gu, "");
+    if (/\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(s)) return true;
+    // Words are runs of letters, in camel case apart too: send_now, publishNow.
+    const apart = s.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2");
+    return [s, apart].some((t) => {
+      const words = t.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+      return words.some((w, i) => HOLD_WORDS.has(w) || (/^sign(s|ed|ing)?$/.test(w) && words[i + 1] === "up"));
+    });
+  };
   // The characters a page may take for a new line.
   const LINE_BREAKS = /\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g;
 
@@ -114,7 +138,7 @@
       if (el.tagName === "SELECT") {
         const opt = Array.from(el.options).find((o) => clean(o.text) === v.value);
         if (!opt) continue;
-        if (guarded && (SUBMIT_WORDS.test(clean(opt.text)) || SUBMIT_WORDS.test(opt.value))) {
+        if (guarded && [opt.text, opt.label, opt.value].some(holdsWord)) {
           held++;
           continue;
         }
@@ -178,5 +202,5 @@
     return { attached };
   }
 
-  root.MonoFormPage = { scan, apply, scanFiles, applyFiles };
+  root.MonoFormPage = { scan, apply, scanFiles, applyFiles, holdsWord };
 })(globalThis);

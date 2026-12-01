@@ -72,8 +72,9 @@ ACTING ON THE PAGE
   browser select <selector> <option>...     choose in a <select>, by value or label: {selected}. An agent on
                                             a page that is not local: choosing an option whose label or value
                                             says submit, send, post, publish, pay, buy, confirm, order, sign up
-                                            or apply waits for approval (a page may save it at once); then
-                                            browser select --hil <id>
+                                            or apply, in any form (published, sending, send_now, sendNow),
+                                            waits for approval (a page may save it at once); then
+                                            browser select --hil <id>. A click's text is judged the same way
   browser hover <sel>                       move the pointer over it (menus that open on hover)
   browser scroll [<sel>] [--by N | --to top|bottom]
                                             the page (default: 600 px down); <sel>: bring it into view,
@@ -230,7 +231,8 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   way, before the key is pressed. So are the other things a page's own scripts
   can send on: any other Enter, a text with a line break and a dropdown choice
   that says send, publish and the like (browser press|type|select --hil <id>,
-  once, while the element still holds what was approved). A submit the guard
+  once, while the element still holds what was approved; a form submit that
+  action sets off waits for its own approval). A submit the guard
   blocked another way (a page script, eval) is reported the same way by the next
   command. The item (workflow browser.submit) shows the
   origin, URL, form fields (passwords and card numbers masked), a screenshot
@@ -260,7 +262,7 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
 
   On a page that is not local, an AI-started browser.jev run types no line break
   (it is made a space) and ends blocked rather than choose a dropdown or menu
-  option that says send, publish and the like.
+  option, menu item, radio button or box that says send, publish and the like.
 
   browser.jev with tab_id continues on a tab that is already open (one browser
   commands prepared): nothing is navigated, the tab stays, and url must be on the

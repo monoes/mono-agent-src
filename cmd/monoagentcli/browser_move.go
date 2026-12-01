@@ -30,7 +30,8 @@ func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
 			"selector matches; a multi-select takes several. Custom drop-downs that are not a\n" +
 			"<select> are opened and picked with click. Run by an agent on a page that is not\n" +
 			"local, choosing an option saying submit/send/post/publish/pay/buy/confirm/order/\n" +
-			"sign up/apply (a page may save it at once) waits for approval (exit 3); then run\n" +
+			"sign up/apply, in any form (a page may save it at once), waits for approval (exit 3);\n" +
+			"then run\n" +
 			"`browser select --hil <id>`.",
 		Example: `  monoagentcli --profile <id> browser select "#country" Germany
   monoagentcli --profile <id> browser select --ref r1a2b-3 "Next week"`,

@@ -353,6 +353,16 @@ describe("page_action_page.js in a browser", { skip, concurrency: 1 }, () => {
     assert.equal((await run("select", "Action", "Keep")).ok, true, "a harmless option still works");
   });
 
+  it("click holds back the sending verbs in any of their forms, joined or in camel case", async () => {
+    await open(`<!doctype html><meta charset=utf-8><body>
+<button type=button id=a>Published</button><button type=button id=b aria-label="send_now">Go</button>
+<button type=button id=c>sendNow</button><button type=button id=d>Sent</button><button type=button id=e>Draft</button>
+<script>window.__log = []; document.addEventListener("click", (ev) => window.__log.push("CLICKED " + ev.target.id), true);</script>`);
+    for (const target of ["Published", "send_now", "sendNow", "Sent"]) assert.equal((await run("click", target)).code, "submit_blocked", target);
+    assert.deepEqual(await log("CLICKED"), []);
+    assert.equal((await run("click", "Draft")).ok, true);
+  });
+
   it("check resolves its box by the label, never by proximity: one label cannot tick a box beside it", async () => {
     await open(CONSENT);
     const out = await run("check", "Marketing emails");

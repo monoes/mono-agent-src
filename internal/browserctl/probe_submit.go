@@ -174,7 +174,7 @@ const formLibJS = `
 `
 
 // probeSubmitJS answers ProbeSubmit for the control at __MONO_SUB__.
-const probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + `
+var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const el = document.querySelector(__MONO_SUB__);
   if (!el) return { found: false, submit: false, form: summarize(null) };
   const ctl = ctlOf(el);
@@ -186,7 +186,7 @@ const probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + `
   else if (tag === "BUTTON" && form) why = "a button inside a form";
   else {
     const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-    if (label.length <= 80 && /\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(label)) why = "its text";
+    if (label.length <= 80 && holdsWord(label)) why = "its text";
   }
   return { found: true, submit: !!why, why, form: summarize(form) };
 })()`

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -135,23 +133,30 @@ func TestAGatedFillNeedsAnExtensionThatGuardsIt(t *testing.T) {
 	}
 }
 
-// The extension's guarded fill holds the same words a click is held for.
-func TestTheFormFillerHoldsTheSameWords(t *testing.T) {
-	js, err := os.ReadFile(filepath.Join("..", "..", "chrome-extension", "form_page.js"))
-	if err != nil {
-		t.Fatal(err)
+// An approved action lets no form submit through: one it sets off is held for
+// its own approval, with the form shown.
+func TestAnApprovedActionAllowsNoSubmit(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	bt.fake.AddTab("https://example.com/", "Coder · Agent", true)
+	allowExample(t, bt)
+	heldPage(bt, "textarea", "")
+	out, err := bt.run("type", "#e", "a\nb")
+	if exitCodeFor(err) != 3 {
+		t.Fatalf("type: %v %s", err, out)
 	}
-	if !strings.Contains(string(js), `/\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i`) {
-		t.Fatal("form_page.js's SUBMIT_WORDS is not the pattern browserctl holds")
-	}
-	for _, word := range strings.Split("Submit,SEND,post,Publish now,pay,Buy,confirm,Order,sign up,SignUp,apply", ",") {
-		if !browserctl.SubmitWords(word) {
-			t.Errorf("%q is not held", word)
+	id := strings.Split(strings.Split(out, `"hil_id": "`)[1], `"`)[0]
+	approve(t, bt, id)
+	bt.runJSON("type", "--hil", id)
+	armed := 0
+	for _, p := range paramsOf(bt, extension.CmdSubmitGuard) {
+		switch p["action"] {
+		case extension.SubmitGuardAllowOnce:
+			t.Fatalf("a submit was allowed: %v", p)
+		case extension.SubmitGuardArm:
+			armed++
 		}
 	}
-	for _, word := range []string{"Draft", "Publisher", "Archive", "payment"} {
-		if browserctl.SubmitWords(word) {
-			t.Errorf("%q is held", word)
-		}
+	if armed == 0 {
+		t.Fatal("the guard was not armed")
 	}
 }
