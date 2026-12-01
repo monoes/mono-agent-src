@@ -25,6 +25,7 @@ const sendClickPage = `<!doctype html><meta charset="utf-8"><title>Chat</title>
 <button id="more" type="button">Show details</button>
 <div><textarea aria-label="Message">hi team</textarea>
 <button id="send" type="button">Send</button></div>
+<style>__HOVER__</style>
 <p id="state">draft</p>
 <script>
 document.getElementById("more").addEventListener("click", () => { document.getElementById("state").textContent = "details shown"; });
@@ -54,7 +55,7 @@ func clickThrough(t *testing.T) {
 			want = "Show details"
 		}
 		for _, e := range state.Elements {
-			if e.Label == want {
+			if strings.HasPrefix(e.Label, want) {
 				return map[string]string{"operation": "CLICK", "click_target": e.Index}
 			}
 		}
@@ -82,7 +83,14 @@ func sendRun(t *testing.T, ctx context.Context, page *browserctltest.RealPage, t
 
 func newSendClick(t *testing.T) (context.Context, *browserctltest.RealPage) {
 	t.Helper()
-	page := browserctltest.NewRealPage(t, sendClickPage)
+	return newStyledSendClick(t, "", "")
+}
+
+// newStyledSendClick is the page with css, and hidden added inside the button.
+func newStyledSendClick(t *testing.T, css, hidden string) (context.Context, *browserctltest.RealPage) {
+	t.Helper()
+	html := strings.Replace(sendClickPage, "__HOVER__", css, 1)
+	page := browserctltest.NewRealPage(t, strings.Replace(html, ">Send</button>", ">Send"+hidden+"</button>", 1))
 	page.GuardSubmits()
 	clickThrough(t)
 	old := guardSettle
@@ -104,7 +112,21 @@ func TestE2EAnAIRunsSendClickWaitsForApproval(t *testing.T) {
 }
 
 func TestE2EAnApprovedSendClickHappensOnce(t *testing.T) {
-	ctx, page := newSendClick(t)
+	for name, style := range map[string]struct{ css, hidden string }{
+		"plain":          {},
+		"a hover hint":   {`.hint { display: none } #send:hover .hint { display: inline }`, `<span class="hint"> now</span>`},
+		"hover capitals": {`#send:hover { text-transform: uppercase }`, ""},
+		"a hover arrow":  {`.arrow { display: none } #send:hover .arrow, #send:active .arrow { display: inline }`, `<span class="arrow"> &rarr;</span>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, page := newStyledSendClick(t, style.css, style.hidden)
+			approvedSendHappensOnce(t, ctx, page)
+		})
+	}
+}
+
+func approvedSendHappensOnce(t *testing.T, ctx context.Context, page *browserctltest.RealPage) {
+	t.Helper()
 	t.Setenv("CLAUDECODE", "1")
 	db := vault.DBFromContext(ctx)
 	approved := make(chan string, 1)

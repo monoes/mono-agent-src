@@ -34,5 +34,6 @@
   }
   return { found: true, selector: A.selector || cssPath(el), kind, label: maskCards(nameOf(el)).slice(0, 200),
     value: shownValue.slice(0, 2000), choices,
-    digest: sha256(JSON.stringify([signature(el), content, el.checked == null ? null : !!el.checked,
+    // Bound by the document, not by what a style shows of it (domText).
+    digest: sha256(JSON.stringify([signature(el), editor ? domText(el) : content, el.checked == null ? null : !!el.checked,
       el.form ? digestOf(el.form, null) : ""])) };

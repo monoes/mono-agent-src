@@ -47,6 +47,8 @@ class El {
     Object.assign(this, props || {});
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  get textContent() { return [this.innerText, ...this.kids.map((k) => k.textContent)].join(""); }
+  get childNodes() { return [...(this.innerText ? [{ nodeType: 3, nodeValue: this.innerText }] : []), ...this.kids]; }
   add(child) { child.parentElement = this; this.kids.push(child); return child; }
   get previousElementSibling() {
     const sibs = this.parentElement ? this.parentElement.kids : [];
@@ -123,6 +125,7 @@ const document = {
     const id = s.slice(1); const all = []; const walk = (n) => { if (n.id === id) all.push(n); n.kids.forEach(walk); }; walk(html); return all;
   },
   elementFromPoint: () => hit,
+  getElementById: (id) => document.querySelectorAll("#" + id)[0] || null,
 };
 const field = (form, tag, attrs, props) => { const f = form.add(new El(tag, attrs, props)); f.form = form; f.labels = []; return f; };
 

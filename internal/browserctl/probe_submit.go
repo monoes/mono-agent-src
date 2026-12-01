@@ -66,9 +66,27 @@ const formLibJS = `
     for (const e of elementsOf(form)) if (!out.includes(e)) out.push(e);
     return out;
   };
+  // A digest reads the document, never what is rendered (innerText): a style
+  // for :hover, :focus or :active, text-transform, generated content and
+  // animations change what shows, not what is approved.
+  const spaced = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+  // domText is what an editor holds: its text, hidden parts too, its line and
+  // block breaks, and its images.
+  const domText = (root) => {
+    let out = "";
+    const walk = (n) => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || n.tagName === "STYLE" || n.tagName === "SCRIPT") return;
+      if (/^(BR|P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|TABLE|TR|HR)$/.test(n.tagName)) out += "\n<" + n.tagName + ">";
+      if (n.tagName === "IMG") out += "<IMG " + (n.getAttribute("src") || "") + " " + (n.getAttribute("alt") || "") + ">";
+      for (const k of n.childNodes) walk(k);
+    };
+    for (const k of root.childNodes) walk(k);
+    return out;
+  };
   // stateOf is what a field holds, for the digest.
   const stateOf = (e) => [e.tagName, String(e.type || ""), e.name || "", e.id || "",
-    editable(e) ? String(e.innerText || "") : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
+    editable(e) ? domText(e) : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
     !!e.checked, e.tagName === "SELECT" ? Array.from(e.selectedOptions || []).map((o) => o.value) : null];
   const summarize = (form) => {
     if (!form) return { action: "", method: "", fields: [] };
@@ -144,8 +162,18 @@ const formLibJS = `
     (e.tagName === "INPUT" && /^(text|search|email|url|tel|number|password|)$/i.test(e.type || ""));
   const digestOf = (form, ctl) => {
     const attr = (el, a) => (el && el.getAttribute(a)) || "";
-    // What a person reads on the control: relabelled, it is another one.
-    const labelOf = (el) => [String(el.innerText || "").trim().slice(0, 200), attr(el, "aria-label")];
+    // What names the control: relabelled, it is another one. Its text (hidden
+    // parts too), aria-label and aria-labelledby, image names, and the title
+    // of one that says nothing else (tooltip scripts move a title aside).
+    const labelOf = (el) => {
+      const text = spaced(el.textContent), aria = attr(el, "aria-label");
+      const by = attr(el, "aria-labelledby").split(/\s+/).map((id) => (id ? document.getElementById(id) : null))
+        .filter(Boolean).map((n) => spaced(n.textContent));
+      const alts = Array.from(el.querySelectorAll("img[alt]"), (i) => i.getAttribute("alt"));
+      const said = text || aria || by.length || alts.length || el.value;
+      const title = said ? "" : attr(el, "title") || attr(el, "data-original-title") || attr(el, "data-bs-original-title");
+      return [text, aria, attr(el, "alt"), by, alts, title];
+    };
     if (form) {
       const sub = ctl && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") ? ctl : null;
       let fd;
