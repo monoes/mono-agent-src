@@ -4054,7 +4054,8 @@ read with `text|html|attr|count` and `observe` (numbered elements, then
 (Enter, Space) and `dialog accept` wait for approval where a submit would,
 and on a real site every agent Enter, a typed line break and a "Publish"-like
 dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
-agent site rules.
+agent site rules, and mask secrets as the reads do (`capture page` leaves out
+`page.mhtml` and `page.pdf`; its screenshot is not masked).
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
@@ -4177,7 +4178,10 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   else status `blocked`) and the goal goes on; rejected, status
   `blocked`; still pending at the node's timeout, status `awaiting_approval`
   with `hil_id` and `tab_id`, and the tab stays open for `browser submit
-  --hil`. A run that can't arm the guard fails. Runs the user starts behave
+  --hil`. On such a page a click on any control whose label says submit,
+  send, post, publish and the like (outside a form too) waits the same way
+  before it is made, and an approved one is clicked once.
+  A run that can't arm the guard fails. Runs the user starts behave
   as before. The run also follows its kind's level, on its start URL and on
   every page it reaches: an agent's shell is `coder`, `org` or `other` (a
   daemon reads the kind from `_ai_caller`; an unknown mark is `other`), a

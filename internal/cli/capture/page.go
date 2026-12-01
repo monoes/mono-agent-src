@@ -43,7 +43,9 @@ func (d Deps) newCapturePageCmd() *cobra.Command {
 			"\n" +
 			"With no --tab, the active tab is captured. Run by an agent, the browser rules\n" +
 			"apply (`browser permissions`): only a page it may drive is captured, and with no\n" +
-			"--tab the tab its browser commands use, not the one on screen.\n" +
+			"--tab the tab its browser commands use, not the one on screen. Secrets are masked\n" +
+			"as in its reads, page.mhtml and page.pdf are left out, and the screenshot is not\n" +
+			"masked.\n" +
 			"Formats the page cannot produce\n" +
 			"are reported as warnings and simply left out of the envelope; the capture\n" +
 			"still lands.",

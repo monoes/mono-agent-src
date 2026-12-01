@@ -70,3 +70,31 @@ func TestCaptureStreamFailsWhenItsBrowserDisconnects(t *testing.T) {
 		t.Fatal("the capture kept waiting after its browser disconnected")
 	}
 }
+
+// A browser that disconnects between being chosen and the command being
+// written is the same disconnect, not a bare socket error: for a capture and
+// for any other command.
+func TestACommandWriteThatFindsTheBrowserGoneSaysSo(t *testing.T) {
+	srv, _, _, _ := startStatusTestServer(t)
+	_, id := mintRestricted(t, instA, "p-a")
+	target := Target{Instance: instA, Profile: "p-a"}
+	for name, send := range map[string]func() error{
+		"capture": func() error {
+			_, err := srv.CapturePage(CaptureRequest{Inbox: t.TempDir(), Target: target, Timeout: time.Minute})
+			return err
+		},
+		"command": func() error {
+			_, err := srv.SendCommandTo(target, &Command{Type: CmdCreateTab}, time.Minute)
+			return err
+		},
+	} {
+		_, conn := fakeBrowser(t, srv, id, instA, "p-a")
+		beforeDeliver = func() { _ = conn.Close() }
+		err := send()
+		beforeDeliver = nil
+		if !errors.Is(err, ErrBrowserGone) || !strings.Contains(err.Error(), "disconnected") {
+			t.Errorf("%s: err = %v, want ErrBrowserGone naming the disconnect", name, err)
+		}
+		waitNoBrowsers(t, srv, time.Second)
+	}
+}

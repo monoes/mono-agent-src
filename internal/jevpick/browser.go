@@ -262,6 +262,33 @@ func (b *Browser) Act(ctx context.Context, page *PageState, a *Action, text stri
 	return err
 }
 
+// Selector is a CSS selector for observed node (its id when unique, else a
+// path of nth-of-type steps); ErrStale when the node is gone.
+func (b *Browser) Selector(node int) (string, error) {
+	var sel string
+	if err := b.Evaluate(fmt.Sprintf("(%s)(%d)", selectorJS, node), false, &sel); err != nil {
+		return "", err
+	}
+	if sel == "" {
+		return "", ErrStale
+	}
+	return sel, nil
+}
+
+const selectorJS = `node => {
+  let n=window.__jevFast?.nodes.get(node);
+  if (!n?.isConnected) return '';
+  const parts=[];
+  while (n && n.nodeType===1 && n!==document.documentElement) {
+    if (n.id && document.querySelectorAll('#'+CSS.escape(n.id)).length===1) { parts.unshift('#'+CSS.escape(n.id)); break; }
+    let i=1, s=n;
+    while ((s=s.previousElementSibling)) if (s.tagName===n.tagName) i++;
+    parts.unshift(n.tagName.toLowerCase()+':nth-of-type('+i+')');
+    n=n.parentElement;
+  }
+  return parts.join(' > ');
+}`
+
 // resolveTargetJS re-resolves the observed node, rejects disabled, hidden,
 // off-screen or covered targets, performs a native <select> in place, and
 // returns the click point for everything else.

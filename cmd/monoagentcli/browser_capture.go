@@ -48,7 +48,8 @@ func agentCapture(cfg *globalConfig) func(*cobra.Command) (*capturecli.AgentCapt
 
 // agentRenderHTML is `crawl <url>` for an agent: the page is opened as its
 // `browser open` would (refused where that is, before and after any redirect),
-// read once it has rendered, and closed.
+// read once it has rendered, with secrets masked as its html reads mask them,
+// and closed.
 func agentRenderHTML(ctx context.Context, cfg *globalConfig, rawURL string, wait time.Duration) (string, error) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(ctx)
@@ -71,10 +72,9 @@ func agentRenderHTML(ctx context.Context, cfg *globalConfig, rawURL string, wait
 	if err := r.s.UseTab(id); err != nil {
 		return "", r.err(err)
 	}
-	res, err := r.s.Page().EvalCDP("document.documentElement.outerHTML")
+	html, err := r.s.MaskedHTML()
 	if err != nil {
 		return "", r.err(err)
 	}
-	html, _ := res.(string)
 	return html, nil
 }

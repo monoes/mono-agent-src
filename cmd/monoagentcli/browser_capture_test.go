@@ -96,7 +96,8 @@ func TestAnAgentsCrawlFollowsTheBrowserRules(t *testing.T) {
 	evals := 0
 	bt.fake.On("eval_cdp", func(*extension.Command) (any, error) {
 		evals++
-		return map[string]any{"result": "<html>ok</html>"}, nil
+		return map[string]any{"result": map[string]any{"title": "T", "matches": 1,
+			"items": []any{map[string]any{"t": "body", "c": []any{map[string]any{"x": "ok"}}}}}}, nil
 	})
 	render := renderHTML(bt.cfg)
 	if _, err := render(t.Context(), "https://bank.example/account", 0); jsonCode(err) != "origin_not_allowed" || len(bt.fake.Calls()) != 0 {
@@ -106,7 +107,7 @@ func TestAnAgentsCrawlFollowsTheBrowserRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	html, err := render(t.Context(), "https://example.com/", 0)
-	if err != nil || html != "<html>ok</html>" || evals != 1 {
+	if err != nil || !strings.Contains(html, "<title>T</title></head><body>ok</body>") || evals != 1 {
 		t.Fatalf("an allowed site: %q %v", html, err)
 	}
 	if n := len(paramsOf(bt, extension.CmdCloseTab)); n != 1 {
@@ -118,5 +119,21 @@ func TestAnAgentsCrawlFollowsTheBrowserRules(t *testing.T) {
 	})
 	if _, err := render(t.Context(), "https://example.com/login", 0); jsonCode(err) != "origin_not_allowed" || evals != 1 {
 		t.Fatalf("a redirect: %v, reads %d", err, evals)
+	}
+}
+
+// An agent's capture is asked to mask secrets, by an extension that can.
+func TestAnAgentsCaptureMasksSecrets(t *testing.T) {
+	bt := newBrowserTest(t, true)
+	bt.fake.AddTab("http://localhost:3000/", "Coder · Agent", true)
+	if _, err := bt.runCapture(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bt.fake.Captures(); len(got) != 1 || !got[0].MaskSecrets {
+		t.Fatalf("capture = %+v", got)
+	}
+	bt.fake.Version = "1.14.0"
+	if _, err := bt.runCapture(); jsonCode(err) != "extension_outdated" || len(bt.fake.Captures()) != 1 {
+		t.Fatalf("an extension that cannot mask: %v", err)
 	}
 }

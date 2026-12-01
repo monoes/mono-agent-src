@@ -62,7 +62,7 @@
   // html: a tree the CLI writes out; hidden elements and code are left out.
   let nodes = 0;
   const tree = (node) => {
-    if (left <= 0 || nodes > 5000) { out.truncated = true; return null; }
+    if (left <= 0 || nodes > (A.nodes || 5000)) { out.truncated = true; return null; }
     if (node.nodeType === 3) {
       const parent = node.parentElement || (node.getRootNode() || {}).host;
       const t = maskCards(node.textContent.replace(/\s+/g, " "));

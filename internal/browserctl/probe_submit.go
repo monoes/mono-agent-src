@@ -144,6 +144,8 @@ const formLibJS = `
     (e.tagName === "INPUT" && /^(text|search|email|url|tel|number|password|)$/i.test(e.type || ""));
   const digestOf = (form, ctl) => {
     const attr = (el, a) => (el && el.getAttribute(a)) || "";
+    // What a person reads on the control: relabelled, it is another one.
+    const labelOf = (el) => [String(el.innerText || "").trim().slice(0, 200), attr(el, "aria-label")];
     if (form) {
       const sub = ctl && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") ? ctl : null;
       let fd;
@@ -154,7 +156,7 @@ const formLibJS = `
         action: new URL(attr(sub, "formaction") || attr(form, "action") || "", location.href).href,
         method: (attr(sub, "formmethod") || attr(form, "method") || "get").toLowerCase(),
         enctype: (attr(sub, "formenctype") || attr(form, "enctype") || "").toLowerCase(),
-        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
         entries,
         // Also the fields FormData leaves out: nameless inputs a script
         // reads (React), rich-text editors, unchecked boxes.
@@ -167,7 +169,7 @@ const formLibJS = `
     const holds = (b) => Array.from(b.querySelectorAll(FIELDS)).some((e) => texty(e) && (e.compareDocumentPosition(ctl) & 4));
     while (box && box !== document.body && !holds(box)) box = box.parentElement;
     return sha256(JSON.stringify({
-      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
       fields: box ? Array.from(box.querySelectorAll(FIELDS)).map(stateOf) : [],
     }));
   };
@@ -181,14 +183,14 @@ var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const form = ctl.form || ctl.closest("form");
   const tag = ctl.tagName;
   const type = (ctl.getAttribute("type") || "").toLowerCase();
+  const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
+  const says = label.length <= 80 && holdsWord(label);
   let why = "";
   if ((tag === "INPUT" || tag === "BUTTON") && (type === "submit" || type === "image")) why = "type=submit";
   else if (tag === "BUTTON" && form) why = "a button inside a form";
-  else {
-    const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-    if (label.length <= 80 && holdsWord(label)) why = "its text";
-  }
-  return { found: true, submit: !!why, why, form: summarize(form) };
+  else if (says) why = "its text";
+  const field = texty(ctl);
+  return { found: true, submit: !!why, why, says, field, form: summarize(form) };
 })()`
 
 // holdJS reads what a held submit is bound to: the form at __MONO_FORM__ (none

@@ -288,10 +288,15 @@ func setSubmitScreenshot(ctx context.Context, db *sql.DB, profile, id, path stri
 
 // SubmitTarget is what a click on selector would do to a form.
 type SubmitTarget struct {
-	Found  bool        `json:"found"`
-	Submit bool        `json:"submit"`
-	Why    string      `json:"why,omitempty"`
-	Form   FormSummary `json:"form"`
+	Found  bool   `json:"found"`
+	Submit bool   `json:"submit"`
+	Why    string `json:"why,omitempty"`
+	// Says: the control's own label says a word a click is held for, whatever
+	// kind of control it is. Field: it is a text field, which a click only
+	// focuses.
+	Says  bool        `json:"says,omitempty"`
+	Field bool        `json:"field,omitempty"`
+	Form  FormSummary `json:"form"`
 }
 
 // ProbeSubmit reports whether clicking selector is submit-like: an
@@ -299,8 +304,13 @@ type SubmitTarget struct {
 // says submit, send, post, publish, pay, buy, confirm, order, sign up or
 // apply. The form it would send is summarized with sensitive values masked.
 func (s *Session) ProbeSubmit(selector string) (SubmitTarget, error) {
+	return ProbeControl(s.Page(), selector)
+}
+
+// ProbeControl is ProbeSubmit on a page that has no session.
+func ProbeControl(p *extension.ExtensionPage, selector string) (SubmitTarget, error) {
 	var t SubmitTarget
-	res, err := evalIsolated(s.Page(), pageScript(probeSubmitJS, "", selector, ""))
+	res, err := evalIsolated(p, pageScript(probeSubmitJS, "", selector, ""))
 	if err != nil {
 		return t, err
 	}

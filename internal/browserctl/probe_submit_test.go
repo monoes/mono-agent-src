@@ -536,3 +536,18 @@ func TestHeldDigestOfAComposerAroundAToolbar(t *testing.T) {
 		t.Error("the checkbox's state is not bound")
 	}
 }
+
+// An approval names a control: relabelled, it is not the one approved.
+func TestHeldDigestCoversTheControlsLabel(t *testing.T) {
+	for form, sub := range map[string]string{"": "#post", "#login": "#send"} {
+		base := holdDigest(t, "", form, sub)
+		for _, setup := range []string{
+			`bySel["` + sub + `"].innerText = "Delete everything";`,
+			`bySel["` + sub + `"].attrs["aria-label"] = "Delete everything";`,
+		} {
+			if got := holdDigest(t, setup, form, sub); got == base {
+				t.Errorf("form %q control %s: %s kept the digest", form, sub, setup)
+			}
+		}
+	}
+}

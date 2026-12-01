@@ -375,6 +375,7 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			recorded = text
 		}
 
+		performed := false // made by the gate, once a person approved it
 		if gate.guards(page.URL) {
 			// No line break reaches the page, where it could send, and no choice
 			// a click would be held for is made without a person.
@@ -384,11 +385,24 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			if why := heldChoice(a); why != "" {
 				return finish("blocked", why), nil
 			}
+			done, end, err := gate.holdClick(ctx, drv, page, a)
+			switch {
+			case errors.Is(err, jevpick.ErrStale):
+				if page, err = observe(); err != nil {
+					return nil, err
+				}
+				continue
+			case err != nil:
+				return nil, err
+			case end != nil:
+				return finish(end.status, end.reason), nil
+			}
+			performed = done
 		}
 		if err := gate.beforeAct(ctx, page.URL); err != nil {
 			return nil, err
 		}
-		armed := chooser != nil && a.Kind == "click" && len(files) > 0
+		armed := !performed && chooser != nil && a.Kind == "click" && len(files) > 0
 		if armed {
 			if err := chooser.ArmFileChooser(); errors.Is(err, jevpick.ErrStale) {
 				if page, err = observe(); err != nil {
@@ -399,13 +413,15 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 				return nil, err
 			}
 		}
-		if err := drv.Act(ctx, page, a, text); errors.Is(err, jevpick.ErrStale) {
-			if page, err = observe(); err != nil {
+		if !performed {
+			if err := drv.Act(ctx, page, a, text); errors.Is(err, jevpick.ErrStale) {
+				if page, err = observe(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if err != nil {
 				return nil, err
 			}
-			continue
-		} else if err != nil {
-			return nil, err
 		}
 		textCache.key = nil
 		// Record the execution before observing: a navigation during the

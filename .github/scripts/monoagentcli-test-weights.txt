@@ -893,6 +893,7 @@ TestBrowserReadRedactsAddressesAndWritesSafeMarkup 1
 TestBrowserReadRefusals 1
 TestBrowserReadVerbsFollowTheSiteRules 2
 TestAnAgentsCapturePageFollowsTheBrowserRules 8
+TestAnAgentsCaptureMasksSecrets 3
 TestAnAgentsCaptureOfAPageThatMovedIsRemoved 1
 TestAnAgentsCrawlFollowsTheBrowserRules 1
 TestTypeAndSelectAreHeldOnlyWhereSubmitsAre 3
@@ -910,3 +911,4 @@ TestE2EOneApprovalIsDispatchedOnce 1
 TestE2EDifferentHeldSubmitsAreNeverDroppedSilently 1
 TestE2EAReplayThatSendsNothingIsNotASuccess 1
 TestE2ETheSameHeldSubmitAsksOnce 1
+TestE2EAnAgentsCrawlMasksSecretsAsItsReadsDo 1
