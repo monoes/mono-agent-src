@@ -476,6 +476,9 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		if _, err := tx.ExecContext(ctx, deleteWorkflowRowSQL, p.WorkflowID); err != nil {
 			return fmt.Errorf("removing workflow %s: %w", p.WorkflowID, err)
 		}
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
 		return forgetApproved(ctx, tx, p.WorkflowID)
 	}
 	if id := pl.profileID(); id != "" && pl.profileKnown {
@@ -500,6 +503,11 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 	}
 	if v != pl.version {
 		return fmt.Errorf("workflow %s: the version moved from %d to %d during the change", p.WorkflowID, pl.version, v)
+	}
+	if pl.target.IsActive {
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
 	}
 	if approvalFrom(ctx) && p.Kind != PubDelete {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_approvals (workflow_id, definition_hash) VALUES (?, ?)`,

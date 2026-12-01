@@ -30,7 +30,8 @@ type ImportResult struct {
 // recorded bytes (and the active flag, which the definition does not cover). An edit that changes
 // the definition of an existing workflow is recorded as a version and removes the workflow's
 // approvals in the same commit: a file cannot be attributed to a person, and approvals are keyed by
-// definition hash, so a later edit back to an old approved definition must not run as approved.
+// definition hash, so a later edit back to an old approved definition must not run as approved. An
+// active workflow whose runs the edit changes is switched off too (switchesOff).
 //
 // Nothing is imported, and nil is returned, when the file is absent, does not parse, was changed
 // while it was read, has no profile, accept (when given) refuses it, or its workflow has a change
@@ -110,8 +111,8 @@ func (h *HybridWorkflowStore) importLocked(ctx context.Context, tx *sql.Tx, id s
 	if wantSHA != "" && sha != wantSHA {
 		return res, "the file is not the one that was looked at", nil
 	}
-	var known string
-	switch err := tx.QueryRowContext(ctx, `SELECT file_sha FROM workflow_file_state WHERE workflow_id = ?`, id).Scan(&known); {
+	var known, knownDef string
+	switch err := tx.QueryRowContext(ctx, `SELECT file_sha, definition_hash FROM workflow_file_state WHERE workflow_id = ?`, id).Scan(&known, &knownDef); {
 	case err == nil && known == sha && !force:
 		return res, "", nil
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
@@ -182,7 +183,16 @@ func (h *HybridWorkflowStore) importLocked(ctx context.Context, tx *sql.Tx, id s
 		if mode != importEdit {
 			return res, "the workflow already has a stored copy", nil
 		}
-		wf.IsActive = wf.IsActive && rows.IsActive
+		off, err := switchesOff(rows, wf, knownDef, fileDef)
+		if err != nil {
+			return res, "", err
+		}
+		wf.IsActive = wf.IsActive && rows.IsActive && !off
+		if off {
+			if err := noteSwitchedOff(ctx, tx, wf); err != nil {
+				return res, "", err
+			}
+		}
 	}
 	if _, err := writeDefinitionRows(ctx, tx, wf, true, wf.Version, note); err != nil {
 		return res, "", err

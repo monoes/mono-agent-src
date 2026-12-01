@@ -214,6 +214,9 @@ func (s *SQLiteWorkflowStore) DeleteWorkflow(ctx context.Context, id string) err
 		// instead of matching on this exact message text.
 		return fmt.Errorf("%w: %s", ErrWorkflowNotFound, id)
 	}
+	if err := forgetSwitchedOff(ctx, s.db, id); err != nil {
+		return err
+	}
 	return forgetApproved(ctx, s.db, id)
 }
 

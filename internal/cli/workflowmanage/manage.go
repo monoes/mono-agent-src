@@ -62,6 +62,11 @@ func (d Deps) newListCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("list workflows: %w", err)
 			}
+			// Read after the list, which is what takes a changed file in.
+			notes, err := store.SwitchedOffNotes(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			}
 
 			if jsonOut || d.JSONOutput() {
 				// One grouped count for every row; a failure costs the
@@ -75,11 +80,13 @@ func (d Deps) newListCmd() *cobra.Command {
 					NodeCount int `json:"node_count"`
 					// SchedulesPaused: the engine drops this workflow's triggers until the monoes.me sign-in is back.
 					SchedulesPaused bool `json:"schedules_paused"`
+					// Notice: why the workflow was switched off without the user asking.
+					Notice string `json:"notice,omitempty"`
 				}
 				paused := d.pausedWorkflows(ctx, store, workflows)
 				rows := make([]listed, 0, len(workflows))
 				for _, wf := range workflows {
-					rows = append(rows, listed{Workflow: wf, NodeCount: counts[wf.ID], SchedulesPaused: paused[wf.ID]})
+					rows = append(rows, listed{Workflow: wf, NodeCount: counts[wf.ID], SchedulesPaused: paused[wf.ID], Notice: notes[wf.ID]})
 				}
 				return json.NewEncoder(os.Stdout).Encode(rows)
 			}
@@ -87,6 +94,11 @@ func (d Deps) newListCmd() *cobra.Command {
 			if n := len(d.pausedWorkflows(ctx, store, workflows)); n > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "notice: scheduled workflows are paused (%d workflow(s)): the monoes.me sign-in is missing or expired. "+
 					"Run `monoagentcli account login`; runs missed meanwhile are not made up.\n", n)
+			}
+			for _, wf := range workflows {
+				if note := notes[wf.ID]; note != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "notice: workflow %s was %s\n", wf.ID, note)
+				}
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "ID\tNAME\tACTIVE\tVERSION\tUPDATED AT")
@@ -139,12 +151,18 @@ func (d Deps) newGetCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("review hash: %w", err)
 			}
+			notes, err := store.SwitchedOffNotes(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			}
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			return enc.Encode(struct {
 				*workflow.Workflow
 				ReviewHash string `json:"review_hash"`
-			}{wf, hash})
+				// Notice: why the workflow was switched off without the user asking.
+				Notice string `json:"notice,omitempty"`
+			}{wf, hash, notes[wf.ID]})
 		},
 	}
 }

@@ -925,7 +925,9 @@ existing MCP client config that relies on them.
   the workflow store refuses a change without the user's approval
   (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`), and a
   delete of any workflow the user approved
-  (`workflow.ErrApprovedWorkflow`, `approved_delete.go`).
+  (`workflow.ErrApprovedWorkflow`, `approved_delete.go`). A file edit outside
+  the store that changes what an active workflow runs switches it off
+  (`file_switch_off.go`; `notice` in `workflow list` and `get`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
