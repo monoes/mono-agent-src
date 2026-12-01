@@ -15,20 +15,21 @@ import (
 // `browser press`: real key events (CDP), so the browser's own default actions
 // follow — Enter submits, Tab moves the focus, arrows move the cursor.
 //
-// An agent on a page whose submits are gated gets no more than it always had,
-// so that nothing can be sent without a person's approval:
+// An agent on a page whose submits are gated presses nothing a page could send
+// on without a person's approval:
 //
-//   - Enter or Space on a submit-like control, and Enter in a field that would
-//     submit its form, are held as a Human-in-Loop item (Via ViaPress), as a
-//     click on the submit button is.
+//   - Every Enter, with any modifier, waits for approval as a Human-in-Loop
+//     item: on a submit-like control or a field that would submit its form as a
+//     click on the submit button does (Via ViaPress), anywhere else as the
+//     Enter itself (Via ViaEnter, holdact.go). With nothing to show for it, it
+//     is refused.
+//   - Space on a submit-like control is held the same way.
 //   - Tab and Escape, and the arrow, Home, End and Page keys where they only
 //     move a cursor or scroll, with no modifier, are real keys: they send
 //     nothing.
 //   - Everything else is the page-script key event it has always been: the key
 //     as typed, with no modifier flags, which a page cannot take for a person's
-//     and which the browser itself does nothing with. So Enter and Space are
-//     never real there (a real one activates a control as a person does), and
-//     no chord ("Control+Enter sends") reaches a page as one.
+//     and which the browser itself does nothing with.
 //
 // An agent's clipboard shortcuts are never real keys anywhere: a real paste
 // would put the user's clipboard on a page the agent can read.
@@ -207,12 +208,12 @@ func (s *Session) Press(ctx context.Context, db *sql.DB, selector string, k KeyP
 	if err != nil {
 		return false, err
 	}
-	// A real key goes to whatever has the focus: an element that cannot take
-	// it gets the page-script event aimed at it.
-	if !f.OnTarget {
-		return synthetic()
-	}
 	if !gated {
+		// A real key goes to whatever has the focus: an element that cannot
+		// take it gets the page-script event aimed at it.
+		if !f.OnTarget {
+			return synthetic()
+		}
 		return true, s.dispatchKey(k)
 	}
 	hold := func(form FormSummary) (bool, error) {
@@ -222,26 +223,45 @@ func (s *Session) Press(ctx context.Context, db *sql.DB, selector string, k KeyP
 		}
 		return false, a
 	}
+	// controlHeld holds a key on a control a click on which would be held.
+	controlHeld := func() (bool, error) {
+		if !f.OnTarget || f.Kind != "control" {
+			return false, nil
+		}
+		t, err := s.ProbeSubmit(f.Path)
+		if err != nil {
+			return false, err
+		}
+		if !t.Found || !t.Submit {
+			return false, nil
+		}
+		_, err = hold(t.Form)
+		return true, err
+	}
 	switch k.Key {
-	case "Enter", " ":
-		if k.Key == "Enter" && f.Implicit {
+	case "Enter":
+		if f.OnTarget && f.Implicit {
 			return hold(f.Form)
 		}
-		if f.Kind == "control" {
-			t, err := s.ProbeSubmit(f.Path)
-			if err != nil {
-				return false, err
-			}
-			if t.Found && t.Submit {
-				return hold(t.Form)
-			}
+		if held, err := controlHeld(); held || err != nil {
+			return false, err
+		}
+		// The key goes to the element aimed at, else to the one with the focus.
+		target := selector
+		if target == "" && f.Kind != "none" && f.Kind != "frame" {
+			target = f.Path
+		}
+		return false, s.holdEnter(ctx, db, target, k.Raw)
+	case " ":
+		if held, err := controlHeld(); held || err != nil {
+			return false, err
 		}
 	case "Tab", "Escape":
-		if k.Modifiers == 0 && f.Kind != "frame" {
+		if k.Modifiers == 0 && f.OnTarget && f.Kind != "frame" {
 			return true, s.dispatchKey(k)
 		}
 	case "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown":
-		if k.Modifiers == 0 && f.Arrows {
+		if k.Modifiers == 0 && f.OnTarget && f.Arrows {
 			return true, s.dispatchKey(k)
 		}
 	}

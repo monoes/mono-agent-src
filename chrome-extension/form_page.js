@@ -93,8 +93,20 @@
     setter.call(el, value);
   }
 
-  function apply(values) {
+  // The words a click is held for (internal/browserctl submitWords): on a page
+  // that saves by itself, choosing such an option is sending.
+  const SUBMIT_WORDS = /\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i;
+  // The characters a page may take for a new line.
+  const LINE_BREAKS = /\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g;
+
+  /**
+   * apply writes the answers into the page. guarded (an agent's fill on a site
+   * that is not local): no value carries a line break, and a dropdown answer
+   * saying what a click would be held for is left unchosen, counted in held.
+   */
+  function apply(values, { guarded = false } = {}) {
     let filled = 0;
+    let held = 0;
     for (const v of Array.isArray(values) ? values : []) {
       if (!v || typeof v.id !== "string" || typeof v.value !== "string") continue;
       const el = document.querySelector("[" + ATTR + '="' + root.CSS.escape(v.id) + '"]');
@@ -102,18 +114,22 @@
       if (el.tagName === "SELECT") {
         const opt = Array.from(el.options).find((o) => clean(o.text) === v.value);
         if (!opt) continue;
+        if (guarded && (SUBMIT_WORDS.test(clean(opt.text)) || SUBMIT_WORDS.test(opt.value))) {
+          held++;
+          continue;
+        }
         setNative(el, opt.value);
       } else {
         if (el.value) continue;
         el.focus();
-        setNative(el, v.value);
+        setNative(el, guarded ? v.value.replace(LINE_BREAKS, " ").trim() : v.value);
       }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       filled++;
     }
     for (const el of document.querySelectorAll("[" + ATTR + "]")) el.removeAttribute(ATTR);
-    return { filled };
+    return { filled, held };
   }
 
   // The words near a file box that has no label of its own: a custom upload

@@ -69,15 +69,22 @@ func newBrowserClickCmd(cfg *globalConfig) *cobra.Command {
 
 func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 	var keep bool
-	var ref string
+	var ref, hilID string
 	cmd := &cobra.Command{
 		Use:   "type <selector> <text>",
 		Short: "Type text into the field a CSS selector matches (replacing its value)",
 		Long: "Type text into the field the CSS selector matches, replacing its value (--append keeps\n" +
-			"it). On a dropdown (<select>) the text names the option to choose, by value or label.",
+			"it). On a dropdown (<select>) the text names the option to choose, by value or label.\n" +
+			"Run by an agent on a page that is not local, a text with a line break, or the choice\n" +
+			"of an option saying submit/send/post/publish/pay/buy/confirm/order/sign up/apply, is\n" +
+			"not typed: it waits for approval (exit 3); then run `browser type --hil <id>` (a\n" +
+			"dropdown choice: `browser select --hil <id>`).",
 		Example: `  monoagentcli --profile <id> browser type "input[name=q]" "hello world"
   monoagentcli --profile <id> browser type "#notes" " more" --append`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if hilID != "" {
+				return runApprovedAction(cmd, cfg, hilID, browserctl.ViaType)
+			}
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
 				return err
@@ -94,6 +101,9 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 					return err
 				}
 				sel, text = s, rest[0]
+				if err := r.s.GuardTyping(cmd.Context(), r.db.DB, sel, text, keep); err != nil {
+					return err
+				}
 				return r.s.Call(extension.CmdInput, map[string]interface{}{"selector": sel, "text": text, "clearFirst": !keep}, browserctl.DefaultTimeout, &done)
 			})
 			if err != nil {
@@ -110,12 +120,14 @@ func newBrowserTypeCmd(cfg *globalConfig) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&keep, "append", false, "Keep the field's current value and add the text after it")
+	cmd.Flags().StringVar(&hilID, "hil", "", hilUsage)
 	takesRef(cmd, &ref, 1)
+	cmd.Args = heldArgs(&hilID, cmd.Args)
 	return cmd
 }
 
 func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
-	var sel, ref string
+	var sel, ref, hilID string
 	cmd := &cobra.Command{
 		Use:   "press <key>",
 		Short: "Press a key (Enter, Tab, Escape, ArrowDown, a letter, Control+a, …) in the focused element",
@@ -123,18 +135,21 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 			"Escape, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown, ArrowUp/Down/\n" +
 			"Left/Right, F1-F12 or one character, after any of Control+, Shift+, Alt+, Meta+.\n" +
 			"The browser gets it as a real key, so Enter submits and Tab moves the focus. Run by an\n" +
-			"agent on an allowed page that is not local, a key that would submit a form (Enter in a\n" +
-			"field, Enter or Space on a submit-like button) presses nothing: it waits for approval\n" +
-			"and the command exits 3. There only Tab and Escape, and the arrow, Home, End and Page\n" +
-			"keys where they move a cursor or scroll, are real keys, without modifiers. Every other\n" +
-			"key reaches only the page's scripts, as typed and with no modifier flags\n" +
-			"(\"real\": false): use click or type instead. An agent's copy and paste shortcuts are\n" +
-			"never real keys.",
+			"agent on an allowed page that is not local, every Enter (with any modifier) and Space on\n" +
+			"a submit-like button press nothing: they wait for approval and the command exits 3.\n" +
+			"Once approved, a held form submit is done with `browser submit --hil <id>`, a held\n" +
+			"Enter with `browser press --hil <id>`. There only Tab and Escape, and the arrow, Home,\n" +
+			"End and Page keys where they move a cursor or scroll, are real keys, without modifiers.\n" +
+			"Every other key reaches only the page's scripts, as typed and with no modifier flags\n" +
+			"(\"real\": false). An agent's copy and paste shortcuts are never real keys.",
 		Example: `  monoagentcli --profile <id> browser press Escape
   monoagentcli --profile <id> browser press Enter --selector "input[name=q]"
   monoagentcli --profile <id> browser press Shift+Tab`,
-		Args: cobra.ExactArgs(1),
+		Args: heldArgs(&hilID, cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if hilID != "" {
+				return runApprovedAction(cmd, cfg, hilID, browserctl.ViaEnter)
+			}
 			key, err := browserctl.ParseKey(args[0])
 			if err != nil {
 				return errInvalidInput("%v", err)
@@ -168,6 +183,7 @@ func newBrowserPressCmd(cfg *globalConfig) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&sel, "selector", "", "Focus this element first")
 	cmd.Flags().StringVar(&ref, "ref", "", refUsage+", focused first")
+	cmd.Flags().StringVar(&hilID, "hil", "", hilUsage)
 	cmd.MarkFlagsMutuallyExclusive("selector", "ref")
 	return cmd
 }
