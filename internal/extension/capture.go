@@ -96,6 +96,9 @@ type CaptureRequest struct {
 	// default browser. Like Inbox, it rides the relay hop as query
 	// parameters and never reaches the extension.
 	Target Target
+	// ExpectOrigin, when set, is the only origin the tab may be on: the
+	// extension refuses the capture otherwise (an agent's capture).
+	ExpectOrigin string
 }
 
 // Capturer is implemented by both bridges — the one that owns the extension
@@ -145,6 +148,9 @@ func (r CaptureRequest) command() *Command {
 	if r.SummaryModel != "" {
 		params["summaryModel"] = r.SummaryModel
 	}
+	if r.ExpectOrigin != "" {
+		params["expectOrigin"] = r.ExpectOrigin
+	}
 	return &Command{
 		ID:     uuid.New().String(),
 		Type:   CmdPageCapture,
@@ -170,6 +176,7 @@ func captureRequestFromCommand(cmd *Command, timeout time.Duration, inbox string
 	req.Mode, _ = p["mode"].(string)
 	req.SummaryRuntime, _ = p["summaryRuntime"].(string)
 	req.SummaryModel, _ = p["summaryModel"].(string)
+	req.ExpectOrigin, _ = p["expectOrigin"].(string)
 	return req
 }
 

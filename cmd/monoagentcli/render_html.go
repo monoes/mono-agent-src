@@ -18,6 +18,16 @@ import (
 // no browser of its own to fall back on: without the extension it fails.
 func renderHTML(cfg *globalConfig) func(context.Context, string, time.Duration) (string, error) {
 	return func(ctx context.Context, rawURL string, wait time.Duration) (string, error) {
+		if agentCaller() {
+			// The same pages as a person's, and the browser rules besides.
+			if err := checkRenderURL(rawURL); err != nil {
+				return "", err
+			}
+			if cfg.ProfileID == "" {
+				return "", errInvalidInput("pass --profile <id>: an agent's crawl opens the page in that profile's browser")
+			}
+			return agentRenderHTML(ctx, cfg, rawURL, wait)
+		}
 		return renderHTMLAs(vault.ContextWithProfileID(ctx, browserProfile(cfg)), rawURL, wait)
 	}
 }
