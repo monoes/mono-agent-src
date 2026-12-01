@@ -118,12 +118,14 @@
         throw err;
       }
       const values = (data && Array.isArray(data.values) ? data.values : []).filter((v) => v && typeof v.id === "string" && typeof v.value === "string");
-      const done = await inPage(tab.id, (vals) => globalThis.MonoFormPage.apply(vals), [values.map(({ id, value }) => ({ id, value }))]);
+      // guarded: an agent's `browser fill` on a site that is not local.
+      const done = await inPage(tab.id, (vals, guarded) => globalThis.MonoFormPage.apply(vals, { guarded }),
+        [values.map(({ id, value }) => ({ id, value })), msg.guarded === true]);
       const sources = [...new Set(values.map((v) => v.source).filter(Boolean))];
       const filled = (done && done.filled) || 0;
       await askToSubmit(tab.id, filled);
       const generated = values.filter((v) => v.generated).length;
-      return { ok: true, filled, found: asked.length, sources, generated };
+      return { ok: true, filled, found: asked.length, sources, generated, held: (done && done.held) || 0 };
     });
   }
 

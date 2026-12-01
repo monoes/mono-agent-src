@@ -219,9 +219,14 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var unreadable *browserctl.UnreadableAttrError
 	var staleRef *browserctl.StaleRefError
 	var waited *browserctl.WaitTimeoutError
+	var noTarget *browserctl.EnterNeedsTargetError
 	switch {
 	case errors.As(err, &noMatch):
 		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &noTarget):
+		return browserCLIError{error: errInvalidInput("%s", noTarget.Error()), code: "enter_needs_target"}
+	case errors.Is(err, browserctl.ErrFillNeedsUpdate):
+		return browserCLIError{error: errInvalidInput("%v", err), code: "extension_outdated"}
 	case errors.As(err, &waited):
 		return errNotFound("%v", err)
 	case errors.As(err, &staleRef):
@@ -249,11 +254,18 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return browserCLIError{error: errInvalidInput("%s", full.Error()), code: "site_asks_full"}
 	case errors.As(err, &aw):
 		if cfg.JSONOutput {
-			_ = writeJSONTo(cmd.OutOrStdout(), map[string]any{
+			v := map[string]any{
 				"status": "awaiting_approval", "hil_id": aw.HILID, "origin": aw.Origin, "url": aw.URL, "via": aw.Via,
 				"hint": fmt.Sprintf("ask the user to approve it (monoagentcli %s hil approve %s, or the Human in Loop page), then run monoagentcli %s browser %s --hil %s",
 					browserctl.ProfileFlag(aw.Profile), aw.HILID, browserctl.ProfileFlag(aw.Profile), awaitingVerb(aw), aw.HILID),
-			})
+			}
+			if len(aw.Also) > 0 { // several held at once: every one of them
+				v["hil_ids"] = append([]string{aw.HILID}, aw.Also...)
+			}
+			if len(aw.Dropped) > 0 {
+				v["dropped"], v["untrusted"] = aw.Dropped, true
+			}
+			_ = writeJSONTo(cmd.OutOrStdout(), v)
 		}
 		return reportedError{Err: errInvalidInput("%s", aw.Error())}
 	case errors.As(err, &na):
@@ -314,17 +326,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 }
 
 // awaitingVerb is the command that carries out a held action once approved.
-func awaitingVerb(aw *browserctl.AwaitingApproval) string {
-	switch aw.Via {
-	case browserctl.ViaUpload:
-		return "upload"
-	case browserctl.ViaFill:
-		return "fill"
-	case browserctl.ViaDialog:
-		return "dialog accept"
-	}
-	return "submit"
-}
+func awaitingVerb(aw *browserctl.AwaitingApproval) string { return aw.Command() }
 
 // browserCut shortens s to at most n runes for a table cell.
 func browserCut(s string, n int) string {

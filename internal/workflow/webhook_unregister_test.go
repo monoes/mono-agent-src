@@ -73,7 +73,7 @@ func TestCLIDeleteUnregistersStoredAppWebhook(t *testing.T) {
 	daemonRegistered(t, ctx, store, vendor)
 
 	eng := cliEngineOver(t, store)
-	if err := eng.DeleteWorkflow(ctx, "wf-tf"); err != nil {
+	if err := eng.DeleteWorkflow(WithApproval(ctx), "wf-tf"); err != nil {
 		t.Fatal(err)
 	}
 	if vendor.count("DELETE /forms/F1/webhooks/monoagent-tf") != 1 {

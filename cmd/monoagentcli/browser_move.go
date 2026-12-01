@@ -21,17 +21,24 @@ func init() {
 }
 
 func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
-	var ref string
+	var ref, hilID string
 	var add bool
 	cmd := &cobra.Command{
 		Use:   "select <selector> <option>...",
 		Short: "Choose an option of a dropdown (<select>), by value or label",
 		Long: "Choose the option the argument names, by value or visible label, in the <select> the\n" +
 			"selector matches; a multi-select takes several. Custom drop-downs that are not a\n" +
-			"<select> are opened and picked with click.",
+			"<select> are opened and picked with click. Run by an agent on a page that is not\n" +
+			"local, choosing an option saying submit/send/post/publish/pay/buy/confirm/order/\n" +
+			"sign up/apply, in any form (a page may save it at once), waits for approval (exit 3);\n" +
+			"then run\n" +
+			"`browser select --hil <id>`.",
 		Example: `  monoagentcli --profile <id> browser select "#country" Germany
   monoagentcli --profile <id> browser select --ref r1a2b-3 "Next week"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if hilID != "" {
+				return runApprovedAction(cmd, cfg, hilID, browserctl.ViaSelect)
+			}
 			r, err := openBrowser(cmd, cfg, false)
 			if err != nil {
 				return err
@@ -50,6 +57,9 @@ func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
 				if err := r.s.CheckSelector(sel); err != nil {
 					return err
 				}
+				if err := r.s.GuardChoice(cmd.Context(), r.db.DB, sel, values, add); err != nil {
+					return err
+				}
 				return r.s.Call(cmdSelectOption, map[string]interface{}{"selector": sel, "values": values, "append": add}, browserctl.DefaultTimeout, &done)
 			}); err != nil {
 				return err
@@ -60,7 +70,9 @@ func newBrowserSelectCmd(cfg *globalConfig) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&add, "append", false, "In a multi-select, keep what is already chosen")
+	cmd.Flags().StringVar(&hilID, "hil", "", hilUsage)
 	takesRef(cmd, &ref, -1)
+	cmd.Args = heldArgs(&hilID, cmd.Args)
 	return cmd
 }
 

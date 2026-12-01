@@ -93,8 +93,49 @@
     setter.call(el, value);
   }
 
-  function apply(values) {
+  // The words a click is held for: on a page that saves by itself, choosing such
+  // an option is sending. The list and the test are internal/browserctl's
+  // (holdwords.go, pagejs/holdwords.js); a test compares them.
+  const HOLD_WORDS = new Set([
+    "submit", "submits", "submitted", "submitting", "resubmit", "resubmits", "resubmitted", "resubmitting",
+    "send", "sends", "sent", "sending", "resend", "resends", "resent", "resending",
+    "post", "posts", "posted", "posting", "repost", "reposts", "reposted", "reposting",
+    "publish", "publishes", "published", "publishing", "republish", "republishes", "republished", "republishing",
+    "unpublish", "unpublishes", "unpublished", "unpublishing",
+    "pay", "pays", "paid", "paying", "repay", "prepay",
+    "buy", "buys", "bought", "buying",
+    "confirm", "confirms", "confirmed", "confirming",
+    "order", "orders", "ordered", "ordering", "reorder", "reorders", "reordered", "reordering",
+    "apply", "applies", "applied", "applying", "reapply",
+    "signup", "signups", "signedup", "signingup", "signsup",
+  ]);
+  const holdsWord = (text) => {
+    // An invisible character (a zero-width space, a soft hyphen) hides no
+    // word, whether it splits one or joins two: the text is judged with them
+    // removed and with them as spaces.
+    const says = (s) => {
+      if (/\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(s)) return true;
+      // Words are runs of letters, in camel case apart too: send_now, publishNow.
+      const apart = s.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2");
+      return [s, apart].some((t) => {
+        const words = t.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+        return words.some((w, i) => HOLD_WORDS.has(w) || (/^sign(s|ed|ing)?$/.test(w) && words[i + 1] === "up"));
+      });
+    };
+    const raw = String(text == null ? "" : text);
+    return ["", " "].some((as) => says(raw.replace(/\p{Cf}/gu, as)));
+  };
+  // The characters a page may take for a new line.
+  const LINE_BREAKS = /\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g;
+
+  /**
+   * apply writes the answers into the page. guarded (an agent's fill on a site
+   * that is not local): no value carries a line break, and a dropdown answer
+   * saying what a click would be held for is left unchosen, counted in held.
+   */
+  function apply(values, { guarded = false } = {}) {
     let filled = 0;
+    let held = 0;
     for (const v of Array.isArray(values) ? values : []) {
       if (!v || typeof v.id !== "string" || typeof v.value !== "string") continue;
       const el = document.querySelector("[" + ATTR + '="' + root.CSS.escape(v.id) + '"]');
@@ -102,18 +143,22 @@
       if (el.tagName === "SELECT") {
         const opt = Array.from(el.options).find((o) => clean(o.text) === v.value);
         if (!opt) continue;
+        if (guarded && [opt.text, opt.label, opt.value].some(holdsWord)) {
+          held++;
+          continue;
+        }
         setNative(el, opt.value);
       } else {
         if (el.value) continue;
         el.focus();
-        setNative(el, v.value);
+        setNative(el, guarded ? v.value.replace(LINE_BREAKS, " ").trim() : v.value);
       }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       filled++;
     }
     for (const el of document.querySelectorAll("[" + ATTR + "]")) el.removeAttribute(ATTR);
-    return { filled };
+    return { filled, held };
   }
 
   // The words near a file box that has no label of its own: a custom upload
@@ -162,5 +207,5 @@
     return { attached };
   }
 
-  root.MonoFormPage = { scan, apply, scanFiles, applyFiles };
+  root.MonoFormPage = { scan, apply, scanFiles, applyFiles, holdsWord };
 })(globalThis);

@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // ErrOffDomain is the cause of a step error when a URL falls outside the
@@ -35,7 +37,7 @@ func hostMatches(name, port string, domains []string) bool {
 		return false
 	}
 	for _, d := range domains {
-		d = strings.ToLower(strings.TrimSpace(d))
+		d = credhttp.LowerHost(strings.TrimSpace(d))
 		if d == "" {
 			continue
 		}
@@ -57,7 +59,7 @@ func hostMatches(name, port string, domains []string) bool {
 // splitHostPort lower-cases host and splits off a port; it strips IPv6
 // brackets and a trailing dot.
 func splitHostPort(host string) (name, port string) {
-	host = strings.ToLower(strings.TrimSpace(host))
+	host = credhttp.LowerHost(strings.TrimSpace(host))
 	if h, p, err := net.SplitHostPort(host); err == nil {
 		host, port = h, p
 	}

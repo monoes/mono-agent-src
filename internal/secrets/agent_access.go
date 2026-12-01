@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // Agent access to a profile's vault. By default a run of a workflow the
@@ -73,10 +75,10 @@ func (g *AccessGrant) allowsHost(rawURL string) bool {
 	return false
 }
 
-// HostOf is the lowercase hostname (no port, no userinfo) of a URL or a
-// bare host, "" when it names none.
+// HostOf is the hostname (no port, no userinfo), its ASCII letters
+// lowercased, of a URL or a bare host, "" when it names none.
 func HostOf(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.Trim(raw, " \t\r\n")
 	if raw == "" {
 		return ""
 	}
@@ -87,7 +89,7 @@ func HostOf(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return strings.TrimSuffix(credhttp.LowerHost(u.Hostname()), ".")
 }
 
 // AllowResolving clears RefuseResolving's mark on ctx for a run under the

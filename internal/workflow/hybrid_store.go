@@ -409,6 +409,7 @@ func (h *HybridWorkflowStore) setActivePublication(ctx context.Context, id strin
 		// Switching on arms triggers: only for a definition the operator approved (or approves with
 		// this very change). Switching off is never refused for want of one.
 		RequireApproved: active,
+		activeSwitch:    true,
 		Build: func(cur *Workflow) (*Workflow, error) {
 			var next Workflow
 			switch fw := h.lockedFileCopy(ctx, id); {

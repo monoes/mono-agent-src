@@ -173,6 +173,11 @@ func (tm *TriggerManager) withCredential(ctx context.Context, profileID, name st
 	if platform, _ := data["credential_platform"].(string); !approved && !registrarTakes(name, platform) {
 		return nil, fmt.Errorf("credential %q: %s takes no %q connection: in a workflow you haven't approved, %w", id, name, platform, connections.ErrPlatformMismatch)
 	}
+	if !approved {
+		if err := refuseUncheckedCertificate(&CredentialUse{Name: id, Data: data}, cfg); err != nil {
+			return nil, fmt.Errorf("credential %q: %w", id, err)
+		}
+	}
 	out["credential"] = data
 	return out, nil
 }

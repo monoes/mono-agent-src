@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -83,7 +84,7 @@ func TestEngineSaveWorkflow_FailureMidSaveKeepsActiveOldDefinition(t *testing.T)
 	bad := scheduledWF("wf-x", "new")
 	bad.Name = "renamed"
 	bad.Connections[0].TargetNodeID = "missing-node"
-	if err := eng.SaveWorkflow(context.Background(), bad); err == nil {
+	if err := eng.SaveWorkflow(WithApproval(context.Background()), bad); err == nil {
 		t.Fatal("save with a dangling connection succeeded")
 	}
 	assertActiveOld(t, eng, h, s, "wf-x")
@@ -97,17 +98,20 @@ func TestEngineSaveWorkflow_TriggerFailureRestoresPrevious(t *testing.T) {
 
 	next := scheduledWF("wf-t", "new")
 	next.Nodes[0].Config = map[string]interface{}{} // no cron: registration fails
-	if err := eng.SaveWorkflow(context.Background(), next); err == nil {
+	if err := eng.SaveWorkflow(WithApproval(context.Background()), next); err == nil {
 		t.Fatal("save with an unregistrable trigger succeeded")
 	}
 	assertActiveOld(t, eng, h, s, "wf-t")
 }
 
-// A good save of an active workflow stays active and is recorded.
+// A good save of an active workflow, the user's own, stays active and is recorded.
 func TestEngineSaveWorkflow_ActiveSaveKeepsActive(t *testing.T) {
 	eng, h, _ := newVersionsEngine(t)
 	createActiveScheduled(t, eng, "wf-g")
-	ctx := context.Background()
+	if err := eng.SaveWorkflow(context.Background(), scheduledWF("wf-g", "agent")); !errors.Is(err, ErrActiveWorkflow) {
+		t.Fatalf("a save without the user's approval: %v", err)
+	}
+	ctx := WithApproval(context.Background())
 
 	if err := eng.SaveWorkflow(ctx, scheduledWF("wf-g", "new")); err != nil {
 		t.Fatal(err)

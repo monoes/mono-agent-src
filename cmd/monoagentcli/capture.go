@@ -39,6 +39,7 @@ func captureDeps(cfg *globalConfig) capturecli.Deps {
 		Advice:             bridgeAdvice,
 		LifetimeHint:       func(b browserpkg.ExtensionBridge) string { return bridgeLifetimeHint(b) },
 		CheckSummaryChoice: checkSummaryChoice,
+		Agent:              agentCapture(cfg),
 	}
 	d.OrgRoot = func(project string) (string, func(), error) {
 		env := &orgEnv{cfg: cfg, projectFlag: project}

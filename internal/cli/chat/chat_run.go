@@ -18,6 +18,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/workflowio"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -396,8 +397,12 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		// prompt-injected instruction hidden in one could otherwise
 		// try to walk the model into running something well outside
 		// what "help me create an org" ever needs.
-		opts.AllowBashPrefixes = chatBashPrefixes
+		opts.AllowBashPrefixes = chatShellPrefixes(wantRuns)
 		systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
+		if !wantRuns {
+			opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
+			systemPromptParts = append(systemPromptParts, chatNoRunsNote)
+		}
 	}
 	// Only the EMPTY case gets extra framing. An earlier version also
 	// added a "you might have no tools, be careful" caution AND a
@@ -431,6 +436,12 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		opts.OnToolCall = func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 			if !pageRead && (name == "monograph_search" || name == "memory_kg_search") {
 				return runKGTool(ctx, bin, name, args, profiledir.MonomindDir(db.DB, profileID))
+			}
+			// A builder tool nobody has cleared is refused like any other.
+			if !wantRuns {
+				if err := aichat.RefusedWithoutRuns(name); err != nil {
+					return "", err
+				}
 			}
 			if canvas != nil {
 				if text, err := canvas.Execute(name, string(args)); err == nil || !strings.HasPrefix(err.Error(), "unknown tool:") {
@@ -551,6 +562,7 @@ func newChatMonoagentTools(db *storage.Database, selfBin, home, profileID, conve
 	// enabled (--tools monoagent,runs). A model-supplied
 	// confirm:true can never flip this.
 	mt.SetAllowRuns(wantRuns)
+	mt.RequireRunsToArm()
 	if pageRead {
 		mt.SetPageReadOnly()
 	}

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,10 +118,14 @@ func TestAgentEditsOfAnActiveFileWorkflowAreRefused(t *testing.T) {
 	}
 }
 
-// A workflow without a file copy took agent edits while active before, and
-// still does through the tools that existed then; the new connect tool does
-// not.
-func TestActiveFilelessWorkflowKeepsItsEarlierEdits(t *testing.T) {
+// A workflow without a file copy is refused the same way: an active workflow
+// takes no agent edit.
+func TestAgentEditsOfAnActiveFilelessWorkflowAreRefused(t *testing.T) {
+	backups := t.TempDir()
+	old := aiBackupDir
+	aiBackupDir = func() (string, error) { return backups, nil }
+	t.Cleanup(func() { aiBackupDir = old })
+
 	db := newMonoagentTestDB(t)
 	seedWorkflowWithNode(t, db, "wf-rows", "node-1", `{}`)
 	if _, err := db.DB.Exec(`UPDATE workflows SET is_active = 1 WHERE id = 'wf-rows'`); err != nil {
@@ -128,22 +133,61 @@ func TestActiveFilelessWorkflowKeepsItsEarlierEdits(t *testing.T) {
 	}
 	mt := NewMonoagentTools(db.DB, "", "default")
 	ct := NewCanvasTools(db.DB, "default")
-	out, err := mt.Execute("add_workflow_node", `{"workflow_id":"wf-rows","node_type":"core.set","name":"x"}`)
-	if err != nil {
+	snapshot := func() (s string) {
+		t.Helper()
+		if err := db.DB.QueryRow(`SELECT (SELECT group_concat(id||name||is_active||version||updated_at) FROM workflows)
+			|| '|' || (SELECT group_concat(id||config||updated_at) FROM workflow_nodes)
+			|| '|' || (SELECT COUNT(*) FROM workflow_connections)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := snapshot()
+	for _, c := range []struct {
+		run        func(string, string) (string, error)
+		tool, args string
+	}{
+		{mt.Execute, "add_workflow_node", `"node_type":"core.set","name":"x"`},
+		{mt.Execute, "connect_workflow_nodes", `"source_node_id":"node-1","target_node_id":"node-2"`},
+		{mt.Execute, "delete_workflow", `"confirm":true`},
+		{ct.Execute, "create_nodes", `"nodes":[{"node_type":"core.set"}]`},
+		{ct.Execute, "update_node_config", `"node_id":"node-1","config":{"a":"1"}`},
+		{ct.Execute, "delete_nodes", `"node_ids":["node-1"]`},
+	} {
+		out, err := c.run(c.tool, `{"workflow_id":"wf-rows",`+c.args+`}`)
+		if !errors.Is(err, workflow.ErrActiveWorkflow) || !strings.Contains(err.Error(), "deactivate") {
+			t.Errorf("%s: %s %v, want the active refusal naming the next step", c.tool, out, err)
+		}
+		if after := snapshot(); after != before {
+			t.Fatalf("%s changed the active workflow:\n%s\n%s", c.tool, before, after)
+		}
+	}
+	if left, _ := os.ReadDir(backups); len(left) != 0 {
+		t.Errorf("a refused delete wrote %d backup file(s)", len(left))
+	}
+}
+
+// The chat deletes no workflow with a run waiting on a review only the user
+// decides: the delete would drop the review.
+func TestChatDeleteKeepsAWorkflowHoldingTheUsersReview(t *testing.T) {
+	backups := t.TempDir()
+	old := aiBackupDir
+	aiBackupDir = func() (string, error) { return backups, nil }
+	t.Cleanup(func() { aiBackupDir = old })
+
+	db := newMonoagentTestDB(t)
+	seedWorkflowWithNode(t, db, "wf-rows", "node-1", `{}`)
+	if _, err := db.DB.Exec(`INSERT INTO workflow_executions (id, workflow_id, status, trigger_type, profile_id) VALUES ('ex', 'wf-rows', 'WAITING', 'trigger.manual', 'default');
+		INSERT INTO hil_pending (id, execution_id, workflow_id, node_id, node_name, status, node_config, profile_id)
+		VALUES ('send-1', 'ex', 'wf-rows', 'node-1', 'Review', 'pending', '{"kind":"send"}', 'default')`); err != nil {
 		t.Fatal(err)
 	}
-	var added struct {
-		ID string `json:"node_id"`
+	mt := NewMonoagentTools(db.DB, "", "default")
+	if _, err := mt.Execute("delete_workflow", `{"workflow_id":"wf-rows"}`); err == nil || !strings.Contains(err.Error(), "send-1") {
+		t.Fatalf("delete_workflow = %v, want the send's refusal", err)
 	}
-	mustJSON(t, out, &added)
-	if _, err := ct.Execute("update_node_config", `{"workflow_id":"wf-rows","node_id":"node-1","config":{"a":"1"}}`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mt.Execute("connect_workflow_nodes", `{"workflow_id":"wf-rows","source_node_id":"node-1","target_node_id":"`+added.ID+`"}`); err == nil || !strings.Contains(err.Error(), "is active") {
-		t.Fatalf("the new connect tool on an active workflow: %v", err)
-	}
-	var edges, active int
-	if err := db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM workflow_connections WHERE workflow_id = 'wf-rows'), is_active FROM workflows WHERE id = 'wf-rows'`).Scan(&edges, &active); err != nil || edges != 0 || active != 1 {
-		t.Fatalf("%d connections, active %d (%v)", edges, active, err)
+	var n int
+	if err := db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM workflows) + (SELECT COUNT(*) FROM workflow_executions) + (SELECT COUNT(*) FROM hil_pending WHERE status = 'pending')`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("%d rows left (%v), want the workflow, its run and the review", n, err)
 	}
 }

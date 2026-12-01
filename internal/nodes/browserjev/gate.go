@@ -234,6 +234,22 @@ type gateEnd struct {
 	status, reason, hilID string
 }
 
+// maybeSent ends a run whose approved submit (item id) may have gone through.
+// A new attempt the page made gets its own item, and the tab stays open for it.
+func maybeSent(ctx context.Context, g submitGuard, c caller, maybe error, id string) (*gateEnd, error) {
+	reason := fmt.Sprintf("%v (Human-in-Loop item %s)", maybe, id)
+	again, err := g.Blocked(ctx)
+	if err != nil || len(again) == 0 {
+		return &gateEnd{"blocked", reason, id}, nil
+	}
+	next, err := g.Ask(ctx, again[len(again)-1], c.by)
+	if err != nil {
+		return &gateEnd{"blocked", fmt.Sprintf("%s; its new attempt could not be held: %v", reason, err), id}, nil
+	}
+	return &gateEnd{"awaiting_approval", fmt.Sprintf("%s; the new attempt waits as Human-in-Loop item %s "+
+		"(`monoagentcli browser submit --hil %s` once approved)", reason, next, next), next}, nil
+}
+
 // settleSubmits handles what the guard blocked during the last action. A
 // submit on a local or dev page goes through (an allowlisted real site
 // still asks: the allowlist says where an agent may go, not what it may
@@ -250,7 +266,8 @@ func settleSubmits(ctx context.Context, g submitGuard, c caller) (*gateEnd, erro
 	b := blocked[len(blocked)-1] // one action, one submit: the latest form state
 	origin := browserctl.Origin(b.URL)
 	if browserctl.IsLocal(b.URL) {
-		if err := g.Submit(ctx, b, ""); errors.Is(err, browserctl.ErrNotSent) {
+		var maybe *browserctl.MaybeSentError
+		if err := g.Submit(ctx, b, ""); errors.Is(err, browserctl.ErrNotSent) || errors.As(err, &maybe) {
 			return &gateEnd{"blocked", fmt.Sprintf("the form submit on %s was held and could not be repeated: %v", origin, err), ""}, nil
 		} else if err != nil {
 			return nil, err
@@ -270,8 +287,11 @@ func settleSubmits(ctx context.Context, g submitGuard, c caller) (*gateEnd, erro
 		case "approved":
 			// Nothing reached the page (it changed since the approval, the
 			// form is in a frame, …): the approval was handed back.
+			var maybe *browserctl.MaybeSentError
 			if err := g.Submit(ctx, b, id); errors.Is(err, browserctl.ErrNotSent) {
 				return &gateEnd{"blocked", fmt.Sprintf("%v (Human-in-Loop item %s, handed back)", err, id), id}, nil
+			} else if errors.As(err, &maybe) {
+				return maybeSent(ctx, g, c, maybe, id)
 			} else if err != nil {
 				return nil, err
 			}

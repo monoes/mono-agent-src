@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -64,7 +65,7 @@ func (e *WorkflowEngine) ResolveTriggerCredentials(ctx context.Context, w *Workf
 				executor = factory()
 			}
 		}
-		if err := CheckCredentialPlatform(executor, use, out); err != nil {
+		if err := errors.Join(refuseUncheckedCertificate(use, out), CheckCredentialPlatform(executor, use, out)); err != nil {
 			return nil, fmt.Errorf("%s: %w", nodeType, err)
 		}
 	}

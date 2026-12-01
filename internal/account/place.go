@@ -27,7 +27,7 @@ var isProductionHost = func(host string) bool {
 	if err != nil {
 		return true
 	}
-	h := strings.ToLower(u.Hostname())
+	h := lowerHost(u.Hostname())
 	if h == "localhost" {
 		return false
 	}

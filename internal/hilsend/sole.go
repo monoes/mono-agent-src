@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/connections"
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // destKeys are, per node type (the canonical type that runs it: Guard
@@ -64,7 +65,7 @@ func savedConnection(ctx context.Context, st Store, nodeType string, config map[
 // connection behind it is not the send's own.
 func ownServer(saved *connections.Connection, nodeType string, config map[string]interface{}) bool {
 	for _, k := range hostKeys[nodeType] {
-		if v := str(config[k]); v != "" && (saved == nil || !strings.EqualFold(v, str(saved.Data[k]))) {
+		if v := str(config[k]); v != "" && (saved == nil || !credhttp.SameHost(v, str(saved.Data[k]))) {
 			return false
 		}
 	}

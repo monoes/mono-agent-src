@@ -264,6 +264,7 @@ func (r *requestRun) prepare(ctx context.Context, itemConfig map[string]interfac
 		method: r.method, u: u, headers: headers,
 		body: body.data, hasBody: body.present, contentType: body.contentType,
 		auth: auth, keepCreds: r.keepCreds,
+		guard: workflow.CredentialSendGuard(ctx, &RequestNode{}, itemConfig), proxy: r.copts.proxy,
 	}, nil
 }
 

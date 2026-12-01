@@ -19,15 +19,14 @@ var beforeWorkflowPublish func()
 // together (a row written alone is invisible behind a file). store may be nil
 // (no workflow folder): the rows are all there is then.
 //
-// An active workflow is changed only where an agent's edit changed it before
-// edits reached file copies: one without a file copy, by a tool that is not
-// inactiveOnly. Any other edit of an active workflow is refused and changes
-// nothing, so the definition the user approved keeps running.
+// An active workflow is not edited: the store refuses it
+// (workflow.ErrActiveWorkflow) and nothing changes, so the definition the user
+// approved keeps running.
 //
 // The change is saved as any agent's save: it records no approval, so the new
 // definition needs the user's own. edit may run again when the publication is
 // retried; an error from it leaves the workflow as it was.
-func editWorkflow(ctx context.Context, db *sql.DB, store *workflow.HybridWorkflowStore, workflowID string, inactiveOnly bool, edit func(wf *workflow.Workflow) error) error {
+func editWorkflow(ctx context.Context, db *sql.DB, store *workflow.HybridWorkflowStore, workflowID string, edit func(wf *workflow.Workflow) error) error {
 	// Reading first takes in a file changed outside the store, so the edit is
 	// made to what runs now.
 	if store != nil {
@@ -35,19 +34,11 @@ func editWorkflow(ctx context.Context, db *sql.DB, store *workflow.HybridWorkflo
 			return fmt.Errorf("get workflow: %w", err)
 		}
 	}
-	var profile string
-	var active, fileCopies int
-	if err := db.QueryRowContext(ctx,
-		`SELECT profile_id, is_active, (SELECT COUNT(*) FROM workflow_file_state WHERE workflow_id = workflows.id) FROM workflows WHERE id = ?`,
-		workflowID).Scan(&profile, &active, &fileCopies); err != nil {
-		return fmt.Errorf("get workflow: %w", err)
+	// Refused before edit looks at the graph, so an active workflow gets this answer whatever was asked.
+	if err := workflow.RefuseActiveChange(ctx, db, workflowID); err != nil {
+		return err
 	}
-	if active != 0 && (inactiveOnly || fileCopies > 0) {
-		return activeWorkflowRefusal(profile, workflowID)
-	}
-	// The rows alone for an active workflow without a file copy: no file is
-	// ever written for a running one.
-	if store == nil || active != 0 {
+	if store == nil {
 		store = workflow.NewHybridWorkflowStore(nil, workflow.NewSQLiteWorkflowStore(db))
 	}
 	if beforeWorkflowPublish != nil {
@@ -61,10 +52,6 @@ func editWorkflow(ctx context.Context, db *sql.DB, store *workflow.HybridWorkflo
 		Build: func(cur *workflow.Workflow) (*workflow.Workflow, error) {
 			if cur == nil {
 				return nil, fmt.Errorf("workflow %s: %w", workflowID, workflow.ErrWorkflowNotFound)
-			}
-			// Switched on since the check above: refused like one found on.
-			if cur.IsActive && (active == 0 || inactiveOnly) {
-				return nil, activeWorkflowRefusal(profile, workflowID)
 			}
 			// Only the graph changes: the rest is what is committed now.
 			next := *cur
@@ -86,13 +73,6 @@ func editWorkflow(ctx context.Context, db *sql.DB, store *workflow.HybridWorkflo
 		_, _ = grants.RaiseTiers(ctx, held, store.GetWorkflow)
 	}
 	return nil
-}
-
-// activeWorkflowRefusal refuses an agent's edit of a running workflow.
-func activeWorkflowRefusal(profile, id string) error {
-	return fmt.Errorf("workflow %s is active, so it cannot be edited from here and nothing was changed: ask the user to deactivate it "+
-		"(in the app, or `monoagentcli workflow deactivate %s --profile %s`) and then edit it, or to make the change and activate it themselves",
-		id, id, profile)
 }
 
 // findNode is the node id of wf, or nil.

@@ -64,7 +64,7 @@ func bindForm(p *extension.ExtensionPage, f FormSummary) (FormSummary, string, e
 	if h.Form.Fields == nil {
 		h.Form.Fields = []FormField{}
 	}
-	h.Form.Submitter, h.Form.Selector = f.Submitter, f.Selector
+	h.Form.Submitter, h.Form.Selector, h.Form.How, h.Form.State = f.Submitter, f.Selector, f.How, f.State
 	return h.Form, h.Digest, nil
 }
 
@@ -93,6 +93,9 @@ func VerifyHeld(p *extension.ExtensionPage, it SubmitItem) error {
 	}
 	if it.Via == ViaDialog {
 		return fmt.Errorf("%w: item %s is a held dialog, not a form submit: use `browser dialog accept --hil %s`", ErrNotSent, it.ID, it.ID)
+	}
+	if it.Via == ViaEnter || it.Via == ViaType || it.Via == ViaSelect {
+		return fmt.Errorf("%w: item %s is a held %s, not a form submit: use `browser %s --hil %s`", ErrNotSent, it.ID, it.Via, awaitingCommand(it.Via), it.ID)
 	}
 	if it.FormDigest == "" {
 		return ErrSubmitUnbound

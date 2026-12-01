@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 
 	browserpkg "github.com/monoes/mono-agent/internal/browser"
+	"github.com/monoes/mono-agent/internal/capture"
+	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/storage"
 )
 
@@ -58,6 +60,19 @@ type PageDeps struct {
 	LifetimeHint func(b browserpkg.ExtensionBridge) string
 	// CheckSummaryChoice validates --summary-runtime and --summary-model against --mode.
 	CheckSummaryChoice func(mode, runtime, model string) error
+	// Agent holds an agent's capture to the browser rules: nil when a person
+	// runs the command (who captures as before, through Bridge).
+	Agent func(cmd *cobra.Command) (*AgentCapture, error)
+}
+
+// CaptureResult is a capture that landed.
+type CaptureResult = capture.Result
+
+// AgentCapture is the one capture an agent may make: of the tab the browser
+// rules chose for it, whatever the request names.
+type AgentCapture struct {
+	Capture func(req extension.CaptureRequest) (*CaptureResult, error)
+	Close   func()
 }
 
 // NewCommand returns the `capture` command group.

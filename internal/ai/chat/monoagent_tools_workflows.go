@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/monoes/mono-agent/internal/noderegistry"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -135,6 +136,15 @@ func (mt *MonoagentTools) deleteWorkflow(args string) (string, error) {
 		return "", err
 	}
 
+	// An active workflow, and one with a run waiting on a review only the user decides, stays; refused
+	// before the backup is written.
+	if err := workflow.RefuseActiveChange(context.Background(), mt.db, a.WorkflowID); err != nil {
+		return "", err
+	}
+	if err := operator.WorkflowReviewRefusal(context.Background(), mt.db, mt.ProfileID(), a.WorkflowID); err != nil {
+		return "", err
+	}
+
 	// Snapshot everything user-authored that the delete removes (workflow
 	// row, nodes, connections — run-history executions are logs, not
 	// rebuildable content) and fail closed if the backup can't be written.
@@ -161,32 +171,18 @@ func (mt *MonoagentTools) deleteWorkflow(args string) (string, error) {
 		return "", fmt.Errorf("snapshot before delete: %w", err)
 	}
 
-	tx, err := mt.db.Begin()
-	if err != nil {
-		return "", fmt.Errorf("begin tx: %w", err)
+	// The store removes the workflow, file and rows in one change (rows alone without a workflow
+	// folder), and refuses one switched on since the check above before anything else goes.
+	st := mt.workflowStore()
+	if st == nil {
+		st = workflow.NewHybridWorkflowStore(nil, workflow.NewSQLiteWorkflowStore(mt.db))
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM workflow_connections WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete connections: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflow_nodes WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete nodes: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflow_executions WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete executions: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflows WHERE id = ?`, a.WorkflowID); err != nil {
+	if err := st.DeleteWorkflow(context.Background(), a.WorkflowID); err != nil {
 		return "", fmt.Errorf("delete workflow: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit: %w", err)
-	}
-	// Remove the workflow file too: otherwise the store still lists the
-	// workflow (its file wins) after its rows are gone.
-	if st := mt.workflowStore(); st != nil {
-		if err := st.DeleteWorkflow(context.Background(), a.WorkflowID); err != nil {
-			return "", fmt.Errorf("delete workflow file: %w", err)
-		}
+	// The run history goes with it, also where foreign keys do not cascade.
+	if _, err := mt.db.Exec(`DELETE FROM workflow_executions WHERE workflow_id = ?`, a.WorkflowID); err != nil {
+		return "", fmt.Errorf("delete executions: %w", err)
 	}
 	return marshalJSON(map[string]interface{}{"deleted_workflow_id": a.WorkflowID, "backup_path": backupPath})
 }
@@ -200,6 +196,11 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 	var a setWorkflowActiveArgs
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
+	}
+	if a.Active {
+		if err := mt.armingRefusal("set_workflow_active"); err != nil {
+			return "", err
+		}
 	}
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
@@ -218,9 +219,7 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 		// Switching on arms triggers, and only the workflow store checks that the operator approved
 		// the definition: never with a raw UPDATE.
 		return "", fmt.Errorf("update workflow: %w: activating needs the workflow store, which checks the approval", workflow.ErrApprovalRequired)
-	} else if _, err := mt.db.Exec(
-		`UPDATE workflows SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		a.Active, a.WorkflowID); err != nil {
+	} else if err := workflow.NewSQLiteWorkflowStore(mt.db).SetWorkflowActive(context.Background(), a.WorkflowID, false); err != nil {
 		return "", fmt.Errorf("update workflow: %w", err)
 	}
 	return marshalJSON(map[string]interface{}{"workflow_id": a.WorkflowID, "is_active": a.Active})
@@ -469,7 +468,7 @@ func (mt *MonoagentTools) addWorkflowNode(args string) (string, error) {
 		a.Config = map[string]interface{}{}
 	}
 	id := "node-" + uuid.New().String()
-	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, false, func(wf *workflow.Workflow) error {
+	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
 		wf.Nodes = append(wf.Nodes, workflow.WorkflowNode{ID: id, Type: a.NodeType, Name: a.Name, Config: a.Config})
 		return nil
 	}); err != nil {
