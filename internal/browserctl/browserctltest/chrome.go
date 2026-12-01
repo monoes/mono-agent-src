@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,10 +52,17 @@ func (p *RealPage) Eval(js string) interface{} {
 	return v["value"]
 }
 
+// extensionFile is the path of one of the extension's sources, from any
+// package's tests.
+func extensionFile(name string) string {
+	_, here, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(here), "..", "..", "..", "chrome-extension", name)
+}
+
 // contentFunctions is the source of content.js's functions the page stands in
-// with, read from the extension two folders up from the test's package.
+// with, read from the extension.
 func contentFunctions(t testing.TB) string {
-	src, err := os.ReadFile(filepath.Join("..", "..", "chrome-extension", "content.js"))
+	src, err := os.ReadFile(extensionFile("content.js"))
 	if err != nil {
 		t.Fatal(err)
 	}

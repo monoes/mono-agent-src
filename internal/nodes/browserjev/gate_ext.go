@@ -1,6 +1,7 @@
 package browserjev
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/hilsend"
+	"github.com/monoes/mono-agent/internal/jevpick"
 	"github.com/monoes/mono-agent/internal/vault"
 )
 
@@ -158,9 +160,12 @@ func (g *extGuard) Ask(ctx context.Context, b blockedSubmit, by hilsend.Prepared
 	// sends only that (and `browser submit --hil` can use it after a timeout).
 	ep, _ := g.page.(*extension.ExtensionPage)
 	it, err := browserctl.CreateSubmitItem(ctx, g.db, browserctl.SubmitRequest{RequestedBy: &by, Page: ep,
-		Profile: g.profile, URL: b.URL, Form: b.Form, Screenshot: g.cardScreenshot(), Via: "guard", TabID: g.TabID(), Seq: b.Seq,
+		Profile: g.profile, URL: b.URL, Form: b.Form, Screenshot: g.cardScreenshot(), Via: cmp.Or(b.Via, "guard"), TabID: g.TabID(), Seq: b.Seq,
 		FrameID: b.FrameID,
 	})
+	if err == nil && b.Via == "click" && it.FormDigest == "" {
+		return "", jevpick.ErrStale // the control went away before the item could be bound to it
+	}
 	return it.ID, err
 }
 

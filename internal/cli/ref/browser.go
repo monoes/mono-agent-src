@@ -271,6 +271,9 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   On a page that is not local, an AI-started browser.jev run types no line break
   (it is made a space) and ends blocked rather than choose a dropdown or menu
   option, menu item, radio button or box that says send, publish and the like.
+  A click on any other control whose label says one of those words (a Send button
+  outside any form included) waits for approval like a held submit, bound to that
+  control; approved, it is clicked once.
 
   browser.jev with tab_id continues on a tab that is already open (one browser
   commands prepared): nothing is navigated, the tab stays, and url must be on the
