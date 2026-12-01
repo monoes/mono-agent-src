@@ -81,6 +81,9 @@ func newOrgCreateJSONCmd(env *orgEnv) *cobra.Command {
 			} else if d.Name != name {
 				return fmt.Errorf("org name %q in --json does not match the <name> argument %q", d.Name, name)
 			}
+			if err := env.refuseArmingSchedule(cmd.Context(), &d); err != nil {
+				return err
+			}
 			var findings interface{}
 			if db, profileID, profileRoot, perr := env.Profile(); perr == nil {
 				_, statErr := os.Stat(filepath.Join(orgdesign.OrgsDir(profileRoot), name+".json"))
