@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,10 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/cli/org"
 	"github.com/monoes/mono-agent/internal/cli/orgenv"
 	"github.com/monoes/mono-agent/internal/cli/profilegate"
+	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/operator"
+	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -33,6 +37,18 @@ func chatShell(t *testing.T, runs bool) {
 	t.Setenv("MONOAGENT_CHAT_RUNS", mark)
 }
 
+// chatTestEnv is persistTestEnv with the database where the command line
+// looks by default, which is the one a chat's shell may use.
+func chatTestEnv(t *testing.T) (string, *globalConfig) {
+	t.Helper()
+	home, cfg := persistTestEnv(t)
+	cfg.DBPath = filepath.Join(home, ".monoagent", "monoagent.db")
+	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home, cfg
+}
+
 func chatCLI(t *testing.T, home, dbPath string, args ...string) (string, error) {
 	t.Helper()
 	var err error
@@ -47,7 +63,7 @@ func chatCLI(t *testing.T, home, dbPath string, args ...string) (string, error) 
 // A chat started without run execution reaches the CLI through its scoped
 // Bash: it must not start a run there that its run_workflow tool refuses.
 func TestAChatWithoutRunsCannotRunAWorkflowFromItsShell(t *testing.T) {
-	home, cfg := persistTestEnv(t)
+	home, cfg := chatTestEnv(t)
 	var wf workflow.Workflow
 	if err := json.Unmarshal([]byte(runWorkflowSubcmd(t, cfg, "create", "plain")), &wf); err != nil {
 		t.Fatal(err)
@@ -79,7 +95,12 @@ func TestAChatWithoutRunsCannotRunAWorkflowFromItsShell(t *testing.T) {
 		t.Fatalf("a chat without runs started %d runs", n)
 	}
 	// Looking is not running.
+	other := filepath.Join(t.TempDir(), "other.db")
+	if out, err := chatCLI(t, home, other, "workflow", "list"); err == nil || !strings.Contains(err.Error(), "without run execution") {
+		t.Errorf("another database: %v\n%s", err, out)
+	}
 	for _, args := range [][]string{
+		{"workflow", "export", wf.ID},
 		{"workflow", "list"},
 		{"workflow", "run", wf.ID, "--dry-run"},
 	} {
@@ -109,7 +130,7 @@ func TestAChatWithoutRunsCannotRunAWorkflowFromItsShell(t *testing.T) {
 // Whatever can start, wake or arm a run is refused to a chat without run
 // execution, before it opens or starts anything.
 func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
-	home, cfg := persistTestEnv(t)
+	home, cfg := chatTestEnv(t)
 	chatShell(t, false)
 	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
 	for _, args := range [][]string{
@@ -129,6 +150,9 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"org", "chat", "answer", "x", "q", "--", "yes"},
 		{"org", "chat", "dismiss", "x", "q"},
 		{"org", "group", "start", "x"},
+		{"org", "group", "init", "x"},
+		{"workflow", "export", "x", "--output", "x.json"},
+		{"workflow", "list", "--log-file", "x.log"},
 		{"org", "deny", "x", "role", "act"},
 		{"org", "gate-reject", "x", "gate-1"},
 		{"org", "chat", "deny", "x", "gate-1"},
@@ -217,7 +241,7 @@ func TestEveryCommandIsClassifiedForAChatWithoutRuns(t *testing.T) {
 // A chat without run execution still builds through its shell what it could
 // before, and nothing it builds is switched on.
 func TestAChatWithoutRunsStillBuildsFromItsShell(t *testing.T) {
-	home, cfg := persistTestEnv(t)
+	home, cfg := chatTestEnv(t)
 	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
 	prev := orgenv.SigningOn
 	t.Cleanup(func() { orgenv.SigningOn = prev })
@@ -296,4 +320,99 @@ func TestAChatWithoutRunsStillBuildsFromItsShell(t *testing.T) {
 	if out, err := chatCLI(t, home, cfg.DBPath, "org", "create-json", "old", "--json", `{"name":"old"}`); err == nil || !strings.Contains(err.Error(), "without run execution") {
 		t.Errorf("create-json on an old monomind: %v\n%s", err, out)
 	}
+}
+
+// An org a chat without run execution rewrites must be stopped, and wait for
+// the user's signature before it runs again.
+func TestAChatWithoutRunsRewritesNoRunningOrOldOrg(t *testing.T) {
+	home, cfg := chatTestEnv(t)
+	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
+	prev := orgenv.SigningOn
+	t.Cleanup(func() { orgenv.SigningOn = prev })
+	signing := true
+	orgenv.SigningOn = func(context.Context, string) bool { return signing }
+	run := func(args ...string) error {
+		_, err := chatCLI(t, home, cfg.DBPath, args...)
+		return err
+	}
+	doc := `{"name":"team","goal":"g","status":"stopped","schedule":null,"roles":[{"id":"boss","title":"Boss","type":"coordinator","reports_to":null}]}`
+	chatShell(t, false)
+	if err := run("org", "create-json", "team", "--json", doc); err != nil {
+		t.Fatal(err)
+	}
+	db, err := storage.NewDatabase(cfg.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := profiledir.Root(db.DB, "default")
+	db.Close()
+	writes := [][]string{
+		{"org", "create-json", "team", "--json", doc},
+		{"org", "rename", "team", "crew"},
+		{"org", "reconcile"},
+		{"org", "automation", "add", "team", "--workflow", "w", "--alias", "a"},
+		{"org", "automation", "remove", "team", "--alias", "a"},
+		{"org", "automation-role", "remove", "team", "--role", "r"},
+		{"org", "grant", "remove", "team", "--role", "r", "--automation", "a"},
+	}
+	refused := func(why string) {
+		t.Helper()
+		for _, args := range writes {
+			if err := run(args...); err == nil || !strings.Contains(err.Error(), "without run execution") {
+				t.Errorf("%s: %v: %v", why, args, err)
+			}
+		}
+	}
+	signing = false
+	refused("an old monomind")
+	signing = true
+	state := filepath.Join(root, ".monomind", "orgs", "team", "runtime.json")
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(fmt.Sprintf(`{"status":"running","pid":%d}`, os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("a running org")
+	// With runs the same writes are not refused by this rule.
+	chatShell(t, true)
+	if err := run("org", "create-json", "team", "--json", doc); err != nil {
+		t.Errorf("with runs: %v", err)
+	}
+}
+
+// A renamed org command must not drop out of the document rule.
+func TestEveryOrgDocumentWriteOfAChatExists(t *testing.T) {
+	root := newRootCmd()
+	for _, path := range org.ChatOrgDocumentWrites() {
+		full := "org " + path
+		c, _, err := root.Find(strings.Fields(full))
+		if err != nil || c.CommandPath() != "monoagentcli "+full || c.RunE == nil {
+			t.Errorf("%q names no command", full)
+		}
+		if _, ok := operator.ChatNoRunsCommand(full); !ok {
+			t.Errorf("%q is refused anyway, or not classified", full)
+		}
+	}
+}
+
+// The logger opens --log-file before any command is judged: for a chat without
+// run execution it is not opened at all, so nothing is appended to it.
+func TestAChatWithoutRunsOpensNoLogFile(t *testing.T) {
+	_, cfg := chatTestEnv(t)
+	path := filepath.Join(t.TempDir(), "named.log")
+	args := []string{"--profile", "default", "workflow", "list", "--db-path", cfg.DBPath, "--log-level", "debug"}
+	for _, flag := range [][]string{{"--log-file", path}, {"--log-file=" + path}} {
+		chatShell(t, false)
+		var out, errOut bytes.Buffer
+		captureStdout(t, func() {
+			if code := run(append(append([]string(nil), args...), flag...), &out, &errOut); code == 0 {
+				t.Errorf("%v: exit 0", flag)
+			}
+		})
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%v: the file was opened (%v)", flag, err)
+		}
+	}
+	logging.Init(nil, func(string) string { return "" }, os.Stderr)
 }

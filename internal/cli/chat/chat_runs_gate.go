@@ -48,9 +48,11 @@ func chatShellPrefixes(runs bool) []string {
 // chatNoRunsNote follows chatBashPrompt in such a turn: what its shell lacks.
 var chatNoRunsNote = strings.Join([]string{
 	"This chat was started without run execution, so that shell cannot start, arm, answer or wake anything.",
-	"Denied: the workflow subcommands run, retry, evaluate, activate, templates run, generate and migrate; the org subcommands run, serve, resume, send, answer, deny, gate-reject, chat send, chat answer, chat dismiss, chat deny, group start, reload, legacy move, automation-role add and automation-role rotate; and approving anything.",
+	"Denied: the workflow subcommands run, retry, evaluate, activate, templates run, generate and migrate; the org subcommands run, serve, resume, send, answer, deny, gate-reject, chat send, chat answer, chat dismiss, chat deny, group start, group init, reload, legacy move, automation-role add and automation-role rotate; and approving anything.",
 	"A dry run is allowed with --dry-run directly after \"run\", and so is \"serve --stop\" in that order.",
 	"Building and editing inactive workflows and orgs works as described above. A subcommand comes directly after \"workflow\" or \"org\", before any flag.",
+	"The flags --db-path, --log-file and --output of \"workflow export\" are denied: an export goes to stdout.",
+	"A running org cannot be changed, and with a monomind older than 2.21 no org can be written.",
 	"set_workflow_active can only switch a workflow off.",
 	"Do not look for another way: tell the user to restart the chat with runs enabled, or to do it themselves.",
 }, " ")

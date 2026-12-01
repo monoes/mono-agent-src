@@ -1,11 +1,13 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/cli/profilegate"
+	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/operator"
 )
 
@@ -34,6 +36,12 @@ func gateChatRuns(c *cobra.Command, rootPrefix string) {
 		if allowed && flag != "" {
 			allowed, _ = cmd.Flags().GetBool(flag)
 		}
+		if allowed && operator.ChatWithoutRuns() {
+			if f := forbiddenChatFlag(cmd, path); f != "" {
+				return errInvalidInput("%q with --%s is refused: this chat was started without run execution, so its shell writes "+
+					"no file it names and acts only on the default database. Leave --%s out", path, f, f)
+			}
+		}
 		if !allowed && operator.ChatWithoutRuns() {
 			return errInvalidInput("%q is refused: this chat was started without run execution, and this command starts, arms or wakes "+
 				"a run, or has not been cleared for such a chat. Ask the user to restart the chat with runs enabled (CLI: --tools "+
@@ -45,4 +53,38 @@ func gateChatRuns(c *cobra.Command, rootPrefix string) {
 		run(cmd, args)
 		return nil
 	}
+}
+
+// forbiddenChatFlag names the flag of operator.ChatNoRunsForbiddenFlags the
+// call sets, or "". Naming the default database is not setting another one.
+func forbiddenChatFlag(cmd *cobra.Command, path string) string {
+	for _, name := range operator.ChatNoRunsForbiddenFlags(path) {
+		f := cmd.Flag(name)
+		if f == nil || !f.Changed {
+			continue
+		}
+		if name == "db-path" && filepath.Clean(expandPath(f.Value.String())) == filepath.Clean(expandPath(f.DefValue)) {
+			continue
+		}
+		return name
+	}
+	return ""
+}
+
+// chatLogArgs is args as the logger may read them: a chat without run execution
+// gets no --log-file opened (the command is refused right after).
+func chatLogArgs(args []string) []string {
+	if _, given := logging.FileFlag(args); !given || !operator.ChatWithoutRuns() {
+		return args
+	}
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--log-file":
+			i++
+		case !strings.HasPrefix(args[i], "--log-file="):
+			out = append(out, args[i])
+		}
+	}
+	return out
 }

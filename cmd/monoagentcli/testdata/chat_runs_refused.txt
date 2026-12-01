@@ -375,6 +375,7 @@ org deny
 org gate-approve
 org gate-reject
 org grant add
+org group init
 org group start
 org legacy move
 org proposal confirm

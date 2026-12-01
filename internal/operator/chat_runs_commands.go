@@ -36,14 +36,26 @@ var chatNoRunsReads = map[string]string{
 // inactive workflow (an agent's change never switches one on, and its change of
 // an active one is refused by the workflow store's own rule), an org's
 // definition, or taking something away from an org. Each is a command the
-// chat's shell had before; `org create-json` has a further condition.
+// chat's shell had before; those that write an org's document have a further
+// condition (internal/cli/org).
 var chatNoRunsWrites = map[string]string{
 	"workflow connect": "", "workflow create": "", "workflow delete": "", "workflow disconnect": "",
 	"workflow import": "", "workflow node add": "", "workflow node remove": "", "workflow node set": "",
 	"workflow save": "", "workflow templates use": "", "workflow versions prune": "", "workflow versions restore": "",
 
 	"org automation add": "", "org automation remove": "", "org automation-role remove": "", "org create-json": "",
-	"org delete": "", "org grant remove": "", "org group init": "", "org reconcile": "", "org rename": "",
+	"org delete": "", "org grant remove": "", "org reconcile": "", "org rename": "",
+}
+
+// ChatNoRunsForbiddenFlags are the flags with which even an allowed command is
+// refused: each makes it write a file the caller names, or (--db-path) act on a
+// database other than the one that holds the workflows' state.
+func ChatNoRunsForbiddenFlags(path string) []string {
+	flags := []string{"db-path", "log-file"}
+	if path == "workflow export" {
+		flags = append(flags, "output")
+	}
+	return flags
 }
 
 // ChatNoRunsCommand reports whether a chat without run execution may call the
