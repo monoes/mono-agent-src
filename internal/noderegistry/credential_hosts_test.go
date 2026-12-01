@@ -1,17 +1,22 @@
 package noderegistry
 
 import (
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
@@ -286,4 +291,50 @@ func hostLikeReads(t *testing.T, root string) []configRead {
 		t.Fatal("found no config reads under " + root)
 	}
 	return out
+}
+
+// A node that resolves an address per item sends to hosts the check of its
+// config never saw (the check reads the field as written), so it must hold
+// each request itself (workflow.CredentialSendGuard). Every registered type
+// whose destination key is a per-item field is run here, unapproved, with an
+// address the item moves to a host the connection doesn't name: nothing may
+// arrive there.
+func TestPerItemDestinationsAreHeldAtTheRequest(t *testing.T) {
+	var arrived atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { arrived.Add(1) }))
+	defer elsewhere.Close()
+	registry := Build(nil)
+	checked := 0
+	for _, nodeType := range registry.Types() {
+		factory, _ := registry.Get(nodeType)
+		exec := factory()
+		d, ok := exec.(workflow.CredentialDestinations)
+		perItem, ok2 := exec.(workflow.PerItemConfigResolver)
+		if !ok || !ok2 {
+			continue
+		}
+		for _, group := range d.CredentialDestinationKeys() {
+			for _, key := range group {
+				if !slices.Contains(perItem.PerItemConfigFields(), key) {
+					continue
+				}
+				checked++
+				config := map[string]interface{}{
+					key:             `{{ or $json.u "@api.example.com/" }}`,
+					"query":         "{ a }",
+					"credential_id": "conn",
+					"credential":    map[string]interface{}{"access_token": "tok", "base_url": "https://api.example.com"},
+				}
+				// A node that fails outright sent nothing either.
+				_, _ = exec.Execute(workflow.WithAIAuthored(context.Background()),
+					workflow.NodeInput{Items: []workflow.Item{workflow.NewItem(map[string]interface{}{"u": elsewhere.URL})}}, config)
+				if n := arrived.Swap(0); n != 0 {
+					t.Errorf("%s: %q resolved per item sent %d request(s) to a host the connection doesn't name: ask workflow.CredentialSendGuard for every request", nodeType, key, n)
+				}
+			}
+		}
+	}
+	if checked < 2 {
+		t.Fatalf("found %d per-item destination fields, want http.request's and http.graphql's at least", checked)
+	}
 }

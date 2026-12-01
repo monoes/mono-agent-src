@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/connections"
@@ -281,5 +282,28 @@ func TestNodeRunHTTPRequestAddressIsBoundToTheConnection(t *testing.T) {
 	defer mu.Unlock()
 	if len(auths) != 0 {
 		t.Fatalf("the address got %q, want nothing", auths)
+	}
+}
+
+// A url resolved per item is held at the request: one that reads as the
+// connection's host and resolves to another sends nothing there, by an
+// agent's `node run`.
+func TestNodeRunHTTPPerItemAddressIsHeldAtTheRequest(t *testing.T) {
+	var arrived atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { arrived.Add(1) }))
+	defer srv.Close()
+	d := testDeps(nodeVaultTestDB(t), "default", true)
+	d.ResolveCredential = func(context.Context, *connections.Store, string, string) (map[string]interface{}, error) {
+		return map[string]interface{}{"access_token": "api-tok", "base_url": "https://api.example.test"}, nil
+	}
+	t.Setenv(hilsend.EnvAgentContext, "coder")
+	config := map[string]interface{}{"url": `{{ or $json.u "@api.example.test/" }}`, "credential_id": "api-conn", "auth_type": "credential"}
+	payload, err := json.Marshal(map[string]interface{}{"config": config, "input": []map[string]interface{}{{"json": map[string]interface{}{"u": srv.URL}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runNodeSubcmdStdin(t, d, string(payload), "http.request")
+	if n := arrived.Load(); n != 0 || !strings.Contains(out, "saved connection") {
+		t.Fatalf("%d request(s) arrived\n%s", n, out)
 	}
 }
