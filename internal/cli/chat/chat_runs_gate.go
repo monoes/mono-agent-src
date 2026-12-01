@@ -15,10 +15,15 @@ import (
 // chatMonomindOrgWithoutRuns are the `monomind org` subcommands such a turn
 // keeps: not run, serve, resume, resume-from, supervisor, test-loop, inbox,
 // deny, gate-reject or reload, which start or wake an org, nor mark-complete
-// and migrate, which can let a scheduled one start.
+// and migrate, which can let a scheduled one start. Skills and memory are for
+// looking only, as a running org reads both: not `skills import`, and no
+// `memory` at all, whose org name comes before rollback and promote, where a
+// prefix can't tell them from the reads (`monoagentcli org memory` shows an
+// org's statistics).
 var chatMonomindOrgWithoutRuns = []string{
-	"approvals", "branch", "costs", "decisions", "delete", "events", "flow", "gates", "list", "logs", "memory",
-	"pause", "questions", "replay", "report", "skills", "status", "stop", "validate", "watch",
+	"approvals", "branch", "costs", "decisions", "delete", "events", "flow", "gates", "list", "logs",
+	"pause", "questions", "replay", "report", "skills list", "skills search", "skills show", "status", "stop",
+	"validate", "watch",
 }
 
 // chatShellPrefixes are the Bash commands of a tools turn.
@@ -53,6 +58,7 @@ var chatNoRunsNote = strings.Join([]string{
 	"Building and editing inactive workflows and orgs works as described above. A subcommand comes directly after \"workflow\" or \"org\", before any flag.",
 	"The flags --db-path, --log-file and --output of \"workflow export\" are denied: an export goes to stdout.",
 	"A running org cannot be changed, and with a monomind older than 2.21 no org can be written.",
+	"An org's memory and skills are for looking only: skills only list, search and show (no import), and for memory only \"monoagentcli org memory <name>\" (statistics).",
 	"set_workflow_active can only switch a workflow off.",
 	"Do not look for another way: tell the user to restart the chat with runs enabled, or to do it themselves.",
 }, " ")
