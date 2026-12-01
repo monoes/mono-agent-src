@@ -9,8 +9,9 @@ import (
 )
 
 // chatRunCommands are the commands that start something running (a workflow, a
-// node, an org, or a message that can trigger an automation). The value names
-// the flag that makes a call start nothing, or is empty.
+// node, an org, a message that can trigger an automation, or the answer that
+// wakes a waiting org). The value names the flag that makes a call start
+// nothing, or is empty.
 var chatRunCommands = map[string]string{
 	"workflow run":           "dry-run",
 	"workflow retry":         "",
@@ -23,6 +24,9 @@ var chatRunCommands = map[string]string{
 	"org resume":             "",
 	"org send":               "",
 	"org chat send":          "",
+	"org answer":             "",
+	"org chat answer":        "",
+	"org chat dismiss":       "",
 }
 
 // installChatRunsGate refuses chatRunCommands to a chat turn that was started

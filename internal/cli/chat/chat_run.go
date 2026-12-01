@@ -556,6 +556,7 @@ func newChatMonoagentTools(db *storage.Database, selfBin, home, profileID, conve
 	// enabled (--tools monoagent,runs). A model-supplied
 	// confirm:true can never flip this.
 	mt.SetAllowRuns(wantRuns)
+	mt.RequireRunsToArm()
 	if pageRead {
 		mt.SetPageReadOnly()
 	}

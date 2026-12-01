@@ -1,13 +1,19 @@
 package chat
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	aichat "github.com/monoes/mono-agent/internal/ai/chat"
+	"github.com/monoes/mono-agent/internal/cli/orgenv"
 	"github.com/monoes/mono-agent/internal/operator"
+	"github.com/monoes/mono-agent/internal/storage"
 )
 
 // runsRigTurn runs one tools turn against a runner that records its argv and
@@ -60,6 +66,9 @@ var chatRunShellCommands = []string{
 	"monomind org supervisor",
 	"monomind org test-loop x",
 	"monomind org inbox x",
+	"monoagentcli org answer x q yes",
+	"monoagentcli org chat answer x q -- yes",
+	"monoagentcli org chat dismiss x q",
 }
 
 // A chat without run execution gets a shell that admits no run command and
@@ -100,5 +109,91 @@ func TestChatShellWithRunsIsUnchanged(t *testing.T) {
 	}
 	if strings.Contains(system, "without run execution") {
 		t.Error("a chat with runs is told it has none")
+	}
+}
+
+// runsRigTools builds the tools of a chat session the way a turn does.
+func runsRigTools(t *testing.T) (*storage.Database, func(runs bool) *aichat.MonoagentTools) {
+	t.Helper()
+	asOperator(t)
+	db, err := storage.NewDatabase(newChatCLITestDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	home := os.Getenv("HOME")
+	return db, func(runs bool) *aichat.MonoagentTools {
+		return newChatMonoagentTools(db, "", home, "default", "", runs, false)
+	}
+}
+
+const noRunsRefusal = "run execution is not enabled"
+
+// Switching a workflow on arms its triggers, which run it: a chat without run
+// execution may only switch one off.
+func TestChatWithoutRunsCannotSwitchAWorkflowOn(t *testing.T) {
+	db, tools := runsRigTools(t)
+	out, err := tools(false).Execute("create_workflow", `{"name":"armed"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		ID string `json:"workflow_id"`
+	}
+	if err := json.Unmarshal([]byte(out), &created); err != nil || created.ID == "" {
+		t.Fatalf("create_workflow: %q, %v", out, err)
+	}
+	// The user approved this definition once, so a chat can switch it on.
+	st := chatWorkflowStore(db, os.Getenv("HOME"))
+	for _, active := range []bool{true, false} {
+		if err := st.SetWorkflowActive(operator.ApprovingContext(context.Background()), created.ID, active); err != nil {
+			t.Fatal(err)
+		}
+	}
+	isActive := func() (on bool) {
+		if err := db.DB.QueryRow(`SELECT is_active FROM workflows WHERE id = ?`, created.ID).Scan(&on); err != nil {
+			t.Fatal(err)
+		}
+		return on
+	}
+	set := func(runs, active bool) error {
+		_, err := tools(runs).Execute("set_workflow_active", fmt.Sprintf(`{"workflow_id":%q,"active":%v}`, created.ID, active))
+		return err
+	}
+	if err := set(false, true); err == nil || !strings.Contains(err.Error(), noRunsRefusal) || isActive() {
+		t.Fatalf("without runs: err = %v, active = %v", err, isActive())
+	}
+	if err := set(true, true); err != nil || !isActive() {
+		t.Fatalf("with runs: err = %v, active = %v", err, isActive())
+	}
+	if err := set(false, false); err != nil || isActive() {
+		t.Fatalf("switching off without runs: err = %v, active = %v", err, isActive())
+	}
+}
+
+// Where monomind runs unsigned orgs, a live daemon starts a new scheduled one
+// by itself: a chat without run execution does not create one there.
+func TestChatWithoutRunsCannotScheduleAnOrgThatNeedsNoSignature(t *testing.T) {
+	_, tools := runsRigTools(t)
+	prev := orgenv.SigningOn
+	t.Cleanup(func() { orgenv.SigningOn = prev })
+	create := func(runs, signing bool, name, schedule string) error {
+		orgenv.SigningOn = func(context.Context, string) bool { return signing }
+		mt := tools(runs)
+		mt.SetOrgProjectRoot(t.TempDir())
+		_, err := mt.Execute("create_org", fmt.Sprintf(`{"name":%q,"goal":"g","schedule":%q}`, name, schedule))
+		return err
+	}
+	if err := create(false, false, "timed", "1h"); err == nil || !strings.Contains(err.Error(), noRunsRefusal) {
+		t.Errorf("a scheduled org without runs: %v", err)
+	}
+	for name, err := range map[string]error{
+		"without a schedule":               create(false, false, "plain", ""),
+		"with runs":                        create(true, false, "ran", "1h"),
+		"waiting for the user's signature": create(false, true, "signed", "1h"),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

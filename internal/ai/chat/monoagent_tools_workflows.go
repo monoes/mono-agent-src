@@ -201,6 +201,11 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
+	if a.Active {
+		if err := mt.armingRefusal("set_workflow_active"); err != nil {
+			return "", err
+		}
+	}
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
 	}

@@ -22,9 +22,10 @@ var chatWorkflowSubcommandsWithoutRuns = []string{
 }
 
 // chatRunningOrgPrefixes are the org commands of chatBashPrefixes such a turn
-// loses. `org chat` keeps its subcommands other than send.
+// loses. `org chat` keeps the subcommands that start or wake nothing.
 var chatRunningOrgPrefixes = []string{
-	"monoagentcli org chat", "monoagentcli org resume", "monoagentcli org run", "monoagentcli org send", "monoagentcli org serve",
+	"monoagentcli org answer", "monoagentcli org chat", "monoagentcli org resume", "monoagentcli org run", "monoagentcli org send",
+	"monoagentcli org serve",
 	"monomind org inbox", "monomind org resume", "monomind org resume-from", "monomind org run", "monomind org serve",
 	"monomind org supervisor", "monomind org test-loop",
 }
@@ -40,7 +41,7 @@ func chatShellPrefixes(runs bool) []string {
 			out = append(out, p)
 		}
 	}
-	for _, s := range []string{"answer", "approve", "deny", "dismiss", "history"} {
+	for _, s := range []string{"approve", "deny", "history"} {
 		out = append(out, "monoagentcli org chat "+s)
 	}
 	for _, s := range chatWorkflowSubcommandsWithoutRuns {
@@ -52,7 +53,8 @@ func chatShellPrefixes(runs bool) []string {
 // chatNoRunsBashPrompt tells such a turn what its shell lacks.
 var chatNoRunsBashPrompt = strings.Join([]string{
 	"This chat was started without run execution, so its shell cannot start anything:",
-	"the workflow subcommands run, retry, evaluate, activate and templates run, and the org subcommands run, serve, resume, send and chat send are denied.",
+	"the workflow subcommands run, retry, evaluate, activate and templates run, and the org subcommands run, serve, resume, send, answer, chat send, chat answer and chat dismiss are denied.",
+	"set_workflow_active can only switch a workflow off.",
 	"A workflow subcommand comes directly after \"workflow\", before any flag.",
 	"Do not look for another way: tell the user to restart the chat with runs enabled, or to run it themselves.",
 }, " ")

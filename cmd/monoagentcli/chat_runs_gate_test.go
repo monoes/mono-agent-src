@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/cli/orgenv"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -30,7 +33,7 @@ func chatCLI(t *testing.T, home, dbPath string, args ...string) (string, error) 
 	var err error
 	out := captureStdout(t, func() {
 		root := newRootCmd()
-		root.SetArgs(append(withTestProfile(args), "--db-path", dbPath, "--json"))
+		root.SetArgs(append(withTestProfile(args), "--db-path", dbPath))
 		err = root.Execute()
 	})
 	return out, err
@@ -120,6 +123,9 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"org", "resume", "x"},
 		{"org", "send", "x", "--body", "hi"},
 		{"org", "chat", "send", "x", "--", "hi"},
+		{"org", "answer", "x", "q", "yes"},
+		{"org", "chat", "answer", "x", "q", "--", "yes"},
+		{"org", "chat", "dismiss", "x", "q"},
 	} {
 		if out, err := chatCLI(t, home, cfg.DBPath, args...); err == nil || !strings.Contains(err.Error(), "without run execution") {
 			t.Errorf("%v: err = %v\n%s", args, err, out)
@@ -169,5 +175,35 @@ func TestChatRunCommandsExist(t *testing.T) {
 		if flag != "" && c.Flags().Lookup(flag) == nil {
 			t.Errorf("%q has no --%s", path, flag)
 		}
+	}
+}
+
+// Where monomind runs unsigned orgs, a live daemon starts a new scheduled one
+// by itself: a chat without run execution does not create one there.
+func TestAChatWithoutRunsCannotCreateAScheduledOrgThatNeedsNoSignature(t *testing.T) {
+	home, cfg := persistTestEnv(t)
+	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
+	prev := orgenv.SigningOn
+	t.Cleanup(func() { orgenv.SigningOn = prev })
+	chatShell(t, false)
+	create := func(signing bool, name, schedule string) error {
+		orgenv.SigningOn = func(context.Context, string) bool { return signing }
+		_, err := chatCLI(t, home, cfg.DBPath, "org", "create-json", name, "--json",
+			fmt.Sprintf(`{"name":%q,"goal":"g","status":"stopped","schedule":%s,"roles":[]}`, name, schedule))
+		return err
+	}
+	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "without run execution") }
+	if err := create(false, "timed", `"1h"`); !refused(err) {
+		t.Errorf("a scheduled org: %v", err)
+	}
+	if err := create(false, "plain", `null`); refused(err) {
+		t.Errorf("an org without a schedule: %v", err)
+	}
+	if err := create(true, "waits", `"1h"`); refused(err) {
+		t.Errorf("an org that waits for the user's signature: %v", err)
+	}
+	chatShell(t, true)
+	if err := create(false, "ran", `"1h"`); refused(err) {
+		t.Errorf("a chat with runs: %v", err)
 	}
 }
