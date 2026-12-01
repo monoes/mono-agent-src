@@ -177,7 +177,7 @@ func TestAnApprovedSubmitIsBoundToItsFormAndPage(t *testing.T) {
 	if err := s.Resubmit(it); !errors.As(err, &changed) || !errors.Is(err, browserctl.ErrNotSent) || fp.Triggered != 0 {
 		t.Fatalf("resubmit after the amount changed: %v (%d submits)", err, fp.Triggered)
 	}
-	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
+	if got := guardActions(f); strings.Join(got, ",") != "arm,disarm,arm" {
 		t.Fatalf("guard after a refused change: %v", got)
 	}
 	fp.Set("amount", "10")
@@ -236,8 +236,8 @@ func TestASubmitHeldInAFrameIsNotRepeated(t *testing.T) {
 	}
 }
 
-// When the trigger fails after the guard opened, the guard is closed
-// again, so no later submit slips through on that allowance.
+// When the trigger fails, the guard is closed again, so no later submit slips
+// through; for a click it was never opened.
 func TestAFailedResubmitClosesTheGuardAgain(t *testing.T) {
 	setEnv(t, true)
 	f := browserctltest.New()
@@ -250,7 +250,7 @@ func TestAFailedResubmitClosesTheGuardAgain(t *testing.T) {
 	if err := s.Resubmit(it); !errors.Is(err, browserctl.ErrNotSent) {
 		t.Fatalf("a missing control: %v", err)
 	}
-	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
+	if got := guardActions(f); strings.Join(got, ",") != "arm,disarm,arm" {
 		t.Fatalf("guard actions = %v", got)
 	}
 }

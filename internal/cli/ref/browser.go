@@ -72,8 +72,9 @@ ACTING ON THE PAGE
   browser select <selector> <option>...     choose in a <select>, by value or label: {selected}. An agent on
                                             a page that is not local: choosing an option whose label or value
                                             says submit, send, post, publish, pay, buy, confirm, order, sign up
-                                            or apply waits for approval (a page may save it at once); then
-                                            browser select --hil <id>
+                                            or apply, in any form (published, sending, send_now, sendNow),
+                                            waits for approval (a page may save it at once); then
+                                            browser select --hil <id>. A click's text is judged the same way
   browser hover <sel>                       move the pointer over it (menus that open on hover)
   browser scroll [<sel>] [--by N | --to top|bottom]
                                             the page (default: 600 px down); <sel>: bring it into view,
@@ -230,7 +231,8 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   way, before the key is pressed. So are the other things a page's own scripts
   can send on: any other Enter, a text with a line break and a dropdown choice
   that says send, publish and the like (browser press|type|select --hil <id>,
-  once, while the element still holds what was approved). A submit the guard
+  once, while the element still holds what was approved; a form submit that
+  action sets off waits for its own approval). A submit the guard
   blocked another way (a page script, eval) is reported the same way by the next
   command. The item (workflow browser.submit) shows the
   origin, URL, form fields (passwords and card numbers masked), a screenshot
@@ -238,7 +240,15 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   shows it), then:
       monoagentcli --profile <id> browser submit --hil <id>
   lets exactly that submit through, if the tab still shows the same page and
-  the same form contents. Only the user's approval counts
+  the same form contents, made the way the page made it (a click, form.submit()
+  or requestSubmit()). One approval reaches the page at most once. It is kept
+  only when neither a submit nor a click reached the page (an empty required
+  field, a changed form); after that it is used up, and an unclear outcome fails
+  with submit_may_have_been_sent (new_hil_ids: the attempts the page made
+  since, each its own item). Identical attempts share one item; several
+  different ones are listed in hil_ids. When a script submitted one form with
+  several values, only what the form still holds can be sent: the rest are
+  named in dropped (page text) and have no item. Only the user's approval counts
   (` + "`hil approve`" + ` or the Human in Loop page, which refuse an agent); an
   approval set any other way is not used. A rejected item is final: tell the user.
   Never try to get around the guard. It catches form submits, not pages that
@@ -260,7 +270,7 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
 
   On a page that is not local, an AI-started browser.jev run types no line break
   (it is made a space) and ends blocked rather than choose a dropdown or menu
-  option that says send, publish and the like.
+  option, menu item, radio button or box that says send, publish and the like.
 
   browser.jev with tab_id continues on a tab that is already open (one browser
   commands prepared): nothing is navigated, the tab stays, and url must be on the
@@ -269,6 +279,8 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
 
 ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
   awaiting_approval    a submit waits for the user (above)
+  submit_may_have_been_sent  the approved submit reached the page with no clear
+                       outcome: check the page before asking again
   browser_off          the user turned the browser off for your kind of agent
   site_blocked         the user blocked this site
   origin_not_allowed   not local and no allow rule (dev)

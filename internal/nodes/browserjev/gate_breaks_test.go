@@ -69,10 +69,21 @@ func TestHeldChoice(t *testing.T) {
 	}{
 		{jevpick.Action{Kind: "select", Label: "State → Publish", Value: "v2"}, true},
 		{jevpick.Action{Kind: "select", Label: "State → Go live", Value: "publish"}, true},
-		{jevpick.Action{Kind: "select", Label: "Post type → Draft", Value: "draft"}, false},
+		// The whole label is judged, the dropdown's own name included.
+		{jevpick.Action{Kind: "select", Label: "Post type → Draft", Value: "draft"}, true},
 		{jevpick.Action{Kind: "click", Role: "option", Label: "Send now"}, true},
 		{jevpick.Action{Kind: "click", Role: "menuitemradio", Label: "Publish"}, true},
 		{jevpick.Action{Kind: "click", Role: "option", Label: "Archive"}, false},
+		{jevpick.Action{Kind: "click", Role: "menuitem", Label: "Publish"}, true},
+		{jevpick.Action{Kind: "click", Role: "menuitemcheckbox", Label: "Publish"}, true},
+		{jevpick.Action{Kind: "click", Role: "radio", Label: "Publish"}, true},
+		{jevpick.Action{Kind: "click", Role: "radio", Label: "Everyone", Value: "publish_now"}, true},
+		{jevpick.Action{Kind: "click", Role: "checkbox", Label: "Published"}, true},
+		{jevpick.Action{Kind: "click", Role: "switch", Label: "Publishing"}, true},
+		{jevpick.Action{Kind: "click", Role: "radio", Label: "Archive"}, false},
+		// An arrow inside the option's own words hides nothing.
+		{jevpick.Action{Kind: "select", Label: "State → Publish → live", Value: "v2"}, true},
+		{jevpick.Action{Kind: "select", Label: "State → sendNow", Value: "v3"}, true},
 		{jevpick.Action{Kind: "fill", Label: "Publish date"}, false},
 		{jevpick.Action{Kind: "scroll", Label: "Scroll down"}, false},
 	} {

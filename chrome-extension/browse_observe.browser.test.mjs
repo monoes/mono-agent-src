@@ -33,6 +33,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Shop</title>
   <label>Size <select id="size"><option>S</option><option selected>M</option></select></label>
   <input type="checkbox" id="gift" aria-label="Gift">
   <button type="button" id="buy">Buy now</button>
+  <button type="button" role="menuitemcheckbox" id="pin">Pin</button>
   <div role="button" tabindex="0" id="wrap">Edit <textarea name="secret_pin">SECRET-in-control</textarea></div>
 </form>
 <div style="height:3000px"></div><button id="far">Below the fold</button>`;
@@ -83,6 +84,7 @@ describe("browser observe in Chrome", { skip: browser ? false : why, concurrency
     assert.deepEqual([by["Blue shoe"].kind, by.Email.kind, by.Email.value, by.Size.kind, by.Size.value, by.Size.options.join()],
       ["click", "fill", "ann@example.com", "select", "M", "S,M"], JSON.stringify(o.elements));
     assert.equal(by["Buy now"].selector, "#buy");
+    assert.equal(by.Pin.role, "menuitemcheckbox", "a choice is named as one, whatever its tag");
     assert.equal(by.note.value, "hello", "a box with no label is named by its name, not its content");
     assert.ok(!by["Below the fold"], "only the viewport");
     assert.ok(o.text.includes("Cart"));

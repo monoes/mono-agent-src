@@ -32,9 +32,25 @@ type AwaitingApproval struct {
 	Via    string `json:"via"`
 	// Profile is the profile the item is in, for the commands to run.
 	Profile string `json:"profile,omitempty"`
+	// Also are the other submits held at the same time, each its own item.
+	Also []string `json:"also,omitempty"`
+	// Dropped are attempts with no item: the form no longer holds what they
+	// submitted, so there is nothing an approval could send.
+	Dropped []DroppedSubmit `json:"dropped,omitempty"`
 }
 
 func (a *AwaitingApproval) Error() string {
+	msg := a.message()
+	if len(a.Also) > 0 {
+		msg += "; also held, each with its own approval: " + strings.Join(a.Also, ", ")
+	}
+	if len(a.Dropped) > 0 {
+		msg += "; " + droppedText(a.Dropped)
+	}
+	return msg
+}
+
+func (a *AwaitingApproval) message() string {
 	if a.Via == ViaFill {
 		return fmt.Sprintf("the form fill on %s waits for a person's approval (HIL item %s): ask the user to approve it with `monoagentcli %s hil approve %s` or on the Human in Loop page, then run `monoagentcli %s browser fill --hil %s`",
 			a.Origin, a.HILID, ProfileFlag(a.Profile), a.HILID, ProfileFlag(a.Profile), a.HILID)
@@ -153,7 +169,8 @@ func (s *Session) AfterAct(ctx context.Context, db *sql.DB) error {
 }
 
 // takeBlocked turns guard records newer than the last reported one into
-// HIL items and returns the first as an *AwaitingApproval.
+// HIL items (one for identical submits) and returns the first as an
+// *AwaitingApproval naming all of them.
 func (s *Session) takeBlocked(ctx context.Context, db *sql.DB) error {
 	st, err := s.guard(extension.SubmitGuardStatus)
 	if err != nil {
@@ -172,22 +189,18 @@ func (s *Session) takeBlocked(ctx context.Context, db *sql.DB) error {
 	if maxSeq < last {
 		last = 0 // the extension restarted and its seq began again
 	}
-	var first *AwaitingApproval
+	var fresh []blockedEntry
 	for _, b := range st.Blocked {
-		if b.Seq <= last {
-			continue
+		if b.Seq > last {
+			if b.URL == "" {
+				b.URL = s.url
+			}
+			fresh = append(fresh, b)
 		}
-		u := b.URL
-		if u == "" {
-			u = s.url
-		}
-		a, err := s.Hold(ctx, db, u, b.Form, "guard", b.Seq, b.FrameID)
-		if err != nil {
-			return err
-		}
-		if first == nil {
-			first = a
-		}
+	}
+	first, err := s.holdAll(ctx, db, fresh)
+	if err != nil {
+		return err
 	}
 	if maxSeq != s.state.Reported[key] {
 		if s.state.Reported == nil {
@@ -206,18 +219,28 @@ func (s *Session) takeBlocked(ctx context.Context, db *sql.DB) error {
 // HIL item, with a screenshot of the page for the card, and returns it as
 // an *AwaitingApproval.
 func (s *Session) Hold(ctx context.Context, db *sql.DB, pageURL string, form FormSummary, via string, seq, frameID int) (*AwaitingApproval, error) {
+	it, err := s.hold(ctx, db, pageURL, form, via, seq, frameID)
+	if err != nil {
+		return nil, err
+	}
+	return &AwaitingApproval{HILID: it.ID, Origin: it.Origin, URL: it.URL, Via: via, Profile: s.profile}, nil
+}
+
+func (s *Session) hold(ctx context.Context, db *sql.DB, pageURL string, form FormSummary, via string, seq, frameID int) (SubmitItem, error) {
 	it, err := CreateSubmitItem(ctx, db, SubmitRequest{
 		Profile: s.profile, URL: pageURL, Form: form, Via: via, TabID: s.tabID, Instance: s.info.Instance, Seq: seq,
 		FrameID: frameID, Page: s.Page(),
 	})
 	if err != nil {
-		return nil, err
+		return it, err
 	}
-	if path := s.cardScreenshot(it.ID); path != "" {
-		it.Screenshot = path
-		_ = setSubmitScreenshot(ctx, db, s.profile, it.ID, path)
+	if it.Screenshot == "" {
+		if path := s.cardScreenshot(it.ID); path != "" {
+			it.Screenshot = path
+			_ = setSubmitScreenshot(ctx, db, s.profile, it.ID, path)
+		}
 	}
-	return &AwaitingApproval{HILID: it.ID, Origin: it.Origin, URL: it.URL, Via: via, Profile: s.profile}, nil
+	return it, nil
 }
 
 // cardScreenshot saves the tab's viewport for a HIL card under
@@ -308,12 +331,16 @@ func (s *Session) Resubmit(it SubmitItem) error { return ResubmitItem(s.Page(), 
 // item use ResubmitItem.
 func ResubmitPage(p *extension.ExtensionPage, f FormSummary) error { return resubmit(p, f, 0, "") }
 
-// resubmit repeats a held submit: the guard is armed and lets exactly one
-// submit through in frameID, then one evaluation in the page checks that
-// what would be sent still has the digest expect ("": no check) and clicks
-// the submit control, or requestSubmit()s the form when there was none. A
-// failure wrapping ErrNotSent reached nothing on the page; once the guard
-// was opened, any failure closes it again.
+// resubmit repeats a held submit: one evaluation in the page checks that what
+// would be sent still has the digest expect ("": no check) and submits as the
+// page's script did, or answers where to click the submit control. The guard
+// lets exactly one submit through in frameID, opened right before that
+// dispatch (form.submit() needs none: the guard's page half never sees it from
+// here).
+//
+// A failure wrapping ErrNotSent is one where neither a submit nor a click
+// reached the page. Once one did, no failure wraps it (*MaybeSentError): the
+// approval is used up, so that one approval reaches the page at most once.
 func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect string) error {
 	if f.Submitter == "" && f.Selector == "" {
 		return fmt.Errorf("%w: the held submit recorded neither its submit control nor its form, so it cannot be repeated", ErrNotSent)
@@ -321,26 +348,47 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 	if frameID != 0 {
 		return fmt.Errorf("%w: the form is in a frame of the page, where a held submit cannot be repeated", ErrNotSent)
 	}
-	if _, err := p.SubmitGuard(extension.SubmitGuardArm); err != nil {
+	st, err := p.SubmitGuard(extension.SubmitGuardArm)
+	if err != nil {
 		return fmt.Errorf("%w: arming the page's submit guard: %v", ErrNotSent, err)
 	}
-	if _, err := p.SubmitGuardAllowOnce(frameID, ""); err != nil {
-		return fmt.Errorf("%w: letting the submit through: %v", ErrNotSent, err)
-	}
+	seen := newestRecord(st)
 	reclose := func() {
 		_, _ = p.SubmitGuard(extension.SubmitGuardDisarm)
 		_, _ = p.SubmitGuard(extension.SubmitGuardArm)
+	}
+	allow := func() error {
+		if _, err := p.SubmitGuardAllowOnce(frameID, ""); err != nil {
+			return fmt.Errorf("%w: letting the submit through: %v", ErrNotSent, err)
+		}
+		return nil
+	}
+	// Whether the trigger's own evaluation dispatches the submit.
+	scripted := f.How == HowSubmit || f.How == HowRequestSubmit || f.Submitter == ""
+	if scripted && f.How != HowSubmit {
+		if err := allow(); err != nil {
+			return err
+		}
 	}
 	before, _ := p.GetURL()
 	ctxID, err := newIsolatedWorld(p)
 	if err != nil {
 		reclose()
-		return err
+		return fmt.Errorf("%w: %v", ErrNotSent, err)
 	}
-	res, err := evalIn(p, ctxID, pageScript(triggerJS, f.Selector, f.Submitter, expect))
-	if err != nil {
+	w := &replayWatch{p: p, ctxID: ctxID, before: before, seen: seen}
+	// unclear is a scripted submit whose evaluation did not say what it did.
+	unclear := func(why string) error {
 		reclose()
-		return err
+		if scripted {
+			return &MaybeSentError{Why: why}
+		}
+		return fmt.Errorf("%w: %s", ErrNotSent, why)
+	}
+	// As the user's own act: a form that opens a new window may open it.
+	res, err := evalAsUser(p, ctxID, triggerScript(f, expect))
+	if err != nil {
+		return unclear(fmt.Sprintf("the page did not answer the submit (%v)", err))
 	}
 	raw, _ := json.Marshal(res)
 	var out struct {
@@ -351,12 +399,21 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		Changed  bool   `json:"changed"`
 		Disabled bool   `json:"disabled"`
 		Covered  bool   `json:"covered"`
+		Invalid  bool   `json:"invalid"`
+		Dialog   bool   `json:"dialog"`
 		Missing  string `json:"missing"`
 	}
 	_ = json.Unmarshal(raw, &out)
 	switch {
 	case out.OK && !out.Click:
-		return nil // the form was submitted by the page script
+		err := w.scripted(f.How)
+		switch {
+		case err != nil:
+			reclose()
+		case f.How != HowSubmit && w.done.Prevented == nil:
+			_, _ = p.SubmitGuard(extension.SubmitGuardArm) // drop an allowance no event used
+		}
+		return err
 	case out.OK:
 	case out.Changed:
 		reclose()
@@ -364,6 +421,12 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 	case out.Missing != "":
 		reclose()
 		return fmt.Errorf("%w: %s is no longer on the page", ErrNotSent, out.Missing)
+	case out.Invalid:
+		reclose()
+		return fmt.Errorf("%w: the form has an empty or invalid field, so the browser would not send it", ErrNotSent)
+	case out.Dialog:
+		reclose()
+		return fmt.Errorf("%w: the form only closes a dialog, it sends nothing", ErrNotSent)
 	case out.Disabled:
 		reclose()
 		return fmt.Errorf("%w: the submit control is disabled, so the page would ignore a click", ErrNotSent)
@@ -371,13 +434,11 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		reclose()
 		return fmt.Errorf("%w: another element covers the submit control", ErrNotSent)
 	default:
-		reclose()
-		return fmt.Errorf("%w: the page did not answer the submit (%s)", ErrNotSent, raw)
+		return unclear(fmt.Sprintf("the page did not answer the submit (%s)", raw))
 	}
 	// The click is a trusted mouse event, as a person's is: a page's own
 	// handlers can ignore the synthetic click of a script. Whatever happens
 	// from here, the watch the trigger left in the page is taken down.
-	endWatch := func() { _, _ = evalIn(p, ctxID, collectJS) }
 	mouse := func(typ string) error {
 		ev := map[string]interface{}{"type": typ, "x": out.X, "y": out.Y, "button": "left", "clickCount": 1}
 		if typ == "mouseMoved" {
@@ -387,31 +448,9 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		return err
 	}
 	abort := func(err error) error {
-		endWatch()
+		w.end()
 		reclose()
 		return err
-	}
-	var done struct {
-		Fired       bool `json:"fired"`
-		Blocked     bool `json:"blocked"`
-		Misdirected bool `json:"misdirected"`
-		Changed     bool `json:"changed"`
-		Gone        bool `json:"gone"`
-	}
-	readWatch := func(js string) error {
-		fin, err := evalIn(p, ctxID, js)
-		if err != nil {
-			return err
-		}
-		raw, _ = json.Marshal(fin)
-		done.Fired, done.Blocked, done.Misdirected, done.Changed, done.Gone = false, false, false, false, false
-		if err := json.Unmarshal(raw, &done); err != nil {
-			return err
-		}
-		if done.Gone {
-			return errors.New("the click watch is gone: its page context was destroyed")
-		}
-		return nil
 	}
 	if err := mouse("mouseMoved"); err != nil {
 		return abort(fmt.Errorf("%w: moving to the submit control: %v", ErrNotSent, err))
@@ -437,60 +476,30 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 			return abort(fmt.Errorf("%w: the page did not answer the pre-click check (%s)", ErrNotSent, raw))
 		}
 	}
+	// Only now: nothing the move set off may use it.
+	if err := allow(); err != nil {
+		return abort(err)
+	}
+	// From the press on, the page's code has had the click.
 	if err := mouse("mousePressed"); err != nil {
 		_ = mouse("mouseReleased") // never leave the button held down
-		// A press that failed on the way back may still have been
-		// delivered: if the click reached the control, the approval is used.
-		if peekErr := readWatch(peekJS); peekErr == nil && done.Fired {
-			endWatch()
-			reclose()
-			return fmt.Errorf("the mouse press reported an error (%v), but the click reached the submit control; check the page before trying again", err)
-		}
-		return abort(fmt.Errorf("%w: clicking the submit control: %v", ErrNotSent, err))
+		return abort(&MaybeSentError{Why: fmt.Sprintf("the mouse press reported an error (%v)", err)})
 	}
 	if err := mouse("mouseReleased"); err != nil {
 		if err = mouse("mouseReleased"); err != nil {
-			endWatch()
+			return abort(&MaybeSentError{Why: fmt.Sprintf("the mouse button was pressed on the submit control but could not be released (%v)", err)})
+		}
+	}
+	err = w.clicked()
+	if err != nil {
+		var idle *NoReactionError
+		if errors.As(err, &idle) {
+			_, _ = p.SubmitGuard(extension.SubmitGuardArm) // drop an allowance the page did not use
+		} else {
 			reclose()
-			return fmt.Errorf("pressed the submit control but could not release the mouse button: %v", err)
 		}
 	}
-	// Give the page a moment to answer; stop waiting at the first sign.
-	var readErr error
-	for waited := time.Duration(0); ; waited += reactionPoll {
-		if readErr = readWatch(peekJS); readErr != nil || done.Changed || done.Blocked || done.Misdirected || waited >= reactionWait {
-			break
-		}
-		time.Sleep(reactionPoll)
-	}
-	if readErr != nil {
-		// A page that moved on is the usual sign of a submit that worked,
-		// but only if the tab's address really changed: any other failure
-		// to read is "unknown".
-		if now, uerr := p.GetURL(); pageGone(readErr) && uerr == nil && now != before {
-			return nil
-		}
-		reclose()
-		return fmt.Errorf("clicked the submit control, but could not read how the page took it (%v); check the page before trying again", readErr)
-	}
-	endWatch()
-	// Fired first: a stray click elsewhere that was cancelled does not
-	// undo a click that reached the control.
-	switch {
-	case done.Blocked:
-		reclose()
-		return &SubmitChangedError{What: "what the form would send"}
-	case !done.Fired && done.Misdirected:
-		reclose()
-		return fmt.Errorf("%w: the click landed on another element and was stopped", ErrNotSent)
-	case !done.Fired:
-		reclose()
-		return fmt.Errorf("%w: the click did not reach the submit control", ErrNotSent)
-	case !done.Changed:
-		_, _ = p.SubmitGuard(extension.SubmitGuardArm) // drop an allowance the page did not use
-		return &NoReactionError{}
-	}
-	return nil
+	return err
 }
 
 // pageGone reports a read that failed because the page navigated or closed
@@ -505,13 +514,13 @@ func pageGone(err error) bool {
 	return false
 }
 
-// NoReactionError reports a replayed submit whose click reached the control
-// but after which nothing on the page changed: it may not have gone through.
+// NoReactionError reports a replayed submit that reached the page but after
+// which nothing on it changed: it may not have gone through.
 // The approval is used up either way.
 type NoReactionError struct{}
 
 func (*NoReactionError) Error() string {
-	return "clicked the submit control, but the page did not react (nothing on the page changed); whether it went through is unknown, so check the page before trying again"
+	return "repeated the submit, but the page did not react (nothing on the page changed); whether it went through is unknown, so check the page before trying again"
 }
 
 // reactionWait is how long a replayed click gets to change the page before

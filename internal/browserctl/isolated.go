@@ -58,8 +58,17 @@ func newIsolatedWorld(p *extension.ExtensionPage) (int, error) {
 
 // evalIn evaluates js in the isolated world ctxID and returns its value.
 func evalIn(p *extension.ExtensionPage, ctxID int, js string) (interface{}, error) {
+	return evaluate(p, ctxID, js, false)
+}
+
+// evalAsUser is evalIn with the standing of a user's gesture.
+func evalAsUser(p *extension.ExtensionPage, ctxID int, js string) (interface{}, error) {
+	return evaluate(p, ctxID, js, true)
+}
+
+func evaluate(p *extension.ExtensionPage, ctxID int, js string, gesture bool) (interface{}, error) {
 	res, err := p.CDP("Runtime.evaluate", map[string]interface{}{
-		"expression": js, "contextId": ctxID, "returnByValue": true, "awaitPromise": true,
+		"expression": js, "contextId": ctxID, "returnByValue": true, "awaitPromise": true, "userGesture": gesture,
 	})
 	if err != nil {
 		return nil, err
