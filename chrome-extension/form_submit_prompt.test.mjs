@@ -108,3 +108,14 @@ test("without generate the request carries none", async () => {
   await F.run({ profile: "p-work", tabId: 99, what: "fill" });
   assert.equal("generate" in record.asked[0].params, false);
 });
+
+// An agent's fill on a real site is the guarded one (form_page.js apply).
+test("form_run passes guarded on to the page, and only when asked", async () => {
+  for (const guarded of [true, undefined]) {
+    const { F, record } = setup();
+    const out = await F.run({ profile: "p-work", tabId: 99, what: "fill", guarded });
+    const apply = record.scripts.find((s) => s.source.includes("apply("));
+    assert.equal(apply.args[1], guarded === true);
+    assert.equal(out.held, 0);
+  }
+});

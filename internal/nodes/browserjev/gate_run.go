@@ -9,6 +9,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/hilsend"
+	"github.com/monoes/mono-agent/internal/jevpick"
 	"github.com/monoes/mono-agent/internal/vault"
 )
 
@@ -263,4 +264,27 @@ func (g *runGate) uploadAllowed(pageURL string) error {
 	}
 	return fmt.Errorf("%s started this run, and a file from this machine may not go to %s without the user's approval: use `monoagentcli browser upload` (which asks), or set the level to full-no-approvals",
 		g.who.name, browserctl.Origin(pageURL))
+}
+
+// guards: the run is an AI's and a submit on pageURL would wait for a person,
+// so what could send without a submit is held back too.
+func (g *runGate) guards(pageURL string) bool { return g.ai && g.pol.SubmitGated(pageURL) }
+
+// choiceRoles are the roles whose click makes a choice.
+var choiceRoles = map[string]bool{"option": true, "menuitem": true, "menuitemradio": true, "menuitemcheckbox": true,
+	"radio": true, "checkbox": true, "switch": true}
+
+// heldChoice is why a gated run may not do a: choosing a dropdown option, a
+// menu item, a radio button or a box whose words a click would be held for.
+// The whole label is judged (a dropdown's is its name and the option's), so
+// that no separator inside the option's own words hides them. "" when it may.
+func heldChoice(a *jevpick.Action) string {
+	if a.Kind != "select" && (a.Kind != "click" || !choiceRoles[a.Role]) {
+		return ""
+	}
+	if !browserctl.SubmitWords(a.Label, a.Value) {
+		return ""
+	}
+	return fmt.Sprintf("choosing %q may send it (a page can save a choice at once), which waits for the user's approval: "+
+		"use `monoagentcli browser select` or `browser click`, or ask the user", a.Label)
 }

@@ -344,7 +344,7 @@ func TestTriggerReadiesATrustedClickAndChecksTheDigestInTheClickEvents(t *testin
 	arm := func(expect string) {
 		t.Helper()
 		out = answer{}
-		run(t, vm, pageScript(triggerJS, "#login", "#send", expect), &out)
+		run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, expect), &out)
 		if !out.OK || !out.Click || out.X != 60 || out.Y != 40 {
 			t.Fatalf("trigger: %+v", out)
 		}
@@ -457,29 +457,29 @@ func TestTriggerReadiesATrustedClickAndChecksTheDigestInTheClickEvents(t *testin
 	// control and a missing one never ready a click.
 	js(`form.querySelectorAll("input")[1].value = "changed again";`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", h.Digest), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, h.Digest), &out)
 	if out.OK || !out.Changed {
 		t.Fatalf("trigger after a change: %+v", out)
 	}
 	js(`bySel["#send"].disabled = true;`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, ""), &out)
 	if out.OK || !out.Disabled {
 		t.Fatalf("a disabled control: %+v", out)
 	}
 	js(`bySel["#send"].disabled = false; hit = bySel["#menu"];`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, ""), &out)
 	if out.OK || !out.Covered {
 		t.Fatalf("a covered control: %+v", out)
 	}
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: ""}, ""), &out)
 	if !out.OK || out.Click || vm.Get("submits").String() != "login" {
 		t.Fatalf("requestSubmit with no check: %+v, submits %v", out, vm.Get("submits"))
 	}
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#gone", h.Digest), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#gone"}, h.Digest), &out)
 	if out.Missing == "" {
 		t.Fatalf("a missing control: %+v", out)
 	}

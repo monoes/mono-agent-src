@@ -273,12 +273,26 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			if existing != nil && d.OwnedWorkflow(context.Background(), store, preDB.DB, d.ProfileID(), workflowID) == nil {
 				existing = nil // another profile's: not found here, and its grants untouched
 			}
+			// The user's own terminal and the app approve what they do; any other caller deletes no
+			// active workflow, and none with a run waiting on a review only the user decides. Asked
+			// before the org grants a --force delete revokes.
+			actx := operator.ApprovingContext(context.Background())
+			var refused error
+			if existing != nil {
+				refused = workflow.RefuseActiveChange(actx, preDB.DB, workflowID)
+				if refused == nil && opgate.Refusal() != "" {
+					refused = operator.WorkflowReviewRefusal(actx, preDB.DB, d.ProfileID(), workflowID)
+				}
+			}
 			closeErr := preDB.Close()
 			if gerr != nil {
 				return fmt.Errorf("get workflow: %w", gerr)
 			}
 			if existing == nil {
 				return d.NotFound("workflow %q not found", workflowID)
+			}
+			if refused != nil {
+				return refused
 			}
 			if closeErr != nil {
 				return fmt.Errorf("close database: %w", closeErr)
@@ -312,7 +326,7 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			}
 			defer engine.Stop() //nolint:errcheck
 
-			if err := engine.DeleteWorkflow(ctx, workflowID); err != nil {
+			if err := engine.DeleteWorkflow(actx, workflowID); err != nil {
 				return fmt.Errorf("delete workflow: %w", err)
 			}
 			if d.JSONOutput() {

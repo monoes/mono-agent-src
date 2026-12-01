@@ -13,10 +13,28 @@ type CancelResult = cancelResultJSON
 
 // CancelForAgent is `workflow cancel` for a server whose caller is an agent
 // (MCP). It stops no process: a running engine ends a run marked CANCELLED.
-// And it decides no review the agent could not decide itself: refusal is asked
-// for every pending review of the run and of its unfinished sub-workflow runs,
-// and an error from it refuses the whole cancel.
+// And it decides no review the agent could not decide itself (see cancelGuarded).
 func CancelForAgent(ctx context.Context, db *sql.DB, profileID, executionID string, refusal func(ctx context.Context, itemID string) error) (CancelResult, error) {
+	return cancelGuarded(ctx, db, profileID, executionID, false, refusal)
+}
+
+// cancelGuarded is a cancel by a caller that is not the user: refusal is asked for every pending
+// review of the run and of its unfinished sub-workflow runs, and an error from it refuses the whole
+// cancel, before anything is signalled or written.
+func cancelGuarded(ctx context.Context, db *sql.DB, profileID, executionID string, signal bool, refusal func(ctx context.Context, itemID string) error) (CancelResult, error) {
+	if err := reviewsNotTheCallers(ctx, db, profileID, executionID, refusal); err != nil {
+		return CancelResult{}, err
+	}
+	// A review that appeared after the check is asked about again.
+	return cancelAs(ctx, db, profileID, executionID, canceller{
+		signal:    signal,
+		mayReject: func(ctx context.Context, itemID string) bool { return refusal(ctx, itemID) == nil },
+	})
+}
+
+// reviewsNotTheCallers is why cancelling executionID would reject a review the caller may not decide
+// (refusal's error), or nil.
+func reviewsNotTheCallers(ctx context.Context, db *sql.DB, profileID, executionID string, refusal func(ctx context.Context, itemID string) error) error {
 	seen := map[string]bool{}
 	var check func(id string) error
 	check = func(id string) error {
@@ -47,17 +65,12 @@ func CancelForAgent(ctx context.Context, db *sql.DB, profileID, executionID stri
 	// The run itself first: another profile's is not found, and nothing is read of it.
 	var own int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_executions WHERE id = ? AND profile_id = ?`, executionID, profileID).Scan(&own); err != nil {
-		return CancelResult{}, fmt.Errorf("get execution: %w", err)
+		return fmt.Errorf("get execution: %w", err)
 	}
-	if own > 0 {
-		if err := check(executionID); err != nil {
-			return CancelResult{}, err
-		}
+	if own == 0 {
+		return nil
 	}
-	// A review that appeared after the check is asked about again.
-	return cancelAs(ctx, db, profileID, executionID, canceller{
-		mayReject: func(ctx context.Context, itemID string) bool { return refusal(ctx, itemID) == nil },
-	})
+	return check(executionID)
 }
 
 func pendingReviews(ctx context.Context, db *sql.DB, profileID, executionID string) ([]string, error) {

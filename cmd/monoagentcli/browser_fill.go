@@ -81,7 +81,7 @@ func newBrowserFillCmd(cfg *globalConfig) *cobra.Command {
 
 func printFill(r *browserRun, res browserctl.FillResult, what string) error {
 	return r.out(map[string]any{"tabId": r.s.TabID(), "mode": what, "filled": res.Filled, "attached": res.Attached,
-		"found": res.Found, "generated": res.Generated, "none": res.None, "sources": res.Sources, "url": r.s.URL()}, func() {
+		"found": res.Found, "held": res.Held, "generated": res.Generated, "none": res.None, "sources": res.Sources, "url": r.s.URL()}, func() {
 		switch {
 		case res.None || res.Found == 0:
 			fmt.Fprintln(r.cmd.OutOrStdout(), "Nothing on the page to fill")
@@ -142,6 +142,9 @@ func runApprovedFill(cmd *cobra.Command, cfg *globalConfig, hilID string) error 
 		return browserErr(cmd, cfg, err)
 	}
 	res, err := s.Fill(what, generate)
+	if errors.Is(err, browserctl.ErrNotSent) {
+		return giveBack(err)
+	}
 	_ = browserctl.FinishSubmitItem(ctx, db.DB, cfg.ProfileID, it.ID, err)
 	if err != nil {
 		return browserErr(cmd, cfg, err)

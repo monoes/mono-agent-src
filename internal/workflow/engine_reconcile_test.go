@@ -169,7 +169,7 @@ func TestReconcile_PicksUpChangesMadeElsewhere(t *testing.T) {
 
 	// Cron, timezone and webhook path/method edited elsewhere (node save only:
 	// the workflow row's updated_at does not move).
-	saveTriggerWorkflow(t, ctx, store, "wf", scheduleNode("s", "0 30 18 * * *", "Europe/Berlin"), webhookNode("h", "/b", "PUT"))
+	saveTriggerWorkflow(t, WithApproval(ctx), store, "wf", scheduleNode("s", "0 30 18 * * *", "Europe/Berlin"), webhookNode("h", "/b", "PUT"))
 	eng.reconcileTriggers(ctx)
 	if got, want := sched.specs(), []string{"CRON_TZ=Europe/Berlin 0 30 18 * * *"}; !equalStrings(got, want) {
 		t.Fatalf("after edit specs = %v, want %v", got, want)
@@ -201,7 +201,7 @@ func TestReconcile_PicksUpChangesMadeElsewhere(t *testing.T) {
 	if len(sched.specs()) != 1 {
 		t.Fatalf("re-activate specs = %v", sched.specs())
 	}
-	if err := store.DeleteWorkflow(ctx, "wf"); err != nil {
+	if err := store.DeleteWorkflow(WithApproval(ctx), "wf"); err != nil {
 		t.Fatal(err)
 	}
 	eng.reconcileTriggers(ctx)

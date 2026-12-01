@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/credhttp"
 	"github.com/monoes/mono-agent/internal/jev"
 	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/secrets"
@@ -431,13 +432,13 @@ func checkProvider(p Provider) error {
 	return nil
 }
 
-// origin is a base URL's scheme and host, lower case.
+// origin is a base URL's scheme and host, ASCII letters lower case.
 func origin(base string) string {
 	u, err := url.Parse(base)
 	if err != nil {
 		return base
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host)
+	return strings.ToLower(u.Scheme) + "://" + credhttp.LowerHost(u.Host)
 }
 
 func mustExist(db *sql.DB, name string) error {

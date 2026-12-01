@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/monoes/mono-agent/internal/aitask"
+	"github.com/monoes/mono-agent/internal/credhttp"
 	"net/url"
 	"strings"
 	"time"
@@ -77,7 +78,7 @@ func ParseOrigin(raw string) (string, error) {
 	if scheme != "http" && scheme != "https" {
 		return "", invalid("only http and https pages are bound")
 	}
-	return scheme + "://" + strings.ToLower(u.Host), nil
+	return scheme + "://" + credhttp.LowerHost(u.Host), nil
 }
 
 // Store is the tab bindings of one profile's applications.

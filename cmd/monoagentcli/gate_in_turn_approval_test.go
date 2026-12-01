@@ -367,15 +367,16 @@ func TestRegisteringTheGateInstallsTheApprovalHook(t *testing.T) {
 // approve: a new caller of workflow.WithApproval anywhere else fails here until it is routed through them.
 func TestOnlyTheOperatorHelpersTurnTheApprovalOn(t *testing.T) {
 	allowed := map[string]bool{
-		"internal/operator/operator.go":               true,
-		"internal/cli/workflowedit/node.go":           true, // approving()
-		"internal/cli/workflowedit/save.go":           true,
-		"internal/cli/workflowio/import.go":           true,
-		"internal/cli/workflowmanage/manage.go":       true,
-		"internal/cli/workflowmanage/versions.go":     true,
-		"internal/cli/workflowtemplates/templates.go": true,
-		"internal/cli/workflowrun/run.go":             true,
-		"internal/workflow/publish.go":                true, // the definition
+		"internal/operator/operator.go":                 true,
+		"internal/cli/workflowedit/node.go":             true, // approving()
+		"internal/cli/workflowedit/save.go":             true,
+		"internal/cli/workflowio/import.go":             true,
+		"internal/cli/workflowmanage/manage.go":         true,
+		"internal/cli/workflowmanage/versions.go":       true,
+		"internal/cli/workflowtemplates/templates.go":   true,
+		"internal/cli/workflowrun/run.go":               true,
+		"internal/cli/workflowaitask/workflowaitask.go": true, // the user's own fix apply, which revokes every approval
+		"internal/workflow/publish.go":                  true, // the definition
 	}
 	root := filepath.Join("..", "..")
 	for _, base := range []string{"cmd", "internal", "wails-app"} {

@@ -174,7 +174,7 @@ const formLibJS = `
 `
 
 // probeSubmitJS answers ProbeSubmit for the control at __MONO_SUB__.
-const probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + `
+var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const el = document.querySelector(__MONO_SUB__);
   if (!el) return { found: false, submit: false, form: summarize(null) };
   const ctl = ctlOf(el);
@@ -186,7 +186,7 @@ const probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + `
   else if (tag === "BUTTON" && form) why = "a button inside a form";
   else {
     const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-    if (label.length <= 80 && /\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(label)) why = "its text";
+    if (label.length <= 80 && holdsWord(label)) why = "its text";
   }
   return { found: true, submit: !!why, why, form: summarize(form) };
 })()`
@@ -216,50 +216,85 @@ const reactionLibJS = `
       add(e.checked ? "1" : "0");
     }
     return h;
-  };`
+  };
+  // readOf is how a replay went; prevented is whether the page cancelled the
+  // form's submit event (null when none was seen).
+  const readOf = (t) => ({ fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected,
+    violated: t.state.violated, prevented: t.state.submit ? !!t.state.submit.defaultPrevented : null,
+    changed: fpOf() !== t.fingerprint });`
 
-// triggerJS prepares a held submit only if what it would send still has the
-// digest __MONO_EXPECT__ ("" checks nothing). A form with no submit control
-// is requestSubmit()ed here. For a control it scrolls the control into view
-// (at once, never animated), checks nothing covers it, and answers where to
-// click: the click itself is a trusted mouse event the caller sends (a page's
-// handlers can ignore a script's el.click()).
+// triggerJS repeats or readies a held submit only if what it would send
+// still has the digest __MONO_EXPECT__ ("" checks nothing). A submit a
+// script made (__MONO_HOW__) is made again here the same way: form.submit(),
+// with no validation and no events, or requestSubmit(); a form with no submit
+// control is requestSubmit()ed. A form the browser would not send (gone, a
+// dialog's, invalid) is answered instead. For a control it scrolls the
+// control into view (at once, never animated), checks nothing covers it, and
+// answers where to click: the click itself is a trusted mouse event the
+// caller sends (a page's handlers can ignore a script's el.click()).
 //
 // Capture listeners on window watch that mouse sequence. A trusted event for
 // any other element is cancelled (the click is misdirected, nothing it does
 // may count as the approved submit). A trusted pointer, mouse or click event
 // on the control is cancelled when the digest differs, so the check is made
 // in the very events that act, not only before them. verify() repeats the
-// digest and the hit test on demand.
+// digest and the hit test on demand. The form's submit event (to see whether
+// the page cancelled it) and a form-action policy violation are noted.
 const triggerJS = `/*mono:trigger*/(() => {` + formLibJS + reactionLibJS + `
   const EXPECT = __MONO_EXPECT__;
+  const HOW = __MONO_HOW__;
   const form = __MONO_FORM__ ? document.querySelector(__MONO_FORM__) : null;
   const el = __MONO_SUB__ ? document.querySelector(__MONO_SUB__) : null;
   if (__MONO_FORM__ && !(form instanceof HTMLFormElement)) return { missing: "the form" };
   if (__MONO_SUB__ && !el) return { missing: "the submit control" };
   const ctl = ctlOf(el);
   if (EXPECT && digestOf(form, ctl) !== EXPECT) return { changed: true };
-  if (!el) { form.requestSubmit(); return { ok: true }; }
+  const has = (e, a) => !!e && e.getAttribute(a) != null;
+  const refused = (by) => !has(form, "novalidate") && !has(by, "formnovalidate") &&
+    elementsOf(form).some((e) => e.willValidate && e.validity && !e.validity.valid);
+  const state = { fired: false, blocked: false, misdirected: false, violated: false, submit: null };
+  const onSubmit = (e) => { if (e.target === form) state.submit = e; };
+  const onPolicy = (e) => { if (/^form-action/.test(e.effectiveDirective || e.violatedDirective || "")) state.violated = true; };
+  const watch = [["submit", onSubmit], ["securitypolicyviolation", onPolicy]];
+  const listen = () => { for (const [t, f] of watch) window.addEventListener(t, f, true); };
+  const unlisten = () => { for (const [t, f] of watch) window.removeEventListener(t, f, true); };
+  if (HOW === "submit" || HOW === "requestSubmit" || !el) {
+    if (!form || form.isConnected === false) return { missing: "the form" };
+    const method = (ctl && ctl.getAttribute("formmethod")) || form.getAttribute("method") || "";
+    if (method.toLowerCase() === "dialog") return { dialog: true };
+    if (HOW !== "submit" && refused(ctl)) return { invalid: true };
+    listen();
+    window.__monoTrigger = { state, drop: unlisten, fingerprint: fpOf() };
+    // Through the prototype: a field named "submit" shadows the form's own.
+    const proto = HTMLFormElement.prototype;
+    if (HOW === "submit") proto.submit.call(form);
+    else if (ctl) proto.requestSubmit.call(form, ctl);
+    else proto.requestSubmit.call(form);
+    return { ok: true };
+  }
   if (ctl.disabled || (ctl.matches && ctl.matches(":disabled")) || ctl.getAttribute("aria-disabled") === "true") return { disabled: true };
+  if (form && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") && refused(ctl)) return { invalid: true };
   ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = ctl.getBoundingClientRect();
   const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
   const covered = () => { const top = document.elementFromPoint(x, y); return !top || !(ctl === top || ctl.contains(top)); };
   if (covered()) return { covered: true };
-  const state = { fired: false, blocked: false, misdirected: false };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   // The watch ends by itself, so a run that dies leaves no page that
   // swallows its user's clicks: when the click arrives, when the page is
   // left, or after a few seconds.
-  const drop = () => { clearTimeout(timer); for (const t of types) window.removeEventListener(t, on, true); window.removeEventListener("pagehide", drop, true); };
+  const release = () => { for (const t of types) window.removeEventListener(t, on, true); };
+  const drop = () => { clearTimeout(timer); release(); unlisten(); window.removeEventListener("pagehide", drop, true); };
   const on = (e) => {
     if (!e.isTrusted) return;
     if (!(ctl === e.target || ctl.contains(e.target))) { state.misdirected = true; stop(e); return; }
     if (EXPECT && digestOf(form, ctl) !== EXPECT) { state.blocked = true; stop(e); return; }
-    if (e.type === "click") { state.fired = true; drop(); }
+    // The submit event follows the click: its listener stays.
+    if (e.type === "click") { state.fired = true; release(); }
   };
   for (const t of types) window.addEventListener(t, on, true);
+  listen();
   window.addEventListener("pagehide", drop, true);
   const timer = setTimeout(drop, 5000);
   const verify = () => {
@@ -289,7 +324,7 @@ const recheckJS = `/*mono:recheck*/(() => {` + reactionLibJS + `
 const peekJS = `/*mono:peek*/(() => {` + reactionLibJS + `
   const t = window.__monoTrigger;
   if (!t) return { gone: true };
-  return { fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected, changed: fpOf() !== t.fingerprint };
+  return readOf(t);
 })()`
 
 // collectJS ends the watch (removes the listeners) and reads the same.
@@ -298,8 +333,14 @@ const collectJS = `/*mono:collect*/(() => {` + reactionLibJS + `
   if (!t) return { gone: true };
   t.drop();
   delete window.__monoTrigger;
-  return { fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected, changed: fpOf() !== t.fingerprint };
+  return readOf(t);
 })()`
+
+// triggerScript is triggerJS for the held submit f.
+func triggerScript(f FormSummary, expect string) string {
+	how, _ := json.Marshal(f.How)
+	return pageScript(strings.Replace(triggerJS, "__MONO_HOW__", string(how), 1), f.Selector, f.Submitter, expect)
+}
 
 // pageScript fills a script's __MONO_FORM__, __MONO_SUB__ and
 // __MONO_EXPECT__ with JSON strings, in one pass (a value is never scanned

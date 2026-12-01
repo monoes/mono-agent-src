@@ -63,6 +63,19 @@ func DiscoverEndpoints(ctx context.Context, hc *http.Client, baseURL string) (*O
 	return m, unreachable
 }
 
+// lowerHost is host with its ASCII letters lowercased and every other byte as
+// it is: Unicode case folding makes one name out of two that DNS keeps apart
+// (credhttp.LowerHost, which this package's import rule leaves out).
+func lowerHost(host string) string {
+	b := []byte(host)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
 // pinToBase keeps endpoint when it is on baseURL's host, and otherwise uses its path on baseURL,
 // so whatever endpoint holds, the result is on baseURL's host.
 func pinToBase(baseURL, endpoint, fallback string) string {
@@ -74,7 +87,7 @@ func pinToBase(baseURL, endpoint, fallback string) string {
 		return baseURL + fallback
 	}
 	base, _ := url.Parse(baseURL)
-	if strings.EqualFold(u.Host, base.Host) && u.Scheme == base.Scheme {
+	if lowerHost(u.Host) == lowerHost(base.Host) && u.Scheme == base.Scheme {
 		return endpoint
 	}
 	// url.Parse also takes references that do not start with a slash ("@evil.example/x",

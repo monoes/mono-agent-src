@@ -830,12 +830,13 @@ dangerous calls.
     its `--json` output;
   - the HTTP API's `X-Full-Outputs: 1` gives whoever holds an API key
     unredacted outputs;
-  - by the user's decision, a step that picks its own URL (`http.request`)
-    may use a saved connection's credential in any run, so a run can send
-    that token to any address. With this release, `http.request` and
-    `http.graphql` are the only steps that can send a saved connection's
-    token to an address the connection doesn't name (`openByDecision` in
-    `internal/noderegistry/credential_hosts_test.go` pins it);
+  - `http.request` and `http.graphql` resolve their address per item, so in
+    a run nobody approved every request keeps a saved connection to the
+    connection's own hosts over a verified certificate
+    (`workflow.CredentialSendGuard`; a new node with
+    a per-item destination fails
+    `internal/noderegistry/credential_hosts_test.go` without it). An
+    approved workflow's address is checked as written;
   - a workflow the user approved may name a host for a connection that
     names none, and the secret goes there whoever runs it.
 
@@ -904,8 +905,9 @@ existing MCP client config that relies on them.
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
   `workflow_cancel` (stops no process; refused while the run holds a review
-  only the user decides) and `workflow_retry` (active workflows only, an
-  agent's run) control a run.
+  only the user decides; `workflow cancel` from an agent is refused the same
+  way) and `workflow_retry` (active workflows only, an agent's run) control a
+  run.
   `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
   inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
   (`daemon_running` in the result), so it outlives the server; such a run uses
@@ -919,6 +921,9 @@ existing MCP client config that relies on them.
   `workflow save`), `workflow_template_instantiate` (a new inactive workflow
   from a template, `workflow templates use`)
   Each authoring tool answers with `issues[]` for what it wrote.
+  An agent changes or deletes no active workflow, here or on the command line:
+  the workflow store refuses a change without the user's approval
+  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
@@ -2391,7 +2396,11 @@ event.
 
 - On the CLI, tools are **off unless `--tools` is passed** — plain `chat`
   answers without touching workflows, secrets, or data, and `runs` is a
-  second gate on top of `monoagent`. The desktop app's assistant is
+  second gate on top of `monoagent`. Without `runs` the turn's shell reads, stops and builds
+  but starts, arms and wakes nothing (the CLI refuses it every command not in
+  `operator`'s two chat maps; a new command goes into one of them or into
+  `cmd/monoagentcli/testdata/chat_runs_refused.txt`),
+  and `set_workflow_active` only switches off. The desktop app's assistant is
   different: Settings › "Assistant tool access" has both toggles (tools,
   and run execution) **on by default**; turning tools off also turns runs
   off.
@@ -4043,7 +4052,9 @@ sweeps, and `browser pick` to have the user point at an element. Pages are
 read with `text|html|attr|count` and `observe` (numbered elements, then
 `--ref`): visible content only, secrets masked, untrusted data. `press`
 (Enter, Space) and `dialog accept` wait for approval where a submit would,
-and on a real site `press` sends an agent no real Enter, Space or chord.
+and on a real site every agent Enter, a typed line break and a "Publish"-like
+dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
+agent site rules.
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
@@ -4105,7 +4116,14 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   counts (`hil approve` or the Human in Loop page, which refuse an agent).
   Then `monoagentcli --profile <id> browser submit --hil <hil_id>` sends
   exactly that submit, once, from the same tab, only while it still shows
-  the same page and form contents.
+  the same page and form contents, made as the page made it (a click,
+  `form.submit()` or `requestSubmit()`). One approval reaches the page at
+  most once: it is kept only when neither a submit nor a click reached the
+  page; otherwise an unclear outcome exits **3** with code
+  `submit_may_have_been_sent` and `new_hil_ids` for the page's new attempts
+  (check the page before going on). Identical attempts share one item,
+  different ones are listed in `hil_ids`, and values the form no longer holds
+  are named in `dropped` with no item.
 - **File uploads.** `browser upload <selector> <file>...` puts files into a
   file input; `--chooser` takes the button or label that opens the file
   chooser instead and fills the input behind it, so no native dialog shows

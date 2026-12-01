@@ -54,8 +54,7 @@ func (mt *MonoagentTools) connectWorkflowNodes(args string) (string, error) {
 		return "", fmt.Errorf("cannot connect node %s to itself", a.SourceNodeID)
 	}
 	id, already := uuid.NewString(), false
-	// A tool newer than edits of running workflows: inactive ones only.
-	err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, true, func(wf *workflow.Workflow) error {
+	err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
 		for _, nodeID := range []string{a.SourceNodeID, a.TargetNodeID} {
 			if findNode(wf, nodeID) == nil {
 				return fmt.Errorf("cannot connect: node %s not found in workflow %s", nodeID, a.WorkflowID)

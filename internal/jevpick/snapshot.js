@@ -33,6 +33,8 @@
   const role = e => {
     const explicit=e.getAttribute('role');
     if (roles.includes(explicit)) return explicit;
+    // A choice stays named as one, whatever its tag.
+    if (explicit==='menuitemcheckbox' && e.matches(selector)) return explicit;
     if (e.tagName==='BUTTON' || e.tagName==='SUMMARY') return 'button';
     if (e.tagName==='A') return 'link';
     if (e.tagName==='SELECT') return 'combobox';

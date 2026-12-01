@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/credhttp"
 	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/monoes/mono-agent/internal/vault"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -299,7 +300,7 @@ func sameURL(a, b string) bool {
 	if errA != nil || errB != nil {
 		return false
 	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host) &&
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && credhttp.SameHost(ua.Host, ub.Host) &&
 		strings.TrimSuffix(ua.EscapedPath(), "/") == strings.TrimSuffix(ub.EscapedPath(), "/") &&
 		ua.RawQuery == ub.RawQuery && ua.User.String() == ub.User.String()
 }

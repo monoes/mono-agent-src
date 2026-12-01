@@ -173,6 +173,7 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 	}
 
 	rejectUnknownSubcommands(cmd)
+	installChatRunsGate(cmd)
 	installProfileGate(cmd, cfg)
 
 	// A flag the parser refuses is invalid input (exit 3, code invalid_input) in every group:
