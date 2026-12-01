@@ -79,6 +79,7 @@ type fakeChat struct {
 	makes     int
 	goals     []string
 	endCtxErr []error
+	restored  int
 }
 
 func (f *fakeChat) Lock(context.Context) (func(), error) {
@@ -99,9 +100,12 @@ func (f *fakeChat) MakeBoss(_ context.Context, chat, goal string) (BossRef, erro
 	}
 	return BossRef{SessionID: 7, ConversationID: "boss-conv", FrontDesk: chat, Reused: f.reused}, nil
 }
-func (f *fakeChat) SetBossBudget(_ context.Context, _ int64, usd float64) error {
+func (f *fakeChat) SetBossBudget(_ context.Context, _ int64, usd float64) (func(context.Context) error, error) {
 	f.budgets = append(f.budgets, usd)
-	return f.step("budget")
+	if err := f.step("budget"); err != nil {
+		return nil, err
+	}
+	return func(context.Context) error { f.restored++; return nil }, nil
 }
 func (f *fakeChat) EndBoss(ctx context.Context, s int64) error {
 	f.endCtxErr = append(f.endCtxErr, ctx.Err())

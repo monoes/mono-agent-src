@@ -372,7 +372,7 @@ func (s *Store) Answer(profileID string, id int64, answer string, scope CallerSc
 		}
 		if streak, _, _, err := s.CheckinStreak(q.ProfileID, q.ConversationID); err != nil {
 			return q, Command{}, err
-		} else if streak+s.pendingGatedAnswers(q.ProfileID, q.ConversationID) >= settings.CheckinLimit {
+		} else if atLimit, stop := s.streakLimit(q.ProfileID, q.ConversationID, settings, streak+s.pendingGatedAnswers(q.ProfileID, q.ConversationID)); atLimit || stop != "" {
 			return q, Command{}, ErrWaitsForPerson
 		}
 		if n, _ := s.reopenCount(q.ID); n >= MaxAnswerReopens {

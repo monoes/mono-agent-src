@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/browserctl"
+	chatcli "github.com/monoes/mono-agent/internal/cli/chat"
 	taskcli "github.com/monoes/mono-agent/internal/cli/task"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/storage"
@@ -41,6 +42,10 @@ func taskDeps(cfg *globalConfig) taskcli.Deps {
 	d.DBPath = func() string { return cfg.DBPath }
 	d.OpenDBUnresolved = func() (*storage.Database, error) {
 		return initDB(&globalConfig{DBPath: cfg.DBPath})
+	}
+	d.SendStartingHost = func(queue func() (bool, error)) (bool, error) {
+		cd := chatDeps(cfg)
+		return chatcli.SendStartingHost(&cd, queue)
 	}
 	return d
 }

@@ -46,7 +46,7 @@ func TestPlannerTakesASmallModelWhenNothingElseIsReady(t *testing.T) {
 // A verifier is never the executor's own model under an older id.
 func TestVerifierIsNotTheExecutorsReplacement(t *testing.T) {
 	roster := leadingRoster()
-	m, same, err := VerifierFor(&Staffer{Roster: roster[2:]}, Model{Runtime: "claude", Model: "claude-opus-4-8"})
+	m, same, err := verifierOf(&Staffer{Roster: roster[2:]}, Model{Runtime: "claude", Model: "claude-opus-4-8"})
 	if err != nil || !same {
 		t.Errorf("verifier %s, same %v, %v", m.Key(), same, err)
 	}

@@ -69,7 +69,7 @@ WHO MAY DO WHAT
   agents deny, session approve, session resume, session close, session retire-worker, session archive, session archive --cascade, session budget, session reservation resolve,
   session goal set, session goal confirm, session goal answer, session pursuit allow-unconfined-checks, session pursuit begin, session pursuit start, session pursuit pause, session pursuit resume,
   session person inbox, session person full, session person approve, session person deny, session person ask,
-  session person answer-ask,
+  session person answer-ask, session person drop, session person keep,
   undepend, os install and os uninstall are the operator's: they answer an agent
   with exit 3 and the code operator_only (board and approve unless delegated, see
   below). board shows the Inbox, so an agent uses "task list". os install and
@@ -148,7 +148,8 @@ WHO MAY DO WHAT
   declared files themselves come from the planner's notes and are self-asserted.
   MISSIONS. A coder chat's lead runs a session with the mission tools (a send confirmed with
   coder sessions send --mission, operator only; an open session of the conversation implies it): mission_plan, mission_add_tasks,
-  mission_split, mission_status, mission_replan, and once a session exists mission_next, mission_assign,
+  mission_split, mission_status, mission_replan, mission_task_drop_propose (asks the person to drop or replace a
+  blocked task: session person drop / keep answer it), and once a session exists mission_next, mission_assign,
   mission_report, mission_verify (another agent, read only, another model when ready, records its own
   verdict) and mission_finish (integration check, writer merges, final report; it PROPOSES the close
   only when every task is done or verified: the session stays running until the operator closes it). The lead reaches only the session of its own conversation.

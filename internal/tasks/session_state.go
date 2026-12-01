@@ -186,6 +186,16 @@ func (s *Store) UpdateSession(ctx context.Context, profileID string, id int64, u
 // holds any) and spend (when above 0) are applied together or not at all, so that a refused
 // spend never leaves the limits changed.
 func (s *Store) ChangeSession(ctx context.Context, profileID string, id int64, u SessionUpdate, spend float64, note string, actor Actor) (Session, error) {
+	return s.changeSession(ctx, profileID, id, u, spend, note, actor, nil)
+}
+
+// UpdateSessionWith is UpdateSession with also run last in the same write transaction, with the session as it was before
+// the change: a write of another store that goes with the change commits with it or not at all.
+func (s *Store) UpdateSessionWith(ctx context.Context, profileID string, id int64, u SessionUpdate, actor Actor, also func(ctx context.Context, x Queryer, before Session) error) (Session, error) {
+	return s.changeSession(ctx, profileID, id, u, 0, "", actor, also)
+}
+
+func (s *Store) changeSession(ctx context.Context, profileID string, id int64, u SessionUpdate, spend float64, note string, actor Actor, also func(ctx context.Context, x Queryer, before Session) error) (Session, error) {
 	if actor.Kind != Human {
 		return Session{}, operatorOnly("change a session's budget, caps, access level or auto-close setting")
 	}
@@ -209,7 +219,12 @@ func (s *Store) ChangeSession(ctx context.Context, profileID string, id int64, u
 			}
 		}
 		if spend > 0 {
-			return s.applySpend(ctx, x, id, spend, note, actor)
+			if err := s.applySpend(ctx, x, id, spend, note, actor); err != nil {
+				return err
+			}
+		}
+		if also != nil {
+			return also(ctx, x, se)
 		}
 		return nil
 	})

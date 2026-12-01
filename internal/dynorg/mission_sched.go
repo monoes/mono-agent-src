@@ -72,6 +72,10 @@ type MissionRun struct {
 	// MaxVerifyAttempts is how many verifier runs of one task may end without a verdict
 	// before the task is blocked for the operator (default 2).
 	MaxVerifyAttempts int
+	// Checks runs the acceptance commands of a task in Review, confined, before its verifier
+	// starts (mission_verify_checks.go). Nil: this computer has no sandbox for them, and a task
+	// whose acceptance names a command is blocked for the person instead of verified.
+	Checks AcceptanceRunner
 	// MaxSpawnsPerTask is how many workers one task may get in a Conductor's turn
 	// (default 6), whatever the failure counter says.
 	MaxSpawnsPerTask int

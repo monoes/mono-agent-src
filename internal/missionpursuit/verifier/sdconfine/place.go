@@ -67,7 +67,13 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 		return nil, errors.New("sdconfine: the unit id is not 16 hex digits")
 	}
 	unit := c.unitName(id)
-	spec := Spec{Work: work, Hide: c.hide, Lim: lim, Caps: c.caps, PrivatePIDs: c.privatePIDs}
+	acc, err := programBinds(prog, work, accessRules{home: c.cfg.Home, uid: c.sys.uid, protect: append(append([]string(nil), c.cfg.Protect...), c.hide, c.cfg.ScratchBase),
+		modCache: c.cfg.GoModCache, modCacheWithheld: c.cfg.GoModCacheWithheld})
+	if err != nil {
+		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
+	}
+	env := withEnv(cmd.Env, acc)
+	spec := Spec{Work: work, Hide: c.hide, Lim: lim, Caps: c.caps, PrivatePIDs: c.privatePIDs, ReadOnly: acc.binds}
 	build := c.propsFn
 	if build == nil {
 		build = Properties
@@ -79,12 +85,27 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 	if c.mutate != nil {
 		props = c.mutate(props)
 	}
-	args, err := c.argvWith(props, unit, cmd.Env, dir, prog, progArgs)
+	if acc.exec != "" {
+		prog = acc.exec
+	}
+	args, err := c.argvWith(props, unit, env, dir, prog, progArgs)
 	if err != nil {
 		return nil, err
 	}
 	if c.mutateArgv != nil {
 		args = c.mutateArgv(args)
+	}
+	// The bound paths were checked above; one swapped since (renamed away, a link or another folder in its place) is refused
+	// here, right before the manager gets them. A window remains between this check and the manager mounting the path: a swap
+	// in it needs a write into the bound path's folder or one above it up to the home, which the checks showed only this user
+	// or root can write, so only the same user can use it.
+	if err := acc.recheck(); err != nil {
+		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
+	}
+	if acc.note != "" {
+		c.infra.mu.Lock()
+		c.infra.notes = append(c.infra.notes, acc.note)
+		c.infra.mu.Unlock()
 	}
 	cmd.Path, cmd.Args, cmd.Env, cmd.Dir = c.runBin, append([]string{c.runBin}, args...), append([]string(nil), c.env...), "/"
 	return c.releaseFor(unit, cmd), nil
@@ -107,4 +128,33 @@ func checkEnv(env []string, work string) error {
 		}
 	}
 	return nil
+}
+
+// withEnv is the criterion's environment with the program's entries set (a key already there is replaced in place) and its
+// folder added last to PATH.
+func withEnv(env []string, acc programAccess) []string {
+	out := append([]string(nil), env...)
+	set := func(k, v string) {
+		for i, kv := range out {
+			if strings.HasPrefix(kv, k+"=") {
+				out[i] = k + "=" + v
+				return
+			}
+		}
+		out = append(out, k+"="+v)
+	}
+	for _, kv := range acc.env {
+		k, v, _ := strings.Cut(kv, "=")
+		set(k, v)
+	}
+	if acc.pathDir != "" {
+		path := finish.SystemPath
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+				path = v
+			}
+		}
+		set("PATH", path+":"+acc.pathDir)
+	}
+	return out
 }

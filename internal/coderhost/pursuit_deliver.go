@@ -71,13 +71,17 @@ func (h *Host) pursuitDeliverableFor(m pursuitMission, g pursuitGateResult, noWo
 }
 
 // pursuitStreakStop is the check-in limit applied to the pursuit's wake-ups, which are host-made turns like a check-in: no
-// wake-up once the lead has had CheckinLimit host-made turns in a row with no message from the person between.
+// wake-up once the lead has had its limit of host-made turns in a row with no message from the person between
+// (checkinLimitOf: CheckinLimit, or the run's limits below the boss of an open-ended run), and none at all below a run
+// that is not live.
 func (h *Host) pursuitStreakStop(profileID, conv string, settings Settings) string {
 	streak, _, _, err := h.Store.CheckinStreak(profileID, conv)
-	switch {
-	case err != nil:
+	if err != nil {
 		return readFailed + "the lead's turns do not read"
-	case streak >= settings.CheckinLimit:
+	}
+	if atLimit, stop := h.Store.streakLimit(profileID, conv, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the lead has had its host-made turns in a row; it waits for a person"
 	}
 	return ""

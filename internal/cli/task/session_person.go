@@ -54,6 +54,11 @@ type personItemView struct {
 	AncestorTitle string `json:"ancestorTitle,omitempty"`
 	Importance    string `json:"importance,omitempty"`
 	Level         string `json:"level,omitempty"`
+	// A blocked_task item (session_person_drop.go): the task, why it was blocked, and the lead's open proposal to drop it.
+	TaskID       int64               `json:"taskId,omitempty"`
+	TaskTitle    string              `json:"taskTitle,omitempty"`
+	BlockedWhy   string              `json:"blockedWhy,omitempty"`
+	DropProposal *tasks.DropProposal `json:"dropProposal,omitempty"`
 }
 
 // personTaskView is one task of the plan; long notes and acceptance are cut for the card.
@@ -94,9 +99,11 @@ func (d Deps) newSessionPersonCmd() *cobra.Command {
 		Long: "A session that is giant work (more than 25 tasks, a large share of its parent's budget, more access than its parent, " +
 			"a level beyond the working depth) is never approved by an agent: it raises a person item that waits with no timeout. " +
 			"`inbox` lists what waits and why; `approve` approves the plan (recorded as the person's approval); `deny --note` leaves the " +
-			"session a draft and sends the note to its lead; `ask --text` sends a question to the lead and leaves the item open.",
+			"session a draft and sends the note to its lead; `ask --text` sends a question to the lead and leaves the item open. " +
+			"A blocked task of a running mission waits here too: `drop TASK --proposal N` approves the lead's proposal to drop it, `keep TASK --note` turns it down.",
 	}
-	cmd.AddCommand(d.newPersonInboxCmd(), d.newPersonFullCmd(), d.newPersonApproveCmd(), d.newPersonDenyCmd(), d.newPersonAskCmd(), d.newPersonAnswerAskCmd())
+	cmd.AddCommand(d.newPersonInboxCmd(), d.newPersonFullCmd(), d.newPersonApproveCmd(), d.newPersonDenyCmd(), d.newPersonAskCmd(), d.newPersonAnswerAskCmd(),
+		d.newPersonDropCmd(), d.newPersonKeepCmd())
 	for _, sub := range cmd.Commands() {
 		d.WithJSONErrors(sub)
 	}
@@ -127,8 +134,11 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 				views := make([]personItemView, 0, len(items))
 				for _, it := range items {
 					v := d.personView(ctx, store, p, it, actor, false)
-					if it.Kind == coderhost.ItemAncestorQuestion {
+					switch it.Kind {
+					case coderhost.ItemAncestorQuestion:
 						fillAskView(&v, cs, p.ID, it)
+					case coderhost.ItemBlockedTask:
+						fillBlockedView(ctx, &v, store, db.DB, p.ID, it, actor)
 					}
 					views = append(views, v)
 				}
@@ -142,6 +152,10 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 				for _, v := range views {
 					if v.Kind == coderhost.ItemAncestorQuestion {
 						fmt.Fprintf(w, "%s  ask %d  %q asks %q  (%s): %s\n", v.Kind, v.AskID, taskCut(v.AskerTitle, 40), taskCut(v.AncestorTitle, 40), v.Importance, taskCut(v.Question, 160))
+						continue
+					}
+					if v.Kind == coderhost.ItemBlockedTask {
+						writeBlockedLine(w, v)
 						continue
 					}
 					if v.SessionID == 0 {

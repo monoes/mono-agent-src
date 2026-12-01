@@ -65,8 +65,10 @@ func TestThePackageImportsNothingThatCarriesAuthority(t *testing.T) {
 	}
 }
 
-// Only the store's host-checks file (it maps a Result to rows, S7b) and the host's check step (S7c1b: the files that run a check,
-// meter it and wire the confiner) import the library. A new importer is decided in review.
+// Only the store's host-checks file (it maps a Result to rows, S7b), the host's check step (S7c1b: the files that run a check,
+// meter it and wire the confiner) and the mission verifier's acceptance commands (internal/cli/chat/chat_mission_checks.go:
+// RunMachine, no reviewer; the owner's decision on #1819, accepted in review) import the library. A new importer is decided in
+// review.
 func TestNothingImportsThePackageYet(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	var got []string
@@ -104,13 +106,14 @@ func TestNothingImportsThePackageYet(t *testing.T) {
 		t.Fatalf("the walk visited %d Go files: the guard would pass on nothing", visited)
 	}
 	sort.Strings(got)
-	if want := []string{"internal/coderhost/pursuit_check.go", "internal/coderhost/pursuit_check_gate.go", "internal/coderhost/pursuit_check_meter.go", "internal/coderhost/pursuit_check_wire.go", "internal/missionpursuit/checks_host.go"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"internal/cli/chat/chat_mission_checks.go", "internal/coderhost/pursuit_check.go", "internal/coderhost/pursuit_check_gate.go", "internal/coderhost/pursuit_check_meter.go", "internal/coderhost/pursuit_check_wire.go", "internal/missionpursuit/checks_host.go"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("importers of the goal verifier library: %v, want %v\ndecide the importer here, in review", got, want)
 	}
 }
 
-// The systemd confiner has exactly one importer outside its own package: the host's wiring file (S7c1b), which builds it only
-// when the goal checks are switched on.
+// The systemd confiner has two importers outside its own package: the host's wiring file (S7c1b), which builds it only when the
+// goal checks are switched on, and the mission verifier's acceptance commands (internal/cli/chat/chat_mission_checks.go: the
+// host's probe and each turn's own confiner; the owner's decision on #1819, accepted in review).
 func TestOnlyTheHostsWiringFileImportsTheConfiner(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	var got []string
@@ -148,7 +151,7 @@ func TestOnlyTheHostsWiringFileImportsTheConfiner(t *testing.T) {
 		t.Fatalf("the walk visited %d Go files: the guard would pass on nothing", visited)
 	}
 	sort.Strings(got)
-	if want := []string{"internal/coderhost/pursuit_check_wire.go"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"internal/cli/chat/chat_mission_checks.go", "internal/coderhost/pursuit_check_wire.go"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("importers of the systemd confiner: %v, want %v\ndecide the importer here, in review", got, want)
 	}
 }

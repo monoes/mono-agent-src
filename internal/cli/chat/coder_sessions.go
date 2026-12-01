@@ -158,24 +158,41 @@ func enqueue(cfg *Deps, c coderhost.Command, startHost bool) (coderhost.Command,
 
 // enqueueStarting is enqueue that also says whether it started a host.
 func enqueueStarting(cfg *Deps, c coderhost.Command, startHost bool) (out coderhost.Command, hostStarted bool, err error) {
-	if startHost && c.Kind == coderhost.KindSend { // stop, pause and resume are not turn dispatches: they must reach a stale host that runs the turn
-		if err := ensureCurrentHost(cfg); err != nil {
-			return c, false, err
+	out = c
+	queue := func() (bool, error) {
+		db, err := cfg.OpenDB()
+		if err != nil {
+			return false, err
 		}
+		defer db.Close()
+		got, err := coderhost.NewStore(db.DB).Enqueue(c)
+		if err != nil {
+			return false, clicore.InvalidInput("%v", err)
+		}
+		out = got
+		return true, nil
 	}
-	db, err := cfg.OpenDB()
-	if err != nil {
-		return c, false, err
+	if startHost && c.Kind == coderhost.KindSend { // stop, pause and resume are not turn dispatches: they must reach a stale host that runs the turn, and never start one
+		hostStarted, err = SendStartingHost(cfg, queue)
+		return out, hostStarted, err
 	}
-	defer db.Close()
-	out, err = coderhost.NewStore(db.DB).Enqueue(c)
-	if err != nil {
-		return c, false, clicore.InvalidInput("%v", err)
+	_, err = queue()
+	return out, false, err
+}
+
+// SendStartingHost runs queue, which queues a send for the coder host, the way `coder sessions send` does: a stale host is
+// stopped first (ensureCurrentHost; when it cannot be, nothing is queued), and once queue says it queued the send a host is
+// started if none runs. It says whether it started one. The operator's approve and resume of a mission queue their lead's
+// next turn through it.
+func SendStartingHost(cfg *Deps, queue func() (queued bool, err error)) (hostStarted bool, err error) {
+	if err := ensureCurrentHost(cfg); err != nil {
+		return false, err
 	}
-	if startHost && c.Kind == coderhost.KindSend { // a stop, pause or resume reaches a host that runs; it never starts one
-		hostStarted, err = ensureHostStarted(cfg)
+	queued, err := queue()
+	if err != nil || !queued {
+		return false, err
 	}
-	return out, hostStarted, err
+	return ensureHostStarted(cfg)
 }
 
 func newCoderSessionsSendCmd(cfg *Deps) *cobra.Command {

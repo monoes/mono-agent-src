@@ -579,8 +579,12 @@ func TestSessionColumns(t *testing.T) {
 			n++
 		}
 		rows.Close()
-		if n != 2 {
-			t.Errorf("%s: %d doomsday columns", tbl, n)
+		want := 2
+		if tbl == "task_sessions" {
+			want = 3 // doomsday_base_usd: what a boss session had committed when it was bound (migration 175)
+		}
+		if n != want {
+			t.Errorf("%s: %d doomsday columns, want %d", tbl, n, want)
 		}
 	}
 }

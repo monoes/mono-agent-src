@@ -258,9 +258,15 @@ func (d Deps) newStart() *cobra.Command {
 			if chat != "" {
 				return d.startFromChat(cmd, e, ch, canon, ack, chat)
 			}
+			var restore func(context.Context) error
+			if boss != 0 { // the run's budget is the boss's: it is set before the run exists, as the start from a chat does
+				if restore, err = d.setBossBudget(cmd.Context(), boss, ch); err != nil {
+					return err
+				}
+			}
 			entry, err := e.Enter(cmd.Context(), canon, canon.Hash, ack)
-			if err != nil {
-				return err
+			if err != nil { // the session was not bound to a run: it keeps the budget it had
+				return withRestored(cmd.Context(), err, restore)
 			}
 			if boss != 0 {
 				bb, ok := e.(BossBinder)

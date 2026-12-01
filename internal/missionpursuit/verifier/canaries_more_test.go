@@ -121,3 +121,46 @@ func TestC13IsBrokenWhenTheFileTheProgramWroteSurvivesOnTheHost(t *testing.T) {
 		t.Fatalf("C13 = %q with the write persisting", v)
 	}
 }
+
+// A secret folder that holds the scratch base is seen in a unit as the parent of the bound working area, empty but for the way
+// to it: C4 probes it by its other entries, not by itself. A folder that does not hold it is probed as itself, and a link is
+// probed in both forms.
+func TestSecretProbesOfAFolderThatHoldsTheScratchBase(t *testing.T) {
+	home := t.TempDir()
+	app := filepath.Join(home, ".monoagent")
+	scratch := filepath.Join(app, "scratch", "acceptance")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := secretProbes(app, scratch); len(got) != 0 {
+		t.Fatalf("a folder holding only the way to the scratch base: probes %v", got)
+	}
+	db := filepath.Join(app, "monoagent.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := secretProbes(app, scratch); strings.Join(got, ",") != db {
+		t.Fatalf("probes %v, want the database file", got)
+	}
+	ssh := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(ssh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := secretProbes(ssh, scratch); strings.Join(got, ",") != ssh {
+		t.Fatalf("probes %v, want the folder itself", got)
+	}
+	if got := secretProbes(filepath.Join(home, ".gnupg"), scratch); len(got) != 0 {
+		t.Fatalf("a folder that does not exist: probes %v", got)
+	}
+	target := filepath.Join(t.TempDir(), "keys")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".config")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := secretProbes(link, scratch); strings.Join(got, ",") != link+","+target {
+		t.Fatalf("a linked secret folder: probes %v, want both forms", got)
+	}
+}

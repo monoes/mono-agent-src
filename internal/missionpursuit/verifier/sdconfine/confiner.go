@@ -16,7 +16,8 @@
 // pseudo-terminal get none. /dev/hugepages, where the host has a hugetlbfs mount, is not hidden (a missing directory in the private
 // /dev would stop the unit from starting; the mount is empty to a program that has no reserved pages).
 //
-// The only path writable in a unit is the check's working area. The live project is never mounted: criteria run on the
+// The only path writable in a unit is the check's working area. The only folders bound read-only are the install folder of the
+// one program a criterion names and, for go, the module cache (programs.go), where they lie under a home folder. The live project is never mounted: criteria run on the
 // sandbox's copy; Hide adds the live folder to the inaccessible paths for the places the filesystem rules do not hide anyway.
 package sdconfine
 
@@ -44,6 +45,16 @@ type Config struct {
 	ScratchBase string
 	// Caps can only lower the design's caps (2 GiB, 512 tasks, 200% CPU); the real tests use tiny ones.
 	Caps Caps
+	// Home is the user's home folder: a program installed under it is bound read-only into its unit by the rules of
+	// programs.go, which never bind the home itself or its secret folders. Empty: no program under a home folder is run.
+	Home string
+	// Protect are more folders never bound into a unit (the app's database folder).
+	Protect []string
+	// GoModCache is the module cache go uses for this user (UserGoModCache), bound read-only when the program is go.
+	GoModCache string
+	// GoModCacheWithheld is why the module cache is not bound (PrivateModules: it may hold private modules); go then runs
+	// without it, and the criterion's result says why (TakeNotes).
+	GoModCacheWithheld string
 }
 
 // heavyEvery is how often the heavy canaries (C8 to C11) run again: a cached proof, keyed on the property list and the systemd
@@ -64,8 +75,9 @@ type proofState struct {
 
 // infraState collects what the confinement itself got wrong (see verifier.InfraReporter); shared by a confiner and its copies.
 type infraState struct {
-	mu   sync.Mutex
-	list []string
+	mu    sync.Mutex
+	list  []string
+	notes []string // what was withheld from a program on purpose (see verifier.Noter)
 }
 
 // Confiner implements verifier.Confiner, verifier.Hider and verifier.LeftoverChecker.
@@ -99,6 +111,7 @@ var (
 	_ verifier.Confiner          = (*Confiner)(nil)
 	_ verifier.Hider             = (*Confiner)(nil)
 	_ verifier.InfraReporter     = (*Confiner)(nil)
+	_ verifier.Noter             = (*Confiner)(nil)
 	_ verifier.ManagerEnvPlanter = (*Confiner)(nil)
 	_ verifier.LeftoverChecker   = (*Confiner)(nil)
 )

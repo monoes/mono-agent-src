@@ -159,6 +159,8 @@ type missionRig struct {
 	mc    *MissionRun
 	c     *Conductor
 	sid   int64
+	// noTools: the roster's models take no caller tools (no verifier can record a verdict)
+	noTools bool
 }
 
 type rigOpts struct {
@@ -168,6 +170,7 @@ type rigOpts struct {
 	lease    time.Duration
 	budget   float64
 	conv     string // the conversation the session belongs to
+	noTools  bool   // the roster's models take no caller tools (by default they do: a verifier records its verdict with one)
 }
 
 func newRig(t *testing.T, o rigOpts) *missionRig {
@@ -180,7 +183,9 @@ func newRig(t *testing.T, o rigOpts) *missionRig {
 		t.Fatal(err)
 	}
 	r.sid = se.ID
-	r.mc = &MissionRun{Store: r.store, ProfileID: "default", Session: se.ID, Tokens: agenttokens.NewStore(db), Poll: 10 * time.Millisecond, Lease: orDur(o.lease, time.Minute), TaskTimeout: o.timeout, VerifierTimeout: o.vtimeout}
+	r.mc = &MissionRun{Store: r.store, ProfileID: "default", Session: se.ID, Tokens: agenttokens.NewStore(db), Poll: 10 * time.Millisecond, Lease: orDur(o.lease, time.Minute), TaskTimeout: o.timeout, VerifierTimeout: o.vtimeout,
+		Checks: &fakeChecks{}} // a sandbox is there unless a test takes it away
+	r.noTools = o.noTools
 	if o.lim.MaxAgents == 0 {
 		o.lim = Limits{MaxAgents: 20, MaxConcurrent: 5}
 	}
@@ -196,7 +201,13 @@ func (r *missionRig) conductor(lim Limits) *Conductor {
 // conductorFor is conductor for a lead of a conversation (Config.Mission): it works the
 // session of that conversation only.
 func (r *missionRig) conductorFor(lim Limits, m *MissionConfig) *Conductor {
-	c := New(tbg, Config{Cwd: "/w", Limits: lim, Staffer: &Staffer{Roster: []Model{opus, haiku}, Lead: opus},
+	roster := []Model{opus, haiku}
+	if !r.noTools {
+		for i := range roster {
+			roster[i].CallerTools, roster[i].CallerToolsFull = true, true
+		}
+	}
+	c := New(tbg, Config{Cwd: "/w", Limits: lim, Staffer: &Staffer{Roster: roster, Lead: opus},
 		ReadAccess: true, Exec: r.ex.exec, Emit: r.em, Missions: r.mc, Mission: m})
 	r.t.Cleanup(c.Close)
 	return c
@@ -209,6 +220,7 @@ func (r *missionRig) leadOf(conv string) *MissionConfig {
 
 type spec struct {
 	title, files, exec string
+	accept             string // the acceptance; "" = "criteria of <title>"
 	deps               []int64
 	noEvidence         bool // a code task whose worker will attach nothing
 }
@@ -225,7 +237,7 @@ func (r *missionRig) add(s spec) tasks.Task {
 		exec = ExecWorker
 	}
 	tk, err := r.store.AddSessionTask(tbg, "default", r.sid, tasks.SessionTaskInput{Title: s.title, Notes: notes,
-		Acceptance: "criteria of " + s.title, DependsOn: s.deps, SuggestedExecutor: exec}, operator)
+		Acceptance: orElse(s.accept, "criteria of "+s.title), DependsOn: s.deps, SuggestedExecutor: exec}, operator)
 	if err != nil {
 		r.t.Fatal(err)
 	}

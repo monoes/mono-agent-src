@@ -130,6 +130,9 @@ func TestBossNewMakesASiblingSessionInItsOwnConversation(t *testing.T) {
 func TestTheSessionBossNewMakesCanBeStampedAsTheBoss(t *testing.T) {
 	r := newBossRig(t)
 	ref := r.newBoss(t, r.chat(t, ai.AccessCoding).ID)
+	if _, err := r.db.DB.Exec(`INSERT INTO doomsday_runs (profile, generation, charter_id, state, mac) VALUES ('p1', 1, 'c1', 'running', x'00')`); err != nil {
+		t.Fatal(err) // a boss is bound only to a run that is running
+	}
 	w := Wiring{DB: r.db.DB, Profile: "p1"}
 	if err := w.designateBoss(context.Background(), ref.SessionID, Entry{CharterID: "c1", Generation: 1}); err != nil {
 		t.Fatalf("stamp: %v", err)
