@@ -65,6 +65,7 @@ type Node struct {
 	newClient func(ctx context.Context, config map[string]interface{}) (*jev.Client, error)
 	writer    textWriter
 	open      func(ctx context.Context, url string) (driver, func(), error)
+	openTab   openTabFunc
 	sites     siteAsker // "allow this site?" items; nil: the database's
 }
 
@@ -82,6 +83,8 @@ type runConfig struct {
 	failBlocked bool
 	values      []namedValue
 	files       []browserctl.UploadFile // given to the page's file choosers, in order
+	tab         int                     // an open tab to use; 0: a new one on url
+	keepTab     bool                    // leave a tab the run opened open
 }
 
 func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
@@ -91,6 +94,7 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 		maxActions:  num(config, "max_actions", 40),
 		timeout:     time.Duration(num(config, "timeout", 300)) * time.Second,
 		failBlocked: config["fail_on_blocked"] == true,
+		keepTab:     config["keep_tab"] == true,
 	}
 	var err error
 	if cfg.url == "" || cfg.goal == "" {
@@ -108,6 +112,9 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 		}
 	}
 	if cfg.files, err = parseFiles(config); err != nil {
+		return nil, err
+	}
+	if cfg.tab, err = parseTabID(config); err != nil {
 		return nil, err
 	}
 	newClient := n.newClient
@@ -203,6 +210,7 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			value string
 		}
 	)
+	var drv driver
 	finish := func(status, reason string) map[string]interface{} {
 		if page == nil {
 			page = &jevpick.PageState{URL: cfg.url}
@@ -221,6 +229,11 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			"elapsed_ms": time.Since(started).Milliseconds(),
 		}
 		gate.output(out)
+		if cfg.tab != 0 || cfg.keepTab {
+			if t, ok := drv.(interface{ TabID() int }); ok {
+				out["tab_id"] = t.TabID()
+			}
+		}
 		return out
 	}
 
@@ -241,12 +254,16 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 	if err := gate.checkPage(ctx, nil, cfg.url); err != nil {
 		return nil, err
 	}
-	drv, closeTab, err := open(ctx, cfg.url)
-	if err != nil {
+	closeTab := func() {} // a tab that was there before the run stays
+	if cfg.tab != 0 {
+		if drv, err = n.takeTab(ctx, cfg, gate); err != nil {
+			return nil, err
+		}
+	} else if drv, closeTab, err = open(ctx, cfg.url); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if !gate.keepTab() {
+		if !gate.keepTab() && !cfg.keepTab {
 			closeTab()
 		}
 	}()

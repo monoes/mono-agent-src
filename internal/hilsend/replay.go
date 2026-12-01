@@ -14,6 +14,8 @@ type replay struct {
 	Error      string                   `json:"error,omitempty"`
 	Result     json.RawMessage          `json:"result,omitempty"`
 	ResolvedAt string                   `json:"resolvedAt,omitempty"`
+	// Note is the operator's reason for a rejection.
+	Note string `json:"note,omitempty"`
 	// Publication is set once a registration claimed this send's approval
 	// (ClaimPublicationApproval): one approval registers one publication.
 	Publication string `json:"publication,omitempty"`

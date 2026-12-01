@@ -58,9 +58,9 @@ const maxMarshalDepth = 10000
 
 // MaxOutputItemBytes caps a single output item included in execution
 // summaries (`workflow run --json`, MCP workflow_run/workflow_status);
-// larger items are replaced by a truncation note so one huge scrape
-// doesn't make the summary unusable. Item counts are always preserved
-// (the array shape never changes).
+// larger items are replaced by a stub with their size and keys (PageItem reads
+// them) so one huge scrape doesn't make the summary unusable. Item counts are always preserved (the array shape never
+// changes).
 const MaxOutputItemBytes = 4 * 1024
 
 // RedactItems returns a copy of items with every value stored under a
@@ -159,10 +159,17 @@ func RedactItemJSON(item Item) Item {
 
 // TruncateItems returns items with any single item whose JSON encoding
 // exceeds MaxOutputItemBytes (or that fails to encode) replaced by a stub
-// noting the original size. The input is never mutated. Cyclic values are
+// noting the original size and the item's keys, and none of its content: what
+// an agent's views show. Mask items before this cut, not after. The input is never mutated. Cyclic values are
 // detected by marshalItem's pre-walk, so a cyclic item becomes a stub
 // instead of relying solely on encoding/json internals.
-func TruncateItems(items []Item) []Item {
+func TruncateItems(items []Item) []Item { return truncateItems(items, false) }
+
+// TruncateItemsWithHead is TruncateItems whose stubs also keep the start of
+// the item's JSON, for the command line.
+func TruncateItemsWithHead(items []Item) []Item { return truncateItems(items, true) }
+
+func truncateItems(items []Item, head bool) []Item {
 	out := make([]Item, len(items))
 	for i, it := range items {
 		b, err := marshalItem(it)
@@ -170,18 +177,14 @@ func TruncateItems(items []Item) []Item {
 			out[i] = it
 			continue
 		}
-		note := "output item exceeded 4KB and was truncated"
+		note := "output item exceeded 4KB and was truncated; read it whole with workflow_output (`workflow execution <id> --node <node> --item <n>`)"
 		if err != nil {
 			note = fmt.Sprintf("output item could not be encoded (%v) and was truncated", err)
 			if errors.Is(err, errCyclicItem) {
 				note = fmt.Sprintf("output item contained a cycle (%s) and was truncated", CycleMarker)
 			}
 		}
-		out[i] = Item{JSON: map[string]interface{}{
-			"truncated":      true,
-			"original_bytes": len(b),
-			"note":           note,
-		}}
+		out[i] = Item{JSON: truncatedStub(it, len(b), note, head)}
 	}
 	return out
 }
@@ -243,18 +246,4 @@ func checkEncodable(v any, depth int, visited map[uintptr]bool) error {
 // item is still replaced by the truncation stub. This is the exact pipeline
 // used for both `workflow run --json` and the MCP workflow_run /
 // workflow_status tools.
-func RedactAndTruncateItems(items []Item) []Item {
-	if items == nil {
-		return nil
-	}
-	maps := make([]map[string]any, len(items))
-	for i, it := range items {
-		maps[i] = it.JSON
-	}
-	redacted := RedactItems(maps)
-	out := make([]Item, len(items))
-	for i, it := range items {
-		out[i] = Item{JSON: redacted[i], Binary: it.Binary}
-	}
-	return TruncateItems(out)
-}
+func RedactAndTruncateItems(items []Item) []Item { return ShownItems(items, nil) }

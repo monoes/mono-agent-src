@@ -1,10 +1,13 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sync"
+
+	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 // NodeTypeInfo describes a node type available in the system.
@@ -22,6 +25,9 @@ type CanvasTools struct {
 
 	mu        sync.RWMutex // guards profileID against concurrent stream/profile-switch access
 	profileID string
+	// store is the workflow store edits go through (SetWorkflowStore); nil:
+	// workflows only in SQLite.
+	store *workflow.HybridWorkflowStore
 }
 
 // NewCanvasTools creates a CanvasTools backed by the given database and bound
@@ -37,6 +43,22 @@ func (ct *CanvasTools) ProfileID() string {
 	ct.mu.RLock()
 	defer ct.mu.RUnlock()
 	return ct.profileID
+}
+
+// SetWorkflowStore makes node and connection edits reach st, the store a run
+// reads workflows from, so a workflow with a file copy is changed there too.
+func (ct *CanvasTools) SetWorkflowStore(st *workflow.HybridWorkflowStore) {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	ct.store = st
+}
+
+// edit changes a workflow of the profile where a run reads it (editWorkflow).
+func (ct *CanvasTools) edit(workflowID string, edit func(wf *workflow.Workflow) error) error {
+	ct.mu.RLock()
+	store := ct.store
+	ct.mu.RUnlock()
+	return editWorkflow(context.Background(), ct.db, store, workflowID, false, edit)
 }
 
 // SetNodeTypes provides the list of available node types for list_available_nodes.

@@ -1,9 +1,13 @@
 package connect
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	_ "github.com/monoes/mono-agent/internal/apipkg" // the app.* node schemas, as the binary links them
+	"github.com/monoes/mono-agent/internal/connections"
 )
 
 const testConnString = "postgres://u:hunter2-very-secret@localhost:5432/db"
@@ -156,9 +160,38 @@ func TestNodeCredentialPlatform(t *testing.T) {
 		"service.google_sheets":         "google_sheets",
 		"service.gmail.send":            "gmail",
 		"db.postgres":                   "",
+		"app.pipedrive":                 "pipedrive",
+		"app.linearb":                   "", // an app type is never guessed from its name
 	} {
 		if got := nodeCredentialPlatform(in); got != want {
 			t.Errorf("nodeCredentialPlatform(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// An app.* node's package names its platform: its own connections are offered, never another's.
+func TestConnectForNodeOffersAnAppNodeItsOwnPlatform(t *testing.T) {
+	e := newSessionsTestEnv(t)
+	store := connections.NewStore(e.db.DB)
+	own := &connections.Connection{ProfileID: "default", Platform: "pipedrive", Method: connections.MethodAPIKey, Label: "Pipedrive", Data: map[string]interface{}{"api_token": "a"}}
+	other := &connections.Connection{ProfileID: "default", Platform: "github", Method: connections.MethodAPIKey, Label: "GitHub", Data: map[string]interface{}{"token": "b"}}
+	for _, c := range []*connections.Connection{own, other} {
+		if err := store.Save(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for nodeType, want := range map[string][]string{"app.pipedrive": {own.ID}, "app.no_such_package": nil} {
+		out, errOut, code := e.run(t, "", "--profile", "default", "--json", "connect", "for-node", nodeType)
+		var opts []struct{ ID string }
+		if err := json.Unmarshal([]byte(out), &opts); code != 0 || err != nil {
+			t.Fatalf("for-node %s: code %d, %q, %s", nodeType, code, out, errOut)
+		}
+		var ids []string
+		for _, o := range opts {
+			ids = append(ids, o.ID)
+		}
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Errorf("for-node %s = %v, want %v", nodeType, ids, want)
 		}
 	}
 }

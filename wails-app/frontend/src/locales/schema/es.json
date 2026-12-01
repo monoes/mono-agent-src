@@ -291,6 +291,8 @@
 },
 "browser.jev": {
   "url": {"label":"URL inicial","help":"Se abre en una pestaña nueva de tu navegador conectado."},
+  "tab_id": {"label":"Pestaña existente","help":"Usa esta pestaña abierta en lugar de una nueva (monoagentcli browser tabs): no se navega a ningún sitio y la pestaña no se cierra. Tiene que estar en el sitio de la URL inicial."},
+  "keep_tab": {"label":"Dejar la pestaña abierta","help":"Deja abierta la pestaña que abrió la ejecución; el tab_id de la salida la identifica para el siguiente paso o comando de navegador."},
   "goal": {"label":"Objetivo","help":"Qué hay que conseguir, en lenguaje sencillo — incluye cada valor que haya que introducir. La ejecución se detiene en DONE o BLOCKED."},
   "provider": {"label":"Proveedor de decisiones","help":"Un proveedor de decisiones añadido con `monoagentcli jev provider add`. Vacío = el predeterminado."},
   "api_key": {"label":"Clave de API de TypeSafe","help":"Se aplica al proveedor TypeSafe. Si no se indica, se usa el secreto `typesafe` de la bóveda del perfil y después TYPESAFE_API_KEY."},

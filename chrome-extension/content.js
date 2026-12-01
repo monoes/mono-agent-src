@@ -90,6 +90,8 @@ async function handleMessage(cmd) {
       return keyboardType(params);
     case "keyboard_press":
       return keyboardPress(params);
+    case "select_option":
+      return selectOptions(params);
     case "wait_element":
       return waitForElement(params);
     case "race":
@@ -273,6 +275,12 @@ async function inputElement({ elementId, selector, xpath, text, clearFirst = tru
   el.focus();
   el.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
 
+  // A dropdown takes one of its options, not characters appended to its value.
+  if (el.tagName === "SELECT") {
+    const chosen = selectOptions({ elementId, selector, xpath, values: [text], append: !clearFirst });
+    return Object.assign({ typed: true, length: String(text).length }, chosen);
+  }
+
   const isContentEditable = el.isContentEditable;
 
   if (clearFirst) {
@@ -336,6 +344,50 @@ async function inputElement({ elementId, selector, xpath, text, clearFirst = tru
   return { typed: true, length: text.length };
 }
 
+// The length of an option's label in an answer or an error: page text.
+const MAX_LISTED_LABEL = 60;
+
+/**
+ * Choose options of a <select> by value or by visible label, then fire input
+ * and change as a person's choice does. append keeps the options already
+ * chosen in a multi-select. Nothing changes unless every value matches an
+ * option that can be chosen.
+ */
+function selectOptions({ elementId, selector, xpath, values, append = false }) {
+  const el = resolveElement({ elementId, selector, xpath });
+  if (el.tagName !== "SELECT") throw new Error("select_option: the element matched is not a <select>");
+  if (!Array.isArray(values) || values.length === 0) throw new Error("select_option: no value given");
+  if (values.length > 1 && !el.multiple) throw new Error("select_option: this list takes one option, not " + values.length);
+  if (el.disabled) throw new Error("select_option: the list is disabled");
+
+  const options = Array.from(el.options);
+  const clean = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+  const chosen = values.map((wanted) => {
+    const w = clean(wanted);
+    const found =
+      options.find((o) => o.value === String(wanted)) ||
+      options.find((o) => clean(o.label || o.text) === w) ||
+      options.find((o) => clean(o.label || o.text).toLowerCase() === w.toLowerCase());
+    // The list's options are not told here: a list may hold what must not be read.
+    if (!found) throw new Error(`select_option: no option "${w.slice(0, MAX_LISTED_LABEL)}" in this list`);
+    const group = found.parentElement;
+    if (found.disabled || (group && group.tagName === "OPTGROUP" && group.disabled)) {
+      throw new Error(`select_option: the option "${w.slice(0, MAX_LISTED_LABEL)}" is disabled`);
+    }
+    return found;
+  });
+
+  if (el.multiple) {
+    if (!append) options.forEach((o) => (o.selected = false));
+    chosen.forEach((o) => (o.selected = true));
+  } else {
+    el.selectedIndex = options.indexOf(chosen[0]);
+  }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return { selected: chosen.map((o) => clean(o.label || o.text).slice(0, MAX_LISTED_LABEL)) };
+}
+
 /**
  * Get the trimmed text content of an element.
  */
@@ -382,17 +434,23 @@ function focusElement({ elementId, selector, xpath }) {
 
 /**
  * Scroll the page or an element.
- * If elementId/selector/xpath is given, scroll that element into view.
- * Otherwise, scroll the window by (x, y) pixels.
+ * If elementId/selector/xpath is given, scroll that element into view, or with
+ * within scroll inside it by (x, y). Otherwise, scroll the window by (x, y)
+ * pixels. scrollY and height say where that left the page (or the element).
  */
-function scrollAction({ elementId, selector, xpath, x = 0, y = 0, behavior = "smooth" }) {
+function scrollAction({ elementId, selector, xpath, x = 0, y = 0, behavior = "smooth", within = false }) {
+  const where = (el) => ({ scrollY: el ? el.scrollTop : window.scrollY, height: (el || document.documentElement).scrollHeight });
   if (elementId || selector || xpath) {
     const el = resolveElement({ elementId, selector, xpath });
+    if (within) {
+      el.scrollBy({ left: x, top: y, behavior });
+      return Object.assign({ scrolled: true, within: true }, where(el));
+    }
     el.scrollIntoView({ behavior, block: "center" });
-    return { scrolled: true };
+    return Object.assign({ scrolled: true }, where(null));
   }
   window.scrollBy({ left: x, top: y, behavior });
-  return { scrolled: true, x, y };
+  return Object.assign({ scrolled: true, x, y }, where(null));
 }
 
 /**

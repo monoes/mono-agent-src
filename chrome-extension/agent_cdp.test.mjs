@@ -78,11 +78,11 @@ test("tabOf refuses a command without a tab", () => {
   assert.throws(() => cdp.tabOf({ tabId: "9" }, "screenshot"), /tabId is required/);
 });
 
-test("the dispatch answers exactly the ten C1 types", async () => {
+test("the dispatch answers exactly the C1 types and dialog", async () => {
   const g = loadExtensionScripts(["agent_cdp.js", "agent_commands.js"], {});
   assert.deepEqual(g.MonoAgentCommands.TYPES, [
     "list_tabs", "tab_group", "screenshot", "emulate", "watch_tab",
-    "read_console", "read_network", "a11y_tree", "submit_guard", "submit_prompt",
+    "read_console", "read_network", "a11y_tree", "submit_guard", "submit_prompt", "dialog",
   ]);
   await assert.rejects(g.MonoAgentCommands.handle("cookies", {}), /Unknown command type: cookies/);
 });

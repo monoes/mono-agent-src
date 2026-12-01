@@ -29,7 +29,7 @@ func (d Deps) newConnectResourcesCmd() *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var result resources.ListResult
-			err := d.withResourceCredential(cmd, args[0], func(ctx context.Context, creds map[string]interface{}) (err error) {
+			err := d.withResourceCredential(cmd, args[0], platform, func(ctx context.Context, creds map[string]interface{}) (err error) {
 				result, err = d.ResourcesClient().List(ctx, platform, resourceType, query, creds)
 				return err
 			})
@@ -75,7 +75,7 @@ func (d Deps) newConnectResourcesCreateCmd() *cobra.Command {
 				return d.InvalidInput("--name is required")
 			}
 			var item resources.Item
-			err := d.withResourceCredential(cmd, args[0], func(ctx context.Context, creds map[string]interface{}) (err error) {
+			err := d.withResourceCredential(cmd, args[0], platform, func(ctx context.Context, creds map[string]interface{}) (err error) {
 				item, err = d.ResourcesClient().Create(ctx, platform, resourceType, name, creds)
 				return err
 			})
@@ -101,7 +101,7 @@ func (d Deps) newConnectResourcesCreateCmd() *cobra.Command {
 // and runs fn with the credential data. Every error fn returns — and the
 // refresh warning — has the connection's secret values scrubbed out, so a
 // provider echoing a token back can't leak it to stdout or stderr.
-func (d Deps) withResourceCredential(cmd *cobra.Command, credentialID string, fn func(context.Context, map[string]interface{}) error) error {
+func (d Deps) withResourceCredential(cmd *cobra.Command, credentialID, platform string, fn func(context.Context, map[string]interface{}) error) error {
 	db, err := d.OpenDB()
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -113,6 +113,11 @@ func (d Deps) withResourceCredential(cmd *cobra.Command, credentialID string, fn
 	conn, err := d.getScopedConnection(cmd, db.DB, credentialID)
 	if err != nil {
 		return d.NotFound("credential lookup: %s", err)
+	}
+	// platform is the caller's choice: the connection's credential goes only
+	// to its own service, so another platform's is refused before any request.
+	if err := conn.CheckPlatform(platform); err != nil {
+		return d.InvalidInput("%v", err)
 	}
 	secrets := d.ConnectionSecrets(conn)
 	if tokenExpiresSoon(conn) {

@@ -116,7 +116,7 @@ func (tm *TriggerManager) renewAppHook(ctx context.Context, st *appHookState, no
 	log := tm.logger.With().Str("workflow_id", rec.WorkflowID).Str("node_id", rec.NodeID).
 		Str("registrar", rec.Registrar).Str("hook_id", rec.HookID).Logger()
 	expires, err := func() (time.Time, error) {
-		cfg, err := tm.withCredential(ctx, st.profileID, rec.Config)
+		cfg, err := tm.withCredential(ctx, st.profileID, rec.Registrar, tm.definitionApproved(ctx, rec.WorkflowID), rec.Config)
 		if err != nil {
 			return time.Time{}, err
 		}
