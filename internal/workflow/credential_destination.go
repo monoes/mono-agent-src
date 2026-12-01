@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // Where a saved connection's secret goes. A step that carries a
@@ -215,7 +217,7 @@ func splitDestination(d string) (host, port string) {
 }
 
 // destinationsOf is where a destination field's value sends a secret, in
-// one form, sorted: the lowercase host[:port] of a URL (an http(s) one's
+// one form, sorted: the host[:port], its ASCII letters lowercased, of a URL (an http(s) one's
 // port spelled out) or a bare host, without userinfo or path; a number as
 // its digits; each host of a list of bare hosts ("a:9092,b:9092"); none
 // for an empty value.
@@ -252,18 +254,25 @@ func destinationsOf(v interface{}) []string {
 }
 
 func destinationOf(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
+	// Only ASCII space is trimmed and only ASCII case folded: what is left is
+	// compared as it will be dialled (credhttp.LowerHost).
+	s = strings.Trim(s, " \t\r\n")
 	scheme := ""
 	if i := strings.Index(s, "://"); i >= 0 {
-		scheme, s = s[:i], s[i+3:]
+		scheme, s = credhttp.LowerHost(s[:i]), s[i+3:]
 	}
-	if i := strings.IndexAny(s, "/?#\\"); i >= 0 {
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
 		s = s[:i]
+	}
+	// Clients disagree on where a backslash ends a host, so an authority that
+	// holds one is nobody's host but its own spelling's.
+	if strings.ContainsRune(s, '\\') {
+		return s
 	}
 	if i := strings.LastIndex(s, "@"); i >= 0 {
 		s = s[i+1:]
 	}
-	s = strings.TrimSuffix(s, ".")
+	s = credhttp.LowerHost(strings.TrimSuffix(s, "."))
 	if _, port := splitDestination(s); port == "" && s != "" {
 		switch scheme {
 		case "https":

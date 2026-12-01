@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/monoes/mono-agent/internal/credhttp"
 )
@@ -29,7 +30,7 @@ func urlHost(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return credhttp.LowerHost(u.Hostname())
 }
 
 // literalHost finds the hosts written in a URL template, not rendered into
@@ -44,13 +45,13 @@ var literalHost = regexp.MustCompile(`https?://([A-Za-z0-9.-]+)(?:[:/'"?#]|$)`)
 // literally in the package's or the op's base URL or the op's path; or one
 // of the package's auth_hosts ("*.example.com" for its subdomains).
 func (r *opRun) authHost(host, base string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	host = credhttp.LowerHost(strings.TrimSuffix(host, "."))
 	if host == "" {
 		return false
 	}
 	within := func(named string) bool {
-		named = strings.ToLower(strings.TrimSuffix(named, "."))
-		return named != "" && (host == named || strings.HasSuffix(host, "."+named))
+		named = credhttp.LowerHost(strings.TrimSuffix(named, "."))
+		return named != "" && (host == named || subdomainOf(host, named))
 	}
 	if within(urlHost(base)) {
 		return true
@@ -62,15 +63,15 @@ func (r *opRun) authHost(host, base string) bool {
 	}
 	for _, t := range []string{r.pkg.BaseURL, r.op.BaseURL, r.op.Path} {
 		for _, m := range literalHost.FindAllStringSubmatch(t, -1) {
-			if strings.EqualFold(strings.TrimSuffix(m[1], "."), host) {
+			if credhttp.SameHost(strings.TrimSuffix(m[1], "."), host) {
 				return true
 			}
 		}
 	}
 	for _, h := range r.pkg.AuthHosts {
-		h = strings.ToLower(strings.TrimSpace(h))
+		h = credhttp.LowerHost(strings.TrimSpace(h))
 		if sub, ok := strings.CutPrefix(h, "*."); ok {
-			if strings.HasSuffix(host, "."+sub) {
+			if subdomainOf(host, sub) {
 				return true
 			}
 		} else if host == h {
@@ -78,6 +79,17 @@ func (r *opRun) authHost(host, base string) bool {
 		}
 	}
 	return false
+}
+
+// subdomainOf reports whether host is a subdomain of domain. Only a name in
+// ASCII is: how IDNA maps another one is not read from its spelling.
+func subdomainOf(host, domain string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return strings.HasSuffix(host, "."+domain)
 }
 
 // credentialHeaders names the headers the credential set: those injectAuth

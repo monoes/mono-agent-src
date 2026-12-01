@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // shownParam is a param the card shows, with its value as parsed.
@@ -202,7 +204,7 @@ func domainsIn(s string) string {
 		} else if _, rest, ok := strings.Cut(tok, "://"); ok {
 			host, _, _ = strings.Cut(rest, "/")
 		}
-		host = strings.ToLower(strings.TrimRight(host, ".:"))
+		host = credhttp.LowerHost(strings.TrimRight(host, ".:"))
 		if host == "" || seen[host] {
 			continue
 		}

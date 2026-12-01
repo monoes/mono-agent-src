@@ -131,7 +131,7 @@ func del(h http.Header, names ...string) {
 // Leaves reports whether a redirect from from to to leaves the request's
 // host: another host or port, or https to anything else.
 func Leaves(from, to *url.URL) bool {
-	return !strings.EqualFold(from.Host, to.Host) ||
+	return !SameHost(from.Host, to.Host) ||
 		(strings.EqualFold(from.Scheme, "https") && !strings.EqualFold(to.Scheme, "https"))
 }
 

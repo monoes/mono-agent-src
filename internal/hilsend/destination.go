@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/credhttp"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -37,7 +38,7 @@ func hostOf(nodeType string, config map[string]interface{}) string {
 	if u, err := url.Parse(raw); err == nil && u.Host != "" {
 		host = u.Host
 	}
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "/"))
+	host = credhttp.LowerHost(strings.TrimSuffix(strings.TrimSpace(host), "/"))
 	if host == "" || host == h.platform {
 		return ""
 	}

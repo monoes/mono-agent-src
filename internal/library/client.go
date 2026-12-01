@@ -94,7 +94,7 @@ func noRedirectWithABody(req *http.Request, via []*http.Request) error {
 }
 
 func isLoopbackHost(h string) bool {
-	if strings.EqualFold(h, "localhost") {
+	if credhttp.SameHost(h, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)
