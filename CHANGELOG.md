@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Security: three more places read look-alike hosts correctly.** Asked-for cookie domains, package domains and the URL guardrail's allow list no longer treat a non-ASCII letter as the ASCII one it lowercases to, and `crawl <url>` refuses this machine and its network also when written with fullwidth digits, dots or `.local`, or as a short or hex IP address.
 - **Security, behaviour change: editing an active workflow's file outside MonoAgent switches it off** when the edit changes what it runs (a node, a connection or a setting); its approval is removed as before. `workflow list` and `workflow get` show a `notice`, the log says it too, and activating it again clears it. Saving in the app or on the command line, reformatting the file, moving nodes or changing the title does not switch it off.
 - **Security, behaviour change: an agent cannot delete a workflow you approved, active or not.** Switching one off no longer opens it to `workflow delete`, MCP `workflow_delete` or the chat, also after a change took its approval back; the error says to delete it yourself. Workflows nobody approved are deleted as before, and your terminal and the app are unchanged.
 - **Fixed: `workflow templates run` left its temporary workflow behind**, switched on, since an active workflow takes only your own delete.

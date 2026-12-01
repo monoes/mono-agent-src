@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/monoes/mono-agent/internal/action"
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // EngineVersion is the running engine's version, checked against a
@@ -323,7 +324,7 @@ var hostPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a
 // at least two labels and is not itself a public suffix ("com", "co.uk",
 // "github.io"): a glob over a public suffix would allow every site under it.
 func checkDomainPattern(d string) error {
-	d = strings.ToLower(strings.TrimSpace(d))
+	d = credhttp.LowerHost(strings.TrimSpace(d))
 	if !hostPattern.MatchString(d) {
 		return fmt.Errorf("not a host or *.host glob")
 	}
