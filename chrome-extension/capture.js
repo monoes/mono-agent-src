@@ -39,6 +39,7 @@
     "adapters/youtube.js", "adapters/arxiv.js", "adapters/twitter.js",
     "adapters/github.js", "adapters/chat.js", "adapters/pdf.js",
     "adapters/extract_items.js",
+    "capture_mask.js",
     "capture_page.js",
   ];
   // Chrome refuses to rasterize past this; a taller page is captured down to
@@ -286,10 +287,22 @@
    */
   async function pageCapture(params, ctx) {
     const p = params || {};
-    const formats = (Array.isArray(p.formats) && p.formats.length ? p.formats : DEFAULT_FORMATS).map((f) =>
+    let formats = (Array.isArray(p.formats) && p.formats.length ? p.formats : DEFAULT_FORMATS).map((f) =>
       String(f).toLowerCase()
     );
     const warnings = [];
+    // An agent's capture: secrets are masked in the text (capture_mask.js),
+    // what cannot be masked is left out, and the picture is said to be as it is.
+    const mask = p.maskSecrets ? root.MonoCaptureMask : null;
+    if (p.maskSecrets) {
+      if (!mask) throw new Error("this capture must mask secrets, and capture_mask.js is not loaded");
+      const left = formats.filter((f) => f !== "mhtml" && f !== "pdf");
+      if (left.length < formats.length) warnings.push("page.mhtml and page.pdf are left out of an agent's capture: they cannot be masked");
+      formats = left.length ? left : ["readable"];
+      if (formats.includes("screenshot")) {
+        warnings.push("screenshot.png is not masked: like `browser screenshot`, it shows what the page shows");
+      }
+    }
     const tabId = await ctx.resolveTabId(p);
     if (!tabId) throw new Error("no tab to capture");
 
@@ -310,6 +323,7 @@
         note: p.note || null,
         tags: p.tags || [],
         collection: p.collection || null,
+        mask: !!mask,
       }]);
     } catch (err) {
       await safeRestore(ctx, tabId);
@@ -365,9 +379,9 @@
     if (formats.includes("video")) {
       if (ctx.youtube && root.MonoYouTubeTranscript) {
         const video = await root.MonoYouTubeTranscript.captureVideo(meta.url, tabId, ctx.youtube);
-        if (video.meta) meta.video = video.meta;
+        if (video.meta) meta.video = mask ? mask.deep(video.meta) : video.meta;
         if (video.markdown) {
-          const bytes = utf8ToBase64(video.markdown);
+          const bytes = utf8ToBase64(mask ? mask.text(video.markdown) : video.markdown);
           artifacts.push({ name: "transcript.md", encoding: "base64", bytes, rawBytes: base64Bytes(bytes) });
         }
         // The page adapter's "open the transcript panel" advice is about
@@ -416,7 +430,8 @@
     // its own artifact. The context supplies it (recall_bridge.js) so that
     // all three capture paths — command, shortcut and popup — get it
     // without each having to remember to.
-    if (ctx.highlights && !p.screenshotOnly) {
+    // They are the person's notes, not the page's: not in an agent's capture.
+    if (ctx.highlights && !p.screenshotOnly && !mask) {
       try {
         const marks = await ctx.highlights(meta.canonicalUrl || meta.url);
         if (marks) artifacts.push(marks);

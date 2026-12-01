@@ -14,6 +14,8 @@ func TestCaptureRequestRoundTripsThroughACommand(t *testing.T) {
 		Note:       "why this matters",
 		Tags:       []string{"a", "b"},
 		Collection: "reading",
+		// An agent's capture stays one through the relay.
+		MaskSecrets: true,
 	}
 	// Through JSON, as the relay hop puts it.
 	blob, err := json.Marshal(req.command())
@@ -27,6 +29,9 @@ func TestCaptureRequestRoundTripsThroughACommand(t *testing.T) {
 	got := captureRequestFromCommand(&cmd, 42*time.Second, "/tmp/elsewhere")
 	if got.TabID != 5 || !got.Selection || got.Note != "why this matters" || got.Collection != "reading" {
 		t.Fatalf("round-tripped = %+v", got)
+	}
+	if !got.MaskSecrets || cmd.Params["maskSecrets"] != true {
+		t.Fatalf("the masking was lost: %v", cmd.Params)
 	}
 	if len(got.Formats) != 2 || got.Formats[1] != "readable" {
 		t.Fatalf("formats = %v", got.Formats)

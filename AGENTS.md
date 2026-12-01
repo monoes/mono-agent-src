@@ -4054,7 +4054,8 @@ read with `text|html|attr|count` and `observe` (numbered elements, then
 (Enter, Space) and `dialog accept` wait for approval where a submit would,
 and on a real site every agent Enter, a typed line break and a "Publish"-like
 dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
-agent site rules.
+agent site rules, and mask secrets as the reads do (`capture page` leaves out
+`page.mhtml` and `page.pdf`; its screenshot is not masked).
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,

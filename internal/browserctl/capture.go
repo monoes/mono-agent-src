@@ -36,6 +36,9 @@ func (s *Session) Capture(req extension.CaptureRequest) (*capture.Result, error)
 	req.TabID, req.Target = s.tabID, s.target
 	if s.policy.Agent {
 		req.ExpectOrigin = BrowserOrigin(s.url)
+		if err := s.maskCapture(&req); err != nil {
+			return nil, err
+		}
 	}
 	res, err := c.CapturePage(req)
 	if err != nil || res == nil || !s.policy.Agent {

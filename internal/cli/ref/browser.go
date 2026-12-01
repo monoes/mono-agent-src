@@ -206,7 +206,11 @@ WHERE AN AGENT MAY GO
   file: and chrome: pages never. capture page and crawl <url> follow these rules
   too: an agent captures only a page it may drive (without --tab, the tab its
   browser commands use, never just the one on screen), and a crawl is refused as
-  browser open is, before and after a redirect. Tabs an agent opens go into the tab group
+  browser open is, before and after a redirect. Secrets stay out of an agent's
+  capture and crawl as of its reads: card numbers and secret fields and editors
+  are masked, page.mhtml and page.pdf are left out (they cannot be masked), the
+  screenshot is not masked, and the capture needs extension 1.15.0 or newer. A
+  capture you made yourself is not masked, whoever reads it. Tabs an agent opens go into the tab group
   "Coder · <label>". No cookie commands and no raw CDP for agents.
   browser permissions [--json]              {levels,sites,kinds,catalog,you:{kind,level}};
                                             an agent may read it, never change it

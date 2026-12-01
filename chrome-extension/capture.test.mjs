@@ -266,3 +266,29 @@ test("full-page screenshot sets device metrics override and clears it", async ()
   assert.equal(overrideCall.params.height, 3000);
   assert.equal(overrideCall.params.width, 1200);
 });
+
+test("an agent's capture leaves out what cannot be masked, says so, and has the page mask the rest", async () => {
+  const { MonoCapture: M, MonoCaptureMask } = loadExtensionScripts(["capture_meta.js", "capture_mask.js", "capture.js"]);
+  assert.ok(MonoCaptureMask);
+  const asked = [];
+  const ctx = fakeCtx();
+  const call = ctx.callPage;
+  ctx.callPage = async (tabId, fn, args) => {
+    if (fn === "extract") asked.push(args[0]);
+    return call(tabId, fn, args);
+  };
+  ctx.highlights = async () => ({ name: "highlights.md", encoding: "base64", bytes: b64("kept card 4111 1111 1111 1111"), rawBytes: 29 });
+  const result = await M.pageCapture({ formats: ["mhtml", "pdf", "readable", "screenshot"], maskSecrets: true }, ctx);
+  assert.deepEqual(names(result).sort(), ["readable.md", "screenshot.png"], "the person's highlights are theirs");
+  assert.ok(!ctx.calls.cdp.includes("Page.captureSnapshot") && !ctx.calls.cdp.includes("Page.printToPDF"));
+  assert.equal(asked[0].mask, true);
+  assert.ok(ctx.calls.injected.includes("capture_mask.js"));
+  assert.ok(result.warnings.some((w) => /mhtml and page\.pdf are left out/.test(w)), result.warnings.join("; "));
+  assert.ok(result.warnings.some((w) => /screenshot\.png is not masked/.test(w)));
+  // Only formats that cannot be masked asked for: the readable text instead.
+  const only = await M.pageCapture({ formats: ["mhtml"], maskSecrets: true }, fakeCtx());
+  assert.deepEqual(names(only), ["readable.md"]);
+  // A person's capture is as it was.
+  const mine = await M.pageCapture({ formats: ["mhtml", "readable"] }, fakeCtx());
+  assert.deepEqual(names(mine).sort(), ["page.mhtml", "readable.md"]);
+});

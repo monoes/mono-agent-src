@@ -16,7 +16,7 @@ import (
 //	  {"id": …, "type": "page_capture", "tabId": 12,
 //	   "params": {"formats": ["mhtml","pdf","readable","screenshot"],
 //	              "selection": false, "note": "", "tags": [], "collection": "",
-//	              "mode": "video"}}
+//	              "mode": "video", "maskSecrets": true}}
 //	  tabId is omitted to mean "the active tab". mode is optional (see
 //	  CaptureRequest.Mode); with it, formats is omitted unless set.
 //
@@ -99,6 +99,9 @@ type CaptureRequest struct {
 	// ExpectOrigin, when set, is the only origin the tab may be on: the
 	// extension refuses the capture otherwise (an agent's capture).
 	ExpectOrigin string
+	// MaskSecrets keeps card numbers and secret fields and editors out of
+	// the capture, and leaves out what cannot be masked (an agent's capture).
+	MaskSecrets bool
 }
 
 // Capturer is implemented by both bridges — the one that owns the extension
@@ -151,6 +154,9 @@ func (r CaptureRequest) command() *Command {
 	if r.ExpectOrigin != "" {
 		params["expectOrigin"] = r.ExpectOrigin
 	}
+	if r.MaskSecrets {
+		params["maskSecrets"] = true
+	}
 	return &Command{
 		ID:     uuid.New().String(),
 		Type:   CmdPageCapture,
@@ -177,6 +183,7 @@ func captureRequestFromCommand(cmd *Command, timeout time.Duration, inbox string
 	req.SummaryRuntime, _ = p["summaryRuntime"].(string)
 	req.SummaryModel, _ = p["summaryModel"].(string)
 	req.ExpectOrigin, _ = p["expectOrigin"].(string)
+	req.MaskSecrets, _ = p["maskSecrets"].(bool)
 	return req
 }
 

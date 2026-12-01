@@ -225,7 +225,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return errNotFound("%s", noMatch.Error())
 	case errors.As(err, &noTarget):
 		return browserCLIError{error: errInvalidInput("%s", noTarget.Error()), code: "enter_needs_target"}
-	case errors.Is(err, browserctl.ErrFillNeedsUpdate):
+	case errors.Is(err, browserctl.ErrFillNeedsUpdate), errors.Is(err, browserctl.ErrCaptureNeedsUpdate):
 		return browserCLIError{error: errInvalidInput("%v", err), code: "extension_outdated"}
 	case errors.As(err, &waited):
 		return errNotFound("%v", err)

@@ -232,7 +232,10 @@
    */
   function extract(opts) {
     const o = Object.assign({ selection: false, tables: false }, opts || {});
-    const docTree = root.MonoReadable.snapshot(document.documentElement, root);
+    // An agent's capture: secrets are left out (capture_mask.js).
+    const mask = o.mask ? root.MonoCaptureMask : null;
+    if (o.mask && !mask) throw new Error("this capture must mask secrets, and capture_mask.js is not here");
+    const docTree = root.MonoReadable.snapshot(document.documentElement, root, mask);
     const baseUrl = document.baseURI || location.href;
 
     let selection = null;
@@ -242,7 +245,8 @@
       const picked = selectionInfo();
       if (picked && picked.element) {
         selection = picked.meta;
-        contentTree = root.MonoReadable.snapshot(picked.element, root);
+        if (mask && mask.touchesSecret(picked.element)) selection = Object.assign({}, selection, { text: mask.MASK });
+        contentTree = root.MonoReadable.snapshot(picked.element, root, mask);
         selectionOnly = true;
       }
     }
@@ -306,14 +310,15 @@
     // CLIP-12: rows the user extracted by picking an element ride along with
     // the next capture of this tab. takeStash() clears as it reads, so a
     // later capture cannot pick up yesterday's table.
-    const picked = root.MonoExtractItems && root.MonoExtractItems.takeStash();
+    // They are the person's: an agent's capture leaves them for theirs.
+    const picked = !mask && root.MonoExtractItems && root.MonoExtractItems.takeStash();
     if (picked) {
       artifacts.push(...root.MonoExtractItems.artifactsFor(picked));
       meta.items = { selector: picked.selector, count: picked.items.length, pages: picked.pagesFetched };
       warnings.push(...(picked.warnings || []));
     }
 
-    return {
+    const out = {
       meta,
       markdown,
       text,
@@ -325,6 +330,8 @@
       selectionRequested: !!o.selection,
       selectionFound: !!selection,
     };
+    // Once more over the whole: a card number may be split across elements.
+    return mask ? mask.deep(out) : out;
   }
 
   function dimensions() {
