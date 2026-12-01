@@ -19,6 +19,10 @@ func TestMain(m *testing.M) {
 		<-term
 		os.Exit(0)
 	}
+	if os.Getenv(scriptedRuntimeEnv) != "" { // the scripted runtime of the mission end-to-end test: a monomind stand-in
+		keyring.MockInit()
+		os.Exit(runScriptedRuntime())
+	}
 	keyring.MockInit()
 	testhome.Main(m)
 }
