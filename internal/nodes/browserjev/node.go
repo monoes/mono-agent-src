@@ -375,6 +375,16 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			recorded = text
 		}
 
+		if gate.guards(page.URL) {
+			// No line break reaches the page, where it could send, and no choice
+			// a click would be held for is made without a person.
+			if browserctl.HasLineBreak(text) {
+				text, recorded = browserctl.OneLine(text), browserctl.OneLine(recorded)
+			}
+			if why := heldChoice(a); why != "" {
+				return finish("blocked", why), nil
+			}
+		}
 		if err := gate.beforeAct(ctx, page.URL); err != nil {
 			return nil, err
 		}

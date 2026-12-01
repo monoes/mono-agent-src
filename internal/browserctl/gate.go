@@ -39,6 +39,12 @@ func (a *AwaitingApproval) Error() string {
 		return fmt.Sprintf("the form fill on %s waits for a person's approval (HIL item %s): ask the user to approve it with `monoagentcli %s hil approve %s` or on the Human in Loop page, then run `monoagentcli %s browser fill --hil %s`",
 			a.Origin, a.HILID, ProfileFlag(a.Profile), a.HILID, ProfileFlag(a.Profile), a.HILID)
 	}
+	switch a.Via {
+	case ViaEnter, ViaType, ViaSelect:
+		what := map[string]string{ViaEnter: "the Enter key", ViaType: "typing text with a line break", ViaSelect: "that dropdown choice"}[a.Via]
+		return fmt.Sprintf("%s on %s waits for a person's approval (HIL item %s): ask the user to approve it with `monoagentcli %s hil approve %s` or on the Human in Loop page, then run `monoagentcli %s browser %s --hil %s`",
+			what, a.Origin, a.HILID, ProfileFlag(a.Profile), a.HILID, ProfileFlag(a.Profile), a.Command(), a.HILID)
+	}
 	if a.Via == ViaDialog {
 		return fmt.Sprintf("accepting the dialog on %s waits for a person's approval (HIL item %s): ask the user to approve it with `monoagentcli %s hil approve %s` or on the Human in Loop page, then run `monoagentcli %s browser dialog accept --hil %s` (the dialog stays open meanwhile)",
 			a.Origin, a.HILID, ProfileFlag(a.Profile), a.HILID, ProfileFlag(a.Profile), a.HILID)

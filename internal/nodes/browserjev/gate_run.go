@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/hilsend"
+	"github.com/monoes/mono-agent/internal/jevpick"
 	"github.com/monoes/mono-agent/internal/vault"
 )
 
@@ -263,4 +265,28 @@ func (g *runGate) uploadAllowed(pageURL string) error {
 	}
 	return fmt.Errorf("%s started this run, and a file from this machine may not go to %s without the user's approval: use `monoagentcli browser upload` (which asks), or set the level to full-no-approvals",
 		g.who.name, browserctl.Origin(pageURL))
+}
+
+// guards: the run is an AI's and a submit on pageURL would wait for a person,
+// so what could send without a submit is held back too.
+func (g *runGate) guards(pageURL string) bool { return g.ai && g.pol.SubmitGated(pageURL) }
+
+// heldChoice is why a gated run may not do a: choosing a dropdown or menu
+// option a click would be held for. "" when it may.
+func heldChoice(a *jevpick.Action) string {
+	label := a.Label
+	switch {
+	case a.Kind == "select":
+		if i := strings.LastIndex(label, " → "); i >= 0 {
+			label = label[i+len(" → "):]
+		}
+		if !browserctl.SubmitWords(label, a.Value) {
+			return ""
+		}
+	case a.Kind == "click" && (a.Role == "option" || a.Role == "menuitemradio") && browserctl.SubmitWords(label):
+	default:
+		return ""
+	}
+	return fmt.Sprintf("choosing %q may send it (a page can save a choice at once), which waits for the user's approval: "+
+		"use `monoagentcli browser select`, which asks, or ask the user", label)
 }

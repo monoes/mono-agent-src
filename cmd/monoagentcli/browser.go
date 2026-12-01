@@ -219,9 +219,14 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var unreadable *browserctl.UnreadableAttrError
 	var staleRef *browserctl.StaleRefError
 	var waited *browserctl.WaitTimeoutError
+	var noTarget *browserctl.EnterNeedsTargetError
 	switch {
 	case errors.As(err, &noMatch):
 		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &noTarget):
+		return browserCLIError{error: errInvalidInput("%s", noTarget.Error()), code: "enter_needs_target"}
+	case errors.Is(err, browserctl.ErrFillNeedsUpdate):
+		return browserCLIError{error: errInvalidInput("%v", err), code: "extension_outdated"}
 	case errors.As(err, &waited):
 		return errNotFound("%v", err)
 	case errors.As(err, &staleRef):
@@ -314,17 +319,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 }
 
 // awaitingVerb is the command that carries out a held action once approved.
-func awaitingVerb(aw *browserctl.AwaitingApproval) string {
-	switch aw.Via {
-	case browserctl.ViaUpload:
-		return "upload"
-	case browserctl.ViaFill:
-		return "fill"
-	case browserctl.ViaDialog:
-		return "dialog accept"
-	}
-	return "submit"
-}
+func awaitingVerb(aw *browserctl.AwaitingApproval) string { return aw.Command() }
 
 // browserCut shortens s to at most n runes for a table cell.
 func browserCut(s string, n int) string {

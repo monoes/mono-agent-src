@@ -4043,7 +4043,9 @@ sweeps, and `browser pick` to have the user point at an element. Pages are
 read with `text|html|attr|count` and `observe` (numbered elements, then
 `--ref`): visible content only, secrets masked, untrusted data. `press`
 (Enter, Space) and `dialog accept` wait for approval where a submit would,
-and on a real site `press` sends an agent no real Enter, Space or chord.
+and on a real site every agent Enter, a typed line break and a "Publish"-like
+dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
+agent site rules.
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,

@@ -55,17 +55,25 @@ TABS
 
 ACTING ON THE PAGE
   browser click <selector>
-  browser type <selector> <text>            on a dropdown (<select>): chooses that option, by value or label
+  browser type <selector> <text>            on a dropdown (<select>): chooses that option, by value or label.
+                                            An agent on a page that is not local: a text with a line break waits
+                                            for approval (a page can send on one); then browser type --hil <id>
   browser press <key> [--selector S]        a real key (Enter, Tab, Escape, ArrowDown, Control+a, a letter):
-                                            {tabId,pressed,real}. An agent on a page that is not local: Enter in
-                                            a field of a form, and Enter or Space on a submit-like button, wait
-                                            for approval like a click on submit (exit 3, awaiting_approval).
-                                            There only unmodified Tab and Escape, and arrow, Home, End and Page
-                                            keys that move a cursor or scroll, are real; every other key reaches
-                                            only the page's scripts, as typed, with no modifier flags
-                                            ("real": false): use click or type. An agent's copy and paste
-                                            shortcuts are never real keys.
-  browser select <selector> <option>...     choose in a <select>, by value or label: {selected}
+                                            {tabId,pressed,real}. An agent on a page that is not local: every
+                                            Enter (with any modifier), and Space on a submit-like button, waits
+                                            for approval (exit 3, awaiting_approval): a form submit is then done
+                                            with browser submit --hil <id>, any other Enter with browser press
+                                            --hil <id>. With nothing (or a frame) focused and no --selector it
+                                            is refused (enter_needs_target). There only unmodified Tab and
+                                            Escape, and arrow, Home, End and Page keys that move a cursor or
+                                            scroll, are real; every other key reaches only the page's scripts,
+                                            as typed, with no modifier flags ("real": false). An agent's copy
+                                            and paste shortcuts are never real keys.
+  browser select <selector> <option>...     choose in a <select>, by value or label: {selected}. An agent on
+                                            a page that is not local: choosing an option whose label or value
+                                            says submit, send, post, publish, pay, buy, confirm, order, sign up
+                                            or apply waits for approval (a page may save it at once); then
+                                            browser select --hil <id>
   browser hover <sel>                       move the pointer over it (menus that open on hover)
   browser scroll [<sel>] [--by N | --to top|bottom]
                                             the page (default: 600 px down); <sel>: bring it into view,
@@ -90,7 +98,10 @@ ACTING ON THE PAGE
                                             --files: attach the profile's stored photos/scans (https pages).
                                             {tabId,mode,filled,attached,found,generated,sources}. An agent's
                                             fill on a page that is not local waits for approval like a
-                                            submit; then browser fill --hil <hil_id>.
+                                            submit; then browser fill --hil <hil_id>. That fill puts no line
+                                            break in a field and leaves a dropdown answer that says submit,
+                                            send, publish and the like unchosen ("held"); it needs extension
+                                            1.14.0 or newer (extension_outdated).
                                             Other files (a CV from the profile's documents, an image made
                                             with a gemini.generate_image node): browser upload.
   browser dialog                            {open,type,message,untrusted}: the alert, confirm, prompt or
@@ -191,7 +202,10 @@ WHERE AN AGENT MAY GO
   scheme and port, and wins over every level; an allow admits exactly its
   origin (or *.host's subdomains) and matters for dev and ask. Local and dev pages (localhost, *.localhost, 127.0.0.0/8, ::1, *.local,
   *.test, private network RFC 1918 hosts) are allowed at every level but off;
-  file: and chrome: pages never. Tabs an agent opens go into the tab group
+  file: and chrome: pages never. capture page and crawl <url> follow these rules
+  too: an agent captures only a page it may drive (without --tab, the tab its
+  browser commands use, never just the one on screen), and a crawl is refused as
+  browser open is, before and after a redirect. Tabs an agent opens go into the tab group
   "Coder · <label>". No cookie commands and no raw CDP for agents.
   browser permissions [--json]              {levels,sites,kinds,catalog,you:{kind,level}};
                                             an agent may read it, never change it
@@ -213,8 +227,12 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   exits 3 with
       {"status":"awaiting_approval","hil_id":"<id>"}
   A key press that would submit (browser press Enter or Space) is held the same
-  way, before the key is pressed. A submit the guard blocked another way (a
-  page script, eval) is reported the same way by the next command. The item (workflow browser.submit) shows the
+  way, before the key is pressed. So are the other things a page's own scripts
+  can send on: any other Enter, a text with a line break and a dropdown choice
+  that says send, publish and the like (browser press|type|select --hil <id>,
+  once, while the element still holds what was approved). A submit the guard
+  blocked another way (a page script, eval) is reported the same way by the next
+  command. The item (workflow browser.submit) shows the
   origin, URL, form fields (passwords and card numbers masked), a screenshot
   and who asked. Wait for the user to approve it (` + "`monoagentcli --profile <id> --json hil list`" + `
   shows it), then:
@@ -239,6 +257,10 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   start URL and every page it reaches: off and a refused site fail the run, ask
   raises the "allow this site?" item and waits like a submit, full-no-approvals
   runs without the submit gate.
+
+  On a page that is not local, an AI-started browser.jev run types no line break
+  (it is made a space) and ends blocked rather than choose a dropdown or menu
+  option that says send, publish and the like.
 
   browser.jev with tab_id continues on a tab that is already open (one browser
   commands prepared): nothing is navigated, the tab stays, and url must be on the
@@ -266,6 +288,9 @@ ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
                        is (browser tabs) before acting again
   submit_changed       the page or form changed since the approval; ask again
   submit_unbound       the held submit can't be repeated; ask again
+  enter_needs_target   an Enter on a real site with nothing to show a person: name
+                       the element (--selector, --ref) or click the button
+  extension_outdated   update the extension (a fill on a real site)
   tab_blank            the tab has no page yet (or is still loading): wait, or browser navigate <url>
   page_not_drivable    a browser, extension or file page: use another tab
   dialog_open          a dialog stopped the page: browser dialog, then accept or dismiss

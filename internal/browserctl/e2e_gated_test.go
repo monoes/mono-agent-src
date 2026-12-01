@@ -13,50 +13,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
-
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/browserctl/browserctltest"
-	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/testdb"
 )
 
-// e2eTab is one page of a private browser behind a fake bridge.
+// e2eTab is a real page with the agent's allow rule for its site.
 type e2eTab struct {
-	t       *testing.T
-	fake    *browserctltest.Fake
-	cdp     func(method string, params map[string]interface{}) (map[string]interface{}, error)
-	origin  string
-	id      int
-	posts   *atomic.Int32
-	contain string // content.js's key functions
-}
-
-func (e *e2eTab) eval(js string) interface{} {
-	e.t.Helper()
-	res, err := e.cdp("Runtime.evaluate", map[string]interface{}{"expression": js, "returnByValue": true, "awaitPromise": true})
-	if err != nil || res["exceptionDetails"] != nil {
-		e.t.Fatalf("evaluate %.80s: %v %v", js, err, res["exceptionDetails"])
-	}
-	v, _ := res["result"].(map[string]interface{})
-	return v["value"]
+	*browserctltest.RealPage
+	t *testing.T
 }
 
 func (e *e2eTab) session() *browserctl.Session {
 	e.t.Helper()
-	s, err := browserctl.Open(browserctl.Options{Profile: "p1", Sender: e.fake, Tab: e.id, Allowlist: []string{e.origin}})
+	s, err := browserctl.Open(browserctl.Options{Profile: "default", Sender: e.Fake, Tab: e.TabID, Allowlist: []string{e.Origin}})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -65,131 +39,7 @@ func (e *e2eTab) session() *browserctl.Session {
 
 func newE2ETab(t *testing.T, page string) *e2eTab {
 	t.Helper()
-	bin := os.Getenv("MONOAGENT_E2E_BROWSER")
-	if bin == "" {
-		t.Skip("set MONOAGENT_E2E_BROWSER to run against a real browser")
-	}
-	posts := &atomic.Int32{}
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/send" {
-			posts.Add(1)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	}))
-	t.Cleanup(site.Close)
-	_, port, _ := net.SplitHostPort(site.Listener.Addr().String())
-	origin := "http://shop.example.com:" + port
-
-	dir, err := os.MkdirTemp("", "browserctl-e2e-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run",
-		"--no-default-browser-check", "--disable-gpu", "--host-resolver-rules=MAP shop.example.com 127.0.0.1"}
-	if os.Getenv("MONO_CHROME_NO_SANDBOX") == "1" {
-		args = append(args, "--no-sandbox")
-	}
-	cmd := exec.Command(bin, append(args, "about:blank")...)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	var wsURL string
-	for end := time.Now().Add(20 * time.Second); wsURL == "" && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		raw, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
-		if lines := strings.Split(string(raw), "\n"); err == nil && len(lines) >= 2 {
-			wsURL = "ws://127.0.0.1:" + strings.TrimSpace(lines[0]) + strings.TrimSpace(lines[1])
-		}
-	}
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("no browser: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	var mu sync.Mutex
-	next := 0
-	// One command at a time: events are skipped while its answer is read.
-	send := func(method string, params map[string]interface{}, session string) (map[string]interface{}, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		next++
-		msg := map[string]interface{}{"id": next, "method": method, "params": params}
-		if session != "" {
-			msg["sessionId"] = session
-		}
-		if err := conn.WriteJSON(msg); err != nil {
-			return nil, err
-		}
-		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-		for {
-			var got map[string]interface{}
-			if err := conn.ReadJSON(&got); err != nil {
-				return nil, err
-			}
-			if id, ok := got["id"].(float64); !ok || int(id) != next {
-				continue
-			}
-			if e, ok := got["error"]; ok {
-				return nil, fmt.Errorf("%s: %v", method, e)
-			}
-			r, _ := got["result"].(map[string]interface{})
-			return r, nil
-		}
-	}
-	target, err := send("Target.createTarget", map[string]interface{}{"url": "about:blank"}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	att, err := send("Target.attachToTarget", map[string]interface{}{"targetId": target["targetId"], "flatten": true}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, _ := att["sessionId"].(string)
-	e := &e2eTab{t: t, origin: origin, posts: posts, fake: browserctltest.New()}
-	e.cdp = func(method string, params map[string]interface{}) (map[string]interface{}, error) {
-		return send(method, params, session)
-	}
-	if _, err := e.cdp("Page.navigate", map[string]interface{}{"url": origin + "/"}); err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(10 * time.Second); e.eval("document.readyState + location.href") != "complete"+origin+"/"; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the page did not load")
-		}
-	}
-	src, err := os.ReadFile(filepath.Join("..", "..", "chrome-extension", "content.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"keyboardPress", "keyNameToCode", "keyNameToKeyCode"} {
-		i := strings.Index(string(src), "function "+name+"(")
-		j := strings.Index(string(src)[i:], "\n}\n")
-		e.contain += string(src)[i:i+j+3] + "\n"
-	}
-	e.id = e.fake.AddTab(origin+"/", "Coder · Agent", true)
-	e.fake.On(extension.CmdCdp, func(c *extension.Command) (any, error) {
-		method, _ := c.Params["method"].(string)
-		params, _ := c.Params["params"].(map[string]interface{})
-		res, err := e.cdp(method, params)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"result": res}, nil
-	})
-	e.fake.On(extension.CmdFocus, func(c *extension.Command) (any, error) {
-		sel, _ := json.Marshal(c.Params["selector"])
-		e.eval(fmt.Sprintf("document.querySelector(%s).focus()", sel))
-		return map[string]any{"focused": true}, nil
-	})
-	e.fake.On(extension.CmdKeyboardPress, func(c *extension.Command) (any, error) {
-		p, _ := json.Marshal(c.Params)
-		e.eval(fmt.Sprintf("(() => { const resolveElement = ({selector}) => document.querySelector(selector); %s; return keyboardPress(%s) })()", e.contain, p))
-		return map[string]any{"pressed": true}, nil
-	})
-	return e
+	return &e2eTab{RealPage: browserctltest.NewRealPage(t, page), t: t}
 }
 
 // A message box that sends by fetch, which the submit guard does not see: one
@@ -227,18 +77,20 @@ func modifierSets() []string {
 func TestE2EAnAgentsKeysSendNothingOnARealSite(t *testing.T) {
 	setEnv(t, true)
 	e := newE2ETab(t, sendPage)
+	db := testdb.Open(t).DB
 	press := func(sel, key string) {
 		t.Helper()
 		k, err := browserctl.ParseKey(key)
 		if err != nil {
 			return // refused: nothing is sent
 		}
-		before := e.eval("window.sends").(float64)
-		real, err := e.session().Press(context.Background(), nil, sel, k)
-		if err != nil {
+		before := e.Eval("window.sends").(float64)
+		real, err := e.session().Press(context.Background(), db, sel, k)
+		// An Enter waits for approval; nothing is pressed meanwhile.
+		if err != nil && !errors.As(err, new(*browserctl.AwaitingApproval)) {
 			t.Fatalf("press %s on %s: %v", key, sel, err)
 		}
-		if after := e.eval("window.sends").(float64); after != before {
+		if after := e.Eval("window.sends").(float64); after != before {
 			t.Errorf("press %q on %s sent the message (real=%v)", key, sel, real)
 		}
 		if real {
@@ -261,20 +113,20 @@ func TestE2EAnAgentsKeysSendNothingOnARealSite(t *testing.T) {
 		press(sel, "Enter")
 		press(sel, "Space")
 	}
-	if n := e.eval("window.trusted").(float64); n != 0 {
+	if n := e.Eval("window.trusted").(float64); n != 0 {
 		t.Errorf("the page got %v trusted events or clicks from Enter, Space or a chord", n)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if n := e.posts.Load(); n != 0 {
+	if n := e.Sends(); n != 0 {
 		t.Errorf("the server got %d sends", n)
 	}
 	// The harness does see a send: a person's own real key.
 	setEnv(t, false)
 	k, _ := browserctl.ParseKey("Control+Enter")
-	if _, err := e.session().Press(context.Background(), nil, "#chord", k); err != nil {
+	if _, err := e.session().Press(context.Background(), db, "#chord", k); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(5 * time.Second); e.posts.Load() == 0; time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); e.Sends() == 0; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("a person's Control+Enter reached no send: the check proves nothing")
 		}

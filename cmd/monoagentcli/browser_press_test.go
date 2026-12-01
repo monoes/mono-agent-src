@@ -113,7 +113,7 @@ func TestPressEnterThatWouldSubmitARealSiteWaitsForApproval(t *testing.T) {
 // The command says whether the key was a real one (which key is, on which
 // element, is internal/browserctl's TestAgentKeysOnARealSite).
 func TestPressOnARealSiteSaysWhetherTheKeyWasReal(t *testing.T) {
-	for key, real := range map[string]bool{"Tab": true, "Enter": false} {
+	for key, real := range map[string]bool{"Tab": true, "a": false} {
 		bt, pp := newPressTest(t, "https://example.com", true)
 		allowExample(t, bt)
 		pp.focus = focusOn("multiline", true)
