@@ -34,6 +34,9 @@ func TestSetActiveAndDeleteReachTheWorkflowFile(t *testing.T) {
 		t.Fatalf("workflow_set_active did not activate the saved workflow: %s", text)
 	}
 
+	// An active workflow is not deleted by a tool; switched off, it is.
+	wantErr(t, s, "workflow_delete", map[string]interface{}{"workflow_id": saved.ID}, "is active")
+	callInto(t, s, "workflow_set_active", map[string]interface{}{"workflow_id": saved.ID, "active": false}, nil)
 	callInto(t, s, "workflow_delete", map[string]interface{}{"workflow_id": saved.ID}, nil)
 	if list := callInto(t, s, "workflow_list", map[string]interface{}{}, nil); strings.Contains(list, saved.ID) {
 		t.Fatalf("deleted workflow still listed: %s", list)

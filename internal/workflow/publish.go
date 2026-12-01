@@ -74,6 +74,10 @@ type Publication struct {
 	// approved already nor approved by this very change (WithApproval). Checked under the write
 	// lock when the change is planned and again when it commits.
 	RequireApproved bool
+	// activeSwitch marks the publication that only switches a workflow on or off
+	// (SetWorkflowActive): the one change an active workflow takes without the user's approval on
+	// ctx (see active_guard.go). Not exported, so no caller outside this package can claim it.
+	activeSwitch bool
 	// Build maps the committed definition (nil when there are no rows) to the one to publish.
 	Build func(cur *Workflow) (*Workflow, error)
 }
@@ -348,6 +352,11 @@ func (h *HybridWorkflowStore) plan(ctx context.Context, tx *sql.Tx, p Publicatio
 	default:
 		pl.cur = cur
 		if pl.baseHash, err = ReviewHash(cur); err != nil {
+			return nil, err
+		}
+	}
+	if !p.activeSwitch {
+		if err := refuseActive(ctx, pl.cur); err != nil {
 			return nil, err
 		}
 	}
