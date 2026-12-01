@@ -87,13 +87,14 @@ func startAcceptanceProbe(ctx context.Context, scratch string, logf func(string,
 		p.cur = acceptanceSandbox{State: sandboxUnavailable, Reason: "project commands are only confined on Linux"}
 		return p
 	}
+	build, retry := buildConfiner, probeRetry // read once here: a probe that outlives its caller never reads the seams again
 	go func() {
 		// The probe runs the canaries a check runs before its commands (SelfTest), so it says ok only where a check can run.
 		// A failure is probed again every probeRetry: a self test that failed once (a slow or busy computer) does not take
 		// the checks away until the host restarts.
 		for {
 			next := acceptanceSandbox{State: sandboxOK}
-			conf, err := buildConfiner(ctx, scratch)
+			conf, err := build(ctx, scratch)
 			if err == nil {
 				err = conf.SelfTest(ctx)
 			}
@@ -110,7 +111,7 @@ func startAcceptanceProbe(ctx context.Context, scratch string, logf func(string,
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(probeRetry):
+			case <-time.After(retry):
 			}
 		}
 	}()

@@ -114,7 +114,7 @@ func TestTheHostsProbeIsPublishedAndReadBack(t *testing.T) {
 	old := buildConfiner
 	t.Cleanup(func() { buildConfiner = old })
 	buildConfiner = func(context.Context, string) (verifier.Confiner, error) { return nil, errors.New("no user manager") }
-	p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+	p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
 	deadline := 0
 	for p.status().State == sandboxProbing && deadline < 2000 {
 		deadline++
@@ -146,7 +146,7 @@ func TestTheHostsProbeRunsTheSelfTest(t *testing.T) {
 	}{{nil, sandboxOK}, {errors.New("C4 secrets by path: broken"), sandboxUnavailable}} {
 		fake := &verifier.FakeConfiner{TestErr: tc.testErr}
 		buildConfiner = func(context.Context, string) (verifier.Confiner, error) { return fake, nil }
-		p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+		p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
 		for i := 0; p.status().State == sandboxProbing && i < 2000; i++ {
 			time.Sleep(time.Millisecond)
 		}
@@ -172,7 +172,7 @@ func TestAFailedHostProbeIsTriedAgain(t *testing.T) {
 		}
 		return fake, nil
 	}
-	p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+	p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
 	for i := 0; p.status().State != sandboxOK && i < 2000; i++ {
 		time.Sleep(time.Millisecond)
 	}
