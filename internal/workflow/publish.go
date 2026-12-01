@@ -369,6 +369,9 @@ func (h *HybridWorkflowStore) plan(ctx context.Context, tx *sql.Tx, p Publicatio
 		}
 	}
 	if p.Kind == PubDelete {
+		if err := refuseApprovedDelete(ctx, tx, p.WorkflowID, pl.profileID()); err != nil {
+			return nil, err
+		}
 		return pl, nil
 	}
 	if pl.target, err = p.Build(pl.cur); err != nil {
@@ -473,7 +476,7 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		if _, err := tx.ExecContext(ctx, deleteWorkflowRowSQL, p.WorkflowID); err != nil {
 			return fmt.Errorf("removing workflow %s: %w", p.WorkflowID, err)
 		}
-		return nil
+		return forgetApproved(ctx, tx, p.WorkflowID)
 	}
 	if id := pl.profileID(); id != "" && pl.profileKnown {
 		var n int
@@ -505,8 +508,8 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		}
 	}
 	if p.RevokeApprovals {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_approvals WHERE workflow_id = ?`, p.WorkflowID); err != nil && !isNoTable(err) {
-			return fmt.Errorf("revoking approvals: %w", err)
+		if err := revokeApprovals(ctx, tx, p.WorkflowID); err != nil {
+			return err
 		}
 	}
 	if hook := txHookFrom(ctx); hook != nil {

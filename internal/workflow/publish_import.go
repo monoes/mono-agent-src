@@ -188,8 +188,8 @@ func (h *HybridWorkflowStore) importLocked(ctx context.Context, tx *sql.Tx, id s
 		return res, "", err
 	}
 	if rows != nil {
-		if _, err := tx.ExecContext(ctx, revokeApprovalsSQL, id); err != nil && !isNoTable(err) {
-			return res, "", fmt.Errorf("revoking approvals: %w", err)
+		if err := revokeApprovals(ctx, tx, id); err != nil {
+			return res, "", err
 		}
 	}
 	if err := h.recordFileState(ctx, tx, id, sha, fileDef); err != nil {
@@ -198,8 +198,6 @@ func (h *HybridWorkflowStore) importLocked(ctx context.Context, tx *sql.Tx, id s
 	res.Imported, res.Created = true, rows == nil
 	return res, "", nil
 }
-
-const revokeApprovalsSQL = `DELETE FROM workflow_approvals WHERE workflow_id = ?`
 
 // Resolutions of an unresolved change.
 const (

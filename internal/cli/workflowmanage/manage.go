@@ -274,12 +274,12 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 				existing = nil // another profile's: not found here, and its grants untouched
 			}
 			// The user's own terminal and the app approve what they do; any other caller deletes no
-			// active workflow, and none with a run waiting on a review only the user decides. Asked
+			// active or approved workflow, and none with a run waiting on a review only the user decides. Asked
 			// before the org grants a --force delete revokes.
 			actx := operator.ApprovingContext(context.Background())
 			var refused error
 			if existing != nil {
-				refused = workflow.RefuseActiveChange(actx, preDB.DB, workflowID)
+				refused = workflow.RefuseDelete(actx, preDB.DB, workflowID)
 				if refused == nil && opgate.Refusal() != "" {
 					refused = operator.WorkflowReviewRefusal(actx, preDB.DB, d.ProfileID(), workflowID)
 				}

@@ -199,7 +199,7 @@ func (s *SQLiteWorkflowStore) UpdateWorkflow(ctx context.Context, w *Workflow) e
 // DeleteWorkflow removes a workflow and, via ON DELETE CASCADE, all associated
 // nodes, connections, and executions.
 func (s *SQLiteWorkflowStore) DeleteWorkflow(ctx context.Context, id string) error {
-	if err := RefuseActiveChange(ctx, s.db, id); err != nil {
+	if err := RefuseDelete(ctx, s.db, id); err != nil {
 		return err
 	}
 	result, err := s.db.ExecContext(ctx, "DELETE FROM workflows WHERE id = ?", id)
@@ -214,7 +214,7 @@ func (s *SQLiteWorkflowStore) DeleteWorkflow(ctx context.Context, id string) err
 		// instead of matching on this exact message text.
 		return fmt.Errorf("%w: %s", ErrWorkflowNotFound, id)
 	}
-	return nil
+	return forgetApproved(ctx, s.db, id)
 }
 
 // SetWorkflowActive toggles the is_active flag on a workflow.

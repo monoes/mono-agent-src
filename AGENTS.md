@@ -923,7 +923,9 @@ existing MCP client config that relies on them.
   Each authoring tool answers with `issues[]` for what it wrote.
   An agent changes or deletes no active workflow, here or on the command line:
   the workflow store refuses a change without the user's approval
-  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`).
+  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`), and a
+  delete of any workflow the user approved
+  (`workflow.ErrApprovedWorkflow`, `approved_delete.go`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
