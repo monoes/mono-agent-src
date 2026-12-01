@@ -67,6 +67,13 @@ var chatRunShellCommands = []string{
 	"monomind org supervisor",
 	"monomind org test-loop x",
 	"monomind org inbox x",
+	// Memory and skills of a running org are changed by these; a prefix can't
+	// tell memory's reads from them, as the org's name comes first.
+	"monomind org memory x rollback run:1",
+	"monomind org memory x promote run:1",
+	"monomind org memory x stats",
+	"monomind org skills import owner/repo --yes",
+	"monomind org skills --yes import owner/repo",
 	"monoagentcli org group start x",
 	"monoagentcli org group init x",
 	"monoagentcli org deny x r a",
@@ -115,6 +122,18 @@ func TestChatShellWithoutRuns(t *testing.T) {
 		if !admits(prefixes, c) {
 			t.Errorf("the shell denies %q", c)
 		}
+	}
+	// Skills and memory are for looking only.
+	for _, c := range []string{
+		"monomind org skills list", "monomind org skills search seo", "monomind org skills show name",
+		"monoagentcli org memory x",
+	} {
+		if !admits(prefixes, c) {
+			t.Errorf("the shell denies %q", c)
+		}
+	}
+	if !strings.Contains(system, "skills only list, search and show") {
+		t.Error("the assistant is not told that skills and memory are for looking only")
 	}
 	// Never more than the shell of a chat with runs.
 	for _, p := range prefixes {
