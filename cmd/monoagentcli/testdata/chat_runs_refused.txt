@@ -1,0 +1,594 @@
+# Commands a chat without run execution is refused (chat_runs_gate.go), one path per line below monoagentcli.
+# A command that only reads or stops belongs in operator.chatNoRunsCommands instead.
+account login
+account logout
+account status
+action export
+action import
+action template capture
+action template install
+action template list
+agent install
+agent purposes list
+agent purposes reset
+agent purposes set
+agent roster
+agent roster add
+agent roster auto-revalidate off
+agent roster auto-revalidate on
+agent roster auto-revalidate status
+agent roster remove
+agent scan
+agent test
+agent validate
+agent-mode env
+agent-mode sandbox
+agent-mode status
+agent-mode token audit
+agent-mode token create
+agent-mode token list
+agent-mode token revoke
+agent-mode windows
+aitask budget lower
+aitask budget set
+aitask budget show
+aitask cancel
+aitask complete
+aitask fail
+aitask kinds
+aitask list
+aitask result
+aitask start
+aitask status
+aitask submit
+aitask submit-page
+aitask supervise
+aitask wait
+api config set
+api config show
+api config unset
+api key create
+api key list
+api key revoke
+api key show
+api key update
+api models
+api status
+application add
+application apply
+application discover
+application evaluate
+application evaluate-pending
+application fill queue
+application fill record
+application fill resume
+application fill show
+application fill start
+application fill sweep
+application fill sync
+application fill tab
+application get
+application link add
+application link list
+application link remove
+application list
+application send
+application status
+application tag
+automation disable
+automation doctor
+automation doctor accept-repair
+automation enable
+automation export
+automation install
+automation list
+automation new
+automation pack
+automation rerecord
+automation restore
+automation rollback
+automation show
+automation test
+automation trust
+automation uninstall
+automation validate
+browser a11y
+browser allow add
+browser allow list
+browser allow remove
+browser attr
+browser back
+browser browsers
+browser click
+browser close
+browser console
+browser count
+browser dialog
+browser diff
+browser eval
+browser fill
+browser forward
+browser hover
+browser html
+browser navigate
+browser network
+browser observe
+browser open
+browser permissions
+browser permissions set
+browser permissions site
+browser pick
+browser press
+browser reload
+browser screenshot
+browser scroll
+browser select
+browser source
+browser styles
+browser submit
+browser sweep
+browser tabs
+browser text
+browser tokens
+browser type
+browser upload
+browser wait
+capture classify
+capture export
+capture import
+capture list
+capture page
+capture task
+chat
+chat history create
+chat history delete
+chat history events
+chat history finish
+chat history list
+chat history reconcile
+chat history refused
+chat history rename
+chat history set-access
+chat history set-org
+chat history show
+chat history spend-cap
+chat history transcript
+chat history turn
+chat history turns
+chat turn answer
+chat turn stop
+chat ui action
+chat ui show
+chat ui sync-hil
+coder disable
+coder enable
+coder host pursuit
+coder host pursuit judge clear
+coder host pursuit judge set
+coder host pursuit off
+coder host pursuit on
+coder host pursuit status
+coder host run
+coder host status
+coder host stop
+coder list
+coder projects list
+coder projects map
+coder projects unmap
+coder queue add
+coder queue dismiss
+coder queue image
+coder queue list
+coder queue show
+coder queue start
+coder sessions budget decline
+coder sessions budget grant
+coder sessions budget list
+coder sessions chat-modes
+coder sessions command
+coder sessions decisions list
+coder sessions decisions revert
+coder sessions decisions show
+coder sessions list
+coder sessions mission-children disable
+coder sessions mission-children enable
+coder sessions mission-children list
+coder sessions mission-children resolve-charge
+coder sessions mission-children set
+coder sessions park
+coder sessions pause
+coder sessions questions answer
+coder sessions questions list
+coder sessions record
+coder sessions resume
+coder sessions send
+coder sessions settings get
+coder sessions settings set
+coder sessions spawn
+coder sessions spawn-intents list
+coder sessions spawn-intents resolve
+coder sessions status
+coder sessions steer
+coder sessions stop
+coder set
+coder status
+coder stop-background
+coder workspace added
+coder workspace default
+coder workspace list
+coder workspace new
+coder workspace root
+config delete
+config get
+config list
+config set
+connect
+connect for-node
+connect get-oauth-client
+connect list
+connect oauth
+connect refresh
+connect remove
+connect resources
+connect resources create
+connect save
+connect set-oauth-client
+connect show
+connect test
+crawl
+crawl capture
+daemon
+daemon install
+daemon restart
+daemon uninstall
+db migrate
+db prune-backups
+doctor
+doctor fix
+documents render
+doomsday boss new
+doomsday feed
+doomsday finish
+doomsday governor status
+doomsday overview
+doomsday probe
+doomsday render
+doomsday rubric
+doomsday run
+doomsday start
+doomsday status
+doomsday stop
+doomsday strategy directions
+doomsday strategy epochs
+doomsday strategy status
+export
+extension approve
+extension assign
+extension autopair
+extension bind
+extension browsers
+extension browsers allow
+extension browsers list
+extension browsers revoke
+extension deny
+extension info
+extension install
+extension pair
+extension reset
+extension serve
+extension status
+extension unbind
+hil allow add
+hil allow list
+hil allow remove
+hil approve
+hil attachment
+hil edit
+hil expire
+hil list
+hil pending
+hil recipient
+hil reject
+hil resolve
+hil sends
+hil show
+httpapi
+init
+integration import-openapi
+integration list
+integration show
+integration validate
+jev ask
+jev disable
+jev enable
+jev key adopt
+jev key remove
+jev key set
+jev key test
+jev models
+jev provider add
+jev provider list
+jev provider probe
+jev provider remove
+jev provider use
+jev status
+jev usage
+library install
+library installed
+library list
+library login
+library logout
+library publish
+library show
+library status
+library update
+list add-item
+list create
+list delete
+list ls
+list show
+login
+login confirm
+login delete
+login names
+login status
+login test
+logout
+mcp
+media add
+media data
+media delete
+media export
+media get
+media label
+media list
+media scan
+media search
+media stats
+media sync
+media unignore
+message-template create
+message-template delete
+message-template get
+message-template list
+node curl
+node list
+node palette
+node run
+node schema
+nodejs install
+nodejs remove
+nodejs status
+nodejs update
+org answer
+org approve
+org automation add
+org automation remove
+org automation-role add
+org automation-role remove
+org automation-role rotate
+org autonomy resume
+org autonomy set
+org chat answer
+org chat approve
+org chat deny
+org chat dismiss
+org chat send
+org create-json
+org delete
+org deny
+org gate-approve
+org gate-reject
+org grant add
+org grant remove
+org group start
+org legacy move
+org proposal confirm
+org proposal create
+org proposal decline
+org reconcile
+org reconcile-doc
+org reload
+org rename
+org resume
+org role set-access
+org send
+org sign
+org teardown-profile
+people count
+people dedupe
+people delete
+people get
+people import
+people interactions
+people links confirm
+people links dismiss
+people links list
+people links suggest
+people list
+people messages add
+people messages all
+people messages classify
+people messages compose
+people messages drafts
+people messages import
+people messages list
+people messages read
+people messages reject-draft
+people messages reply
+people messages send-draft
+people messages show
+people messages unread
+people photos
+people posts comments
+people posts get
+people posts list
+people review approve
+people review list
+people review reject
+people status get
+people status history
+people status set
+people tag add
+people tag color
+people tag list
+people tag map
+people tag remove
+profile backups list
+profile backups purge
+profile context
+profile create
+profile delete
+profile documents capture
+profile documents excluded
+profile documents get
+profile documents index
+profile documents list
+profile documents remove
+profile documents restore
+profile documents rm
+profile documents sync
+profile documents tag add
+profile documents tag list
+profile documents tag remove
+profile documents tag search
+profile folder
+profile get
+profile info ai-fill
+profile info fields
+profile info get
+profile info photo
+profile info photo-path
+profile info rm
+profile info set
+profile list
+profile move
+profile projects
+profile search-knowledge
+profile search-memory
+profile update
+profile upload-document
+publication delete
+publication get
+publication list
+publication redact
+publication register
+publication stats
+record analyze
+record api
+record delete
+record list
+record replay
+record save
+record show
+record verify
+ref workflow
+release keygen
+release verify
+sandbox fallback
+secret add
+secret agent-access
+secret agent-access audit
+secret encrypt-connections
+secret export
+secret get
+secret import
+secret keyring clear-passphrase
+secret keyring set-passphrase
+secret keyring status
+secret list
+secret rebind
+secret reveal
+secret rm
+secret update
+setup
+status
+summary
+table create
+table delete
+table list
+table rows
+table show
+task add
+task agents allow
+task agents deny
+task agents show
+task approve
+task archive
+task artifact
+task board
+task claim
+task comment
+task depend
+task edit
+task finish
+task list
+task move
+task next
+task os install
+task os status
+task os uninstall
+task release
+task session approve
+task session archive
+task session budget
+task session close
+task session goal answer
+task session goal check
+task session goal confirm
+task session goal propose
+task session goal set
+task session goal show
+task session list
+task session new
+task session pause
+task session person answer-ask
+task session person approve
+task session person ask
+task session person deny
+task session person full
+task session person inbox
+task session plan
+task session pursuit allow-unconfined-checks
+task session pursuit begin
+task session pursuit list
+task session pursuit pause
+task session pursuit preview
+task session pursuit readiness
+task session pursuit resume
+task session pursuit start
+task session pursuit status
+task session rename
+task session reservation list
+task session reservation resolve
+task session resume
+task session retire-worker
+task session show
+task session stop
+task session tree
+task show
+task split
+task unarchive
+task undepend
+task verify
+update
+workflow activate
+workflow apply-fix
+workflow connect
+workflow create
+workflow delete
+workflow disconnect
+workflow evaluate
+workflow generate
+workflow import
+workflow migrate
+workflow node add
+workflow node remove
+workflow node set
+workflow retry
+workflow save
+workflow save-draft
+workflow templates run
+workflow templates use
+workflow versions prune
+workflow versions restore
