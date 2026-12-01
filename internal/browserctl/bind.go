@@ -64,7 +64,7 @@ func bindForm(p *extension.ExtensionPage, f FormSummary) (FormSummary, string, e
 	if h.Form.Fields == nil {
 		h.Form.Fields = []FormField{}
 	}
-	h.Form.Submitter, h.Form.Selector, h.Form.How = f.Submitter, f.Selector, f.How
+	h.Form.Submitter, h.Form.Selector, h.Form.How, h.Form.State = f.Submitter, f.Selector, f.How, f.State
 	return h.Form, h.Digest, nil
 }
 

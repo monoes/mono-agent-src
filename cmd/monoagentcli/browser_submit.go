@@ -20,10 +20,12 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 			"as a Human-in-Loop item. Once a person approved it (`hil approve <id>` or the Human in\n" +
 			"Loop page), this lets exactly that one submit through on the same tab, made as the page\n" +
 			"made it: the recorded control clicked, or form.submit() or requestSubmit(). One approval\n" +
-			"allows one submit, and a replay that sends nothing keeps it. The tab must still be on\n" +
-			"the approved page (origin and path), which an agent may then drive for this submit even\n" +
-			"if it is not on the allowlist, and the form must hold what was approved: any change is\n" +
-			"refused (submit_changed) and the approval kept.\n" +
+			"allows one submit and reaches the page at most once: it is kept only when neither a submit\n" +
+			"nor a click reached the page, else an unclear outcome fails with\n" +
+			"submit_may_have_been_sent. The tab must still be on the approved page (origin and path),\n" +
+			"which an agent may then drive for this submit even if it is not on the allowlist, and the\n" +
+			"form must hold what was approved: a change seen before the click or submit is refused\n" +
+			"(submit_changed) and the approval kept.\n" +
 			"--tab and --browser are ignored. An approval made any other way (the MCP server's or\n" +
 			"the HTTP API's hil tools) is refused.",
 		Example: "  monoagentcli --profile <id> --json browser submit --hil 1a2b3c4d",
@@ -72,15 +74,6 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 				return giveBack(errInvalidInput("tab %d is now on %s, but the approval was for a submit on %s", it.TabID, now, it.Origin))
 			}
 			err = s.Resubmit(it)
-			var again *browserctl.BlockedAgainError
-			if errors.As(err, &again) {
-				// The new attempt is reported while this item is still
-				// claimed, so it gets its own card.
-				if held := s.ReportBlocked(ctx, db.DB); held != nil {
-					err = held
-				}
-				return giveBack(err)
-			}
 			if errors.Is(err, browserctl.ErrNotSent) {
 				return giveBack(err)
 			}
@@ -93,6 +86,10 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 			}
 			browserctl.Settle()
 			_ = browserctl.FinishSubmitItem(ctx, db.DB, cfg.ProfileID, it.ID, err)
+			var maybe *browserctl.MaybeSentError
+			if errors.As(err, &maybe) {
+				return maybeSent(it.ID, maybe, s.ReportBlocked(ctx, db.DB))
+			}
 			if err != nil {
 				return browserErr(cmd, cfg, err)
 			}
@@ -109,4 +106,21 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&hilID, "hil", "", "The approved Human-in-Loop item's id")
 	return cmd
+}
+
+// maybeSent is the failure of an approved submit that may have gone through:
+// exit 3, code submit_may_have_been_sent, with the cards of the attempts the
+// page made since (held, what ReportBlocked answered).
+func maybeSent(hilID string, maybe error, held error) error {
+	msg := maybe.Error()
+	extra := map[string]any{"hil_id": hilID}
+	var next *browserctl.AwaitingApproval
+	if errors.As(held, &next) {
+		extra["new_hil_ids"] = append([]string{next.HILID}, next.Also...)
+		if len(next.Dropped) > 0 {
+			extra["dropped"], extra["untrusted"] = next.Dropped, true
+		}
+		msg += ". A new attempt: " + next.Error()
+	}
+	return browserCLIError{error: errInvalidInput("%s", msg), code: "submit_may_have_been_sent", extra: extra}
 }

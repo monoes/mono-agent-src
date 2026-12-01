@@ -7,14 +7,13 @@ import (
 	"slices"
 )
 
-// A page may try one submit several times (on input and again on change, on
-// every keystroke). Each approval allows one send, so identical attempts
-// share the card still waiting.
+// A page may try one submit several times (on input and again on change). Each
+// approval allows one send, so identical attempts share the card still
+// waiting; attempts that held different values never do.
 
 // findHeld returns the pending form-submit item of profile that would send
 // what it would send, from the same tab, frame and page, by the same form and
-// control. Items bound to a form compare by its digest, others by the fields
-// shown.
+// control, and that was held with the same values.
 func findHeld(ctx context.Context, db *sql.DB, profile string, it SubmitItem) (SubmitItem, bool, error) {
 	if !isFormSubmit(it.Via) {
 		return SubmitItem{}, false, nil
@@ -57,5 +56,5 @@ func sameSubmit(a, b SubmitItem) bool {
 	return isFormSubmit(a.Via) && a.TabID == b.TabID && a.Instance == b.Instance && a.FrameID == b.FrameID &&
 		pagePath(a.URL) == pagePath(b.URL) && f.Selector == g.Selector && f.Submitter == g.Submitter &&
 		f.Action == g.Action && f.Method == g.Method && a.FormDigest == b.FormDigest &&
-		(a.FormDigest != "" || slices.Equal(f.Fields, g.Fields))
+		f.State == g.State && slices.Equal(a.Recorded, b.Recorded)
 }

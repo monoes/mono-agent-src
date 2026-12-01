@@ -17,6 +17,9 @@
  * nonce the page never sees. allow_once lets exactly the next submit
  * through, then the guard blocks again.
  *
+ * Each report also carries a number for the raw values it held (never the
+ * values), so that attempts which look the same masked are still told apart.
+ *
  * installRelay runs in the extension's isolated world of the same frame and
  * forwards those events to the worker (agent_submit_guard.js).
  *
@@ -65,6 +68,20 @@
     const MASK = "•••";
     let armed = true;
     let allow = 0;
+    // Which raw submissions were seen, so that two that look the same masked or
+    // cut short are still told apart. Only the number leaves the page.
+    const seenStates = new Map();
+    const document0 = Math.random().toString(36).slice(2, 10);
+
+    function stateOf(raw) {
+      let n = seenStates.get(raw);
+      if (!n) {
+        n = seenStates.size + 1;
+        if (n > 200) return `${document0}:${Math.random().toString(36).slice(2)}`; // too many to remember: its own
+        seenStates.set(raw, n);
+      }
+      return `${document0}:${n}`;
+    }
 
     function control(action) {
       if (action === "arm") {
@@ -164,8 +181,8 @@
       const action = has(sub, "formaction") ? sub.formAction : form.action;
       const method = (has(sub, "formmethod") ? sub.formMethod : form.method) || "get";
       const fields = [];
+      const raw = [];
       for (const el of Array.from(form.elements || [])) {
-        if (fields.length >= 100) break;
         const tag = String(el.tagName || "").toLowerCase();
         if (!["input", "select", "textarea"].includes(tag) || el.disabled) continue;
         const type = tag === "input" ? String(el.type || "text").toLowerCase() : tag === "select" ? (el.multiple ? "select-multiple" : "select-one") : "textarea";
@@ -175,6 +192,8 @@
         if (type === "file") value = Array.from(el.files || []).map((f) => f.name).join(", ");
         else if (tag === "select") value = Array.from(el.selectedOptions || []).map((o) => o.value).join(", ");
         else value = String(el.value == null ? "" : el.value);
+        raw.push([el.name || el.id, type, value, type === "file" ? Array.from(el.files || []).map((f) => [f.size, f.lastModified]) : null]);
+        if (fields.length >= 100) continue;
         if (value && sensitive(el, type, value)) value = MASK;
         fields.push({ name: cut(el.name || el.id, 200), type, label: cut(labelOf(el), 200), value: cut(value, 500) });
       }
@@ -184,6 +203,7 @@
         fields,
         submitter: sub ? selectorOf(sub) : "",
         selector: selectorOf(form),
+        state: stateOf(toJSON(raw)),
       };
     }
 

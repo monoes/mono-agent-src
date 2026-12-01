@@ -84,6 +84,8 @@ type FormSummary struct {
 	// HowRequestSubmit are a script's calls, which a replay repeats; else ""
 	// or "event".
 	How string `json:"how,omitempty"`
+	// State is the guard's number for the raw values it saw (SubmitForm.State).
+	State string `json:"state,omitempty"`
 }
 
 // The script calls a held submit can have been made by (FormSummary.How).
@@ -144,6 +146,10 @@ type SubmitItem struct {
 	ConsumedAt  string             `json:"consumedAt,omitempty"`
 	SubmittedAt string             `json:"submittedAt,omitempty"`
 	Error       string             `json:"error,omitempty"`
+	// Recorded are the fields as the attempt was held, before the form was
+	// read again for the card (Form): attempts share a card only when these
+	// are the same.
+	Recorded []FormField `json:"-"`
 }
 
 type submitCard struct {
@@ -169,6 +175,8 @@ type submitRecord struct {
 	ConsumedAt  string `json:"consumedAt,omitempty"`
 	SubmittedAt string `json:"submittedAt,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Recorded is SubmitItem.Recorded.
+	Recorded []FormField `json:"recorded,omitempty"`
 }
 
 // IsSubmitItem reports whether a hil_pending node_config is a submit item's.
@@ -184,7 +192,7 @@ func CreateSubmitItem(ctx context.Context, db *sql.DB, req SubmitRequest) (Submi
 	if req.Profile == "" {
 		return SubmitItem{}, profiledir.ErrNoProfile
 	}
-	digest := req.Digest
+	digest, recorded := req.Digest, req.Form.Fields
 	if req.Page != nil && req.FrameID == 0 {
 		if f, d, err := bindForm(req.Page, req.Form); err == nil {
 			req.Form, digest = f, d
@@ -200,7 +208,7 @@ func CreateSubmitItem(ctx context.Context, db *sql.DB, req SubmitRequest) (Submi
 	it := SubmitItem{
 		ID: uuid.NewString(), Status: "pending", Origin: Origin(req.URL), URL: req.URL, Form: req.Form,
 		Screenshot: req.Screenshot, RequestedBy: who, Via: req.Via, TabID: req.TabID,
-		Instance: req.Instance, Seq: req.Seq, FrameID: req.FrameID, FormDigest: digest,
+		Instance: req.Instance, Seq: req.Seq, FrameID: req.FrameID, FormDigest: digest, Recorded: recorded,
 	}
 	if held, ok, err := findHeld(ctx, db, req.Profile, it); err != nil || ok {
 		return held, err
@@ -214,7 +222,7 @@ func CreateSubmitItem(ctx context.Context, db *sql.DB, req SubmitRequest) (Submi
 		return it, err
 	}
 	nc, err := json.Marshal(submitRecord{Kind: SubmitKind, Via: it.Via, TabID: it.TabID, Instance: it.Instance, Seq: it.Seq,
-		FrameID: it.FrameID, FormDigest: it.FormDigest})
+		FrameID: it.FrameID, FormDigest: it.FormDigest, Recorded: it.Recorded})
 	if err != nil {
 		return it, err
 	}
@@ -280,7 +288,7 @@ func findSubmit(ctx context.Context, db *sql.DB, profile, id string) (SubmitItem
 	return SubmitItem{
 		ID: r.id, Status: r.status, Origin: card.Origin, URL: card.URL, Form: card.Form, Screenshot: card.Screenshot,
 		RequestedBy: card.RequestedBy, Via: rec.Via, TabID: rec.TabID, Instance: rec.Instance, Seq: rec.Seq,
-		FrameID: rec.FrameID, FormDigest: rec.FormDigest, ApprovedBy: rec.ApprovedBy, ConsumedAt: rec.ConsumedAt, SubmittedAt: rec.SubmittedAt, Error: rec.Error,
+		FrameID: rec.FrameID, FormDigest: rec.FormDigest, Recorded: rec.Recorded, ApprovedBy: rec.ApprovedBy, ConsumedAt: rec.ConsumedAt, SubmittedAt: rec.SubmittedAt, Error: rec.Error,
 	}, rec, nil
 }
 

@@ -208,6 +208,9 @@ type SubmitForm struct {
 	// How the page tried: "submit" or "requestSubmit" (a script's call),
 	// "event" (a submit event); "" when unknown.
 	How string `json:"how,omitempty"`
+	// State tells submissions of different raw values apart (a number the
+	// page's guard gives each, never the values).
+	State string `json:"state,omitempty"`
 }
 
 // SubmitField is one field of a SubmitForm.

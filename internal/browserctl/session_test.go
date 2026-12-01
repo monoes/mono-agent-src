@@ -288,33 +288,36 @@ func TestResubmitClicksWithTrustedMouseEventsAndReadsTheReaction(t *testing.T) {
 	if err := s.Resubmit(it); err != nil || fp.Triggered != 1 {
 		t.Fatalf("resubmit: %v (%d submits)", err, fp.Triggered)
 	}
-	// arm, allow_once, the trigger in an isolated world, a move, the check
-	// right before the press, press and release, then the reads of how the
-	// page took it, all in the same world.
+	// arm, the trigger in an isolated world, a move, the check right before
+	// the press, allow_once only then, press and release, the reads of how
+	// the page took it (all in the same world), then the guard's records.
 	calls := f.Calls()
-	last := calls[len(calls)-12:]
+	last := calls[len(calls)-13:]
 	method := func(c extension.Command) string { m, _ := c.Params["method"].(string); return m }
 	expr := func(c extension.Command) (string, any) {
 		p, _ := c.Params["params"].(map[string]interface{})
 		e, _ := p["expression"].(string)
 		return e, p["contextId"]
 	}
-	trig, trigCtx := expr(last[5])
-	recheck, recheckCtx := expr(last[7])
+	trig, trigCtx := expr(last[4])
+	recheck, recheckCtx := expr(last[6])
 	peek, peekCtx := expr(last[10])
 	collect, collectCtx := expr(last[11])
-	if last[0].Type != extension.CmdSubmitGuard || last[0].Params["action"] != extension.SubmitGuardArm ||
-		last[1].Type != extension.CmdSubmitGuard || last[1].Params["action"] != extension.SubmitGuardAllowOnce || last[1].Params["frameId"] != 0 ||
-		last[2].Type != extension.CmdPageInfo || method(last[3]) != "Page.getFrameTree" || method(last[4]) != "Page.createIsolatedWorld" ||
-		method(last[5]) != "Runtime.evaluate" || trigCtx != 7 ||
+	guard := func(i int, action string) bool {
+		return last[i].Type == extension.CmdSubmitGuard && last[i].Params["action"] == action
+	}
+	if !guard(0, extension.SubmitGuardArm) || last[1].Type != extension.CmdPageInfo || method(last[2]) != "Page.getFrameTree" ||
+		method(last[3]) != "Page.createIsolatedWorld" || method(last[4]) != "Runtime.evaluate" || trigCtx != 7 ||
 		!strings.HasPrefix(trig, "/*mono:trigger*/") || !strings.Contains(trig, it.FormDigest) ||
-		method(last[7]) != "Runtime.evaluate" || recheckCtx != 7 || !strings.HasPrefix(recheck, "/*mono:recheck*/") ||
+		method(last[6]) != "Runtime.evaluate" || recheckCtx != 7 || !strings.HasPrefix(recheck, "/*mono:recheck*/") ||
+		!guard(7, extension.SubmitGuardAllowOnce) || last[7].Params["frameId"] != 0 ||
 		method(last[10]) != "Runtime.evaluate" || peekCtx != 7 || !strings.HasPrefix(peek, "/*mono:peek*/") ||
-		method(last[11]) != "Runtime.evaluate" || collectCtx != 7 || !strings.HasPrefix(collect, "/*mono:collect*/") {
+		method(last[11]) != "Runtime.evaluate" || collectCtx != 7 || !strings.HasPrefix(collect, "/*mono:collect*/") ||
+		!guard(12, extension.SubmitGuardStatus) {
 		t.Fatalf("calls = %+v", last)
 	}
 	var mouse []string
-	for _, i := range []int{6, 8, 9} {
+	for _, i := range []int{5, 8, 9} {
 		p, _ := last[i].Params["params"].(map[string]interface{})
 		if method(last[i]) != "Input.dispatchMouseEvent" || p["x"] != 120 || p["y"] != 48 {
 			t.Fatalf("call %d is not a mouse event at the control: %+v", i, last[i].Params)
@@ -344,12 +347,13 @@ func TestResubmitReportsAClickThePageDidNotReactTo(t *testing.T) {
 }
 
 // The page's own check in the click event stops a click whose form changed
-// after the approval; the guard is closed again.
+// after the approval. The page's code had the click, so the approval stays
+// used, and the guard is closed again.
 func TestResubmitStopsAClickWhoseFormChangedBeforeIt(t *testing.T) {
 	fp := &browserctltest.FormPage{Selector: "#f", Blocks: true, Fields: []browserctl.FormField{{Name: "q", Value: "hi"}}}
 	f, s, it := resubmitSetup(t, fp)
-	var changed *browserctl.SubmitChangedError
-	if err := s.Resubmit(it); !errors.As(err, &changed) {
+	var maybe *browserctl.MaybeSentError
+	if err := s.Resubmit(it); !errors.As(err, &maybe) || errors.Is(err, browserctl.ErrNotSent) {
 		t.Fatalf("a form changed under the click: %v", err)
 	}
 	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
@@ -359,7 +363,7 @@ func TestResubmitStopsAClickWhoseFormChangedBeforeIt(t *testing.T) {
 
 // The check right before the press stops a click when the form changed or
 // something moved over the control after the mouse moved there: the button is
-// never pressed, the watch is taken down and the guard closed again.
+// never pressed, the watch is taken down and the guard is never opened.
 func TestResubmitChecksAgainBeforePressing(t *testing.T) {
 	for name, fp := range map[string]*browserctltest.FormPage{
 		"form changed":  {Selector: "#f", Drifts: true, Fields: []browserctl.FormField{{Name: "q", Value: "hi"}}},
@@ -376,19 +380,20 @@ func TestResubmitChecksAgainBeforePressing(t *testing.T) {
 				t.Fatalf("%s: the button was pressed", name)
 			}
 		}
-		if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
+		if got := guardActions(f); strings.Join(got, ",") != "arm,disarm,arm" {
 			t.Fatalf("%s: guard actions = %v", name, got)
 		}
 	}
 }
 
-// A click that landed on another element is cancelled in the page and the
-// approval goes back; a click the page did not answer re-arms the guard so
+// A click that landed on another element is cancelled in the page, and the
+// approval stays used; a click the page did not answer re-arms the guard so
 // an unused allowance does not stay open.
 func TestResubmitMisdirectedAndUnansweredClicksCloseTheGuard(t *testing.T) {
 	fp := &browserctltest.FormPage{Selector: "#f", Misdirects: true, Fields: []browserctl.FormField{{Name: "q", Value: "hi"}}}
 	f, s, it := resubmitSetup(t, fp)
-	if err := s.Resubmit(it); !errors.Is(err, browserctl.ErrNotSent) {
+	var maybe *browserctl.MaybeSentError
+	if err := s.Resubmit(it); !errors.As(err, &maybe) || errors.Is(err, browserctl.ErrNotSent) {
 		t.Fatalf("a misdirected click: %v", err)
 	}
 	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
@@ -400,7 +405,7 @@ func TestResubmitMisdirectedAndUnansweredClicksCloseTheGuard(t *testing.T) {
 	if err := s.Resubmit(it); !errors.As(err, &idle) {
 		t.Fatalf("an unanswered click: %v", err)
 	}
-	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,arm" {
+	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,status,arm" {
 		t.Fatalf("unanswered: guard actions = %v", got)
 	}
 }
@@ -425,7 +430,7 @@ func TestResubmitAnUnreadableResultNeedsTheTabToHaveMoved(t *testing.T) {
 	if err == nil || errors.Is(err, browserctl.ErrNotSent) || !strings.Contains(err.Error(), "check the page") {
 		t.Fatalf("an unreadable result on a page that did not move: %v", err)
 	}
-	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
+	if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,status,disarm,arm" {
 		t.Fatalf("guard actions = %v", got)
 	}
 	fp = &browserctltest.FormPage{Selector: "#f", ReadFails: "Cannot find context with specified id", Fields: []browserctl.FormField{{Name: "q", Value: "hi"}}}
@@ -452,7 +457,7 @@ func TestResubmitDoesNotClickADisabledOrCoveredControl(t *testing.T) {
 				t.Fatalf("%s: the control was clicked", name)
 			}
 		}
-		if got := guardActions(f); strings.Join(got, ",") != "arm,allow_once,disarm,arm" {
+		if got := guardActions(f); strings.Join(got, ",") != "arm,disarm,arm" {
 			t.Fatalf("%s: guard actions = %v", name, got)
 		}
 	}

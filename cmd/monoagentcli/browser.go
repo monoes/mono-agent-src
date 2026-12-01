@@ -262,6 +262,9 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 			if len(aw.Also) > 0 { // several held at once: every one of them
 				v["hil_ids"] = append([]string{aw.HILID}, aw.Also...)
 			}
+			if len(aw.Dropped) > 0 {
+				v["dropped"], v["untrusted"] = aw.Dropped, true
+			}
 			_ = writeJSONTo(cmd.OutOrStdout(), v)
 		}
 		return reportedError{Err: errInvalidInput("%s", aw.Error())}

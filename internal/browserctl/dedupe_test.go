@@ -37,15 +37,17 @@ func TestIdenticalHeldSubmitsShareOneCard(t *testing.T) {
 	}
 	seen := map[string]bool{first: true}
 	for name, differs := range map[string]func(*SubmitRequest){
-		"data":    func(r *SubmitRequest) { r.Digest = "d2" },
-		"action":  func(r *SubmitRequest) { r.Form.Action += "/now" },
-		"form":    func(r *SubmitRequest) { r.Form.Selector = "#g" },
-		"control": func(r *SubmitRequest) { r.Form.Submitter = "#send" },
-		"tab":     func(r *SubmitRequest) { r.TabID = 4 },
-		"page":    func(r *SubmitRequest) { r.URL = "https://example.com/other" },
-		"profile": func(r *SubmitRequest) { r.Profile = "p2" },
-		"upload":  func(r *SubmitRequest) { r.Via = ViaUpload },
-		"unbound": func(r *SubmitRequest) { r.Digest = "" },
+		"data":        func(r *SubmitRequest) { r.Digest = "d2" },
+		"action":      func(r *SubmitRequest) { r.Form.Action += "/now" },
+		"form":        func(r *SubmitRequest) { r.Form.Selector = "#g" },
+		"control":     func(r *SubmitRequest) { r.Form.Submitter = "#send" },
+		"tab":         func(r *SubmitRequest) { r.TabID = 4 },
+		"page":        func(r *SubmitRequest) { r.URL = "https://example.com/other" },
+		"profile":     func(r *SubmitRequest) { r.Profile = "p2" },
+		"upload":      func(r *SubmitRequest) { r.Via = ViaUpload },
+		"values held": func(r *SubmitRequest) { r.Form.Fields = []FormField{{Name: "q", Value: "yo"}} },
+		"state":       func(r *SubmitRequest) { r.Form.State = "doc:2" },
+		"unbound":     func(r *SubmitRequest) { r.Digest = "" },
 		"unbound with other fields": func(r *SubmitRequest) {
 			r.Digest, r.Form.Fields = "", []FormField{{Name: "q", Value: "bye"}}
 		},

@@ -127,7 +127,7 @@ test("a blocked submit is recorded with the reporting frame's URL; status reads 
   assert.equal(b.frameId, 3);
   assert.equal(b.seq, 1);
   assert.equal(b.url, "https://shop.test/frame3", "the browser's word for the frame, not the page's");
-  assert.deepEqual(b.form, { action: "https://shop.test/pay", method: "POST", fields: [{ name: "card", type: "text", label: "Card", value: "•••" }], submitter: "#pay", selector: "#checkout", how: "" });
+  assert.deepEqual(b.form, { action: "https://shop.test/pay", method: "POST", fields: [{ name: "card", type: "text", label: "Card", value: "•••" }], submitter: "#pay", selector: "#checkout", how: "", state: "" });
 });
 
 test("how the page tried to submit is kept only when it is one the guard knows", async () => {

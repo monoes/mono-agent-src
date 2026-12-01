@@ -241,11 +241,14 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
       monoagentcli --profile <id> browser submit --hil <id>
   lets exactly that submit through, if the tab still shows the same page and
   the same form contents, made the way the page made it (a click, form.submit()
-  or requestSubmit()). Identical attempts share one item; several different ones
-  are all listed in hil_ids, each approved on its own. A submit the browser
-  would not send (an empty required field) keeps the approval, and so does one
-  the page's handler stops to submit again: that new attempt is reported with
-  its own hil_id. Only the user's approval counts
+  or requestSubmit()). One approval reaches the page at most once. It is kept
+  only when neither a submit nor a click reached the page (an empty required
+  field, a changed form); after that it is used up, and an unclear outcome fails
+  with submit_may_have_been_sent (new_hil_ids: the attempts the page made
+  since, each its own item). Identical attempts share one item; several
+  different ones are listed in hil_ids. When a script submitted one form with
+  several values, only what the form still holds can be sent: the rest are
+  named in dropped (page text) and have no item. Only the user's approval counts
   (` + "`hil approve`" + ` or the Human in Loop page, which refuse an agent); an
   approval set any other way is not used. A rejected item is final: tell the user.
   Never try to get around the guard. It catches form submits, not pages that
@@ -276,6 +279,8 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
 
 ERRORS AN AGENT ACTS ON (exit 3; --json prints {"error","code"})
   awaiting_approval    a submit waits for the user (above)
+  submit_may_have_been_sent  the approved submit reached the page with no clear
+                       outcome: check the page before asking again
   browser_off          the user turned the browser off for your kind of agent
   site_blocked         the user blocked this site
   origin_not_allowed   not local and no allow rule (dev)

@@ -145,7 +145,7 @@ func (g *extGuard) Follow(ctx context.Context, pageURL string) error {
 }
 
 func formSummary(f extension.SubmitForm) browserctl.FormSummary {
-	out := browserctl.FormSummary{Action: f.Action, Method: f.Method, Submitter: f.Submitter, Selector: f.Selector, How: f.How,
+	out := browserctl.FormSummary{Action: f.Action, Method: f.Method, Submitter: f.Submitter, Selector: f.Selector, How: f.How, State: f.State,
 		Fields: make([]browserctl.FormField, 0, len(f.Fields))}
 	for _, x := range f.Fields {
 		out.Fields = append(out.Fields, browserctl.FormField{Name: x.Name, Type: x.Type, Label: x.Label, Value: x.Value})

@@ -228,6 +228,7 @@ func TestExtGuardHandsBackAnUnsentApproval(t *testing.T) {
 		{fmt.Errorf("%w: no guard", browserctl.ErrNotSent), "approved"},
 		{&browserctl.SubmitChangedError{What: "the form's contents"}, "approved"},
 		{errors.New("click failed"), "consumed"},
+		{&browserctl.MaybeSentError{Why: "the page tried again"}, "consumed"},
 	} {
 		id, err := g.Ask(ctx, b, hilsend.PreparedBy{})
 		if err != nil {

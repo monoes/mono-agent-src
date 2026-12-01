@@ -225,6 +225,7 @@
         submitter: str(f.submitter, 1000),
         selector: str(f.selector, 1000),
         how: HOWS.includes(f.how) ? f.how : "",
+        state: str(f.state, 64),
       },
     };
   }
