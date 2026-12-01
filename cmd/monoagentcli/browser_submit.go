@@ -18,11 +18,12 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 		Short: "Perform a form submit that waited for approval, once it is approved",
 		Long: "A form submit an agent tried on an allowed page that is not local waits for approval\n" +
 			"as a Human-in-Loop item. Once a person approved it (`hil approve <id>` or the Human in\n" +
-			"Loop page), this lets exactly that one submit through on the same tab: the recorded\n" +
-			"submit control is clicked again, or the form submitted. One approval allows one\n" +
-			"submit. The tab must still be on the approved page (origin and path), which an agent\n" +
-			"may then drive for this submit even if it is not on the allowlist, and the form must\n" +
-			"hold what was approved: any change is refused (submit_changed) and the approval kept.\n" +
+			"Loop page), this lets exactly that one submit through on the same tab, made as the page\n" +
+			"made it: the recorded control clicked, or form.submit() or requestSubmit(). One approval\n" +
+			"allows one submit, and a replay that sends nothing keeps it. The tab must still be on\n" +
+			"the approved page (origin and path), which an agent may then drive for this submit even\n" +
+			"if it is not on the allowlist, and the form must hold what was approved: any change is\n" +
+			"refused (submit_changed) and the approval kept.\n" +
 			"--tab and --browser are ignored. An approval made any other way (the MCP server's or\n" +
 			"the HTTP API's hil tools) is refused.",
 		Example: "  monoagentcli --profile <id> --json browser submit --hil 1a2b3c4d",
@@ -71,10 +72,19 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 				return giveBack(errInvalidInput("tab %d is now on %s, but the approval was for a submit on %s", it.TabID, now, it.Origin))
 			}
 			err = s.Resubmit(it)
+			var again *browserctl.BlockedAgainError
+			if errors.As(err, &again) {
+				// The new attempt is reported while this item is still
+				// claimed, so it gets its own card.
+				if held := s.ReportBlocked(ctx, db.DB); held != nil {
+					err = held
+				}
+				return giveBack(err)
+			}
 			if errors.Is(err, browserctl.ErrNotSent) {
 				return giveBack(err)
 			}
-			// A click that reached the control but changed nothing used the
+			// A submit that reached the page but changed nothing used the
 			// approval up; it is reported, not failed.
 			var idle *browserctl.NoReactionError
 			noReaction := errors.As(err, &idle)
@@ -89,7 +99,7 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 			url, _ := s.Refresh()
 			if noReaction {
 				return browserOut(cmd, cfg, map[string]any{"hil_id": it.ID, "status": "clicked_no_reaction", "tabId": s.TabID(), "url": url, "note": idle.Error()}, func() {
-					fmt.Fprintf(cmd.OutOrStdout(), "Clicked on %s (approval %s used), but the page did not react: %s\n", it.Origin, it.ID, "nothing on the page changed, so the submit may not have gone through")
+					fmt.Fprintf(cmd.OutOrStdout(), "Repeated the submit on %s (approval %s used), but the page did not react: %s\n", it.Origin, it.ID, "nothing on the page changed, so the submit may not have gone through")
 				})
 			}
 			return browserOut(cmd, cfg, map[string]any{"hil_id": it.ID, "status": "submitted", "tabId": s.TabID(), "url": url}, func() {

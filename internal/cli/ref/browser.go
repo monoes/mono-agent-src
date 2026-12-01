@@ -240,7 +240,12 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   shows it), then:
       monoagentcli --profile <id> browser submit --hil <id>
   lets exactly that submit through, if the tab still shows the same page and
-  the same form contents. Only the user's approval counts
+  the same form contents, made the way the page made it (a click, form.submit()
+  or requestSubmit()). Identical attempts share one item; several different ones
+  are all listed in hil_ids, each approved on its own. A submit the browser
+  would not send (an empty required field) keeps the approval, and so does one
+  the page's handler stops to submit again: that new attempt is reported with
+  its own hil_id. Only the user's approval counts
   (` + "`hil approve`" + ` or the Human in Loop page, which refuse an agent); an
   approval set any other way is not used. A rejected item is final: tell the user.
   Never try to get around the guard. It catches form submits, not pages that

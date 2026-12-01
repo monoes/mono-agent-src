@@ -4107,7 +4107,11 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   counts (`hil approve` or the Human in Loop page, which refuse an agent).
   Then `monoagentcli --profile <id> browser submit --hil <hil_id>` sends
   exactly that submit, once, from the same tab, only while it still shows
-  the same page and form contents.
+  the same page and form contents, made as the page made it (a click,
+  `form.submit()` or `requestSubmit()`). Identical attempts share one item
+  and different ones are all listed in `hil_ids`. A replay that sends
+  nothing (an invalid form, or a page handler that stops it and submits
+  again, which is reported as a new item) keeps the approval.
 - **File uploads.** `browser upload <selector> <file>...` puts files into a
   file input; `--chooser` takes the button or label that opens the file
   chooser instead and fills the input behind it, so no native dialog shows

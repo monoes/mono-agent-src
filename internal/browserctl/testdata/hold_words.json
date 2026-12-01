@@ -6,7 +6,8 @@
     "Paid", "paying", "bought", "confirmed", "orders", "ordered", "Applied", "applies", "Resend", "reposted", "Unpublish",
     "send_now", "publish_now", "state_published", "SEND_NOW", "send-now", "send.now", "send2", "2send", "publishNow", "sendNow",
     "rePublish", "SENDNow", "sendNOW", "BuyNow", "x_post_id", "re-send", "State → Publish → live", "Pub\u00adlish", "se\u200bnd",
-    "sendé"
+    "sendé",
+    "Publish\u200bnow", "Send\u00adnow", "Buy\u2060now"
   ],
   "free": [
     "", "Draft", "Publisher", "Archive", "payment", "Payments", "Postcode", "postal", "Sender", "sendgrid", "Ordinary", "border",

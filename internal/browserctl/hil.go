@@ -80,7 +80,17 @@ type FormSummary struct {
 	// the page submitted it by script); Selector finds the form itself.
 	Submitter string `json:"submitter,omitempty"`
 	Selector  string `json:"selector,omitempty"`
+	// How the page tried to submit it, as the guard recorded: HowSubmit and
+	// HowRequestSubmit are a script's calls, which a replay repeats; else ""
+	// or "event".
+	How string `json:"how,omitempty"`
 }
+
+// The script calls a held submit can have been made by (FormSummary.How).
+const (
+	HowSubmit        = "submit"
+	HowRequestSubmit = "requestSubmit"
+)
 
 // SubmitRequest is a held submit to record.
 type SubmitRequest struct {
@@ -191,6 +201,9 @@ func CreateSubmitItem(ctx context.Context, db *sql.DB, req SubmitRequest) (Submi
 		ID: uuid.NewString(), Status: "pending", Origin: Origin(req.URL), URL: req.URL, Form: req.Form,
 		Screenshot: req.Screenshot, RequestedBy: who, Via: req.Via, TabID: req.TabID,
 		Instance: req.Instance, Seq: req.Seq, FrameID: req.FrameID, FormDigest: digest,
+	}
+	if held, ok, err := findHeld(ctx, db, req.Profile, it); err != nil || ok {
+		return held, err
 	}
 	card := submitCard{Origin: it.Origin, URL: it.URL, Form: it.Form, Screenshot: it.Screenshot, RequestedBy: it.RequestedBy}
 	if u, err := url.Parse(req.URL); err == nil {

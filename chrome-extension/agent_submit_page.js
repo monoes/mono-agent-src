@@ -157,16 +157,9 @@
       return parts.join(" > ");
     }
 
-    function defaultButton(form) {
-      return Array.from(form.elements || []).find((el) => {
-        const tag = String(el.tagName || "").toLowerCase();
-        const type = String(el.type || "").toLowerCase();
-        return (tag === "button" && type === "submit") || (tag === "input" && (type === "submit" || type === "image"));
-      });
-    }
-
+    // Only the control that did submit it: what a replay repeats.
     function summarize(form, submitter) {
-      const sub = submitter || defaultButton(form) || null;
+      const sub = submitter || null;
       const has = (el, name) => !!(el && el.hasAttribute && el.hasAttribute(name));
       const action = has(sub, "formaction") ? sub.formAction : form.action;
       const method = (has(sub, "formmethod") ? sub.formMethod : form.method) || "get";
@@ -194,13 +187,15 @@
       };
     }
 
-    function report(form, submitter) {
+    /** report records a stopped attempt; how is "submit" or "requestSubmit" for a script's call, else "event". */
+    function report(form, submitter, how) {
       let summary;
       try {
         summary = summarize(form, submitter);
       } catch {
         summary = { action: "", method: "", fields: [], submitter: "", selector: "" };
       }
+      summary.how = how;
       try {
         dispatch.call(document, new Custom(eventName, { detail: toJSON({ url: String(location.href), form: summary }) }));
       } catch {
@@ -231,14 +226,14 @@
         }
         event.preventDefault();
         event.stopImmediatePropagation();
-        report(event.target, event.submitter || null);
+        report(event.target, event.submitter || null, "event");
       },
       true
     );
 
     proto.submit = function submit() {
       if (armed && allow === 0) {
-        report(this, null);
+        report(this, null, "submit");
         return undefined;
       }
       if (armed) allow -= 1;
@@ -251,7 +246,7 @@
         if (!armed || allow > 0) return nativeRequestSubmit.apply(this, arguments);
         const skip = this.noValidate || (submitter && submitter.formNoValidate);
         if (!skip && !this.reportValidity()) return undefined; // invalid: nothing would have been sent
-        report(this, submitter || null);
+        report(this, submitter || null, "requestSubmit");
         return undefined;
       };
     }

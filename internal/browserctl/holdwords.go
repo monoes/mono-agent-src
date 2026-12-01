@@ -58,13 +58,25 @@ func SubmitWords(texts ...string) bool {
 }
 
 func holdsWord(text string) bool {
-	// Invisible characters (a zero-width space, a soft hyphen) hide no word.
-	s := strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
-			return -1
+	// An invisible character (a zero-width space, a soft hyphen) hides no
+	// word, whether it splits one or joins two: the text is judged with them
+	// removed and with them as spaces.
+	for _, as := range []rune{-1, ' '} {
+		s := strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Cf, r) {
+				return as
+			}
+			return r
+		}, text)
+		if saysHoldWord(s) {
+			return true
 		}
-		return r
-	}, text)
+	}
+	return false
+}
+
+// saysHoldWord judges a text with no invisible characters left in it.
+func saysHoldWord(s string) bool {
 	if plainHoldWords.MatchString(s) {
 		return true
 	}

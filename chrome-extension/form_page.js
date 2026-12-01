@@ -110,15 +110,20 @@
     "signup", "signups", "signedup", "signingup", "signsup",
   ]);
   const holdsWord = (text) => {
-    // Invisible characters (a zero-width space, a soft hyphen) hide no word.
-    const s = String(text == null ? "" : text).replace(/\p{Cf}/gu, "");
-    if (/\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(s)) return true;
-    // Words are runs of letters, in camel case apart too: send_now, publishNow.
-    const apart = s.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2");
-    return [s, apart].some((t) => {
-      const words = t.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
-      return words.some((w, i) => HOLD_WORDS.has(w) || (/^sign(s|ed|ing)?$/.test(w) && words[i + 1] === "up"));
-    });
+    // An invisible character (a zero-width space, a soft hyphen) hides no
+    // word, whether it splits one or joins two: the text is judged with them
+    // removed and with them as spaces.
+    const says = (s) => {
+      if (/\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(s)) return true;
+      // Words are runs of letters, in camel case apart too: send_now, publishNow.
+      const apart = s.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2");
+      return [s, apart].some((t) => {
+        const words = t.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+        return words.some((w, i) => HOLD_WORDS.has(w) || (/^sign(s|ed|ing)?$/.test(w) && words[i + 1] === "up"));
+      });
+    };
+    const raw = String(text == null ? "" : text);
+    return ["", " "].some((as) => says(raw.replace(/\p{Cf}/gu, as)));
   };
   // The characters a page may take for a new line.
   const LINE_BREAKS = /\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g;

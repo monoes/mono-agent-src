@@ -46,6 +46,7 @@
   // random event name (st.ctl, see installGuard) that only this worker knows.
   const MESSAGE = "agent_submit_blocked";
   const MAX_BLOCKED = 50;
+  const HOWS = ["submit", "requestSubmit", "event"]; // how the page tried to submit
 
   let tabs = {}; // String(tabId) -> { armed, seq, blocked: [{seq, ts, url, form, frameId}] }
   let ready = null;
@@ -223,6 +224,7 @@
         })),
         submitter: str(f.submitter, 1000),
         selector: str(f.selector, 1000),
+        how: HOWS.includes(f.how) ? f.how : "",
       },
     };
   }

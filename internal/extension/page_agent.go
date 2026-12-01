@@ -205,6 +205,9 @@ type SubmitForm struct {
 	Fields    []SubmitField `json:"fields"`
 	Submitter string        `json:"submitter"`
 	Selector  string        `json:"selector,omitempty"`
+	// How the page tried: "submit" or "requestSubmit" (a script's call),
+	// "event" (a submit event); "" when unknown.
+	How string `json:"how,omitempty"`
 }
 
 // SubmitField is one field of a SubmitForm.
