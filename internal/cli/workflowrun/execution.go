@@ -15,6 +15,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/opgate"
 	"github.com/monoes/mono-agent/internal/commsync"
 	"github.com/monoes/mono-agent/internal/daemonhb"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 	"github.com/spf13/cobra"
 )
@@ -255,7 +256,9 @@ func (d Deps) newCancelCmd() *cobra.Command {
 			"that the pid is still a monoagent process, and never the daemon's own pid), " +
 			"marks the execution CANCELLED and rejects its pending human reviews. Its unfinished " +
 			"sub-workflow runs (core.execute_workflow) are cancelled the same way. An " +
-			"execution that has already finished is left as it is.",
+			"execution that has already finished is left as it is. An agent, the chat or " +
+			"a workflow's own process is refused (exit 3, operator_only) while the run waits " +
+			"on a review only the user decides (a send, a form submit, a site).",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db, err := d.OpenDB()
@@ -264,7 +267,7 @@ func (d Deps) newCancelCmd() *cobra.Command {
 			}
 			defer db.Close()
 
-			res, err := cancelExecution(cmd.Context(), db.DB, d.ProfileID(), args[0])
+			res, err := cancelByCaller(cmd.Context(), db.DB, d.ProfileID(), args[0])
 			if err != nil {
 				return err
 			}
@@ -279,6 +282,26 @@ func (d Deps) newCancelCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// cancelByCaller is `workflow cancel`: the user's own terminal and the app cancel anything; any other
+// caller (opgate.Refusal) is held to what MCP's workflow_cancel holds an agent to, and rejects no
+// review only the user decides.
+func cancelByCaller(ctx context.Context, db *sql.DB, profileID, executionID string) (cancelResultJSON, error) {
+	if opgate.Refusal() == "" {
+		return cancelExecution(ctx, db, profileID, executionID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res, err := cancelGuarded(ctx, db, profileID, executionID, true, func(ctx context.Context, itemID string) error {
+		return operator.ItemRefusal(ctx, db, profileID, itemID)
+	})
+	var item *operator.ItemError
+	if errors.As(err, &item) {
+		return res, clicore.OperatorOnly("%v", err)
+	}
+	return res, err
 }
 
 // cancelExecution cancels an execution of profileID. The pid column is

@@ -55,7 +55,7 @@ func TestHybridCRUD_SQLiteOnly(t *testing.T) {
 	if got, _ = h.GetWorkflow(ctx, "wf-sql"); !got.IsActive {
 		t.Error("SetWorkflowActive did not reach SQLite")
 	}
-	if err := h.DeleteWorkflow(ctx, "wf-sql"); err != nil {
+	if err := h.DeleteWorkflow(WithApproval(ctx), "wf-sql"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = h.GetWorkflow(ctx, "wf-sql"); got != nil {

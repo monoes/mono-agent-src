@@ -678,7 +678,7 @@ func TestSaveDoesNotUndoAToggleMadeSinceItWasRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.Description = "edited from a stale read"
-	if err := h.SaveWorkflow(ctx, stale); err != nil {
+	if err := h.SaveWorkflow(WithApproval(ctx), stale); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := s.GetWorkflow(ctx, "wf-g"); !rows.IsActive {

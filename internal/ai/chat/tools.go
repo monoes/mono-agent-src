@@ -58,7 +58,7 @@ func (ct *CanvasTools) edit(workflowID string, edit func(wf *workflow.Workflow) 
 	ct.mu.RLock()
 	store := ct.store
 	ct.mu.RUnlock()
-	return editWorkflow(context.Background(), ct.db, store, workflowID, false, edit)
+	return editWorkflow(context.Background(), ct.db, store, workflowID, edit)
 }
 
 // SetNodeTypes provides the list of available node types for list_available_nodes.

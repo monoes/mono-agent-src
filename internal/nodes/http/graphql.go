@@ -99,6 +99,7 @@ func (r *graphqlRun) runItem(ctx context.Context, config map[string]interface{},
 	if err != nil {
 		return fail(fmt.Errorf("http.graphql: %w", err))
 	}
+	ob.guard, ob.proxy = workflow.CredentialSendGuard(ctx, &GraphQLNode{}, cfg), r.copts.proxy
 	f, err := send(ctx, r.client, ob, r.copts.maxBodyBytes, cfg, item.JSON)
 	if err != nil {
 		return fail(err)

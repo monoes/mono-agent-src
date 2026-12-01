@@ -830,12 +830,13 @@ dangerous calls.
     its `--json` output;
   - the HTTP API's `X-Full-Outputs: 1` gives whoever holds an API key
     unredacted outputs;
-  - by the user's decision, a step that picks its own URL (`http.request`)
-    may use a saved connection's credential in any run, so a run can send
-    that token to any address. With this release, `http.request` and
-    `http.graphql` are the only steps that can send a saved connection's
-    token to an address the connection doesn't name (`openByDecision` in
-    `internal/noderegistry/credential_hosts_test.go` pins it);
+  - `http.request` and `http.graphql` resolve their address per item, so in
+    a run nobody approved every request keeps a saved connection to the
+    connection's own hosts over a verified certificate
+    (`workflow.CredentialSendGuard`; a new node with
+    a per-item destination fails
+    `internal/noderegistry/credential_hosts_test.go` without it). An
+    approved workflow's address is checked as written;
   - a workflow the user approved may name a host for a connection that
     names none, and the secret goes there whoever runs it.
 
@@ -904,8 +905,9 @@ existing MCP client config that relies on them.
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
   `workflow_cancel` (stops no process; refused while the run holds a review
-  only the user decides) and `workflow_retry` (active workflows only, an
-  agent's run) control a run.
+  only the user decides; `workflow cancel` from an agent is refused the same
+  way) and `workflow_retry` (active workflows only, an agent's run) control a
+  run.
   `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
   inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
   (`daemon_running` in the result), so it outlives the server; such a run uses
@@ -919,6 +921,9 @@ existing MCP client config that relies on them.
   `workflow save`), `workflow_template_instantiate` (a new inactive workflow
   from a template, `workflow templates use`)
   Each authoring tool answers with `issues[]` for what it wrote.
+  An agent changes or deletes no active workflow, here or on the command line:
+  the workflow store refuses a change without the user's approval
+  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches

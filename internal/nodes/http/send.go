@@ -15,6 +15,7 @@ import (
 	"github.com/monoes/mono-agent/internal/credhttp"
 	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/monoes/mono-agent/internal/tracesig"
+	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 // clientOptions are the transport-level settings shared by every request a
@@ -95,6 +96,9 @@ type redirectPolicy struct {
 	// marked: the request carries a credential (credhttp.Mark), so a
 	// redirect follows credhttp's policy too.
 	marked bool
+	// held: a saved connection's request in a run nobody approved
+	// (outbound.guard): the same host over plain http loses it too.
+	held bool
 }
 
 // newHTTPClient builds the client and returns a cleanup that closes its
@@ -137,14 +141,14 @@ func newHTTPClient(o clientOptions) (*http.Client, func()) {
 				return err
 			}
 		}
-		if len(via) == 0 || req.URL.Host == via[0].URL.Host {
+		pol, _ := req.Context().Value(redirectPolicyKey{}).(redirectPolicy)
+		if len(via) == 0 || (req.URL.Host == via[0].URL.Host && !(pol.held && credhttp.Leaves(via[0].URL, req.URL))) {
 			return nil
 		}
 		// Go drops Authorization and Cookie on a redirect to another
 		// domain but forwards every other header verbatim — an API-key
 		// header included. The signed chain token never leaves the host.
 		req.Header.Del(tracesig.Header)
-		pol, _ := req.Context().Value(redirectPolicyKey{}).(redirectPolicy)
 		if pol.marked {
 			// Also: no body resent to another host (307, 308), no
 			// Proxy-Authorization, Cookie or Referer, nothing on an
@@ -208,6 +212,10 @@ type outbound struct {
 	contentType string
 	auth        authPlan
 	keepCreds   bool
+	// guard, when set, must allow every request by its address, Host header
+	// and proxy (workflow.CredentialSendGuard); keepCreds then does nothing.
+	guard workflow.SendGuard
+	proxy *url.URL
 }
 
 // fetched is a response read into memory (bounded by max_body_mb).
@@ -221,8 +229,9 @@ type fetched struct {
 // send performs ob, answering a Digest challenge when the plan uses
 // Digest auth. Transport failures and an over-limit body are errors.
 func send(ctx context.Context, client *http.Client, ob *outbound, maxBody int64, config, itemJSON map[string]interface{}) (*fetched, error) {
-	pol := redirectPolicy{keepCredentials: ob.keepCreds}
-	pol.marked = !ob.keepCreds && (ob.auth != authPlan{} || len(ob.headers) > 0)
+	held := ob.guard != nil
+	pol := redirectPolicy{keepCredentials: ob.keepCreds && !held, held: held}
+	pol.marked = held || (!ob.keepCreds && (ob.auth != authPlan{} || len(ob.headers) > 0))
 	for _, h := range ob.headers {
 		pol.sensitive = append(pol.sensitive, h.Name)
 	}
@@ -234,6 +243,11 @@ func send(ctx context.Context, client *http.Client, ob *outbound, maxBody int64,
 	req, err := buildRequest(ctx, ob, config, itemJSON, "")
 	if err != nil {
 		return nil, err
+	}
+	if held {
+		if err := ob.guard(req.URL, req.Host, ob.proxy); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkSecretHost(ctx, req, ob.body); err != nil {
 		return nil, err
