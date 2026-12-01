@@ -194,6 +194,11 @@ func (h *HybridWorkflowStore) importLocked(ctx context.Context, tx *sql.Tx, id s
 			}
 		}
 	}
+	if rows != nil {
+		if err := keepApprovedDefinition(ctx, tx, id); err != nil {
+			return res, "", err
+		}
+	}
 	if _, err := writeDefinitionRows(ctx, tx, wf, true, wf.Version, note); err != nil {
 		return res, "", err
 	}
