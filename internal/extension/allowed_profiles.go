@@ -304,7 +304,11 @@ func (c *extConn) checkedWrite(ok func() bool, data []byte) (sent bool, err erro
 	stuck.Stop()
 	c.writeMu.Unlock()
 	if err != nil {
-		return true, fmt.Errorf("write command: %w", err)
+		// A socket that did not take a command takes nothing more: the browser
+		// is gone, whether it closed first or stalled and was closed here.
+		_ = c.ws.Close()
+		return true, fmt.Errorf("%w: it disconnected as the command was being sent (the browser or its extension was closed or restarted); "+
+			"check the page before running it again: write command: %w", ErrBrowserGone, err)
 	}
 	if afterWrite != nil {
 		afterWrite()
