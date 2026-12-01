@@ -66,6 +66,23 @@ var chatRunShellCommands = []string{
 	"monomind org supervisor",
 	"monomind org test-loop x",
 	"monomind org inbox x",
+	"monoagentcli org group start x",
+	"monoagentcli org deny x r a",
+	"monoagentcli org gate-reject x gate-1",
+	"monoagentcli org chat deny x gate-1",
+	"monoagentcli org create-json x --json {}",
+	"monoagentcli org reload x",
+	"monoagentcli workflow create x",
+	"monoagentcli workflow save --file x",
+	"monoagentcli workflow import --file x",
+	"monoagentcli workflow generate x",
+	"monoagentcli workflow versions restore x 1",
+	"monoagentcli workflow versions prune x",
+	"monomind org deny x r a",
+	"monomind org gate-reject x g",
+	"monomind org reload x",
+	"monomind org memory rollback x r",
+	"monomind org delete x",
 	"monoagentcli org answer x q yes",
 	"monoagentcli org chat answer x q -- yes",
 	"monoagentcli org chat dismiss x q",
@@ -83,14 +100,21 @@ func TestChatShellWithoutRuns(t *testing.T) {
 			t.Errorf("the shell admits %q", c)
 		}
 	}
-	// It still reads and builds.
+	// It still reads and stops.
 	for _, c := range []string{
-		"monoagentcli workflow list", "monoagentcli workflow get abc", "monoagentcli workflow create n --profile p",
-		"monoagentcli workflow node list abc", "monoagentcli workflow templates list", "monoagentcli workflow executions abc",
-		"monoagentcli org list", "monoagentcli org create-json n", "monoagentcli org chat history x", "monomind org list",
+		"monoagentcli workflow list", "monoagentcli workflow get abc", "monoagentcli workflow node list abc",
+		"monoagentcli workflow templates list", "monoagentcli workflow executions abc", "monoagentcli workflow deactivate abc",
+		"monoagentcli org list", "monoagentcli org chat history x", "monoagentcli org stop x", "monoagentcli org group status x",
+		"monoagentcli org group stop x", "monomind org list", "monomind org stop x",
 	} {
 		if !admits(prefixes, c) {
 			t.Errorf("the shell denies %q", c)
+		}
+	}
+	// The commands the prompt names are ones it admits.
+	for _, c := range promptCommand.FindAllString(chatNoRunsBashPrompt("/home/u/project", "p"), -1) {
+		if !admits(prefixes, c) {
+			t.Errorf("the prompt shows %q, which the shell denies", c)
 		}
 	}
 	if !strings.Contains(system, "without run execution") {

@@ -1,16 +1,17 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/monoes/mono-agent/internal/cli/orgenv"
+	"github.com/spf13/cobra"
+
+	"github.com/monoes/mono-agent/internal/cli/profilegate"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -101,15 +102,11 @@ func TestAChatWithoutRunsCannotRunAWorkflowFromItsShell(t *testing.T) {
 	}
 }
 
-// Every command that starts something running is refused to a chat without
-// run execution, before it opens or starts anything; the calls of them that
-// start nothing are not.
+// Whatever can start, wake or arm a run is refused to a chat without run
+// execution, before it opens or starts anything, and so is every change: its
+// shell only reads and stops.
 func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 	home, cfg := persistTestEnv(t)
-	flow := filepath.Join(t.TempDir(), "wf.json")
-	if err := os.WriteFile(flow, []byte(`{"name":"armed","is_active":true,"nodes":[],"connections":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	chatShell(t, false)
 	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
 	for _, args := range [][]string{
@@ -117,6 +114,11 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"workflow", "evaluate", "x"},
 		{"workflow", "templates", "run", "x"},
 		{"workflow", "activate", "x"},
+		{"workflow", "create", "armed", "--active"},
+		{"workflow", "save", "--file", "x.json"},
+		{"workflow", "import", "--file", "x.json"},
+		{"workflow", "generate", "x"},
+		{"workflow", "versions", "restore", "x", "1"},
 		{"node", "run", "core.set"},
 		{"org", "run", "x"},
 		{"org", "serve"},
@@ -126,84 +128,82 @@ func TestAChatWithoutRunsIsRefusedEveryRunVerb(t *testing.T) {
 		{"org", "answer", "x", "q", "yes"},
 		{"org", "chat", "answer", "x", "q", "--", "yes"},
 		{"org", "chat", "dismiss", "x", "q"},
+		{"org", "group", "start", "x"},
+		{"org", "deny", "x", "role", "act"},
+		{"org", "gate-reject", "x", "gate-1"},
+		{"org", "chat", "deny", "x", "gate-1"},
+		{"org", "create-json", "x", "--json", "{}"},
+		{"org", "reload", "x"},
+		{"daemon"},
+		{"record", "replay", "x"},
+		{"automation", "test", "x"},
+		{"mcp", "--allow-mutations"},
 	} {
 		if out, err := chatCLI(t, home, cfg.DBPath, args...); err == nil || !strings.Contains(err.Error(), "without run execution") {
 			t.Errorf("%v: err = %v\n%s", args, err, out)
 		}
 	}
 	for _, args := range [][]string{
-		{"workflow", "create", "blank"},
+		{"workflow", "list"},
 		{"workflow", "templates", "list"},
+		{"workflow", "deactivate", "x"},
+		{"org", "list"},
+		{"org", "stop", "x"},
+		{"org", "pause", "x"},
 		{"org", "serve", "--stop"},
+		{"org", "group", "status", "x"},
+		{"org", "group", "stop", "x"},
+		{"ref", "tasks"},
+		{"version"},
 	} {
 		if out, err := chatCLI(t, home, cfg.DBPath, args...); err != nil && strings.Contains(err.Error(), "without run execution") {
 			t.Errorf("%v is refused: %v\n%s", args, err, out)
 		}
 	}
-	// A new workflow can't be created switched on either (an agent's never is).
-	for _, args := range [][]string{
-		{"workflow", "create", "armed", "--active"},
-		{"workflow", "save", "--file", flow},
-		{"workflow", "import", "--file", flow},
-	} {
-		out, err := chatCLI(t, home, cfg.DBPath, args...)
-		t.Logf("%v: err = %v\n%s", args, err, out)
-	}
-	db, err := storage.NewDatabase(cfg.DBPath)
+}
+
+// Every command is classified for a chat without run execution: allowed
+// because it only reads or stops (operator.ChatNoRunsCommand), or listed as
+// refused. A new command fails here until someone decides which it is. The
+// gate refuses it meanwhile.
+func TestEveryCommandIsClassifiedForAChatWithoutRuns(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "chat_runs_refused.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	var active int
-	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM workflows WHERE is_active = 1`).Scan(&active); err != nil {
-		t.Fatal(err)
-	}
-	if active != 0 {
-		t.Errorf("a chat without runs left %d workflows switched on", active)
-	}
-}
-
-// A renamed command must not drop out of the gate unnoticed.
-func TestChatRunCommandsExist(t *testing.T) {
-	root := newRootCmd()
-	for path, flag := range chatRunCommands {
-		c, _, err := root.Find(strings.Fields(path))
-		if err != nil || c.CommandPath() != "monoagentcli "+path || c.RunE == nil {
-			t.Errorf("%q names no command that runs", path)
-			continue
+	refused := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			refused[line] = true
 		}
-		if flag != "" && c.Flags().Lookup(flag) == nil {
+	}
+	seen := map[string]bool{}
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+		if !c.HasParent() || c.Annotations[profilegate.GroupAnnotation] == "true" || (c.Run == nil && c.RunE == nil) {
+			return
+		}
+		path := strings.TrimPrefix(c.CommandPath(), "monoagentcli ")
+		seen[path] = true
+		flag, allowed := operator.ChatNoRunsCommand(path)
+		switch {
+		case allowed && refused[path]:
+			t.Errorf("%q is both allowed and listed as refused", path)
+		case !allowed && !refused[path]:
+			t.Errorf("%q is not classified for a chat without run execution: add it to operator.chatNoRunsCommands only if it "+
+				"reads or stops something, else to testdata/chat_runs_refused.txt", path)
+		case flag != "" && c.Flags().Lookup(flag) == nil:
 			t.Errorf("%q has no --%s", path, flag)
 		}
 	}
-}
-
-// Where monomind runs unsigned orgs, a live daemon starts a new scheduled one
-// by itself: a chat without run execution does not create one there.
-func TestAChatWithoutRunsCannotCreateAScheduledOrgThatNeedsNoSignature(t *testing.T) {
-	home, cfg := persistTestEnv(t)
-	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
-	prev := orgenv.SigningOn
-	t.Cleanup(func() { orgenv.SigningOn = prev })
-	chatShell(t, false)
-	create := func(signing bool, name, schedule string) error {
-		orgenv.SigningOn = func(context.Context, string) bool { return signing }
-		_, err := chatCLI(t, home, cfg.DBPath, "org", "create-json", name, "--json",
-			fmt.Sprintf(`{"name":%q,"goal":"g","status":"stopped","schedule":%s,"roles":[]}`, name, schedule))
-		return err
-	}
-	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "without run execution") }
-	if err := create(false, "timed", `"1h"`); !refused(err) {
-		t.Errorf("a scheduled org: %v", err)
-	}
-	if err := create(false, "plain", `null`); refused(err) {
-		t.Errorf("an org without a schedule: %v", err)
-	}
-	if err := create(true, "waits", `"1h"`); refused(err) {
-		t.Errorf("an org that waits for the user's signature: %v", err)
-	}
-	chatShell(t, true)
-	if err := create(false, "ran", `"1h"`); refused(err) {
-		t.Errorf("a chat with runs: %v", err)
+	walk(newRootCmd())
+	// A renamed command must not leave its allowance behind.
+	for _, path := range operator.ChatNoRunsCommands() {
+		if !seen[path] {
+			t.Errorf("%q is allowed but names no command", path)
+		}
 	}
 }
