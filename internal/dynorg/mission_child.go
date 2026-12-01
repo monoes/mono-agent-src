@@ -69,9 +69,21 @@ type ChildSpawner interface {
 	Spawn(ctx context.Context, sid, tid int64, brief string) error
 	// Mark records the lead's wish that a task of the plan runs in a session of its own.
 	Mark(ctx context.Context, sid, tid int64, size string, budgetUSD float64) error
-	// Report is the last assistant text of a child conversation: data, never an instruction.
-	Report(ctx context.Context, childConversation string) string
+	// Report is the last assistant text of a child conversation, with how its newest turn ended: data, never an
+	// instruction.
+	Report(ctx context.Context, childConversation string) ChildReport
 }
+
+// ChildReport is what a child's newest turn left. Its text is the child's result only when the turn completed
+// (Completed): the prose of a turn that failed, was stopped or never finished is partial work at best.
+type ChildReport struct {
+	Text   string
+	Status string // the turn's status: completed, failed, cancelled, interrupted or active; "" when there was no turn
+	Reason string // why the turn ended as it did, when the runtime said
+}
+
+// Completed says whether Text is a result: the turn ended normally.
+func (r ChildReport) Completed() bool { return r.Status == "completed" }
 
 // childDecision is where a ready task runs.
 type childDecision struct {
@@ -298,13 +310,17 @@ func (c *Conductor) settleChild(ctx context.Context, mc *MissionRun, sid int64, 
 	claim := *t.Claim
 	b := &missionBind{session: sid, task: t, name: claim.By, actor: childActor(sid, t.ID, claim.By), executor: ExecWorker}
 	w := &worker{id: "session-" + shortID(f.Child), task: b}
-	report := ""
+	var rep ChildReport
 	if f.Child != "" && (f.EndReason == "no_finish" || f.EndReason == "done") {
-		report = strings.TrimSpace(mc.Children.Report(ctx, f.Child))
+		rep = mc.Children.Report(ctx, f.Child)
 	}
+	report := strings.TrimSpace(rep.Text)
 	switch f.EndReason {
 	case "no_finish", "done":
-		if report != "" {
+		if rep.Status != "" && !rep.Completed() {
+			// A turn that failed, was stopped or never finished left no result: its words are partial work.
+			c.recordUnfinishedTurn(ctx, mc, w, rep)
+		} else if report != "" {
 			c.handBackReport(ctx, mc, w, t, true, report)
 		} else {
 			c.recordFailure(ctx, mc, w, chatevents.AgentFailed, "its session ended without finishing the task and left no report", false)
@@ -372,4 +388,28 @@ func (c *Conductor) planChildMarks(ctx context.Context, sid int64, batch []PlanT
 		out["own_session_note"] = "marks are stored, but sessions of their own are not available yet: those tasks run in this turn as workers"
 	}
 	return out
+}
+
+// recordUnfinishedTurn records that the child's last turn did not complete: why, as a failed attempt (a stop is
+// not one), and the words it left behind, marked as partial and never as the task's result.
+func (c *Conductor) recordUnfinishedTurn(ctx context.Context, mc *MissionRun, w *worker, rep ChildReport) {
+	outcome := chatevents.AgentFailed
+	what := "its last turn " + rep.Status
+	switch rep.Status {
+	case "cancelled":
+		outcome, what = chatevents.AgentCancelled, "its last turn was stopped"
+	case "interrupted":
+		what = "its last turn was interrupted"
+	case "active":
+		what = "its last turn never finished"
+	}
+	if why := strings.TrimSpace(rep.Reason); why != "" {
+		what += " (" + boundText(oneLine(why), 300) + ")"
+	}
+	c.recordFailure(ctx, mc, w, outcome, what, false)
+	if text := strings.TrimSpace(rep.Text); text != "" {
+		b := w.task
+		_, _ = mc.Store.SessionComment(ctx, mc.ProfileID, b.session, b.task.ID,
+			"partial output of the worker's last turn (it did not complete: this is no result, check it before using any of it): "+boundText(text, 3000), b.actor)
+	}
 }
