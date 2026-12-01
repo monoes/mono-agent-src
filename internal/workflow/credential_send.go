@@ -41,10 +41,13 @@ func CredentialSendGuard(ctx context.Context, executor NodeExecutor, config map[
 	use := &CredentialUse{Name: strings.TrimSpace(id), Platform: platform, Data: data}
 	return func(u *url.URL, host string, proxy *url.URL) error {
 		hosts := []string{u.Host}
-		if host != "" && !strings.EqualFold(host, u.Host) {
+		if host != "" && host != u.Host {
 			hosts = append(hosts, host)
 		}
 		for _, h := range hosts {
+			if strings.HasPrefix(h, "[") {
+				h = strings.Replace(h, "%", "%25", 1) // an IPv6 zone, as a url writes it
+			}
 			to := map[string]interface{}{key: u.Scheme + "://" + h}
 			for _, k := range []string{"allow_unauthorized_certs", "reject_unauthorized"} {
 				to[k] = config[k]

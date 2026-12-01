@@ -4,6 +4,8 @@ import (
 	"net"
 	"os"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // interfaceAddrs and hostname are this machine's addresses and name
@@ -26,7 +28,7 @@ var (
 // is not proof the request stays on this machine.
 func ownHost(host string) bool {
 	host = strings.TrimSuffix(host, ".")
-	if strings.EqualFold(host, "localhost") {
+	if credhttp.SameHost(host, "localhost") {
 		return true
 	}
 	ip := parseIP(host)
@@ -46,7 +48,7 @@ func ownHost(host string) bool {
 	} else if bindIP != nil && ip != nil {
 		return bindIP.Equal(ip)
 	}
-	return strings.EqualFold(bind, host)
+	return credhttp.SameHost(bind, host)
 }
 
 // thisMachine reports whether host (ip, when it is an address) names this
@@ -85,7 +87,7 @@ func thisMachine(host string, ip net.IP) bool {
 		short = short[:i]
 	}
 	for _, n := range []string{name, short, short + ".local"} {
-		if strings.EqualFold(host, n) {
+		if credhttp.SameHost(host, n) {
 			return true
 		}
 	}

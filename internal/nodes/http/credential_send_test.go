@@ -194,3 +194,15 @@ func TestUnapprovedCredentialIsNotSentOverAnUncheckedCertificate(t *testing.T) {
 		}
 	}
 }
+
+// A host that only Unicode case folding makes the connection's own is another
+// host: U+0130 resolves as an xn-- name, not as "i". Nothing is dialled.
+func TestUnapprovedRequestRefusesALookAlikeHost(t *testing.T) {
+	for _, address := range []string{"http://ap\u0130.l\u0130near.test/x", "http://ap%C4%B0.linear.test/x", "{{ $json.u }}"} {
+		cfg := credCfg(address, map[string]interface{}{"access_token": "tok", "base_url": "http://api.linear.test"}, nil)
+		_, errs := executeCtx(t, unapproved(), &RequestNode{}, cfg, workflow.NewItem(map[string]interface{}{"u": "http://ap\u0130.l\u0130near.test/x"}))
+		if len(errs) != 1 || !strings.Contains(errs[0].JSON["error"].(string), "saved connection") {
+			t.Errorf("%+q: %v, want the saved connection's refusal", address, errs)
+		}
+	}
+}
