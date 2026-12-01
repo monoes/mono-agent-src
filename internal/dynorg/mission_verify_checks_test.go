@@ -408,6 +408,15 @@ func TestEveryCommandTheVerifierBriefNamesPassesTheReadGate(t *testing.T) {
 	}
 }
 
+// A refusal that names the rule it broke (more than 300 bytes) reaches the verifier whole.
+func TestALongRefusalReachesTheBriefWhole(t *testing.T) {
+	refusal := strings.Repeat("refused: the program lies outside the toolchain folders a unit may see; ", 8)[:550]
+	out := checkResultsSection([]string{"cargo test"}, []CheckResult{{Command: "cargo test", Result: "not-run", Detail: refusal}})
+	if !strings.Contains(out, "detail: "+refusal+"\n") {
+		t.Fatalf("section:\n%s", out)
+	}
+}
+
 func TestACommandThatWasNotRunSaysWhyInTheBrief(t *testing.T) {
 	out := checkResultsSection([]string{"go build ./... && go test ./..."}, []CheckResult{{Command: "go build ./... && go test ./...", Result: "not-run", Detail: "not run: it uses shell syntax"}})
 	if !strings.Contains(out, "result: not run\n") || !strings.Contains(out, "detail: not run: it uses shell syntax") || strings.Contains(out, "exit code") {
