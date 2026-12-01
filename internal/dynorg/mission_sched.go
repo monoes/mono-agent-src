@@ -82,6 +82,8 @@ type MissionRun struct {
 	// Children starts a task in a coder session of its own when the mission's policy says so
 	// (mission_child.go). Nil: every task runs in a worker of this turn, as before.
 	Children ChildSpawner
+	// Record reads the run's record (internal/missionrecord) for the final report. Nil: the report carries none.
+	Record func(ctx context.Context, session int64) (chatevents.RunRecord, error)
 }
 
 func (m *MissionRun) poll() time.Duration { return orDur(m.Poll, 2*time.Second) }

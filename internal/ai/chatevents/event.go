@@ -514,6 +514,28 @@ type MissionReportPayload struct {
 	Report    string  `json:"report"`
 	// CloseProposed says the mission is ready and waits for the operator to close it.
 	CloseProposed bool `json:"closeProposed"`
+	// Record is the run's record (internal/missionrecord), when it could be read.
+	Record *RunRecord `json:"record,omitempty"`
+}
+
+// RunRecord is one record of a mission or an open-ended run, read from the app's own rows: the task sessions of the
+// run, their tasks and events, and the chat turns and tool events of their conversations. Times are those rows' own,
+// to the second.
+type RunRecord struct {
+	SessionID   int64 `json:"session_id"`
+	GoalReached bool  `json:"goal_reached"`
+	// CostUSD is what the run spent by role: lead, worker, verifier, boss and judge (every key is always there).
+	CostUSD map[string]float64 `json:"cost_usd"`
+	// Turns counts the chat turns of the run's conversations since the run began.
+	Turns int `json:"turns"`
+	// ToolErrors counts the tool calls that failed, by tool name.
+	ToolErrors map[string]int `json:"tool_errors"`
+	// Retries counts the failed verifications that sent a task back to work.
+	Retries int `json:"retries"`
+	// IdleWakes counts the turns during which nothing of the run changed (spend aside).
+	IdleWakes int `json:"idle_wakes"`
+	// LongestStallSeconds is the longest time the run went with no change (spend aside), up to its end or now.
+	LongestStallSeconds int64 `json:"longest_stall_s"`
 }
 
 // UISurfacePayload is ui.surface's payload: one validated A2UI v1.0
