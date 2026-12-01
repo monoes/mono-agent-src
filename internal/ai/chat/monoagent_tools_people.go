@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/monoes/mono-agent/internal/dbconn"
 	"github.com/monoes/mono-agent/internal/storage"
 
 	"github.com/google/uuid"
@@ -156,13 +159,15 @@ func GetPerson(db *sql.DB, profileID, personID string) (map[string]interface{}, 
 	return p, nil
 }
 
+// upsertPersonArgs is a patch: a field the call leaves out (or sends as null)
+// is nil and keeps its stored value; one named empty is cleared.
 type upsertPersonArgs struct {
-	PlatformUsername string `json:"platform_username"`
-	Platform         string `json:"platform"`
-	FullName         string `json:"full_name"`
-	Category         string `json:"category"`
-	JobTitle         string `json:"job_title"`
-	Introduction     string `json:"introduction"`
+	PlatformUsername string  `json:"platform_username"`
+	Platform         string  `json:"platform"`
+	FullName         *string `json:"full_name"`
+	Category         *string `json:"category"`
+	JobTitle         *string `json:"job_title"`
+	Introduction     *string `json:"introduction"`
 }
 
 // upsertPerson is the chat's and the MCP server's way to save a person. A
@@ -173,45 +178,89 @@ func (mt *MonoagentTools) upsertPerson(args string) (string, error) {
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
+	var id string
+	// One write transaction: the review check reads the row it then changes.
+	err := dbconn.WithWriteTx(context.Background(), mt.db, func(conn *sql.Conn) error {
+		var err error
+		id, err = mt.writePerson(dbconn.ConnTx{Ctx: context.Background(), Conn: conn}, a)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return marshalJSON(map[string]interface{}{"person_id": id})
+}
+
+// writePerson creates the person a names, or changes the columns it names.
+func (mt *MonoagentTools) writePerson(tx dbconn.ConnTx, a upsertPersonArgs) (string, error) {
 	// A person stored under another spelling of the platform is the same
 	// person: update that row, keep its spelling; a new one gets the
 	// canonical spelling.
-	spelling, err := storage.ResolvePlatform(mt.db, mt.ProfileID(), a.Platform, a.PlatformUsername)
+	platform, err := storage.ResolvePlatform(tx, mt.ProfileID(), a.Platform, a.PlatformUsername)
 	if err != nil {
 		return "", err
 	}
-	a.Platform = spelling
-	stored, err := peoplereview.StoredPerson(context.Background(), mt.db, mt.ProfileID(), a.Platform, a.PlatformUsername)
+	stored, err := peoplereview.StoredPerson(tx.Ctx, tx, mt.ProfileID(), platform, a.PlatformUsername)
 	if err != nil {
 		return "", err
 	}
-	if a.Category, err = peoplereview.NotOperatorCategory(stored, a.Category, a.Category != "", a.Introduction, "the chat or an agent's tool call"); err != nil {
+	// What the row holds after the write.
+	category, intro := stored.Category, stored.Introduction
+	if a.Category != nil {
+		category = *a.Category
+	}
+	if a.Introduction != nil {
+		intro = *a.Introduction
+	}
+	named := a.Category != nil && *a.Category != ""
+	final, err := peoplereview.NotOperatorCategory(stored, category, named, intro, "the chat or an agent's tool call")
+	if err != nil {
 		return "", err
 	}
 	var id string
-	err = mt.db.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id FROM people WHERE platform_username = ? AND platform = ? AND profile_id = ?`,
-		a.PlatformUsername, a.Platform, mt.ProfileID(),
+		a.PlatformUsername, platform, mt.ProfileID(),
 	).Scan(&id)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		id = "person-" + uuid.New().String()
-		if _, err := mt.db.Exec(
+		if _, err := tx.Exec(
 			`INSERT INTO people (id, platform_username, platform, full_name, category, job_title, introduction, profile_id, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-			id, a.PlatformUsername, a.Platform, a.FullName, a.Category, a.JobTitle, a.Introduction, mt.ProfileID()); err != nil {
+			id, a.PlatformUsername, platform, deref(a.FullName), final, deref(a.JobTitle), intro, mt.ProfileID()); err != nil {
 			return "", fmt.Errorf("insert person: %w", err)
 		}
 	case err != nil:
 		return "", fmt.Errorf("lookup person: %w", err)
 	default:
-		if _, err := mt.db.Exec(
-			`UPDATE people SET full_name = ?, category = ?, job_title = ?, introduction = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND profile_id = ?`,
-			a.FullName, a.Category, a.JobTitle, a.Introduction, id, mt.ProfileID()); err != nil {
+		sets, params := []string{"updated_at = CURRENT_TIMESTAMP"}, []interface{}{}
+		set := func(column string, v *string) {
+			if v != nil {
+				sets, params = append(sets, column+" = ?"), append(params, *v)
+			}
+		}
+		set("full_name", a.FullName)
+		set("job_title", a.JobTitle)
+		set("introduction", a.Introduction)
+		// A new text for an approved person queues them, named or not.
+		if a.Category != nil || final != stored.Category {
+			set("category", &final)
+		}
+		if _, err := tx.Exec(
+			`UPDATE people SET `+strings.Join(sets, ", ")+` WHERE id = ? AND profile_id = ?`,
+			append(params, id, mt.ProfileID())...); err != nil {
 			return "", fmt.Errorf("update person: %w", err)
 		}
 	}
-	return marshalJSON(map[string]interface{}{"person_id": id})
+	return id, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func (mt *MonoagentTools) deletePerson(args string) (string, error) {
@@ -279,64 +328,16 @@ func marshalFenced(v interface{}) (string, error) {
 	return fenceUntrusted(string(b)), nil
 }
 
-type messageSummary struct {
-	ID        string `json:"id"`
-	PersonID  string `json:"person_id"`
-	Source    string `json:"source"`
-	Direction string `json:"direction"`
-	Subject   string `json:"subject,omitempty"`
-	Status    string `json:"status"`
-	HilRef    string `json:"hil_ref,omitempty"`
-	CreatedAt string `json:"created_at"`
-}
-
-type listMessagesArgs struct {
-	PersonID string `json:"person_id"`
-	Limit    int    `json:"limit"`
-}
-
 func (mt *MonoagentTools) listMessages(args string) (string, error) {
-	var a listMessagesArgs
-	if args != "" {
-		if err := json.Unmarshal([]byte(args), &a); err != nil {
-			return "", fmt.Errorf("invalid args: %w", err)
-		}
-	}
-	limit := a.Limit
-	if limit <= 0 {
-		limit = 50
-	}
 	storage.EnsureMessagesScrubbed(mt.db, mt.ProfileID())
-	query := `SELECT id, person_id, source, direction, COALESCE(subject,''), status, COALESCE(hil_ref,''), created_at
-	          FROM person_messages WHERE profile_id = ?`
-	params := []interface{}{mt.ProfileID()}
-	if a.PersonID != "" {
-		if err := mt.checkPersonOwnership(a.PersonID); err != nil {
-			return "", err
-		}
-		query += " AND person_id = ?"
-		params = append(params, a.PersonID)
-	}
-	query += " ORDER BY created_at DESC LIMIT ?"
-	params = append(params, limit)
-
-	rows, err := mt.db.Query(query, params...)
+	page, err := mt.listMessagesPage(args)
 	if err != nil {
-		return "", fmt.Errorf("query messages: %w", err)
-	}
-	defer rows.Close()
-	out := make([]messageSummary, 0)
-	for rows.Next() {
-		var m messageSummary
-		if err := rows.Scan(&m.ID, &m.PersonID, &m.Source, &m.Direction, &m.Subject, &m.Status, &m.HilRef, &m.CreatedAt); err != nil {
-			return "", fmt.Errorf("scan message: %w", err)
-		}
-		out = append(out, m)
+		return "", err
 	}
 	// Synced communications entered the session's context — arm the
 	// run-tool injection guard for the rest of this session.
 	mt.markSyncedCommsSeen()
-	return marshalFenced(map[string]interface{}{"messages": out})
+	return marshalFenced(page)
 }
 
 type messageIDArgs struct {
@@ -348,22 +349,27 @@ func (mt *MonoagentTools) getMessage(args string) (string, error) {
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
-	var id, personID, source, direction, subject, body, status, hilRef, createdAt string
+	var id, personID, source, direction, sender, subject, body, status, hilRef, sentAt, createdAt, metadata string
 	storage.EnsureMessagesScrubbed(mt.db, mt.ProfileID())
 	if err := mt.db.QueryRow(
-		`SELECT id, person_id, source, direction, COALESCE(subject,''), COALESCE(body,''), status, COALESCE(hil_ref,''), created_at
+		`SELECT id, person_id, source, direction, COALESCE(sender,''), COALESCE(subject,''), COALESCE(body,''), status, COALESCE(hil_ref,''),
+		        COALESCE(CAST(sent_at AS TEXT),''), created_at, COALESCE(metadata,'')
 		 FROM person_messages WHERE id = ? AND profile_id = ?`, a.MessageID, mt.ProfileID(),
-	).Scan(&id, &personID, &source, &direction, &subject, &body, &status, &hilRef, &createdAt); err != nil {
+	).Scan(&id, &personID, &source, &direction, &sender, &subject, &body, &status, &hilRef, &sentAt, &createdAt, &metadata); err != nil {
 		if err == sql.ErrNoRows {
 			return "", fmt.Errorf("message %s not found", a.MessageID)
 		}
 		return "", fmt.Errorf("query message: %w", err)
 	}
 	mt.markSyncedCommsSeen()
-	return marshalFenced(map[string]interface{}{
-		"id": id, "person_id": personID, "source": source, "direction": direction,
-		"subject": subject, "body": body, "status": status, "hil_ref": hilRef, "created_at": createdAt,
-	})
+	doc := map[string]interface{}{
+		"id": id, "person_id": personID, "source": source, "direction": direction, "sender": sender,
+		"subject": subject, "body": body, "status": status, "hil_ref": hilRef, "sent_at": sentAt, "created_at": createdAt,
+	}
+	if files := messageAttachments(metadata); files != nil {
+		doc["attachments"] = files
+	}
+	return marshalFenced(doc)
 }
 
 // ---------------------------------------------------------------------------

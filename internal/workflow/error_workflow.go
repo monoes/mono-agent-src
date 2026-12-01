@@ -109,6 +109,10 @@ func (e *WorkflowEngine) fireErrorWorkflow(ctx context.Context, executionID, err
 		}
 		payload["org"] = cp
 	}
+	// The error workflow of a detached run is detached too: it uses no browser.
+	if detached(failed.TriggerData) {
+		payload[DetachedKey] = true
+	}
 	exec := &WorkflowExecution{
 		WorkflowID:  target.ID,
 		ProfileID:   executionProfileID(target),

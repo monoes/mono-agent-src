@@ -47,12 +47,26 @@ func (e *WorkflowEngine) ResolveCredentials(ctx context.Context, nodeType string
 // (CheckDestinationKeys) unless the user approved w's definition.
 func (e *WorkflowEngine) ResolveTriggerCredentials(ctx context.Context, w *Workflow, nodeType string, keys [][]string, cfg map[string]interface{}) (map[string]interface{}, error) {
 	out, use := e.resolveCredentials(ctx, nodeType, cfg)
-	if use == nil || len(keys) == 0 {
+	if use == nil {
 		return out, nil
 	}
 	approved, _ := operatorApproved(ctx, e.store, w)
-	if err := CheckDestinationKeys(keys, use, approved, out, out); err != nil {
-		return nil, fmt.Errorf("%s: %w", nodeType, err)
+	if len(keys) > 0 {
+		if err := CheckDestinationKeys(keys, use, approved, out, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", nodeType, err)
+		}
+	}
+	if !approved {
+		// A trigger often has no executor: its type and schema say what it takes.
+		var executor NodeExecutor = typeOnly(nodeType)
+		if e.registry != nil {
+			if factory, ok := e.registry.Get(nodeType); ok {
+				executor = factory()
+			}
+		}
+		if err := CheckCredentialPlatform(executor, use, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", nodeType, err)
+		}
 	}
 	return out, nil
 }

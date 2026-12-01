@@ -11,6 +11,8 @@ import { isUnread, UnreadDot } from '../lib/unread.jsx'
 import { api, PLATFORM_COLORS, STATE_COLORS } from '../services/api.js'
 import { confirm } from '../components/ConfirmDialog.jsx'
 import MessageDetailModal from '../components/MessageDetailModal.jsx'
+import { StatusBadge } from '../components/CommsLinks.jsx'
+import { messageStatus } from '../lib/commsStatus.js'
 import StatusHistoryModal from '../components/StatusHistoryModal.jsx'
 import { ExperienceSection, EducationSection, ProfileDetailsSection } from '../components/ProfileDetails.jsx'
 import { execStatusWord } from './dashboard/format.js'
@@ -334,6 +336,8 @@ function MessagesSection({ personId, personLabel, personPlatform }) {
       setOpen(true)
     } catch (e) {
       setComposeError(e?.message || String(e))
+      // A send queued for approval fails here and is already in the history.
+      reload().catch(() => {})
     } finally {
       setSending(null)
     }
@@ -516,9 +520,11 @@ function MessagesSection({ personId, personLabel, personPlatform }) {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {isUnread(msg) && <UnreadDot title={t('profileBody.new')} />}
-                    {msg.direction === 'outbound'
-                      ? <ArrowUpRight size={11} style={{ color: '#10b981', flexShrink: 0 }} title={t('profileBody.sentTitle')} />
-                      : <ArrowDownLeft size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} title={t('profileBody.receivedTitle')} />
+                    {msg.direction !== 'outbound'
+                      ? <ArrowDownLeft size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} title={t('profileBody.receivedTitle')} />
+                      : ['sent', 'draft'].includes(messageStatus(msg))
+                        ? <ArrowUpRight size={11} style={{ color: '#10b981', flexShrink: 0 }} title={t('profileBody.sentTitle')} />
+                        : <StatusBadge status={messageStatus(msg)} /> /* waiting, rejected or failed: not sent */
                     }
                     <span style={{
                       padding: '1px 6px', borderRadius: 4,

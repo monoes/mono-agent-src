@@ -170,7 +170,7 @@ const SENSITIVE_COMMANDS = new Set([
   "get_cookies", "set_cookies", "eval", "eval_cdp", "type_cdp",
   "element", "elements", "has", "click", "input", "text", "attribute",
   "scroll", "keyboard_type", "keyboard_press", "wait_element", "race",
-  "focus", "html", "property", "scroll_into_view", "insert_text",
+  "focus", "html", "property", "scroll_into_view", "insert_text", "select_option",
   "get_rect", "set_files", "query_count", "query_text", "fetch_image_base64",
   "form_run", "page_capture",
   // The element picker (re-record one selector) reads the page's structure.
@@ -181,8 +181,22 @@ const SENSITIVE_COMMANDS = new Set([
   // The coder's commands that read the page or change how it behaves
   // (agent_*.js). list_tabs and tab_group only ask Chrome about tabs.
   "screenshot", "emulate", "watch_tab", "read_console", "read_network", "a11y_tree",
-  "submit_guard", "submit_prompt",
+  "submit_guard", "submit_prompt", "dialog",
 ]);
+
+// The commands that still work on a tab a dialog has stopped; the rest would
+// hang until their timeout. Of the raw relay only what waits for the page is
+// refused: a relay client can still answer its own dialogs.
+const DIALOG_OK_COMMANDS = new Set(["dialog", "watch_tab", "read_console", "read_network", "cdp_attach", "cdp_detach"]);
+const DIALOG_BLOCKED_CDP = /^(Runtime|Input|DOM|Accessibility|Page)\./;
+
+/** stoppedByDialog is whether cmdType cannot run while a dialog holds the page. */
+function stoppedByDialog(cmdType, params) {
+  if (!SENSITIVE_COMMANDS.has(cmdType) || DIALOG_OK_COMMANDS.has(cmdType)) return false;
+  if (cmdType !== "cdp") return true;
+  const method = String(params.method || "");
+  return method !== "Page.handleJavaScriptDialog" && DIALOG_BLOCKED_CDP.test(method);
+}
 
 // Commands that mean "the tab the user is looking at" when given no tabId.
 // Resolved before the origin check below, which has no tab to check without
@@ -209,6 +223,26 @@ async function isOriginAuthorized(tabId) {
   } catch {
     return false;
   }
+}
+
+/**
+ * unusableTab is why isOriginAuthorized refused a tab. There is no per-site
+ * grant to ask for: the tab is gone, has no page yet, or is a page no
+ * extension may drive. The CLI reads the leading code.
+ */
+async function unusableTab(type, tabId) {
+  if (!tabId) return `no_tab: "${type}" needs a tab`;
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch (err) {
+    return err.message; // "No tab with id: N."
+  }
+  if (!tab.url || tab.url === "about:blank") {
+    return `tab_blank: "${type}" found no page in tab ${tabId} yet (it is still loading, or empty): wait for it to load, or navigate it`;
+  }
+  const scheme = tab.url.split(":", 1)[0];
+  return `page_not_drivable: "${type}" cannot run on tab ${tabId}: the extension may not drive this ${scheme}: page (browser, extension and file pages)`;
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -834,10 +868,11 @@ async function handleCommand(cmd) {
     MonoAgentCommands.touch(params.tabId);
     await MonoAgentCommands.checkOrigin(params);
     if (SENSITIVE_COMMANDS.has(cmd.type) && !(await isOriginAuthorized(params.tabId))) {
-      throw new Error(
-        `Site not authorized for "${cmd.type}" — grant access to this tab's site in the ` +
-          "MonoAgent side panel first."
-      );
+      throw new Error(await unusableTab(cmd.type, params.tabId));
+    }
+    const stopped = stoppedByDialog(cmd.type, params) && MonoAgentWatch.openDialog(params.tabId);
+    if (stopped) {
+      throw new Error(`dialog_open: a ${stopped.type} dialog is open on tab ${params.tabId}, and the page is stopped until it is answered`);
     }
     let result;
     switch (cmd.type) {
@@ -886,6 +921,7 @@ async function handleCommand(cmd) {
       case "property":
       case "scroll_into_view":
       case "insert_text":
+      case "select_option":
         result = await sendToContent(params.tabId, { ...cmd, params });
         break;
       case "type_cdp":
@@ -938,6 +974,7 @@ async function handleCommand(cmd) {
       case "a11y_tree":
       case "submit_guard":
       case "submit_prompt":
+      case "dialog":
         result = await MonoAgentCommands.handle(cmd.type, params);
         break;
       default:
@@ -953,11 +990,40 @@ async function handleCommand(cmd) {
 // Tab operations
 // ---------------------------------------------------------------------------
 
-async function createTab({ url, active = true }) {
-  const tab = await chrome.tabs.create({ url, active });
-  // Wait for the tab to finish loading
-  await waitForTabComplete(tab.id);
-  return { tabId: tab.id, url: tab.url };
+/**
+ * createTab opens url in a new tab. watch records its console and network
+ * from the first request while loading the page only once: the tab is made
+ * blank, watched, and only then sent to url (a one-time link must not be
+ * spent on a load nobody records). watched says whether the watch is on.
+ */
+async function createTab({ url, active = true, watch = false }) {
+  if (!watch) {
+    const tab = await chrome.tabs.create({ url, active });
+    // Wait for the tab to finish loading
+    await waitForTabComplete(tab.id);
+    return { tabId: tab.id, url: tab.url };
+  }
+  const tab = await chrome.tabs.create({ url: "about:blank", active });
+  let watched = false;
+  try {
+    await waitForLoad({ tabId: tab.id });
+    MonoAgentCommands.touch(tab.id);
+    try {
+      await MonoAgentCommands.handle("watch_tab", { tabId: tab.id, on: true });
+      watched = true;
+    } catch (err) {
+      console.warn("[monoagent] watching a new tab:", err.message);
+    }
+    const loaded = waitForTabComplete(tab.id);
+    loaded.catch(() => {}); // awaited below; a failed update must not leave it unhandled
+    await chrome.tabs.update(tab.id, { url });
+    await loaded;
+  } catch (err) {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    throw err;
+  }
+  const now = await chrome.tabs.get(tab.id);
+  return { tabId: now.id, url: now.url, watched };
 }
 
 async function closeTab({ tabId }) {
@@ -1425,10 +1491,21 @@ async function sendToContent(tabId, cmd) {
 
   // A tab opened before the extension was reloaded or updated has no content
   // script listening: put it in once and ask again (see bridge_resilience.js).
-  return MonoResilience.withReinject(
+  const answer = MonoResilience.withReinject(
     () => sendToContentOnce(tabId, cmd),
     () => chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }),
   );
+  // A click that opens a dialog is not answered until the dialog is: say so at once.
+  const dialog = MonoAgentWatch.nextDialog(tabId);
+  const stopped = dialog.promise.then((d) => {
+    throw new Error(`dialog_open: the page opened a ${d.type} dialog while ${cmd.type} ran, and is stopped until it is answered`);
+  });
+  try {
+    return await Promise.race([answer, stopped]);
+  } finally {
+    dialog.cancel();
+    answer.catch(() => {}); // the dialog's answer came first
+  }
 }
 
 function sendToContentOnce(tabId, cmd) {

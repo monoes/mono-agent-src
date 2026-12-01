@@ -10,6 +10,20 @@
       "type": "text"
     },
     {
+      "help": "Use this open tab instead of a new one (monoagentcli browser tabs): nothing is navigated and the tab is not closed. It must be on the start URL's site.",
+      "key": "tab_id",
+      "label": "Existing Tab",
+      "required": false,
+      "type": "number"
+    },
+    {
+      "help": "Leave the tab the run opened open; the output's tab_id names it for the next step or browser command.",
+      "key": "keep_tab",
+      "label": "Keep Tab Open",
+      "required": false,
+      "type": "boolean"
+    },
+    {
       "help": "What to achieve in plain language — include every value to enter. The run stops at DONE or BLOCKED.",
       "key": "goal",
       "label": "Goal",

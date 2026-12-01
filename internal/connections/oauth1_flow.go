@@ -92,13 +92,7 @@ func RunOAuth1Flow(ctx context.Context, cfg OAuth1Config, consumerKey, consumerS
 	}()
 	defer func() { _ = srv.Shutdown(context.Background()) }()
 
-	fmt.Printf("→ Opening browser: %s\n", authURL)
-	if err := oauth1Browser(authURL.String()); err != nil {
-		fmt.Printf("→ Could not open browser automatically. Please open this URL manually:\n  %s\n", authURL)
-	}
-	if progress != nil {
-		progress("Waiting for you to authorize in the browser…", "info")
-	}
+	authorize(authURL.String(), oauth1Browser, progress)
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -393,14 +393,19 @@ func (d Deps) newHILApproveCmd() *cobra.Command {
 
 func (d Deps) newHILRejectCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "reject <id>",
-		Short:   "Reject a pending Human-in-Loop item (the workflow errors out)",
-		Example: `  monoagentcli hil reject 1a2b3c4d`,
-		Args:    cobra.ExactArgs(1),
+		Use:   "reject <id>",
+		Short: "Reject a pending Human-in-Loop item (the workflow errors out)",
+		Example: `  monoagentcli hil reject 1a2b3c4d
+  monoagentcli hil reject 7c1e --note "too pushy, drop the second paragraph"`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			args[0] = d.fullHILID(args[0])
 			if done, err := d.approveIfSend(cmd, args[0], false, ""); done {
 				return err
+			}
+			if cmd.Flags().Changed(noteFlag) {
+				// Nothing else has a place to keep it: refused, not dropped.
+				return d.InvalidInput("--note goes with a send item; HIL item %q is not one", args[0])
 			}
 			if done, err := d.decideIfBrowserSubmit(cmd, args[0], false); done {
 				return err
@@ -422,6 +427,7 @@ func (d Deps) newHILRejectCmd() *cobra.Command {
 		},
 	}
 	addIfDigest(cmd)
+	cmd.Flags().String(noteFlag, "", noteUsage+" (send items only)")
 	return cmd
 }
 

@@ -270,7 +270,11 @@ The desktop app does everything through these commands; they are equally usable 
 - **Workflows:**
   - `workflow save` creates or replaces a workflow from the editor's document on stdin.
   - `workflow execution <id>` shows run detail with redacted items; a WAITING run
-    lists its resume or reply URLs (`waiting_for` in --json).
+    lists its resume or reply URLs (`waiting_for` in --json). `--node`,
+    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head
+    (agents' MCP and HTTP views: keys only),
+    and `--node <node> --item <n> [--offset --limit --field]` reads it whole
+    (MCP `workflow_output`), masked the same way.
   - `workflow cancel <execution-id>` stops the recorded process (never the daemon), marks the run cancelled and rejects its pending HIL items. It leaves a finished run alone.
   - `workflow retry <execution-id> [--json] [--timeout]` runs a finished execution again with its trigger data (a new execution, current workflow version) and waits like `workflow run`. A queued, running or waiting execution, or one an org started, is refused (exit 3).
   - `workflow evaluate <id> [--dataset <table>] [--timeout] [--json]` runs an n8n-style evaluation: one execution per row of the dataset its `trigger.evaluation` node names (a data table or a Google Sheet), where `core.evaluation` nodes record each case's inputs, outputs (written back into the row) and metrics; the run keeps each metric's mean. A run that cannot start (no evaluation trigger, no setMetrics node, no rows) is stored with its error code and exits 1. `workflow evaluations <id> [--run <run-id>]` lists past runs or shows one with its cases. A manual run never fires `trigger.evaluation`.
@@ -287,7 +291,9 @@ The desktop app does everything through these commands; they are equally usable 
   - `profile list|get|create [--root-dir] [--icon]`
   - `profile folder <id>`, `profile move [--check] <id> <dir>` (moves images and documents) and `profile projects`
   - `profile documents list|get|capture|index|rm`, and `profile documents sync`, which scans the profile folder and reconciles documents
-  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
+  - `profile search-knowledge "<query>" [--limit N] [--tag T] [--source documents|captures]` ranks passages, each with its document id; `profile search-memory "<query>"` searches the knowledge graph (people, messages, media, run outcomes)
+  - `profile documents capture <id> --part readable|summary|transcript|meta|screenshot [--offset N] [--limit N]` reads one section of a capture (characters; `next_offset` says where the rest starts), without the inlined screenshot
+  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before; `--documents` adds the other documents (uploads, saved and discovered files). The `save_document` tool indexes what it saves. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
 - **Chat:**
   - `chat history list|show|create|turns|turn|events|delete|finish|refused|reconcile`, scoped to the profile named by `--profile` (`reconcile` sweeps every profile).
   - `chat history create --runtime R [--model M] [--workflow W] [--mode coder --cwd DIR|--coder-root|--new-workspace]` makes a conversation (coder mode: see "Coder mode" below), `chat history turns <conv> [--cursor] [--limit]` pages its turns, and `chat history events <conv> <turn> [--after-seq N] [--limit N]` returns the events with the turn's status.
@@ -701,17 +707,31 @@ dangerous calls.
 **Read-only, always exposed:**
 
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
-  `workflow validate --json`, with `issues[]`), `workflow_status`
+  `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
+  `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
+  whole, a page at a time; it arms the injection gate)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one
   workflow or all), `workflow_template_list`, `workflow_template_show` (bundled
   workflow templates; `template_list` below is message templates)
+- `connection_list`, `connection_for_node` (the profile's connections, no
+  credentials; `connection_test` and `connection_resources` use one at its
+  service and need mutations allowed)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
-  description for values), `node_schema`
-- `hil_list`
-- `vault_item_list`, `vault_item_get_path`, `profile_document_search`
+  description for values — and `search`, words found in the type or title),
+  `node_schema`
+- `hil_list` (pending items; a send's item adds `kind` and who it goes to),
+  `hil_get` (one item in any state), `hil_sends` (send items by `state` or
+  `prepared_by`, newest first): what became of a send, without deciding it.
+  Reading items (and a session task's artifacts in `task_get`) counts as
+  untrusted content for the session
+- `vault_item_list`, `vault_item_get_path`, `profile_document_search` (`limit`,
+  `tags`, `source`; each passage names its document id), `document_list`,
+  `document_get` (text in sections; a capture's parts), `memory_search` (the
+  knowledge graph). Reading documents or the graph counts as untrusted content
+  for the session; reply tokens and secrets are hidden
 - `secret_list` (metadata only — no tool returns a secret; `api_key_create`,
   `api_key_update` and `api_key_revoke` change no key, below).
   Printing a decrypted secret is the operator's only
@@ -789,6 +809,14 @@ dangerous calls.
   or a saved session implements `workflow.LiteralConfigResolver`; one whose
   config fields decide where a saved connection's secret goes (a relay, an
   instance, a base URL, brokers) implements `workflow.CredentialDestinations`.
+  A step nobody approved also takes only a connection of its node's service
+  (`workflow.CheckCredentialPlatform`; a node that decides it from its config
+  implements `workflow.CredentialPlatforms`), and `connect resources`, a
+  Sheets dataset, an app webhook and `people messages compose` refuse another
+  platform's connection whoever asks (`Connection.CheckPlatform`). A new
+  function that takes hold of a saved credential fails
+  `internal/connections/credential_use_lint_test.go` until it is listed with
+  its guard.
   Such a field comes from the connection when the connection names it.
   Otherwise it must be written in an approved workflow
   (`internal/noderegistry/credential_hosts_test.go` fails for a host-like
@@ -875,16 +903,29 @@ existing MCP client config that relies on them.
   `wait_through_subworkflows: true` it waits through that pause, as the server
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
+  `workflow_cancel` (stops no process; refused while the run holds a review
+  only the user decides) and `workflow_retry` (active workflows only, an
+  agent's run) control a run.
+  `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
+  inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
+  (`daemon_running` in the result), so it outlives the server; such a run uses
+  no browser (a browser step is refused, its sub-workflows and error workflow
+  included). `notifications/cancelled` ends a call's wait, not the run, and
+  does not stop any other call that changes something.
 - authoring, each the same steps as its command: `workflow_connect` /
   `workflow_disconnect` (`workflow connect|disconnect`), `workflow_node_update`
   (config replace, or `merge: true`) / `workflow_node_delete` (`workflow node
   set|remove`), `workflow_save` (create or replace a whole workflow document,
   `workflow save`), `workflow_template_instantiate` (a new inactive workflow
   from a template, `workflow templates use`)
+  Each authoring tool answers with `issues[]` for what it wrote.
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
-  no hidden file of the home)
+  no hidden file of the home). Both resolve the config as a workflow step
+  does (`workflow.ResolveStep`): expressions (`$json` is the first input
+  item; `$node[...]` is empty), `execute_once[_per_item]`, `@img-` and
+  `@secret:` references under the rules above
 - `workflow_generate`, the MCP side of `monoagentcli workflow generate
   "<description>" [--runtime auto|claude|codex|...] [--model M] [--name N]
   [--max-attempts N] [--no-save]`: a local AI agent (monomind) writes the
@@ -900,7 +941,8 @@ existing MCP client config that relies on them.
   be combined with `--api-only`, `--tasks-only` or `--grant`
 - `hil_approve`, `hil_reject`
 - `secret_add`, `secret_update`, `secret_delete`
-- `person_upsert`, `person_delete`
+- `person_upsert` (changes only the fields passed), `person_delete`
+- `document_save` (a new text file in the profile's `docs/`, indexed for search)
 - `org_create`, `org_role_add`, `org_role_update`,
   `org_role_set_reports_to`, `org_role_remove`, `org_reload`
 - `org_automation_add`, `org_grant_set`, `org_autonomy_set` (the last two only
@@ -4005,7 +4047,11 @@ warn when the installed monomind lacks them. Offline copy:
 extension, in any profile that has it attached: tabs, clicks and typing,
 screenshots, console and network reads, the accessibility tree, an
 element's styles, design tokens and source file, pixel diffs, responsive
-sweeps, and `browser pick` to have the user point at an element.
+sweeps, and `browser pick` to have the user point at an element. Pages are
+read with `text|html|attr|count` and `observe` (numbered elements, then
+`--ref`): visible content only, secrets masked, untrusted data. `press`
+(Enter, Space) and `dialog accept` wait for approval where a submit would,
+and on a real site `press` sends an agent no real Enter, Space or chord.
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
@@ -4411,6 +4457,14 @@ Human-in-Loop item stays open to agents. A new item records the decision
 either way (`"outbound"` in its node config); one queued before that was
 recorded counts as one that sends, whatever comes after it, so it is the
 user's until decided.
+
+An agent's `people messages compose|reply` is queued the same way. With
+`--json` it exits 0 with `{"queued":true,"sent":false,"hil_id":...,
+"state":"pending"}`; without `--json`, and in a process a workflow step
+started, it exits non-zero and names the item. Either way nothing was sent. `send-draft` still fails when held. When the user rejects a send they
+may say why (`hil reject <id> --note "..."` or `hil resolve <id> --reject
+--note "..."`, at most 2000 characters, send items only); the note is on the
+item (`hil show`, MCP `hil_get`).
 
 The same goes for a reply link a waiting node is answered through (a
 `sendAndWait` message's Approve/Disapprove or form link, `core.wait`'s resume

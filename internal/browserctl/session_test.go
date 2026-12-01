@@ -57,9 +57,13 @@ func TestAgentOpenTabGoesIntoItsGroupAndIsWatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"create_tab", "page_info", "tab_group", "watch_tab", "read_console", "read_network", "reload", "page_info"}
+	// One load: the extension watches the tab before it sends it to the page.
+	want := []string{"create_tab", "page_info", "tab_group"}
 	if got := f.Types(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("commands = %v, want %v", got, want)
+	}
+	if watch, _ := f.Calls()[0].Params["watch"].(bool); !watch || s.MissedFirstLoad() {
+		t.Fatalf("create_tab params = %v, missed %v", f.Calls()[0].Params, s.MissedFirstLoad())
 	}
 	tab, _ := f.Tab(id)
 	if tab.GroupTitle != "Coder · Agent" {
@@ -79,7 +83,7 @@ func TestAgentOpenTabGoesIntoItsGroupAndIsWatched(t *testing.T) {
 func TestConsoleStartsAtTheLastLoad(t *testing.T) {
 	setEnv(t, true)
 	f := browserctltest.New()
-	newest := 4 // the first load's messages, replayed when the watch starts
+	newest := 4 // the first load's messages
 	f.On(extension.CmdReadConsole, func(c *extension.Command) (any, error) {
 		since, _ := c.Params["since"].(int)
 		entries := []any{}
@@ -92,8 +96,14 @@ func TestConsoleStartsAtTheLastLoad(t *testing.T) {
 	if _, err := s.OpenTab("http://localhost:3000/", ""); err != nil {
 		t.Fatal(err)
 	}
-	newest = 6 // the reload logs two
 	s2, _ := browserctl.Open(browserctl.Options{Profile: "p1", Sender: f})
+	if first, _, err := s2.Console(-1, nil, 0); err != nil || len(first) != 4 {
+		t.Fatalf("console of the first load = %+v, %v", first, err)
+	}
+	if err := s2.Reload(false); err != nil {
+		t.Fatal(err)
+	}
+	newest = 6 // the reload logs two
 	got, next, err := s2.Console(-1, nil, 0)
 	if err != nil || len(got) != 2 || got[0].Seq != 5 || next != 6 {
 		t.Fatalf("console since the load = %+v next %d, %v", got, next, err)
@@ -465,5 +475,37 @@ func TestWriteScreenshot(t *testing.T) {
 	c, err := browserctl.WriteScreenshot(dir, "out/x.png", shot)
 	if err != nil || c != filepath.Join(dir, "out", "x.png") {
 		t.Fatalf("--out path %s, %v", c, err)
+	}
+}
+
+// An extension older than the watched open answers without "watched": the tab
+// is watched after its one load, never loaded a second time.
+func TestAnOlderExtensionsNewTabIsWatchedWithoutASecondLoad(t *testing.T) {
+	setEnv(t, true)
+	f := browserctltest.New()
+	f.On(extension.CmdCreateTab, func(c *extension.Command) (any, error) {
+		id := f.AddTab(c.Params["url"].(string), "", true)
+		return map[string]any{"tabId": id}, nil
+	})
+	s, _ := browserctl.Open(browserctl.Options{Profile: "p1", NoTab: true, Sender: f})
+	if _, err := s.OpenTab("http://localhost:3000/reset", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"create_tab", "page_info", "tab_group", "watch_tab"}
+	if got := f.Types(); !reflect.DeepEqual(got, want) || !s.MissedFirstLoad() {
+		t.Fatalf("commands = %v (missed %v), want %v", got, s.MissedFirstLoad(), want)
+	}
+}
+
+// A person's tab is not watched.
+func TestAPersonsNewTabIsNotWatched(t *testing.T) {
+	setEnv(t, false)
+	f := browserctltest.New()
+	s, _ := browserctl.Open(browserctl.Options{Profile: "p1", NoTab: true, Sender: f})
+	if _, err := s.OpenTab("https://example.com/", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, asked := f.Calls()[0].Params["watch"]; asked || s.MissedFirstLoad() {
+		t.Fatalf("create_tab params = %v", f.Calls()[0].Params)
 	}
 }

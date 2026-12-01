@@ -124,7 +124,10 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	var structured json.RawMessage
 	var err error
 	if s.opts.Grant != "" {
-		result, err = s.callGrantTool(withMeta(ctx, params.Meta), params.Name, params.Arguments)
+		// A grant's tools run automations: a cancellation does not cut one off.
+		grantCtx, done := uncancelled(ctx)
+		defer done()
+		result, err = s.callGrantTool(withMeta(grantCtx, params.Meta), params.Name, params.Arguments)
 	} else {
 		result, structured, err = callToolResult(withProgress(ctx, params.Meta), s, params.Name, params.Arguments)
 	}

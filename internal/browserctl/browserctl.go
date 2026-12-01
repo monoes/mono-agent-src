@@ -116,6 +116,8 @@ type Session struct {
 	blankTab bool
 	// pinOrigin: see Options.PinOrigin.
 	pinOrigin string
+	// missedFirstLoad: see MissedFirstLoad.
+	missedFirstLoad bool
 }
 
 // Open finds the bridge and the browser, and unless o.NoTab the tab, which

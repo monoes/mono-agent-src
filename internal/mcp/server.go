@@ -171,6 +171,10 @@ type Server struct {
 	// epoch counts closeRuntime calls, under rtMu (see runtimeAt).
 	epoch uint64
 
+	// calls is the tool calls in flight, which a client may cancel
+	// (cancel_request.go).
+	calls inflight
+
 	// refusals rate-limits and tracks the ledger rows of never-served
 	// grant-mode names (grant_refusal.go).
 	refusals refusalLog
@@ -288,10 +292,17 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	handlerCtx := withNotifier(serveCtx, notify)
 	dispatch := func(line []byte) {
+		lineCtx, done, handled := s.calls.admit(handlerCtx, line)
+		if handled {
+			return
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp := s.handleLine(handlerCtx, line)
+			resp := s.handleLine(lineCtx, line)
+			if done != nil && done() {
+				return // cancelled: the client expects no response
+			}
 			if resp == nil {
 				return
 			}

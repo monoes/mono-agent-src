@@ -94,6 +94,12 @@ func (b *Browser) Setup(width, height int) error {
 	}); err != nil {
 		return err
 	}
+	return b.EmulateFocus()
+}
+
+// EmulateFocus keeps rAF running while the tab is in the background, leaving
+// its viewport as it is: for a tab that is not the driver's own.
+func (b *Browser) EmulateFocus() error {
 	_, err := b.page.CDP("Emulation.setFocusEmulationEnabled", map[string]interface{}{"enabled": true})
 	return err
 }
