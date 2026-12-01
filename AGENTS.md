@@ -924,7 +924,7 @@ existing MCP client config that relies on them.
   An agent changes or deletes no active workflow, here or on the command line:
   the workflow store refuses a change without the user's approval
   (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`), and a
-  delete of any workflow the user approved
+  delete or version prune of any workflow the user approved
   (`workflow.ErrApprovedWorkflow`, `approved_delete.go`). A file edit outside
   the store that changes what an active workflow runs switches it off
   (`file_switch_off.go`; `notice` in `workflow list` and `get`).

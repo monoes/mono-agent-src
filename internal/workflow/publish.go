@@ -266,6 +266,11 @@ func (h *HybridWorkflowStore) publishOnce(ctx context.Context, p Publication) (*
 	default:
 		return nil, ErrPublicationBusy
 	}
+	if p.Kind != PubDelete {
+		if err := keepApprovedDefinition(ctx, tx, p.WorkflowID); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := h.plan(ctx, tx, p)
 	if err != nil {
 		return nil, err

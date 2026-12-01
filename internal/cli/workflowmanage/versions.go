@@ -168,7 +168,8 @@ func (d Deps) newVersionsPruneCmd() *cobra.Command {
 		Use:   "prune <workflow-id> | --all",
 		Short: "Delete all but the newest --keep versions of a workflow (or of every workflow with --all)",
 		Long: "Versions an unfinished (queued, running or waiting) execution is pinned to are " +
-			"always kept, whatever --keep says.",
+			"always kept, whatever --keep says. Only your own terminal and the app prune a workflow " +
+			"that is active or that you approved: an agent's prune of one, --all included, changes nothing.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) == 1) {
@@ -196,10 +197,18 @@ func (d Deps) newVersionsPruneCmd() *cobra.Command {
 				}
 				ids = []string{args[0]}
 			}
+			// The user's prune carries their approval. Anyone else's is refused before it touches
+			// anything when one of the workflows is the user's to prune.
+			actx := operator.ApprovingContext(ctx)
+			for _, id := range ids {
+				if err := workflow.RefuseVersionPrune(actx, db.DB, id); err != nil {
+					return err
+				}
+			}
 			deleted := map[string]int64{}
 			var total int64
 			for _, id := range ids {
-				n, err := store.PruneWorkflowVersions(ctx, id, keep)
+				n, err := store.PruneWorkflowVersions(actx, id, keep)
 				if err != nil {
 					return err
 				}
