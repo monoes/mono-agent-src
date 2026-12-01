@@ -348,9 +348,11 @@ func ResubmitPage(p *extension.ExtensionPage, f FormSummary) error { return resu
 // dispatch (form.submit() needs none: the guard's page half never sees it from
 // here).
 //
-// A failure wrapping ErrNotSent is one where neither a submit nor a click
-// reached the page. Once one did, no failure wraps it (*MaybeSentError): the
-// approval is used up, so that one approval reaches the page at most once.
+// A failure wrapping ErrNotSent is one decided before anything of the replay
+// touched the page. A scroll, the pointer moving, the focus moving, the click
+// or the submit are the page's code running: after any of them no failure
+// wraps it (*MaybeSentError) and the approval is used up, so that one approval
+// reaches the page at most once.
 func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect string) error {
 	if f.Submitter == "" && f.Selector == "" {
 		return fmt.Errorf("%w: the held submit recorded neither its submit control nor its form, so it cannot be repeated", ErrNotSent)
@@ -387,13 +389,11 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		return fmt.Errorf("%w: %v", ErrNotSent, err)
 	}
 	w := &replayWatch{p: p, ctxID: ctxID, before: before, seen: seen}
-	// unclear is a scripted submit whose evaluation did not say what it did.
+	// unclear is an evaluation that did not say what it did: it may have
+	// submitted, or scrolled.
 	unclear := func(why string) error {
 		reclose()
-		if scripted {
-			return &MaybeSentError{Why: why}
-		}
-		return fmt.Errorf("%w: %s", ErrNotSent, why)
+		return &MaybeSentError{Why: why}
 	}
 	// As the user's own act: a form that opens a new window may open it.
 	res, err := evalAsUser(p, ctxID, triggerScript(f, expect))
@@ -412,6 +412,7 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		Invalid  bool   `json:"invalid"`
 		Dialog   bool   `json:"dialog"`
 		Missing  string `json:"missing"`
+		Touched  bool   `json:"touched"`
 	}
 	_ = json.Unmarshal(raw, &out)
 	switch {
@@ -440,6 +441,8 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 	case out.Disabled:
 		reclose()
 		return fmt.Errorf("%w: the submit control is disabled, so the page would ignore a click", ErrNotSent)
+	case out.Covered && out.Touched:
+		return unclear("another element covers the submit control once it was scrolled into view, so it was not clicked")
 	case out.Covered:
 		reclose()
 		return fmt.Errorf("%w: another element covers the submit control", ErrNotSent)
@@ -457,18 +460,20 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		_, err := p.CDP("Input.dispatchMouseEvent", ev)
 		return err
 	}
-	abort := func(err error) error {
+	// From here on the page's code has the pointer: nothing hands the
+	// approval back.
+	abort := func(why string) error {
 		w.end()
 		reclose()
-		return err
+		return &MaybeSentError{Why: why}
 	}
 	if err := mouse("mouseMoved"); err != nil {
-		return abort(fmt.Errorf("%w: moving to the submit control: %v", ErrNotSent, err))
+		return abort(fmt.Sprintf("moving to the submit control reported an error (%v)", err))
 	}
 	// The move can open a menu or shift the page: check once more, right
 	// before the press.
 	if v, err := evalIn(p, ctxID, recheckJS); err != nil {
-		return abort(fmt.Errorf("%w: checking the submit control before the click: %v", ErrNotSent, err))
+		return abort(fmt.Sprintf("the submit control could not be checked before the click (%v), so it was not clicked", err))
 	} else {
 		raw, _ = json.Marshal(v)
 		var again struct {
@@ -479,25 +484,25 @@ func resubmit(p *extension.ExtensionPage, f FormSummary, frameID int, expect str
 		_ = json.Unmarshal(raw, &again)
 		switch {
 		case again.Changed:
-			return abort(&SubmitChangedError{What: "what the form would send"})
+			return abort("what the form would send changed as the pointer moved to the control, so it was not clicked")
 		case again.Covered:
-			return abort(fmt.Errorf("%w: another element now covers the submit control", ErrNotSent))
+			return abort("another element covered the submit control as the pointer moved to it, so it was not clicked")
 		case !again.OK:
-			return abort(fmt.Errorf("%w: the page did not answer the pre-click check (%s)", ErrNotSent, raw))
+			return abort(fmt.Sprintf("the page did not answer the pre-click check (%s), so it was not clicked", raw))
 		}
 	}
 	// Only now: nothing the move set off may use it.
 	if err := allow(); err != nil {
-		return abort(err)
+		return abort(fmt.Sprintf("the submit could not be let through (%v), so it was not clicked", err))
 	}
 	// From the press on, the page's code has had the click.
 	if err := mouse("mousePressed"); err != nil {
 		_ = mouse("mouseReleased") // never leave the button held down
-		return abort(&MaybeSentError{Why: fmt.Sprintf("the mouse press reported an error (%v)", err)})
+		return abort(fmt.Sprintf("the mouse press reported an error (%v)", err))
 	}
 	if err := mouse("mouseReleased"); err != nil {
 		if err = mouse("mouseReleased"); err != nil {
-			return abort(&MaybeSentError{Why: fmt.Sprintf("the mouse button was pressed on the submit control but could not be released (%v)", err)})
+			return abort(fmt.Sprintf("the mouse button was pressed on the submit control but could not be released (%v)", err))
 		}
 	}
 	err = w.clicked()

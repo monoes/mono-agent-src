@@ -333,29 +333,15 @@ const triggerJS = `/*mono:trigger*/(() => {` + formLibJS + reactionLibJS + `
   }
   if (ctl.disabled || (ctl.matches && ctl.matches(":disabled")) || ctl.getAttribute("aria-disabled") === "true") return { disabled: true };
   if (form && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") && refused(ctl)) return { invalid: true };
-  // The press moves the focus to the control. It moves here first, so that
-  // what the page changes as the focus leaves (an editor's blur) is seen
-  // before anything is pressed.
-  const had = document.activeElement;
-  const leaving = !!had && had !== document.body && had !== ctl && !ctl.contains(had);
-  if (leaving) {
-    ctl.focus({ preventScroll: true });
-    if (document.activeElement === had) had.blur();
-  }
-  let x = 0, y = 0;
-  const aim = () => {
-    ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-    const r = ctl.getBoundingClientRect();
-    x = Math.round(r.left + r.width / 2);
-    y = Math.round(r.top + r.height / 2);
-  };
+  // Nothing here takes the focus: that happens with the press, and whatever
+  // the page does then has had the approval. A scroll is the page's to see
+  // too, so a refusal after one is answered as touched.
+  const was = ctl.getBoundingClientRect();
+  ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const r = ctl.getBoundingClientRect();
+  const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
   const covered = () => { const top = document.elementFromPoint(x, y); return !top || !(ctl === top || ctl.contains(top)); };
-  aim();
-  // A toolbar shown only while its editor has the focus (which its own press
-  // keeps): the focus goes back.
-  if (covered() && leaving) { had.focus({ preventScroll: true }); aim(); }
-  if (covered()) return { covered: true };
-  if (EXPECT && digestOf(form, ctl) !== EXPECT) return { changed: true };
+  if (covered()) return { covered: true, touched: r.left !== was.left || r.top !== was.top };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   // The watch ends by itself, so a run that dies leaves no page that

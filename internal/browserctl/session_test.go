@@ -363,7 +363,8 @@ func TestResubmitStopsAClickWhoseFormChangedBeforeIt(t *testing.T) {
 
 // The check right before the press stops a click when the form changed or
 // something moved over the control after the mouse moved there: the button is
-// never pressed, the watch is taken down and the guard is never opened.
+// never pressed, the watch is taken down and the guard is never opened. The
+// pointer had moved there, so the approval stays used.
 func TestResubmitChecksAgainBeforePressing(t *testing.T) {
 	for name, fp := range map[string]*browserctltest.FormPage{
 		"form changed":  {Selector: "#f", Drifts: true, Fields: []browserctl.FormField{{Name: "q", Value: "hi"}}},
@@ -371,8 +372,8 @@ func TestResubmitChecksAgainBeforePressing(t *testing.T) {
 	} {
 		f, s, it := resubmitSetup(t, fp)
 		err := s.Resubmit(it)
-		var changed *browserctl.SubmitChangedError
-		if !errors.Is(err, browserctl.ErrNotSent) && !errors.As(err, &changed) {
+		var maybe *browserctl.MaybeSentError
+		if !errors.As(err, &maybe) || errors.Is(err, browserctl.ErrNotSent) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		for _, c := range f.Calls() {

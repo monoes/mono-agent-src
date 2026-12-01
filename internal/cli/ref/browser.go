@@ -246,8 +246,9 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   lets exactly that submit through, if the tab still shows the same page and
   the same form contents, made the way the page made it (a click, form.submit()
   or requestSubmit()). One approval reaches the page at most once. It is kept
-  only when neither a submit nor a click reached the page (an empty required
-  field, a changed form); after that it is used up, and an unclear outcome fails
+  only when refused before anything touched the page (an empty required field,
+  a changed form); a scroll, the pointer or the focus moving, the click or the
+  submit use it up, and an unclear outcome fails
   with submit_may_have_been_sent (new_hil_ids: the attempts the page made
   since, each its own item). Identical attempts share one item; several
   different ones are listed in hil_ids. When a script submitted one form with

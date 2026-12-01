@@ -30,8 +30,8 @@ window.watch = (id, onFocus, onBlur) => {
 };
 const el = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content; };
 // The widgets: what an editor puts in around the caret, none of it content.
-window.furnish = (ed, p) => p.append(el('<img alt="" class="ProseMirror-separator" data-w><br class="ProseMirror-trailingBreak" data-w>' +
-  '<span class="caret-widget" data-w></span>' + String.fromCodePoint(0x200b) + '<img data-w>'));
+window.furnish = (ed, p) => p.append(el('<img alt="" class="ProseMirror-separator" data-w>' +
+  '<span class="caret-widget" data-w></span>' + String.fromCodePoint(0x200b) + '<img data-w><br class="ProseMirror-trailingBreak" data-w>'));
 window.strip = (ed, p) => { p.querySelectorAll("[data-w]").forEach((n) => n.remove()); p.normalize();
   p.lastChild.nodeValue = p.lastChild.nodeValue.replace(String.fromCodePoint(0x200b), ""); };
 </script>`
@@ -80,24 +80,56 @@ func TestE2EAnEditorsWidgetsDoNotChangeWhatWasApproved(t *testing.T) {
 	}
 }
 
-// A draft the editor changes as it loses the focus is seen before the press:
-// nothing is pressed, and the approval is kept.
-func TestE2EADraftChangedBeforeThePressKeepsTheApproval(t *testing.T) {
-	for name, where := range map[string][2]string{"beside the editor": {"send", "ed"}, "in a form": {"fsend", "fed"}} {
-		t.Run(name, func(t *testing.T) {
-			bt, page, id := newEditorTest(t, where[0], where[1], `(ed, p) => p.prepend("rewritten: ")`)
-			if id == "" {
-				return
-			}
-			approve(t, bt, id)
-			page.Eval(`window.pressed = 0; window.addEventListener("mousedown", () => window.pressed++, true)`)
-			out, err := bt.run("submit", "--hil", id)
-			time.Sleep(200 * time.Millisecond)
-			it, _ := browserctl.GetSubmitItem(t.Context(), bt.db().DB, "default", id)
-			if jsonCode(err) != "submit_changed" || page.Sends() != 0 || it.Status != "approved" || page.Eval("window.pressed") != float64(0) {
-				t.Errorf("%v %s: sends %d, approval %s, pressed %v", err, out, page.Sends(), it.Status, page.Eval("window.pressed"))
-			}
-		})
+// Taking the focus is the page's code running: whatever it changes then, the
+// approval is used, and running it again sends nothing more.
+func TestE2EAChangeAsTheFocusLeavesUsesTheApproval(t *testing.T) {
+	for name, tc := range map[string]struct {
+		onBlur string
+		sends  int
+	}{
+		"a draft rewritten":       {`(ed, p) => p.prepend("rewritten: ")`, 0},
+		"sent, cleared, restored": {`(ed, p) => { send(); const was = p.textContent; p.textContent = ""; setTimeout(() => { p.textContent = was; }, 100); }`, 1},
+	} {
+		for where, ids := range map[string][2]string{"beside the editor": {"send", "ed"}, "in a form": {"fsend", "fed"}} {
+			t.Run(name+" "+where, func(t *testing.T) {
+				bt, page, id := newEditorTest(t, ids[0], ids[1], tc.onBlur)
+				if id == "" {
+					return
+				}
+				approve(t, bt, id)
+				_, first := bt.run("submit", "--hil", id)
+				time.Sleep(300 * time.Millisecond)
+				page.Eval(`document.getElementById("` + ids[1] + `").focus()`)
+				_, second := bt.run("submit", "--hil", id)
+				time.Sleep(300 * time.Millisecond)
+				it, _ := browserctl.GetSubmitItem(t.Context(), bt.db().DB, "default", id)
+				if jsonCode(first) != "submit_may_have_been_sent" || jsonCode(second) != "submit_consumed" ||
+					page.Sends() != tc.sends || it.Status != "consumed" {
+					t.Errorf("sends %d (want %d), approval %s: %v; %v", page.Sends(), tc.sends, it.Status, first, second)
+				}
+			})
+		}
+	}
+}
+
+// A button whose press keeps the focus in the editor takes it from nothing:
+// what the editor would do on losing it does not happen, and the send is made.
+func TestE2EAPressThatKeepsTheFocusIsMade(t *testing.T) {
+	bt, page := newEditorPage(t)
+	page.Eval(`watch("ed", () => {}, (ed, p) => p.prepend("rewritten: ")); document.getElementById("ed").focus();
+		document.getElementById("send").addEventListener("mousedown", (e) => e.preventDefault())`)
+	id := held(t, bt, page, "click", "#send")
+	if id == "" {
+		return
+	}
+	approve(t, bt, id)
+	out, err := bt.run("submit", "--hil", id)
+	if err != nil || !sent(page, 0) {
+		t.Fatalf("the approved send was not made: %v %s", err, out)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := page.Sends(); n != 1 {
+		t.Errorf("sends %d: %s", n, out)
 	}
 }
 
