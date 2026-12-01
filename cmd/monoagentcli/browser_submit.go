@@ -20,8 +20,8 @@ func newBrowserSubmitCmd(cfg *globalConfig) *cobra.Command {
 			"as a Human-in-Loop item. Once a person approved it (`hil approve <id>` or the Human in\n" +
 			"Loop page), this lets exactly that one submit through on the same tab, made as the page\n" +
 			"made it: the recorded control clicked, or form.submit() or requestSubmit(). One approval\n" +
-			"allows one submit and reaches the page at most once: it is kept only when neither a submit\n" +
-			"nor a click reached the page, else an unclear outcome fails with\n" +
+			"allows one submit and reaches the page at most once: it is kept only when refused before\n" +
+			"anything touched the page (scroll, pointer, focus), else an unclear outcome fails with\n" +
 			"submit_may_have_been_sent. The tab must still be on the approved page (origin and path),\n" +
 			"which an agent may then drive for this submit even if it is not on the allowlist, and the\n" +
 			"form must hold what was approved: a change seen before the click or submit is refused\n" +

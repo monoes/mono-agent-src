@@ -4123,8 +4123,8 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   exactly that submit, once, from the same tab, only while it still shows
   the same page and form contents, made as the page made it (a click,
   `form.submit()` or `requestSubmit()`). One approval reaches the page at
-  most once: it is kept only when neither a submit nor a click reached the
-  page; otherwise an unclear outcome exits **3** with code
+  most once: it is kept only when refused before anything touched the page
+  (scroll, pointer, focus, click or submit); otherwise an unclear outcome exits **3** with code
   `submit_may_have_been_sent` and `new_hil_ids` for the page's new attempts
   (check the page before going on). Identical attempts share one item,
   different ones are listed in `hil_ids`, and values the form no longer holds

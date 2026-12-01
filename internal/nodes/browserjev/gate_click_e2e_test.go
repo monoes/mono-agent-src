@@ -158,6 +158,18 @@ func approvedSendHappensOnce(t *testing.T, ctx context.Context, page *browserctl
 	}
 }
 
+// An icon button named only by its title is a send control too.
+func TestE2EAnAIRunsTitledIconSendWaitsForApproval(t *testing.T) {
+	ctx, page := newSendClick(t)
+	t.Setenv("CLAUDECODE", "1")
+	page.Eval(`const b = document.getElementById("send"); b.title = "Send";
+		b.innerHTML = '<svg width="16" height="16"><path d="M0 0L16 8L0 16z"/></svg>'`)
+	res := sendRun(t, ctx, page, 8)
+	if page.Sends() != 0 || res["status"] != "awaiting_approval" {
+		t.Fatalf("sends %d: %v %v", page.Sends(), res["status"], res["reason"])
+	}
+}
+
 // The person's own run clicks as before.
 func TestE2EAUsersSendClickIsNotHeld(t *testing.T) {
 	ctx, page := newSendClick(t)

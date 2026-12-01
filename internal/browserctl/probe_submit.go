@@ -70,19 +70,31 @@ const formLibJS = `
   // for :hover, :focus or :active, text-transform, generated content and
   // animations change what shows, not what is approved.
   const spaced = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
-  // domText is what an editor holds: its text, hidden parts too, its line and
-  // block breaks, and its images.
+  // domText is what an editor holds: its text, its images and its line and
+  // block breaks, hidden parts too. An editor's own furniture is none of it,
+  // since it comes and goes with the focus: zero-width characters, images
+  // with neither a source nor a text, empty elements (a caret widget) and the
+  // break kept at a block's end.
+  const ZERO_WIDTH = /[\u200b\u2060\ufeff]/g;
   const domText = (root) => {
-    let out = "";
-    const walk = (n) => {
-      if (n.nodeType === 3) { out += n.nodeValue; return; }
-      if (n.nodeType !== 1 || n.tagName === "STYLE" || n.tagName === "SCRIPT") return;
-      if (/^(BR|P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|TABLE|TR|HR)$/.test(n.tagName)) out += "\n<" + n.tagName + ">";
-      if (n.tagName === "IMG") out += "<IMG " + (n.getAttribute("src") || "") + " " + (n.getAttribute("alt") || "") + ">";
-      for (const k of n.childNodes) walk(k);
+    const inside = (n) => {
+      const parts = Array.from(n.childNodes, walk).filter(Boolean);
+      while (parts.length && parts[parts.length - 1] === "<BR>") parts.pop();
+      return parts.join("");
     };
-    for (const k of root.childNodes) walk(k);
-    return out;
+    const walk = (n) => {
+      if (n.nodeType === 3) return String(n.nodeValue).replace(ZERO_WIDTH, "");
+      if (n.nodeType !== 1 || n.tagName === "STYLE" || n.tagName === "SCRIPT") return "";
+      if (n.tagName === "BR") return "<BR>";
+      if (n.tagName === "IMG") {
+        const src = n.getAttribute("src") || n.getAttribute("srcset") || "", alt = n.getAttribute("alt") || "";
+        return src || alt ? "<IMG " + src + " " + alt + ">" : "";
+      }
+      const body = inside(n);
+      if (!body) return "";
+      return /^(P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|TABLE|TR|HR)$/.test(n.tagName) ? "<" + n.tagName + ">" + body : body;
+    };
+    return inside(root);
   };
   // stateOf is what a field holds, for the digest.
   const stateOf = (e) => [e.tagName, String(e.type || ""), e.name || "", e.id || "",
@@ -212,7 +224,24 @@ var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const tag = ctl.tagName;
   const type = (ctl.getAttribute("type") || "").toLowerCase();
   const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-  const says = label.length <= 80 && holdsWord(label);
+  // Each name the control has is judged on its own too: its text, value,
+  // title (all an icon button may say), aria names and alt; those of the icons
+  // and images inside it; and those of the wrappers around a bare icon.
+  const names = [label, ctl.innerText, typeof ctl.value === "string" ? ctl.value : ""];
+  const named = (e) => {
+    names.push(e.getAttribute("title"), e.getAttribute("aria-label"), e.getAttribute("alt"));
+    for (const id of (e.getAttribute("aria-labelledby") || "").split(/\s+/)) {
+      const by = id ? document.getElementById(id) : null;
+      if (by) names.push(by.textContent);
+    }
+  };
+  named(ctl);
+  if (ctl.matches("button,a,input,[role=button]") || !spaced(ctl.textContent)) {
+    for (const e of ctl.querySelectorAll("img,svg,[title],[aria-label]")) named(e);
+    for (const t of ctl.querySelectorAll("svg title")) names.push(t.textContent);
+  }
+  for (let n = ctl.parentElement, i = 0; n && i < 3 && !spaced(n.textContent); n = n.parentElement, i++) named(n);
+  const says = names.some((v) => { const t = spaced(v); return !!t && t.length <= 80 && holdsWord(t); });
   let why = "";
   if ((tag === "INPUT" || tag === "BUTTON") && (type === "submit" || type === "image")) why = "type=submit";
   else if (tag === "BUTTON" && form) why = "a button inside a form";
@@ -304,11 +333,15 @@ const triggerJS = `/*mono:trigger*/(() => {` + formLibJS + reactionLibJS + `
   }
   if (ctl.disabled || (ctl.matches && ctl.matches(":disabled")) || ctl.getAttribute("aria-disabled") === "true") return { disabled: true };
   if (form && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") && refused(ctl)) return { invalid: true };
+  // Nothing here takes the focus: that happens with the press, and whatever
+  // the page does then has had the approval. A scroll is the page's to see
+  // too, so a refusal after one is answered as touched.
+  const was = ctl.getBoundingClientRect();
   ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = ctl.getBoundingClientRect();
   const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
   const covered = () => { const top = document.elementFromPoint(x, y); return !top || !(ctl === top || ctl.contains(top)); };
-  if (covered()) return { covered: true };
+  if (covered()) return { covered: true, touched: r.left !== was.left || r.top !== was.top };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   // The watch ends by itself, so a run that dies leaves no page that

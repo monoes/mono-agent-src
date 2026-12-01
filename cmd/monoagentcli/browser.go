@@ -220,7 +220,10 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var staleRef *browserctl.StaleRefError
 	var waited *browserctl.WaitTimeoutError
 	var noTarget *browserctl.EnterNeedsTargetError
+	var maybe *browserctl.MaybeSentError
 	switch {
+	case errors.As(err, &maybe):
+		return browserCLIError{error: errInvalidInput("%v", maybe), code: "submit_may_have_been_sent"}
 	case errors.As(err, &noMatch):
 		return errNotFound("%s", noMatch.Error())
 	case errors.As(err, &noTarget):
