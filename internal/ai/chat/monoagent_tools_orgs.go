@@ -132,13 +132,6 @@ func (mt *MonoagentTools) createOrg(args string) (string, error) {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
 	root := mt.profileRoot()
-	// A live daemon starts a scheduled org by itself unless monomind first
-	// waits for the user to sign it.
-	if a.Schedule != "" && !orgenv.SigningOn(context.Background(), root) {
-		if err := mt.armingRefusal("create_org with a schedule"); err != nil {
-			return "", err
-		}
-	}
 	release, err := lockOrgRows(root)
 	if err != nil {
 		return "", err

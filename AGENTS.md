@@ -2396,9 +2396,10 @@ event.
 
 - On the CLI, tools are **off unless `--tools` is passed** — plain `chat`
   answers without touching workflows, secrets, or data, and `runs` is a
-  second gate on top of `monoagent`. Without `runs` the turn's shell cannot
-  start anything either (`workflow run|retry|evaluate|activate|templates run`,
-  `node run`, `org run|serve|resume|send|answer`, `org chat send|answer|dismiss`),
+  second gate on top of `monoagent`. Without `runs` the turn's shell reads, stops and builds
+  but starts, arms and wakes nothing (the CLI refuses it every command not in
+  `operator`'s two chat maps; a new command goes into one of them or into
+  `cmd/monoagentcli/testdata/chat_runs_refused.txt`),
   and `set_workflow_active` only switches off. The desktop app's assistant is
   different: Settings › "Assistant tool access" has both toggles (tools,
   and run execution) **on by default**; turning tools off also turns runs

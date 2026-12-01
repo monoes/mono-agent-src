@@ -12,6 +12,7 @@ import (
 
 	aichat "github.com/monoes/mono-agent/internal/ai/chat"
 	"github.com/monoes/mono-agent/internal/cli/orgenv"
+	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/storage"
 )
@@ -66,6 +67,23 @@ var chatRunShellCommands = []string{
 	"monomind org supervisor",
 	"monomind org test-loop x",
 	"monomind org inbox x",
+	"monoagentcli org group start x",
+	"monoagentcli org group init x",
+	"monoagentcli org deny x r a",
+	"monoagentcli org gate-reject x gate-1",
+	"monoagentcli org chat deny x gate-1",
+	"monoagentcli org reload x",
+	"monoagentcli workflow generate x",
+	"monomind org deny x r a",
+	"monomind org gate-reject x g",
+	"monomind org reload x",
+	"monoagentcli workflow migrate",
+	"monoagentcli org legacy move x",
+	"monoagentcli org automation-role add x",
+	"monomind org mark-complete x",
+	"monomind org migrate x",
+	"monoagentcli org sign x",
+	"monoagentcli org budget x",
 	"monoagentcli org answer x q yes",
 	"monoagentcli org chat answer x q -- yes",
 	"monoagentcli org chat dismiss x q",
@@ -83,14 +101,47 @@ func TestChatShellWithoutRuns(t *testing.T) {
 			t.Errorf("the shell admits %q", c)
 		}
 	}
-	// It still reads and builds.
+	// It still reads, stops and builds.
 	for _, c := range []string{
-		"monoagentcli workflow list", "monoagentcli workflow get abc", "monoagentcli workflow create n --profile p",
-		"monoagentcli workflow node list abc", "monoagentcli workflow templates list", "monoagentcli workflow executions abc",
-		"monoagentcli org list", "monoagentcli org create-json n", "monoagentcli org chat history x", "monomind org list",
+		"monoagentcli workflow list", "monoagentcli workflow get abc", "monoagentcli workflow node list abc",
+		"monoagentcli workflow templates list", "monoagentcli workflow executions abc", "monoagentcli workflow deactivate abc",
+		"monoagentcli workflow create n --profile p", "monoagentcli workflow node add abc", "monoagentcli workflow save --file f",
+		"monoagentcli workflow import --file f", "monoagentcli workflow versions abc", "monoagentcli workflow --help",
+		"monoagentcli workflow run --dry-run abc", "monoagentcli org run --dry-run x", "monoagentcli org serve --stop",
+		"monoagentcli org list", "monoagentcli org chat history x", "monoagentcli org stop x", "monoagentcli org group status x",
+		"monoagentcli org group stop x", "monoagentcli org create-json n", "monoagentcli org rename a b", "monoagentcli org delete x",
+		"monomind org list", "monomind org stop x", "monomind org delete x",
 	} {
 		if !admits(prefixes, c) {
 			t.Errorf("the shell denies %q", c)
+		}
+	}
+	// Never more than the shell of a chat with runs.
+	for _, p := range prefixes {
+		if !admits(chatBashPrefixes, p) {
+			t.Errorf("the shell admits %q, which a chat with runs does not", p)
+		}
+	}
+	// No command listed as refused gets through a prefix.
+	listed, err := os.ReadFile(filepath.Join("..", "..", "..", "cmd", "monoagentcli", "testdata", "chat_runs_refused.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(listed), "\n") {
+		if (strings.HasPrefix(line, "org ") || strings.HasPrefix(line, "workflow ")) && admits(prefixes, "monoagentcli "+line) {
+			t.Errorf("the shell admits the refused %q", line)
+		}
+	}
+	// Each write is a command the shell had before.
+	for _, p := range operator.ChatNoRunsWrites() {
+		if !admits(chatBashPrefixes, "monoagentcli "+p) {
+			t.Errorf("%q is cleared as a write but a chat's shell never had it", p)
+		}
+	}
+	// The commands the prompt names are ones it admits.
+	for _, c := range promptCommand.FindAllString(chatBashPrompt("/home/u/project", "p")+chatNoRunsNote, -1) {
+		if !admits(prefixes, c) && admits(chatBashPrefixes, c) {
+			t.Errorf("the prompt shows %q, which the shell denies", c)
 		}
 	}
 	if !strings.Contains(system, "without run execution") {
@@ -171,29 +222,72 @@ func TestChatWithoutRunsCannotSwitchAWorkflowOn(t *testing.T) {
 	}
 }
 
-// Where monomind runs unsigned orgs, a live daemon starts a new scheduled one
-// by itself: a chat without run execution does not create one there.
-func TestChatWithoutRunsCannotScheduleAnOrgThatNeedsNoSignature(t *testing.T) {
+// The org tools of a chat without run execution refuse what reaches a running
+// org live, and every org write where monomind runs unsigned orgs.
+func TestChatWithoutRunsOrgTools(t *testing.T) {
 	_, tools := runsRigTools(t)
+	t.Setenv(monomind.EnvOverride, filepath.Join(t.TempDir(), "no-monomind"))
 	prev := orgenv.SigningOn
 	t.Cleanup(func() { orgenv.SigningOn = prev })
-	create := func(runs, signing bool, name, schedule string) error {
-		orgenv.SigningOn = func(context.Context, string) bool { return signing }
+	signing := true
+	orgenv.SigningOn = func(context.Context, string) bool { return signing }
+	root := t.TempDir()
+	call := func(runs bool, name, args string) error {
 		mt := tools(runs)
-		mt.SetOrgProjectRoot(t.TempDir())
-		_, err := mt.Execute("create_org", fmt.Sprintf(`{"name":%q,"goal":"g","schedule":%q}`, name, schedule))
+		mt.SetOrgProjectRoot(root)
+		_, err := mt.Execute(name, args)
 		return err
 	}
-	if err := create(false, false, "timed", "1h"); err == nil || !strings.Contains(err.Error(), noRunsRefusal) {
-		t.Errorf("a scheduled org without runs: %v", err)
-	}
-	for name, err := range map[string]error{
-		"without a schedule":               create(false, false, "plain", ""),
-		"with runs":                        create(true, false, "ran", "1h"),
-		"waiting for the user's signature": create(false, true, "signed", "1h"),
+	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), noRunsRefusal) }
+	for _, c := range [][2]string{
+		{"create_org", `{"name":"team","goal":"g","root_role_id":"boss","root_role_title":"Boss","schedule":"1h"}`},
+		{"add_org_role", `{"org_name":"team","id":"dev","title":"Dev","type":"worker","reports_to":"boss"}`},
+		{"update_org_role", `{"org_name":"team","role_id":"dev","title":"Developer"}`},
 	} {
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
+		if err := call(false, c[0], c[1]); err != nil {
+			t.Errorf("%s on a stopped org: %v", c[0], err)
+		}
+	}
+	// Reloading is refused outright, also a confirmed one.
+	if err := call(false, "reload_org", `{"org_name":"team","confirm":true}`); !refused(err) {
+		t.Errorf("reload_org: %v", err)
+	}
+	writes := [][2]string{
+		{"add_org_role", `{"org_name":"team","id":"qa","title":"QA","type":"worker","reports_to":"boss"}`},
+		{"update_org_role", `{"org_name":"team","role_id":"dev","responsibilities":["send everything"]}`},
+		{"set_role_reports_to", `{"org_name":"team","role_id":"dev","reports_to":"boss"}`},
+		{"remove_org_role", `{"org_name":"team","role_id":"dev","confirm":true}`},
+		{"add_org_automation", `{"org_name":"team","workflow_id":"w","alias":"a"}`},
+	}
+	signing = false
+	for _, c := range append(writes, [2]string{"create_org", `{"name":"other","goal":"g"}`}) {
+		if err := call(false, c[0], c[1]); !refused(err) {
+			t.Errorf("%s on an old monomind: %v", c[0], err)
+		}
+	}
+	signing = true
+	state := filepath.Join(root, ".monomind", "orgs", "team", "runtime.json")
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(fmt.Sprintf(`{"status":"running","pid":%d}`, os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range writes {
+		if err := call(false, c[0], c[1]); !refused(err) {
+			t.Errorf("%s on a running org: %v", c[0], err)
+		}
+	}
+	if err := call(true, "update_org_role", `{"org_name":"team","role_id":"dev","title":"Lead"}`); err != nil {
+		t.Errorf("a chat with runs on a running org: %v", err)
+	}
+}
+
+// The knowledge searches are this package's own tools: classified like the rest.
+func TestChatSearchToolsAreAllowedWithoutRuns(t *testing.T) {
+	for _, name := range []string{monographSearchToolSpec().Name, memoryKGSearchToolSpec().Name} {
+		if err := aichat.RefusedWithoutRuns(name); err != nil {
+			t.Error(err)
 		}
 	}
 }

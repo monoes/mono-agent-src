@@ -409,6 +409,9 @@ func (mt *MonoagentTools) ExecuteContext(ctx context.Context, name string, args 
 			return "", err
 		}
 	}
+	if err := mt.noRunsGate(ctx, name, args); err != nil {
+		return "", err
+	}
 	switch name {
 	case "list_workflows":
 		return mt.listWorkflows(args)

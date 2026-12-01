@@ -91,6 +91,7 @@ func NewCommand(d Deps) *cobra.Command {
 		newOrgTeardownProfileCmd(env),
 	)
 	requireRoot(cmd, env)
+	guardChatOrgWrites(cmd, env)
 	clicore.CloseAfterRun(cmd, env.Close) // a failing command skips PersistentPostRun
 	return cmd
 }

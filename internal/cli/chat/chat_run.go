@@ -401,7 +401,7 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
 		if !wantRuns {
 			opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
-			systemPromptParts = append(systemPromptParts, chatNoRunsBashPrompt)
+			systemPromptParts = append(systemPromptParts, chatNoRunsNote)
 		}
 	}
 	// Only the EMPTY case gets extra framing. An earlier version also
@@ -436,6 +436,12 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		opts.OnToolCall = func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 			if !pageRead && (name == "monograph_search" || name == "memory_kg_search") {
 				return runKGTool(ctx, bin, name, args, profiledir.MonomindDir(db.DB, profileID))
+			}
+			// A builder tool nobody has cleared is refused like any other.
+			if !wantRuns {
+				if err := aichat.RefusedWithoutRuns(name); err != nil {
+					return "", err
+				}
 			}
 			if canvas != nil {
 				if text, err := canvas.Execute(name, string(args)); err == nil || !strings.HasPrefix(err.Error(), "unknown tool:") {
