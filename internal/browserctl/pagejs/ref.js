@@ -16,5 +16,17 @@
     if (!n) n = e.getAttribute("title") || e.getAttribute("placeholder") || e.getAttribute("name") || "";
     return n.replace(/\s+/g, " ").trim();
   };
+  // boundName is nameOf read from the document alone: :hover and the like
+  // change what shows (innerText), and tooltip scripts move a title aside.
+  const boundName = (e) => {
+    let n = ownName(e);
+    if (!n && !FIELD.has(e.tagName) && !e.isContentEditable && !e.querySelector("input,textarea,select,[contenteditable]")) {
+      n = spaced(e.textContent) || ((e.querySelector("img[alt]") || {}).alt || "");
+    }
+    if (!n && e.tagName === "INPUT" && /^(button|submit|reset|image)$/.test(typeOf(e))) n = e.value || e.getAttribute("alt") || "";
+    if (!n) n = e.getAttribute("title") || e.getAttribute("data-original-title") || e.getAttribute("data-bs-original-title") ||
+      e.getAttribute("placeholder") || e.getAttribute("name") || "";
+    return spaced(n);
+  };
   const signature = (e) => sha256(JSON.stringify([e.tagName, e.getAttribute("type") || "", e.getAttribute("role") || "",
-    e.getAttribute("name") || "", e.id || "", e.getAttribute("href") || "", nameOf(e)]));
+    e.getAttribute("name") || "", e.id || "", e.getAttribute("href") || "", boundName(e)]));
