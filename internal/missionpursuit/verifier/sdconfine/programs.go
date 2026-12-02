@@ -121,6 +121,12 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 			if err := r.refuse(b, work); err != nil {
 				return err
 			}
+			if viaLink {
+				// the link's own folder: whoever may write it may point the link at another file of the install
+				if err := ownedDirs(r.home, filepath.Dir(prog), r.uid); err != nil {
+					return err
+				}
+			}
 			return ownedDirs(r.home, filepath.Dir(real), r.uid)
 		}); err != nil {
 			return programAccess{}, err
