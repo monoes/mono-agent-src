@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/monoes/mono-agent/internal/extension"
 )
@@ -15,7 +14,7 @@ import (
 // the page's from now on.
 func (p *RealPage) GuardSubmits() {
 	p.t.Helper()
-	src, err := os.ReadFile(filepath.Join("..", "..", "chrome-extension", "agent_submit_page.js"))
+	src, err := os.ReadFile(extensionFile("agent_submit_page.js"))
 	if err != nil {
 		p.t.Fatal(err)
 	}

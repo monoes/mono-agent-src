@@ -66,9 +66,39 @@ const formLibJS = `
     for (const e of elementsOf(form)) if (!out.includes(e)) out.push(e);
     return out;
   };
+  // A digest reads the document, never what is rendered (innerText): a style
+  // for :hover, :focus or :active, text-transform, generated content and
+  // animations change what shows, not what is approved.
+  const spaced = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+  // domText is what an editor holds: its text, its images and its line and
+  // block breaks, hidden parts too. An editor's own furniture is none of it,
+  // since it comes and goes with the focus: zero-width characters, images
+  // with neither a source nor a text, empty elements (a caret widget) and the
+  // break kept at a block's end.
+  const ZERO_WIDTH = /[\u200b\u2060\ufeff]/g;
+  const domText = (root) => {
+    const inside = (n) => {
+      const parts = Array.from(n.childNodes, walk).filter(Boolean);
+      while (parts.length && parts[parts.length - 1] === "<BR>") parts.pop();
+      return parts.join("");
+    };
+    const walk = (n) => {
+      if (n.nodeType === 3) return String(n.nodeValue).replace(ZERO_WIDTH, "");
+      if (n.nodeType !== 1 || n.tagName === "STYLE" || n.tagName === "SCRIPT") return "";
+      if (n.tagName === "BR") return "<BR>";
+      if (n.tagName === "IMG") {
+        const src = n.getAttribute("src") || n.getAttribute("srcset") || "", alt = n.getAttribute("alt") || "";
+        return src || alt ? "<IMG " + src + " " + alt + ">" : "";
+      }
+      const body = inside(n);
+      if (!body) return "";
+      return /^(P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|TABLE|TR|HR)$/.test(n.tagName) ? "<" + n.tagName + ">" + body : body;
+    };
+    return inside(root);
+  };
   // stateOf is what a field holds, for the digest.
   const stateOf = (e) => [e.tagName, String(e.type || ""), e.name || "", e.id || "",
-    editable(e) ? String(e.innerText || "") : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
+    editable(e) ? domText(e) : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
     !!e.checked, e.tagName === "SELECT" ? Array.from(e.selectedOptions || []).map((o) => o.value) : null];
   const summarize = (form) => {
     if (!form) return { action: "", method: "", fields: [] };
@@ -144,6 +174,18 @@ const formLibJS = `
     (e.tagName === "INPUT" && /^(text|search|email|url|tel|number|password|)$/i.test(e.type || ""));
   const digestOf = (form, ctl) => {
     const attr = (el, a) => (el && el.getAttribute(a)) || "";
+    // What names the control: relabelled, it is another one. Its text (hidden
+    // parts too), aria-label and aria-labelledby, image names, and the title
+    // of one that says nothing else (tooltip scripts move a title aside).
+    const labelOf = (el) => {
+      const text = spaced(el.textContent), aria = attr(el, "aria-label");
+      const by = attr(el, "aria-labelledby").split(/\s+/).map((id) => (id ? document.getElementById(id) : null))
+        .filter(Boolean).map((n) => spaced(n.textContent));
+      const alts = Array.from(el.querySelectorAll("img[alt]"), (i) => i.getAttribute("alt"));
+      const said = text || aria || by.length || alts.length || el.value;
+      const title = said ? "" : attr(el, "title") || attr(el, "data-original-title") || attr(el, "data-bs-original-title");
+      return [text, aria, attr(el, "alt"), by, alts, title];
+    };
     if (form) {
       const sub = ctl && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") ? ctl : null;
       let fd;
@@ -154,7 +196,7 @@ const formLibJS = `
         action: new URL(attr(sub, "formaction") || attr(form, "action") || "", location.href).href,
         method: (attr(sub, "formmethod") || attr(form, "method") || "get").toLowerCase(),
         enctype: (attr(sub, "formenctype") || attr(form, "enctype") || "").toLowerCase(),
-        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
         entries,
         // Also the fields FormData leaves out: nameless inputs a script
         // reads (React), rich-text editors, unchecked boxes.
@@ -167,7 +209,7 @@ const formLibJS = `
     const holds = (b) => Array.from(b.querySelectorAll(FIELDS)).some((e) => texty(e) && (e.compareDocumentPosition(ctl) & 4));
     while (box && box !== document.body && !holds(box)) box = box.parentElement;
     return sha256(JSON.stringify({
-      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
       fields: box ? Array.from(box.querySelectorAll(FIELDS)).map(stateOf) : [],
     }));
   };
@@ -181,14 +223,31 @@ var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const form = ctl.form || ctl.closest("form");
   const tag = ctl.tagName;
   const type = (ctl.getAttribute("type") || "").toLowerCase();
+  const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
+  // Each name the control has is judged on its own too: its text, value,
+  // title (all an icon button may say), aria names and alt; those of the icons
+  // and images inside it; and those of the wrappers around a bare icon.
+  const names = [label, ctl.innerText, typeof ctl.value === "string" ? ctl.value : ""];
+  const named = (e) => {
+    names.push(e.getAttribute("title"), e.getAttribute("aria-label"), e.getAttribute("alt"));
+    for (const id of (e.getAttribute("aria-labelledby") || "").split(/\s+/)) {
+      const by = id ? document.getElementById(id) : null;
+      if (by) names.push(by.textContent);
+    }
+  };
+  named(ctl);
+  if (ctl.matches("button,a,input,[role=button]") || !spaced(ctl.textContent)) {
+    for (const e of ctl.querySelectorAll("img,svg,[title],[aria-label]")) named(e);
+    for (const t of ctl.querySelectorAll("svg title")) names.push(t.textContent);
+  }
+  for (let n = ctl.parentElement, i = 0; n && i < 3 && !spaced(n.textContent); n = n.parentElement, i++) named(n);
+  const says = names.some((v) => { const t = spaced(v); return !!t && t.length <= 80 && holdsWord(t); });
   let why = "";
   if ((tag === "INPUT" || tag === "BUTTON") && (type === "submit" || type === "image")) why = "type=submit";
   else if (tag === "BUTTON" && form) why = "a button inside a form";
-  else {
-    const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-    if (label.length <= 80 && holdsWord(label)) why = "its text";
-  }
-  return { found: true, submit: !!why, why, form: summarize(form) };
+  else if (says) why = "its text";
+  const field = texty(ctl);
+  return { found: true, submit: !!why, why, says, field, form: summarize(form) };
 })()`
 
 // holdJS reads what a held submit is bound to: the form at __MONO_FORM__ (none
@@ -274,11 +333,15 @@ const triggerJS = `/*mono:trigger*/(() => {` + formLibJS + reactionLibJS + `
   }
   if (ctl.disabled || (ctl.matches && ctl.matches(":disabled")) || ctl.getAttribute("aria-disabled") === "true") return { disabled: true };
   if (form && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") && refused(ctl)) return { invalid: true };
+  // Nothing here takes the focus: that happens with the press, and whatever
+  // the page does then has had the approval. A scroll is the page's to see
+  // too, so a refusal after one is answered as touched.
+  const was = ctl.getBoundingClientRect();
   ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = ctl.getBoundingClientRect();
   const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
   const covered = () => { const top = document.elementFromPoint(x, y); return !top || !(ctl === top || ctl.contains(top)); };
-  if (covered()) return { covered: true };
+  if (covered()) return { covered: true, touched: r.left !== was.left || r.top !== was.top };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   // The watch ends by itself, so a run that dies leaves no page that

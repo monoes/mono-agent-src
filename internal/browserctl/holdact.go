@@ -244,7 +244,7 @@ func (s *Session) GuardChoice(ctx context.Context, db *sql.DB, selector string, 
 // tab is still on its page and the element still holds what was approved. The
 // approval is for that action only: on a gated tab the submit guard is armed,
 // so a form submit it sets off is held for its own approval. Errors wrapping
-// ErrNotSent reached nothing on the page.
+// ErrNotSent are decided before anything touched the page.
 func (s *Session) PerformHeld(it SubmitItem, via string) error {
 	if it.Via != via {
 		verb := awaitingCommand(it.Via)
@@ -280,12 +280,13 @@ func (s *Session) PerformHeld(it SubmitItem, via string) error {
 	}
 	switch a.via {
 	case ViaEnter:
+		// Focusing runs the page's code: from here the approval is used.
 		if _, err := s.Send(extension.CmdFocus, map[string]interface{}{"selector": a.selector}, DefaultTimeout); err != nil {
-			return fmt.Errorf("%w: %v", ErrNotSent, err)
+			return &MaybeSentError{Why: fmt.Sprintf("focusing the element reported an error (%v), and Enter was not pressed", err)}
 		}
 		f, err := s.focused(a.selector)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrNotSent, err)
+			return &MaybeSentError{Why: fmt.Sprintf("the focus could not be read (%v), and Enter was not pressed", err)}
 		}
 		if f.OnTarget {
 			err = s.dispatchKey(key)

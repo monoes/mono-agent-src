@@ -206,7 +206,11 @@ WHERE AN AGENT MAY GO
   file: and chrome: pages never. capture page and crawl <url> follow these rules
   too: an agent captures only a page it may drive (without --tab, the tab its
   browser commands use, never just the one on screen), and a crawl is refused as
-  browser open is, before and after a redirect. Tabs an agent opens go into the tab group
+  browser open is, before and after a redirect. Secrets stay out of an agent's
+  capture and crawl as of its reads: card numbers and secret fields and editors
+  are masked, page.mhtml and page.pdf are left out (they cannot be masked), the
+  screenshot is not masked, and the capture needs extension 1.15.0 or newer. A
+  capture you made yourself is not masked, whoever reads it. Tabs an agent opens go into the tab group
   "Coder · <label>". No cookie commands and no raw CDP for agents.
   browser permissions [--json]              {levels,sites,kinds,catalog,you:{kind,level}};
                                             an agent may read it, never change it
@@ -242,8 +246,9 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   lets exactly that submit through, if the tab still shows the same page and
   the same form contents, made the way the page made it (a click, form.submit()
   or requestSubmit()). One approval reaches the page at most once. It is kept
-  only when neither a submit nor a click reached the page (an empty required
-  field, a changed form); after that it is used up, and an unclear outcome fails
+  only when refused before anything touched the page (an empty required field,
+  a changed form); a scroll, the pointer or the focus moving, the click or the
+  submit use it up, and an unclear outcome fails
   with submit_may_have_been_sent (new_hil_ids: the attempts the page made
   since, each its own item). Identical attempts share one item; several
   different ones are listed in hil_ids. When a script submitted one form with
@@ -271,6 +276,9 @@ FORM SUBMITS ON A REAL SITE (EXIT 3)
   On a page that is not local, an AI-started browser.jev run types no line break
   (it is made a space) and ends blocked rather than choose a dropdown or menu
   option, menu item, radio button or box that says send, publish and the like.
+  A click on any other control whose label says one of those words (a Send button
+  outside any form included) waits for approval like a held submit, bound to that
+  control; approved, it is clicked once.
 
   browser.jev with tab_id continues on a tab that is already open (one browser
   commands prepared): nothing is navigated, the tab stays, and url must be on the

@@ -99,7 +99,7 @@ func (f *Fake) ResolveTarget(t extension.Target) (extension.ConnInfo, error) {
 	}
 	version := f.Version
 	if version == "" {
-		version = browserctl.FillGuardExtension
+		version = browserctl.MaskedCaptureExtension
 	}
 	return extension.ConnInfo{Instance: f.Instance, Label: f.Label, Version: version, ConnectedAt: time.Unix(0, 0)}, nil
 }

@@ -923,7 +923,11 @@ existing MCP client config that relies on them.
   Each authoring tool answers with `issues[]` for what it wrote.
   An agent changes or deletes no active workflow, here or on the command line:
   the workflow store refuses a change without the user's approval
-  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`).
+  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`), and a
+  delete or version prune of any workflow the user approved
+  (`workflow.ErrApprovedWorkflow`, `approved_delete.go`). A file edit outside
+  the store that changes what an active workflow runs switches it off
+  (`file_switch_off.go`; `notice` in `workflow list` and `get`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
@@ -4062,7 +4066,8 @@ read with `text|html|attr|count` and `observe` (numbered elements, then
 (Enter, Space) and `dialog accept` wait for approval where a submit would,
 and on a real site every agent Enter, a typed line break and a "Publish"-like
 dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
-agent site rules.
+agent site rules, and mask secrets as the reads do (`capture page` leaves out
+`page.mhtml` and `page.pdf`; its screenshot is not masked).
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
@@ -4126,8 +4131,8 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   exactly that submit, once, from the same tab, only while it still shows
   the same page and form contents, made as the page made it (a click,
   `form.submit()` or `requestSubmit()`). One approval reaches the page at
-  most once: it is kept only when neither a submit nor a click reached the
-  page; otherwise an unclear outcome exits **3** with code
+  most once: it is kept only when refused before anything touched the page
+  (scroll, pointer, focus, click or submit); otherwise an unclear outcome exits **3** with code
   `submit_may_have_been_sent` and `new_hil_ids` for the page's new attempts
   (check the page before going on). Identical attempts share one item,
   different ones are listed in `hil_ids`, and values the form no longer holds
@@ -4185,7 +4190,10 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   else status `blocked`) and the goal goes on; rejected, status
   `blocked`; still pending at the node's timeout, status `awaiting_approval`
   with `hil_id` and `tab_id`, and the tab stays open for `browser submit
-  --hil`. A run that can't arm the guard fails. Runs the user starts behave
+  --hil`. On such a page a click on any control whose label says submit,
+  send, post, publish and the like (outside a form too) waits the same way
+  before it is made, and an approved one is clicked once.
+  A run that can't arm the guard fails. Runs the user starts behave
   as before. The run also follows its kind's level, on its start URL and on
   every page it reaches: an agent's shell is `coder`, `org` or `other` (a
   daemon reads the kind from `_ai_caller`; an unknown mark is `other`), a

@@ -136,9 +136,9 @@ func (mt *MonoagentTools) deleteWorkflow(args string) (string, error) {
 		return "", err
 	}
 
-	// An active workflow, and one with a run waiting on a review only the user decides, stays; refused
-	// before the backup is written.
-	if err := workflow.RefuseActiveChange(context.Background(), mt.db, a.WorkflowID); err != nil {
+	// An active workflow, one the user approved, and one with a run waiting on a review only the user
+	// decides stay; refused before the backup is written.
+	if err := workflow.RefuseDelete(context.Background(), mt.db, a.WorkflowID); err != nil {
 		return "", err
 	}
 	if err := operator.WorkflowReviewRefusal(context.Background(), mt.db, mt.ProfileID(), a.WorkflowID); err != nil {

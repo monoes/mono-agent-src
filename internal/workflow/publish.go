@@ -266,6 +266,11 @@ func (h *HybridWorkflowStore) publishOnce(ctx context.Context, p Publication) (*
 	default:
 		return nil, ErrPublicationBusy
 	}
+	if p.Kind != PubDelete {
+		if err := keepApprovedDefinition(ctx, tx, p.WorkflowID); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := h.plan(ctx, tx, p)
 	if err != nil {
 		return nil, err
@@ -369,6 +374,9 @@ func (h *HybridWorkflowStore) plan(ctx context.Context, tx *sql.Tx, p Publicatio
 		}
 	}
 	if p.Kind == PubDelete {
+		if err := refuseApprovedDelete(ctx, tx, p.WorkflowID, pl.profileID()); err != nil {
+			return nil, err
+		}
 		return pl, nil
 	}
 	if pl.target, err = p.Build(pl.cur); err != nil {
@@ -473,7 +481,10 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		if _, err := tx.ExecContext(ctx, deleteWorkflowRowSQL, p.WorkflowID); err != nil {
 			return fmt.Errorf("removing workflow %s: %w", p.WorkflowID, err)
 		}
-		return nil
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
+		return forgetApproved(ctx, tx, p.WorkflowID)
 	}
 	if id := pl.profileID(); id != "" && pl.profileKnown {
 		var n int
@@ -498,6 +509,11 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 	if v != pl.version {
 		return fmt.Errorf("workflow %s: the version moved from %d to %d during the change", p.WorkflowID, pl.version, v)
 	}
+	if pl.target.IsActive {
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
+	}
 	if approvalFrom(ctx) && p.Kind != PubDelete {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_approvals (workflow_id, definition_hash) VALUES (?, ?)`,
 			p.WorkflowID, pl.targetHash); err != nil && !isNoTable(err) {
@@ -505,8 +521,8 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		}
 	}
 	if p.RevokeApprovals {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_approvals WHERE workflow_id = ?`, p.WorkflowID); err != nil && !isNoTable(err) {
-			return fmt.Errorf("revoking approvals: %w", err)
+		if err := revokeApprovals(ctx, tx, p.WorkflowID); err != nil {
+			return err
 		}
 	}
 	if hook := txHookFrom(ctx); hook != nil {

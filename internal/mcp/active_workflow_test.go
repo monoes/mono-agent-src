@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/testhome"
@@ -39,5 +40,20 @@ func TestNoToolChangesAnActiveWorkflow(t *testing.T) {
 		if after := callInto(t, s, "workflow_get", map[string]interface{}{"id": saved.ID}, nil); after != before {
 			t.Fatalf("%s changed the active workflow:\n%s\n%s", c.tool, before, after)
 		}
+	}
+}
+
+// Switching an approved workflow off does not let a tool delete it.
+func TestNoToolDeletesAnApprovedWorkflow(t *testing.T) {
+	testhome.SetHome(t, t.TempDir())
+	s := newTestServerAllowMutations(t, true)
+	var saved savedWorkflow
+	callInto(t, s, "workflow_save", map[string]interface{}{"workflow": map[string]interface{}{"name": "mine", "nodes": []map[string]interface{}{
+		{"id": "t", "node_type": "trigger.manual", "name": "Trigger", "config": map[string]interface{}{}}}}}, &saved)
+	activateForTest(t, s, saved.ID)
+	callInto(t, s, "workflow_set_active", map[string]interface{}{"workflow_id": saved.ID, "active": false}, nil)
+	wantErr(t, s, "workflow_delete", map[string]interface{}{"workflow_id": saved.ID}, "the user approved")
+	if list := callInto(t, s, "workflow_list", map[string]interface{}{}, nil); !strings.Contains(list, saved.ID) {
+		t.Fatalf("the workflow is gone: %s", list)
 	}
 }

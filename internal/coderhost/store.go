@@ -358,11 +358,23 @@ const expiredMarker = "expired before the host could run it"
 
 // ExpireSends fails the sends that have waited longer than MaxSendAge, so a
 // message queued while no host ran does not start a full-access turn days later.
-func (s *Store) ExpireSends() error {
+func (s *Store) ExpireSends() error { return s.ExpireSendsExcept(nil) }
+
+// ExpireSendsExcept is ExpireSends that spares a master's send (issuer set) to a chat of busy past MaxCheckinAge:
+// that chat's own turn is running, so the send is waiting for work that is legitimately going on, not abandoned. A turn may run for an hour; a send that waited behind it is still
+// held to MaxSendAge, and to every check it passes when it runs (the master alive and above the child, the
+// host-made turn limits, the caps). Each busy pair is (profile, conversation).
+func (s *Store) ExpireSendsExcept(busy [][2]string) error {
 	ids := s.pendingMissionIDs(tsLapsed("created_at", s.now().Add(-MaxSendAge)))
+	issued := `issuer != '' AND ` + tsLapsed("created_at", s.now().Add(-MaxCheckinAge))
+	args := []any{s.stamp()}
+	for _, p := range busy {
+		issued += ` AND NOT (profile_id = ? AND conversation_id = ?)`
+		args = append(args, p[0], p[1])
+	}
 	_, err := s.db.Exec(`UPDATE coder_session_commands SET status = 'failed', error = '`+expiredMarker+`', updated_at = ?
-		WHERE kind = 'send' AND status = 'pending' AND (`+tsLapsed("created_at", s.now().Add(-MaxSendAge))+` OR (substr(turn_id, 1, 8) IN ('checkin-', 'pursuit-') AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`) OR (issuer != '' AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`))`,
-		s.stamp())
+		WHERE kind = 'send' AND status = 'pending' AND (`+tsLapsed("created_at", s.now().Add(-MaxSendAge))+` OR (substr(turn_id, 1, 8) IN ('checkin-', 'pursuit-') AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`) OR (`+issued+`))`,
+		args...)
 	s.revokeCommands(ids)
 	return err
 }

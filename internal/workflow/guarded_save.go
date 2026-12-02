@@ -124,11 +124,7 @@ func (h *HybridWorkflowStore) SaveNodesGuarded(ctx context.Context, workflowID s
 
 // RevokeApprovals removes every stored approval of workflow id.
 func (h *HybridWorkflowStore) RevokeApprovals(ctx context.Context, workflowID string) error {
-	_, err := h.sql.db.ExecContext(ctx, `DELETE FROM workflow_approvals WHERE workflow_id = ?`, workflowID)
-	if err != nil && !isNoTable(err) {
-		return err
-	}
-	return nil
+	return revokeApprovals(ctx, h.sql.db, workflowID)
 }
 
 func isNoTable(err error) bool { return err != nil && strings.Contains(err.Error(), "no such table") }

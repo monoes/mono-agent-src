@@ -6,6 +6,8 @@ package chromecookies
 import (
 	"fmt"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // Cookie mirrors proto.NetworkCookieParam's JSON shape (name, value, domain,
@@ -70,12 +72,13 @@ func FromExtension(raw interface{}, domains []string) ([]Cookie, error) {
 // InDomains reports whether a cookie domain (with or without the leading dot) is one of
 // domains or a subdomain of one. Domains may be given with a leading dot or a "*." prefix.
 func InDomains(cookieDomain string, domains []string) bool {
-	cd := strings.ToLower(strings.TrimPrefix(cookieDomain, "."))
+	// ASCII case only: Unicode lowercasing reads U+0130 as "i" (credhttp.LowerHost).
+	cd := credhttp.LowerHost(strings.TrimPrefix(cookieDomain, "."))
 	if cd == "" {
 		return false
 	}
 	for _, d := range domains {
-		d = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(d, "*"), "."))
+		d = credhttp.LowerHost(strings.TrimPrefix(strings.TrimPrefix(d, "*"), "."))
 		if d != "" && (cd == d || strings.HasSuffix(cd, "."+d)) {
 			return true
 		}

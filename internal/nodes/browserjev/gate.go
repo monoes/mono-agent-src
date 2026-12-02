@@ -185,6 +185,9 @@ type blockedSubmit struct {
 	URL     string
 	FrameID int                    // 0: the top frame
 	Form    browserctl.FormSummary // sensitive values masked
+	// Via is the item's: "" a submit the guard stopped, "click" a click held
+	// before it was made (gate_click.go).
+	Via string
 }
 
 // submitGuard is the submit guard armed on the run's tab and the approval
@@ -274,9 +277,17 @@ func settleSubmits(ctx context.Context, g submitGuard, c caller) (*gateEnd, erro
 		}
 		return nil, nil
 	}
+	return askAndWait(ctx, g, c, b, "the form submit on "+origin)
+}
+
+// askAndWait asks a person for b (what names it) and waits: approved, it is
+// made and the run goes on (nil); rejected or approved another way, the run
+// ends blocked; still pending when the run's time is up, it ends
+// awaiting_approval and the tab stays open.
+func askAndWait(ctx context.Context, g submitGuard, c caller, b blockedSubmit, what string) (*gateEnd, error) {
 	id, err := g.Ask(ctx, b, c.by)
 	if err != nil {
-		return nil, fmt.Errorf("ask for approval of the submit on %s: %w", origin, err)
+		return nil, fmt.Errorf("ask for approval of %s: %w", what, err)
 	}
 	for {
 		status, err := g.Decision(ctx, id)
@@ -299,15 +310,15 @@ func settleSubmits(ctx context.Context, g submitGuard, c caller) (*gateEnd, erro
 		case "consumed":
 			return nil, nil
 		case "rejected":
-			return &gateEnd{"blocked", fmt.Sprintf("the user rejected the form submit on %s (Human-in-Loop item %s)", origin, id), id}, nil
+			return &gateEnd{"blocked", fmt.Sprintf("the user rejected %s (Human-in-Loop item %s)", what, id), id}, nil
 		case "approved_elsewhere":
-			return &gateEnd{"blocked", fmt.Sprintf("the form submit on %s (Human-in-Loop item %s) was approved outside "+
-				"`monoagentcli hil approve` and the Human in Loop page, so it was not sent", origin, id), id}, nil
+			return &gateEnd{"blocked", fmt.Sprintf("%s (Human-in-Loop item %s) was approved outside "+
+				"`monoagentcli hil approve` and the Human in Loop page, so it was not sent", what, id), id}, nil
 		}
 		select {
 		case <-ctx.Done():
-			return &gateEnd{"awaiting_approval", fmt.Sprintf("the form submit on %s waits for the user's approval (Human-in-Loop item %s); "+
-				"once approved, `monoagentcli browser submit --hil %s` sends it from the open tab", origin, id, id), id}, nil
+			return &gateEnd{"awaiting_approval", fmt.Sprintf("%s waits for the user's approval (Human-in-Loop item %s); "+
+				"once approved, `monoagentcli browser submit --hil %s` sends it from the open tab", what, id, id), id}, nil
 		case <-time.After(approvalPoll):
 		}
 	}

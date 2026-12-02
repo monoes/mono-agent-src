@@ -55,6 +55,10 @@ type ReadRequest struct {
 	Limit int  `json:"limit"`
 	// Max bounds the characters of everything returned.
 	Max int `json:"max"`
+	// Nodes bounds the elements an html read walks (0: read.js's own bound);
+	// whole lifts Max's bound, for a read of the whole page (MaskedHTML).
+	Nodes int `json:"nodes,omitempty"`
+	whole bool
 	// Name is the attribute ReadAttr reads.
 	Name string `json:"name"`
 }
@@ -121,7 +125,9 @@ func (s *Session) Read(req ReadRequest) (ReadResult, error) {
 			req.Max = DefaultHTMLChars
 		}
 	}
-	req.Max = min(req.Max, MaxReadChars)
+	if !req.whole {
+		req.Max, req.Nodes = min(req.Max, MaxReadChars), 0
+	}
 	if req.Limit <= 0 {
 		req.Limit = DefaultReadItems
 	}

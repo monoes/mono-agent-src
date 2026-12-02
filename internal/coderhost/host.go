@@ -89,6 +89,7 @@ type Host struct {
 
 	readHolds map[int64]*readHold  // commands held for a failed read, Tick only
 	capLogged map[string]time.Time // when each unreadable cap was last logged
+	busyLast  map[[2]string]bool   // chats busy on the pass before (busyChats); Tick only
 	capHeld   map[string][2]string // chats whose sends the max_concurrent cap held on the last pass (profile, conversation); Tick only
 
 	// Pursuit, when set, turns on the mission pursuit loop (pursuit.go). Nil: the loop is off.
@@ -213,7 +214,7 @@ func (h *Host) Tick() error {
 		h.logf("coder host: sessions waiting for nothing: %s", strings.TrimSpace(err.Error()))
 	}
 	h.Store.DropUnstartedCaps()
-	if err := h.Store.ExpireSends(); err != nil {
+	if err := h.Store.ExpireSendsExcept(h.busyChats()); err != nil {
 		return err
 	}
 	h.missionChildPassIfDue() // observes mission child sessions; takes no part in the command pass below
@@ -863,4 +864,30 @@ func (h *Host) issuerStillAllowed(c Command, x Session) (ok bool, hold bool, rea
 		return false, true, "the session's master is paused"
 	}
 	return true, false, ""
+}
+
+// busyChats are the chats whose own turn runs in this host, or did on the pass before: a master's send to one of
+// them waits for work that is going on, so ExpireSendsExcept spares it. The pass before counts because a turn that
+// ended since then frees the chat for the send that waited behind it, which this pass runs. A send the
+// max_concurrent cap holds is not spared: it waits for other chats' turns, and expires as documented.
+func (h *Host) busyChats() [][2]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := map[[2]string]bool{}
+	for k := range h.live {
+		if profile, conv, ok := strings.Cut(k, "\x00"); ok {
+			now[[2]string{profile, conv}] = true
+		}
+	}
+	out := make([][2]string, 0, len(now)+len(h.busyLast))
+	for p := range now {
+		out = append(out, p)
+	}
+	for p := range h.busyLast {
+		if !now[p] {
+			out = append(out, p)
+		}
+	}
+	h.busyLast = now
+	return out
 }
