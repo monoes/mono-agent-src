@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -50,9 +51,10 @@ func Build(ctx context.Context, q Queryer, profileID string, session int64, now 
 		CostUSD: map[string]float64{RoleLead: 0, RoleWorker: 0, RoleVerifier: 0, RoleBoss: 0, RoleJudge: 0}}
 	tree := []any{profileID, session, profileID}
 	var state, created, charter string
+	var generation int64
 	var parent sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT state, created_at, COALESCE(doomsday_charter_id, ''), parent_session_id FROM task_sessions
-		WHERE profile_id = ? AND id = ?`, profileID, session).Scan(&state, &created, &charter, &parent)
+	err := q.QueryRowContext(ctx, `SELECT state, created_at, COALESCE(doomsday_charter_id, ''), COALESCE(doomsday_generation, 0), parent_session_id
+		FROM task_sessions WHERE profile_id = ? AND id = ?`, profileID, session).Scan(&state, &created, &charter, &generation, &parent)
 	if err != nil {
 		return rec, fmt.Errorf("missionrecord: session #%d: %w", session, err)
 	}
@@ -71,13 +73,64 @@ func Build(ctx context.Context, q Queryer, profileID string, session int64, now 
 	if err != nil {
 		return rec, err
 	}
+	open := state == "draft" || state == "running" || state == "paused"
+	if boss {
+		run, err := readRun(ctx, q, profileID, charter, generation)
+		if err != nil {
+			return rec, err
+		}
+		rec.GoalReached = rec.GoalReached || run.finished
+		if run.ended {
+			// The boss's session stays open after its run stopped or began its finish; the run is over all the same, and
+			// the stop is a change of the run (the boss's finish.begin, or the operator's stop).
+			open = false
+			if !run.endedAt.IsZero() {
+				changes = append(changes, run.endedAt)
+				sort.Slice(changes, func(i, j int) bool { return changes[i].Before(changes[j]) })
+			}
+		}
+	}
 	end := now.UTC()
-	if open := state == "draft" || state == "running" || state == "paused"; !open && len(changes) > 0 {
+	if !open && len(changes) > 0 {
 		end = changes[len(changes)-1]
 	}
 	rec.LongestStallSeconds = longestStall(start, changes, end)
 	err = readTurns(ctx, q, profileID, tree, start, now.UTC(), changes, &rec)
 	return rec, err
+}
+
+// openRun is what the record reads of an open-ended run: whether it is no longer running and since when, and whether its
+// finish committed (the operator verified every criterion: the run's goal is reached).
+type openRun struct {
+	ended    bool
+	endedAt  time.Time
+	finished bool
+}
+
+// readRun reads the open-ended run the boss's session is stamped with. A run with no row is one that never entered.
+func readRun(ctx context.Context, q Queryer, profileID, charter string, generation int64) (openRun, error) {
+	var out openRun
+	var state string
+	var intentAt int64
+	err := q.QueryRowContext(ctx, `SELECT state, intent_at FROM doomsday_runs WHERE profile = ? AND generation = ? AND charter_id = ?`,
+		profileID, generation, charter).Scan(&state, &intentAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, fmt.Errorf("missionrecord: the run: %w", err)
+	}
+	out.ended = state != "running"
+	if intentAt > 0 {
+		out.endedAt = time.Unix(intentAt, 0).UTC()
+	}
+	var commits int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_audit WHERE profile = ? AND generation = ? AND kind = 'finish.commit'`,
+		profileID, generation).Scan(&commits); err != nil {
+		return out, fmt.Errorf("missionrecord: the run's finish: %w", err)
+	}
+	out.finished = commits > 0
+	return out, nil
 }
 
 // readSpend sums the spend events of the tree by role.
