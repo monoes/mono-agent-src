@@ -111,6 +111,9 @@ func (c *Conductor) missionPrepare(ctx context.Context, req SpawnRequest, parent
 		}
 		deps = append(deps, d)
 	}
+	if why := c.unmergedDependency(ctx, mc, se.ID, t.DependsOn); why != "" {
+		return nil, req, fmt.Errorf("task #%d does not start now: %s", t.ID, why)
+	}
 	name := missionWorkerName(se.ID, t.ID)
 	actor := tasks.Actor{Kind: tasks.Agent, Name: name, Session: se.ID, Task: t.ID}
 	if len(names) > 0 && names[0] != "" {
@@ -131,7 +134,7 @@ func (c *Conductor) missionPrepare(ctx context.Context, req SpawnRequest, parent
 	if why := c.startRefusal(ctx, mc, se, t, own.Events, exec, req.Access); why != "" {
 		return nil, req, fmt.Errorf("task #%d does not start now: %s", t.ID, why)
 	}
-	req.Brief = buildTaskBrief(se, t, deps, name, req.Brief)
+	req.Brief = buildTaskBrief(se, t, deps, name, req.Brief, c.iso != nil && exec == ExecWorker && !req.child)
 	if len(req.Files) == 0 {
 		req.Files = TaskFiles(t.Notes)
 	}
@@ -268,7 +271,8 @@ func missionRule(w *worker) string {
 // missionFinish takes a task worker's run back into the task. A worker that finished has
 // its report attached as an artifact and the task goes to Review with it. One that failed,
 // timed out or was stopped leaves the claim: a comment says what happened, and the
-// scheduler gives the task back (its retry count is untouched). What the run cost goes on
+// scheduler gives the task back (its retry count is untouched). Either way an isolated writer's
+// branch and its new commits are recorded first (recordCheckpoint). What the run cost goes on
 // the session.
 func (c *Conductor) missionFinish(w *worker, outcome, report, errText string) {
 	b := w.task
@@ -287,6 +291,7 @@ func (c *Conductor) missionFinish(w *worker, outcome, report, errText string) {
 		c.verifierFinished(ctx, mc, w, outcome, errText)
 		return
 	}
+	c.recordCheckpoint(ctx, mc, w, outcome == chatevents.AgentDone)
 	c.msched.mu.Lock()
 	stopped, timedOut := b.stopped, b.timedOut
 	c.msched.mu.Unlock()
@@ -320,25 +325,24 @@ func (c *Conductor) handBackReport(ctx context.Context, mc *MissionRun, w *worke
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the report of %s could not be attached: %v", b.task.ID, w.id, err), chatevents.SeverityWarning)
 	}
 	if !held {
-		c.recordBranch(ctx, mc, w)
 		return
 	}
 	if _, err := mc.Store.SessionFinish(ctx, mc.ProfileID, b.session, b.task.ID, tasks.Outcome{Result: text}, b.actor); err != nil {
 		if errors.Is(err, tasks.ErrNoEvidence) {
-			// the evidence rule: a code task goes to review with a commit, diff or test output.
-			// Give the task back with the reason so the next worker (or the lead) attaches it.
-			_, _ = mc.Store.SessionComment(ctx, mc.ProfileID, b.session, b.task.ID, "worker "+w.id+" finished without evidence: attach a commit, diff or test output (task artifact) before finishing", b.actor)
+			// the evidence rule: a code task goes to review with evidence the gate accepts (in a git work tree, a
+			// commit that changes a declared file). Give the task back with the gate's own reason, so the next
+			// worker (or the lead) knows what it needs.
+			_, _ = mc.Store.SessionComment(ctx, mc.ProfileID, b.session, b.task.ID, "worker "+w.id+" finished without evidence this task accepts: "+boundText(err.Error(), 900), b.actor)
 			c.msched.mu.Lock()
 			c.msched.failures[b.task.ID]++
 			c.msched.mu.Unlock()
 			c.releaseClaim(b.session, b.task.ID, b.name, "finished without evidence")
-			c.notice("mission.evidence", fmt.Sprintf("Task #%d: %s finished a code task without evidence (a commit, diff or test output): the task is given back.", b.task.ID, w.id), chatevents.SeverityWarning)
+			c.notice("mission.evidence", fmt.Sprintf("Task #%d: %s finished a code task without the evidence it needs: the task is given back with the reason.", b.task.ID, w.id), chatevents.SeverityWarning)
 			return
 		}
 		c.notice("mission.finish", fmt.Sprintf("Task #%d: %s could not hand it to review: %v", b.task.ID, w.id, err), chatevents.SeverityWarning)
 		return
 	}
-	c.recordBranch(ctx, mc, w)
 	c.msched.mu.Lock()
 	delete(c.msched.owned, b.task.ID)
 	delete(c.msched.failures, b.task.ID)

@@ -95,3 +95,26 @@ func (c *Conductor) hasTaskWorkerLocked(taskID int64) bool {
 	}
 	return false
 }
+
+// unmergedDependency is why a task waits for the branch of a task it depends on ("" = it does not). An isolated
+// writer's work reaches the chat folder only when the lead merges its branch, and every worktree is cut from the chat
+// folder's last commit, so a dependent started before that merge would work on a tree without the work it depends on
+// (#1824). The lead merges (org_merge); nothing is merged for it. Read from the store, so a branch of an earlier turn
+// counts too.
+func (c *Conductor) unmergedDependency(ctx context.Context, mc *MissionRun, sid int64, deps []int64) string {
+	if len(deps) == 0 {
+		return ""
+	}
+	of := make([]tasks.Task, len(deps)) // pendingBranches reads each task's artifacts by its id
+	for i, id := range deps {
+		of[i] = tasks.Task{ID: id}
+	}
+	var waits []string
+	for _, p := range c.pendingBranches(ctx, mc, sid, of, false) {
+		waits = append(waits, fmt.Sprintf("merge task #%d first (org_merge with agent_id %s)", p.task, p.branch))
+	}
+	if len(waits) == 0 {
+		return ""
+	}
+	return "its dependencies' work is not in the chat folder yet: " + strings.Join(waits, "; ")
+}

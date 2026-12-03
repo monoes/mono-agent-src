@@ -382,6 +382,11 @@ func (c *Conductor) missionStep(ctx context.Context, sid int64, start bool) (Ste
 			writers = append(writers, writerOf(t))
 		}
 	}
+	if start {
+		if notes := c.firstVerifiers(ctx, mc, sid); len(notes) > 0 {
+			res.Note = joinNotes(res.Note, strings.Join(notes, "; "))
+		}
+	}
 	res.Running = c.runningTasks(sid)
 	if len(res.Started) == 0 {
 		if why := c.stallNote(ctx, mc, sid, res); why != "" {
@@ -459,6 +464,9 @@ func (c *Conductor) activeWriters(ctx context.Context, mc *MissionRun, sid int64
 // concurrency cap, a task that keeps failing, or a writer on the same files.
 func (c *Conductor) cannotStart(ctx context.Context, mc *MissionRun, t tasks.Task, exec, access string, writers []writerClaim) string {
 	if why := c.failureCap(mc, t); why != "" {
+		return why
+	}
+	if why := c.unmergedDependency(ctx, mc, t.SessionID, t.DependsOn); why != "" {
 		return why
 	}
 	if d := c.childDecide(ctx, mc, t.SessionID, t, exec); d.wanted {

@@ -2054,7 +2054,12 @@ is cancelled, expires or fails.)
 acceptance is the final checks). Once the conversation has a session it also gets
 `mission_next`, `mission_assign`, `mission_report`, `mission_verify` and `mission_finish`;
 the lead names no session, the conversation's is the only one it reaches. A review round is
-a `plan_revised` event of the session, so a restart keeps the count. `mission_verify
+a `plan_revised` event of the session, so a restart keeps the count. A task started 12 times
+in all (`maxStartsPerTask`, counted from its `assigned` events since it was last blocked for
+that) is blocked in Ready for the operator with a `mission.start_limit` notice and an inbox
+item (#1825); moving it clears the flag and gives it another round. After it started the
+ready tasks, `mission_next` starts the first verifier of each task handed back to Review that
+no verifier has looked at since, while the concurrency cap leaves room (#1826). `mission_verify
 {task_id}` starts a verifier on a task in Review: another agent, on another model when one
 is ready, read only, started with a verifier-role mission token for that task,
 which lets it comment on, attach evidence to and verify that one task and nothing else.
@@ -2187,7 +2192,10 @@ is on by default for every unattended solo session bound to a running mission; `
 draft session (waiting for the person's plan approval) or a paused one is never woken, a child never is (its
 master is), and a queued check-in is dropped when it runs if the mission has stopped being running with open
 work. A lead that adds tasks to itself can keep itself woken, but only up to `checkin_limit` check-ins per person
-message, and bounded by the session's `max_tasks` and budget.
+message, and bounded by the session's `max_tasks` and budget. When a lead's turn completed, moved the mission (more
+tasks done, verified, or done and in review together than at the last look) and left open work, its next check-in is
+queued `MinCheckinGap` (1 minute) after that turn rather than an interval later (#1826); it needs timed check-ins on,
+`checkin_limit` and the budget bound it like any check-in, and a turn that moved nothing waits for the interval.
 
 **Mission child sessions: policy, marks, ceilings (the store; the spawn path is below).** Migration
 139 adds `coder_mission_policy`, `coder_mission_children` and `coder_mission_events`, and `internal/coderhost`
@@ -2829,7 +2837,16 @@ How workers run:
   user's own work. The lead gets `org_merge <agent_id>`, which merges the
   branch into the chat folder (`--no-ff`) under the write lease, one merge
   at a time; a worker being merged can't take a follow-up. A failed
-  checkpoint fails the merge. A conflict aborts the merge, leaves the tree
+  checkpoint fails the merge. On a mission task (#1823, #1824) the host
+  records the branch and the run's new commits (up to the newest 5, as
+  `commit` artifacts, the evidence the gate asks of a code task) right
+  after each run's checkpoint, whatever the run's outcome (failed, timed
+  out, stopped, refused for want of evidence); the worker is told it does
+  not commit, attach or finish itself. The task's next run is cut from
+  that branch while it is unmerged, not from `HEAD`. A task whose
+  dependency has an unmerged branch waits ("merge task #N first") on
+  every start route until the lead merges it: nothing is merged for the
+  lead. A conflict aborts the merge, leaves the tree
   as it was, and returns a tool error listing the conflicting files.
   `agent.spawned`, `agent.status` and `org_wait` carry the `branch`, and
   the stage drawer shows it.

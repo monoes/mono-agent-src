@@ -198,6 +198,10 @@ type worker struct {
 	verifyTree                string // a verifier's detached checkout of the executor's branch
 	merging                   bool
 	merged                    bool // org_merge brought its branch into the chat folder
+
+	// treeBase is the commit its worktree was cut from, and treeFrom the earlier branch of its mission task it
+	// continues ("" when it was cut from the chat folder's HEAD): what its run adds is treeBase..branch.
+	treeBase, treeFrom string
 	// task is the mission task it works, if any (mission_exec.go).
 	task *missionBind
 	// retired: the operator retired this mission worker (mission_retire.go); it takes no follow-up.

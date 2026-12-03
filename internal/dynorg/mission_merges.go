@@ -10,11 +10,63 @@ import (
 )
 
 // Writer branches a mission has not merged yet are kept in the task store, not in the
-// Conductor: when an isolated writer hands its task to review, a "branch" artifact (ref = the
-// branch) is attached to the task, and org_merge attaches a "merge" artifact with the same ref
+// Conductor: when an isolated writer's run leaves commits on its branch, or hands its task to
+// review, a "branch" artifact (ref = the branch) is attached to the task, and org_merge attaches a "merge" artifact with the same ref
 // once the branch is in. mission_finish's merges_remaining is computed from them, so a
 // restarted lead lists the same branches. Only the operator's process writes either kind (the
 // store refuses an agent), so a worker cannot mark its own branch merged.
+
+// recordCheckpoint records, right after the host committed an isolated writer's worktree, what the run left on its
+// branch, whatever the run's outcome (#1823): the branch, so the work outlives a run that failed, was cut or was
+// refused for want of evidence (a later run starts from it), and the run's new commits (treeBase..branch, the newest
+// few) as commit artifacts, the evidence the gate asks of a code task. A run that handed its task back records its
+// branch even with no new commit, as before.
+func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *worker, handedBack bool) {
+	b := w.task
+	c.mu.Lock()
+	branch, base := w.branch, w.treeBase
+	c.mu.Unlock()
+	if b == nil || b.verifier || branch == "" {
+		return
+	}
+	var commits []string
+	if c.iso != nil && base != "" {
+		out, err := gitRun(ctx, c.iso.cwd, "rev-list", "--no-merges", "--reverse", fmt.Sprintf("--max-count=%d", maxCheckpointCommits), base+"..refs/heads/"+branch)
+		if err == nil {
+			commits = strings.Fields(out)
+		}
+	}
+	if len(commits) == 0 && !handedBack {
+		return // the run left nothing on its branch
+	}
+	d, err := mc.Store.SessionTask(ctx, mc.ProfileID, b.session, b.task.ID, missionActor())
+	if err != nil {
+		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the work of %s on %s could not be recorded: %v", b.task.ID, w.id, branch, err), chatevents.SeverityWarning)
+		return
+	}
+	if a := unmergedBranch(d); a == nil || a.Ref != branch {
+		c.recordBranch(ctx, mc, w)
+	}
+	held := map[string]bool{}
+	for _, a := range d.Artifacts {
+		if a.Kind == tasks.ArtifactCommit {
+			held[strings.ToLower(a.Ref)] = true
+		}
+	}
+	for _, id := range commits {
+		if held[strings.ToLower(id)] {
+			continue
+		}
+		art := tasks.ArtifactInput{Kind: tasks.ArtifactCommit, Ref: id, Note: fmt.Sprintf("committed on %s for worker %s", branch, w.id)}
+		if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
+			c.notice("mission.artifact", fmt.Sprintf("Task #%d: the commit %s of %s could not be attached: %v", b.task.ID, boundText(id, 12), w.id, err), chatevents.SeverityWarning)
+		}
+	}
+}
+
+// maxCheckpointCommits is how many of a run's newest commits recordCheckpoint attaches (the evidence gate examines the
+// newest five of a task).
+const maxCheckpointCommits = 5
 
 func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker) {
 	b := w.task
@@ -28,6 +80,27 @@ func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker)
 	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the branch %s of %s could not be recorded: %v", b.task.ID, branch, w.id, err), chatevents.SeverityWarning)
 	}
+}
+
+// retryBranch is the branch a mission task's earlier run left unmerged, for its next worktree to start from: valid,
+// still in the repository. "" means HEAD.
+func (c *Conductor) retryBranch(w *worker) string {
+	mc, err := c.missions()
+	if err != nil || w.task == nil || w.task.verifier || c.iso == nil {
+		return ""
+	}
+	d, err := mc.Store.SessionTask(c.ctx, mc.ProfileID, w.task.session, w.task.task.ID, missionActor())
+	if err != nil {
+		return ""
+	}
+	a := unmergedBranch(d)
+	if a == nil || !validBranch(a.Ref) {
+		return ""
+	}
+	if _, err := gitRun(c.ctx, c.iso.cwd, "rev-parse", "--verify", "--quiet", "refs/heads/"+a.Ref); err != nil {
+		return ""
+	}
+	return a.Ref
 }
 
 // recordMerge notes in the store that org_merge brought a writer's branch in: of the worker

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/ai/chatevents"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -29,12 +30,20 @@ func (m *MissionRun) spawnsPerTask() int {
 	return defaultSpawnsPerTask
 }
 
+// startLimitNote starts the note of a task blocked at maxStartsPerTask.
+const startLimitNote = "start limit reached"
+
 // storedStarts counts the workers a task has been given, from its history: missionStarted
 // records each as an "assigned" event naming a worker or subagent (the lead's own is not one).
+// Only the starts after the task was last blocked at the limit count: the operator unblocking
+// it (a move clears the flag) gives it another round.
 func storedStarts(events []tasks.Event) int {
 	n := 0
 	for _, e := range events {
-		if e.Kind == "assigned" && (strings.HasPrefix(e.Note, ExecWorker+":") || strings.HasPrefix(e.Note, ExecSubagent+":")) {
+		switch {
+		case e.Kind == "blocked" && strings.HasPrefix(e.Note, startLimitNote):
+			n = 0
+		case e.Kind == "assigned" && (strings.HasPrefix(e.Note, ExecWorker+":") || strings.HasPrefix(e.Note, ExecSubagent+":")):
 			n++
 		}
 	}
@@ -68,9 +77,25 @@ func (c *Conductor) startRefusal(ctx context.Context, mc *MissionRun, se tasks.S
 		return fmt.Sprintf("it was started %d times this turn already: read its comments, then replan it or do it yourself", turn)
 	}
 	if n := storedStarts(events); n >= maxStartsPerTask {
-		return fmt.Sprintf("it was started %d times in all (the limit): the operator decides what happens to it", n)
+		return c.blockAtStartLimit(ctx, mc, se.ID, t, n)
 	}
 	return ""
+}
+
+// blockAtStartLimit blocks a task that was started as often as one task may be, so that it no longer shows as Ready
+// work nobody will start, and tells the person (#1825). The block also raises the person's inbox item for a blocked
+// task. It returns the waiting reason.
+func (c *Conductor) blockAtStartLimit(ctx context.Context, mc *MissionRun, sid int64, t tasks.Task, n int) string {
+	why := fmt.Sprintf("it was started %d times in all (the limit): the operator decides what happens to it", n)
+	if t.Status != tasks.StatusReady || t.Blocked {
+		return why
+	}
+	note := fmt.Sprintf("%s: started %d times without finishing; the operator decides what happens to it (move it to unblock it for another round, or drop it)", startLimitNote, n)
+	if _, err := mc.Store.BlockReadySessionTask(ctx, mc.ProfileID, sid, t.ID, note, missionActor()); err != nil {
+		return why + " (it could not be blocked: " + boundText(err.Error(), 200) + ")"
+	}
+	c.notice("mission.start_limit", fmt.Sprintf("Task #%d is blocked for you: it was started %d times without finishing. Move it to unblock it for another round, or drop it.", t.ID, n), chatevents.SeverityError)
+	return why + "; it is blocked for the operator"
 }
 
 func (c *Conductor) failureCap(mc *MissionRun, t tasks.Task) string {

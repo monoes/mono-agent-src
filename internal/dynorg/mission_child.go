@@ -179,7 +179,7 @@ func (c *Conductor) startChild(ctx context.Context, sid int64, t tasks.Task, st 
 	if err != nil {
 		return st, err
 	}
-	b, req, err := c.missionPrepare(ctx, SpawnRequest{TaskID: t.ID, executor: ExecWorker}, nil)
+	b, req, err := c.missionPrepare(ctx, SpawnRequest{TaskID: t.ID, executor: ExecWorker, child: true}, nil)
 	if err != nil {
 		return st, err
 	}
