@@ -15,8 +15,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/monoes/mono-agent/internal/profiledir"
 )
 
 // errOnboardingUnknown is GetOnboardingState's answer when the profile list
@@ -176,7 +174,7 @@ type onboardingFactChans struct{ monomind, agents, browser chan bool }
 // dropped.
 func (a *App) startOnboardingFacts(pid string) *onboardingFactChans {
 	c := &onboardingFactChans{make(chan bool, 1), make(chan bool, 1), make(chan bool, 1)}
-	go func() { c.monomind <- isMonomindInitializedAt(profiledir.Root(a.db, pid)) }()
+	go func() { c.monomind <- a.monomindInitializedFor(pid) }()
 	go func() { c.agents <- a.agentRosterHasReady() }()
 	go func() { c.browser <- a.browserRunsProfile(pid) }()
 	return c
