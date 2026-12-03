@@ -3114,7 +3114,14 @@ reason that applies passes. A spawn is not one write: an intent row (`coder_spaw
 an intent after a lease (2 minutes), and while one exists every `session_spawn` of that lead is refused. A held row shows up as
 `needs-operator` and `doctor` warns. The operator lists and ends them: `coder sessions spawn-intents list`, `resolve SPAWNER
 --generation N (--keep | --discard) --confirm "resolve spawn intent"`. Spawned sessions are not mission task children: they do not go
-through `Reserve` or the `coder.mission_children_enabled` switch. Mission **task** children (one coder session per marked task) are
+through `Reserve` or the `coder.mission_children_enabled` switch. A spawned child counts against the lead's `max_children` until it is
+stopped; the host's pass stops it once its task session ended (done, stopped, failed or archived) and it is idle with nothing queued and no
+live session below it (`retireFinishedSpawns`, #1815), so a finished direction frees its slot. The spawned task session carries the carve as
+its budget (`tasks.SessionInput.CarvedUSD`, trusted code only; an agent still cannot set `BudgetUSD`), and when the spawner is the
+boss of the running open-ended run its `max_tasks` is held to the charter's per-ask task limit (`spawnMaxTasks`), so the boss can
+approve its plan within the charter. Its lead works it like a mission: `dynorg.MissionConfig.active/latest` take any lead session of
+the chat (`tasks.IsLeadSession`: mission, the planner's board, direction, research, task), so the mission tools and the charge of
+the lead's own turns (`ChargeLeadTurn`) find it. Mission **task** children (one coder session per marked task) are
 a separate, older path: off until the operator runs `coder sessions mission-children enable`, then only for marked tasks; the lead's
 policy is bounded by the operator's `mission-children set` caps. Both are built and not verified live.
 
@@ -3333,8 +3340,9 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
   or a master, stays pending and starts when a slot frees. Sends keep their order within a chat; across chats
   the freed slot goes to the oldest waiting send of that master (a master's send that its paused or stopped
   master holds does not reserve one). Only turns this host started (or
-  adopted when it restarted) are counted. A send held by the cap can expire silently, like any other waiting send (15 minutes for a master's
-  or an `answer-m-` note, 6 hours for the rest, `answer-d-` and `answer-p-` notes included) and then fails with the expiry reason; an expired answer note
+  adopted when it restarted) are counted. A send held by the cap (or deferred by an open run's governor, `ErrDeferred`) is waiting for a slot, not abandoned: the
+  15 minutes after which a master's send or an `answer-m-` note expires do not run out while it is held (`busyChats` spares the chats held on the pass before, #1815),
+  and every send still expires after 6 hours (`answer-d-` and `answer-p-` notes included) with the expiry reason; an expired answer note
   gives its question back without counting as a failed answer (expiries are counted apart and, after 10, the
   question stays parked: the master can no longer answer it). A re-check that cannot read (a database error: settings,
   turns, children, the master's session or mission) holds the command for the next pass instead of failing it and logs
@@ -5455,6 +5463,12 @@ alive but has set up no gate for the run's generation yet (gates are created on 
 On Windows `coder host stop` sets an event the host made for itself (its cleanup runs), and after a grace period ends only that process through a handle checked against host.json (JSON `"forced": true`); `stopped` is reported only once the host lock is free. Never `taskkill /T` or by image name. The event name is per Windows logon session (`Local\`): a host started in another session than the one running `host stop` (ssh versus the console) never sees it, so that stop is always forced; the output says `forced (graceful stop unavailable: ...)` (JSON `forcedReason`) and the host's own cleanup did not run. `Global\` was not adopted: creating a global object needs a privilege a standard user may not hold, and that could not be shown either way on the test machine. Like on Linux, `host.json` is writable by the same user, so a process of your user can aim `host stop` at any process of yours whose pid and start time it writes there; that user can end the process anyway, and the image path was not added as a check because a same-user writer can write that too.
 **Stale coder host.** A coder host keeps running across an update, and one built before the run-gate marker (`runGate` in `host.json`, `runGateVersion` in `internal/cli/chat/coder_host_stale.go`) reads an unset `security.peercred_binding` as off, so it fails every placed turn ("placing a turn needs a bound launch") and every turn of an open-ended run ("no run without binding"). `doomsday start`, the app's availability check, `coder sessions send` and the bounded send / first turn / `questions answer` therefore refuse up front, before anything is queued, with the exact fix: `monoagentcli [--db-path DB] coder host stop` (running turns keep going; the next send, start or the app starts a current host). A send restarts a stale host by itself only when nothing depends on it (no open run, no unfinished turn, no queued command, no other open question) and only after the pid is read back as a `coder host run` process; `coder sessions stop|pause|resume` are never refused, so a turn on a stale host can still be stopped. Do not raise `runGateVersion` without changing the dispatch rules the start and the gate must agree on.
 
+**A dead open-ended run** (`internal/cli/doomsday/deadrun.go`, #1817). When the coder host starts (`chatcli.HostBuilt`) and the profile has a running
+run whose containment unit is proven gone (a reboot: another boot id, or the cgroup is absent) or, on macOS, whose process group this host
+cannot join (`stop.StrandedUnit`), no turn of that run can start. The host stops it by itself through the ordinary Stop order, with cause
+`unit gone: <why>`, ends the run's sessions and writes "stopped by the app" with the reason into the chat (`Wiring.StopDeadRun`). It never
+resumes a run; a unit that is only not proven alive is left alone.
+
 **Boss tools of the open-ended mode** (`internal/mcp/boss_tools.go`): `session_boss_answer_ask`, `session_boss_approve_plan` and
 `session_boss_grant_budget` are the lead-facing mirrors of the typed operations ask.answer, plan.approve and spend.grant. Each calls
 coderhost's `BossAnswerAsk` / `BossApprovePlan` / `BossGrantBudget` as the lead whose token the process holds (never an operator
@@ -5462,10 +5476,26 @@ scope), after the MCP server installs the route on its own coder store per call 
 `cmd/monoagentcli/doomsday_engine.go`, which reads the profile's run from the database every call). With no
 installer or no running, verified run they refuse (`not_yours: ... not running`) and spend nothing; over a charter
 limit they park (`limit`). They are the only tools `internal/mcp/doomsday_guard_test.go` lets mention the mode.
+`session_boss_pending` (`coderhost.BossPendingFor`, read-only, listed only to a boss) is what the boss reads to act on them (#1814): the draft
+plans of its own child sessions with the `rev`, `digest` and tasks the approval takes (`tasks.PendingPlansForBoss`, checked as any agent approval,
+`leadOfParent`; the operator's `PlanOf` stays the operator's) and the open budget requests of every session below it with their `request_id`;
+`forPerson` marks one over the charter's per-ask limits. The boss's wake-up names them with the tool. The app's start form switches the per-ask
+limits on by default (`openCharter.js`); a charter file without `per_ask` still lifts nothing.
 A fourth, `session_boss_finish_begin` (`internal/mcp/boss_tools_finish.go`), is the typed operation finish.begin (note 13.6 A3): no
 approval and no per-ask limit, only the top lead of the run (a lead below another lead is refused), through
 `mcp.SetBossFinishBeginner` into the ops package's `BeginFinish` (live charter, verified caller) and then the
-finish engine's `FinishBegin`: the run stops with cause finish, and the operator's `doomsday finish` verbs verify and commit. Finish
+finish engine's `BossFinishRequest` (#1816, `internal/cli/doomsday/finishcheck.go`): the same preconditions as `FinishBegin`,
+then a `finish-check-request` audit row (round r of `MaxFinishChecks` = 3; the subject is the recorded one, else the boss's
+working folder) instead of a Stop. While the request is open the run is held (`Wiring.FinishHeld`: the governor defers every
+turn start with `coderhost.ErrDeferred`; at most 2 hours). The coder host's strategy loop (`FinishEngine.DriveFinish`, on
+`AfterStep`) snapshots the subject and runs the machine criteria on it in the run's own unit: a pass stops the run with cause
+finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person); a failure writes
+a `finish-check` row, lifts the hold and queues a host message to the boss naming what failed; after 3 failures the boss's
+finish.begin is refused and the person decides. The operator's `doomsday finish --begin` (`FinishBegin`) stops at once, as before,
+and the operator's `doomsday finish` verbs verify and commit. Once a finish's stop is proven (either path) the run's sessions are ended
+as after `doomsday stop` (`endFinishSessions` over `endRunSessions`: the boss, every open session below it and the leads of its
+chat are stopped, not closed, and the chat gets one "stopped for its finish" message); Stop's own `afterStop` also takes the
+sessions below the boss. Finish
 criteria run under process limits (CPU, address space, open files, file size, process count), a scratch byte cap and, where the
 kernel allows an unprivileged user namespace, without a network (`denied(enforced)`; otherwise `denied(declared-only)`, and
 `doomsday finish --require-net-deny` parks with `enforcement-required`); each round's verification unit is witnessed and a `verify`
@@ -5511,7 +5541,8 @@ ONE transaction with its conversation, under the key `boss-for-<chat>-<n>` (`tas
 = 999, a taken number is skipped, a finished or archived boss is never answered again). The stamp is `start --boss-session` (the terminal's), or `start --chat CHAT` (hidden; the app's: it needs `--gui-phrase`, excludes `--boss-session`, is operator-gated before the flag is read, and in ONE process under a per-profile start lock (a second start is refused as busy) makes or reuses the chat's unstamped boss, sets its budget from the charter (no ceiling is 0), checks it, enters the run, records the boss and queues its first turn; a failure before the run exists ends the boss by stop then archive, a failed first turn is not an error exit but `first_turn=failed` in the answer), and the one
 definition of which session may be stamped is `doomsday.BossCandidateSQL` (an open top-level `mission` session; a guard test holds that no
 second copy exists). What a person types goes to the boss ONLY through `coder sessions steer CHAT TEXT`: untrusted guidance in an envelope
-(`[OPERATOR STEERING]`, the text NFKC-normalised with no angle or square brackets left), refused until the boss has had its first turn, unless
+(`[OPERATOR STEERING]`, the text NFKC-normalised with no angle or square brackets left), refused until the boss has had its first turn (a first turn
+that failed before it started is queued again by the steer, with the steering behind it: `retryBossFirstTurn`, #1817), unless
 the profile's run is running and the boss session is open, at most 5 waiting, a repeat within 5 s is one message, 4000 characters (counted after
 normalising). The first turn is `chat.QueueBossFirstTurn` (the user's own; a live run; the text is `BossFirstTurnText`). Nothing else starts a
 turn in a boss's conversation: `coder sessions send` refuses it, `chat --conversation <boss> --turn T` runs only with the session token the HOST

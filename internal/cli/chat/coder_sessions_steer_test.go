@@ -740,3 +740,43 @@ func requireBossConfirmed(t *testing.T, r *steerRig, c coderhost.Command) {
 		t.Fatal("the confirmation is not single-use")
 	}
 }
+
+// A first turn that failed before it started is no dead end (#1817): the start says to steer, and the steer queues the same
+// first turn again with the steering behind it. A failed send that is not the start's own first turn is not retried.
+func TestSteerAfterAFailedFirstTurnQueuesTheFirstTurnAgain(t *testing.T) {
+	r := buildSteerRig(t, true, false)
+	first := BossFirstTurnText(BossFirstTurn{RunID: "default/1", CharterHash: "c1c1c1c1c1", Goal: "ship it"})
+	st := coderhost.NewStore(r.db)
+	c, err := st.Enqueue(coderhost.Command{ProfileID: "default", ConversationID: r.bossCon.ID, Kind: coderhost.KindSend, TurnID: "t-first", Message: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCommand(c.ID, coderhost.CmdFailed, "no run without binding"); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runSessionsCLI(t, r.cfg, "steer", r.front.ID, "go on"); code != 0 {
+		t.Fatalf("a steer after a failed first turn was refused: %d %s", code, out)
+	}
+	got := pendingCommands(t, r.dbPath)
+	if len(got) != 2 || got[0].Message != first || !strings.HasPrefix(got[0].TurnID, "t-") || got[0].TurnID == "t-first" || !strings.Contains(got[1].Message, "go on") {
+		t.Fatalf("queued %+v: the first turn again, then the steering", got)
+	}
+}
+
+func TestSteerDoesNotRetryAFailedSendThatIsNotTheFirstTurn(t *testing.T) {
+	r := buildSteerRig(t, true, false)
+	st := coderhost.NewStore(r.db)
+	c, err := st.Enqueue(coderhost.Command{ProfileID: "default", ConversationID: r.bossCon.ID, Kind: coderhost.KindSend, TurnID: "t-other", Message: "something else"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCommand(c.ID, coderhost.CmdFailed, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := runSessionsCLI(t, r.cfg, "steer", r.front.ID, "go on"); code == 0 {
+		t.Fatal("a steer went to a boss whose only failed send was not its first turn")
+	}
+	if n := len(pendingCommands(t, r.dbPath)); n != 0 {
+		t.Fatalf("%d command(s) queued", n)
+	}
+}

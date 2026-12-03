@@ -2986,7 +2986,7 @@
     },
     "limit": {
       "tree_depth": "Profundidad del arbol",
-      "live_per_tree": "Sesiones vivas por arbol",
+      "live_per_tree": "Sesiones vivas por arbol (12 como maximo)",
       "max_concurrent": "Maximo simultaneo",
       "spawn_rate": "Lanzamientos por lider cada 10 min",
       "open_sessions": "Sesiones abiertas",
@@ -3048,7 +3048,7 @@
       "text": "Usa como maximo 2000 caracteres en el objetivo, los criterios y los modelos, sin caracteres ocultos (de ancho cero, de direccion o de etiqueta).",
       "goal": "Di para que es la ejecucion.",
       "criteria": "Da al menos un criterio de exito, cada uno completo.",
-      "limits": "Cada limite es un entero de al menos 1, y el maximo simultaneo no supera las sesiones vivas por arbol.",
+      "limits": "Cada limite es un entero de al menos 1, las sesiones vivas por arbol son 12 como maximo, y el maximo simultaneo no las supera.",
       "budget": "Elige ilimitado o un presupuesto fijo (una cantidad mayor que cero).",
       "lines": "Una linea levantada no es una de las siete.",
       "boss": "Fija el jefe: proveedor, modelo y version.",

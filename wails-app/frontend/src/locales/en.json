@@ -2986,7 +2986,7 @@
     },
     "limit": {
       "tree_depth": "Tree depth",
-      "live_per_tree": "Live sessions per tree",
+      "live_per_tree": "Live sessions per tree (at most 12)",
       "max_concurrent": "Max concurrent",
       "spawn_rate": "Spawns per lead per 10 min",
       "open_sessions": "Open sessions",
@@ -3048,7 +3048,7 @@
       "text": "Use at most 2000 characters in the goal, criteria and pins, with no hidden characters (zero-width, direction or tag characters).",
       "goal": "Say what the run is for.",
       "criteria": "Give at least one success criterion, each complete.",
-      "limits": "Every limit is a whole number of at least 1, and max concurrent is not above live per tree.",
+      "limits": "Every limit is a whole number of at least 1, live per tree is at most 12, and max concurrent is not above live per tree.",
       "budget": "Choose unlimited or a fixed budget (an amount above zero).",
       "lines": "A lifted line is not one of the seven.",
       "boss": "Pin the boss: provider, model and version.",

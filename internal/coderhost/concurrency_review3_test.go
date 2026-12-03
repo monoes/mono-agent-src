@@ -54,8 +54,8 @@ func TestAMastersStopInThePassKeepsItsHeldSendToAChildFromStarting(t *testing.T)
 	}
 }
 
-// A note that expires every 15 minutes while the cap holds it is given back only
-// MaxExpiredReopens times; after that the question stays parked for a person.
+// A note that keeps expiring while the cap holds it (after MaxSendAge: a held send is not dropped after 15
+// minutes, #1815) is given back only MaxExpiredReopens times; after that the question stays parked for a person.
 func TestAnAnswerNoteThatKeepsExpiringStopsBeingReopened(t *testing.T) {
 	h, _, st := newHost(t)
 	clk := &clock{t: t0}
@@ -73,7 +73,7 @@ func TestAnAnswerNoteThatKeepsExpiringStopsBeingReopened(t *testing.T) {
 			t.Fatalf("answer %d: %v", i, err)
 		}
 		_ = h.Tick() // held by the cap
-		clk.t = clk.t.Add(MaxCheckinAge + time.Minute)
+		clk.t = clk.t.Add(MaxSendAge + time.Minute)
 		_ = h.Tick() // expires
 		_ = h.Tick() // gives the question back
 	}

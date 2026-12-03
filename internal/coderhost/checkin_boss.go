@@ -367,9 +367,9 @@ func waitingWords(w string) string {
 	kind, id, _ := strings.Cut(w, ":")
 	switch kind {
 	case "plan":
-		return "the plan of session #" + id + " waits for your approval (session_boss_approve_plan)"
+		return "the plan of session #" + id + " waits for your approval (read it with session_boss_pending, then session_boss_approve_plan)"
 	case "budget":
-		return "budget request #" + id + " waits for you (session_boss_grant_budget)"
+		return "budget request #" + id + " waits for you (read it with session_boss_pending, then session_boss_grant_budget)"
 	}
 	return "ask #" + id + " waits for your answer (session_boss_answer_ask)"
 }

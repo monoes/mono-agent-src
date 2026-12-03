@@ -15,6 +15,7 @@ const bossWork = "HOW YOU WORK. UNDERSTAND the goal and the charter (`monoagentc
 	"RESEARCH with read-only sessions (mission_session_spawn, kind research, the lowest access that lets them work). " +
 	"EVALUATE the candidate directions (mission_evaluate), record each one you take with session_boss_strategy_propose, then spawn its planner (mission_session_spawn, kind direction, with a reason and a budget share). " +
 	"RUN: the host wakes you with a [CHECK-IN] message when a session below you finishes or fails, when a request waits for you, and every 30 minutes; act on what it names. " +
+	"session_boss_pending lists what waits for you: the plans of your sessions (with the rev and digest the approval needs) and the budget requests below you. " +
 	"A plan a session below you proposed waits for you: approve it with session_boss_approve_plan when it fits the goal and the charter. " +
 	"A budget request waits for you: grant it with session_boss_grant_budget inside the charter's limits. An ask addressed to you: answer it with session_boss_answer_ask. " +
 	"What is over a limit the charter set stays for the person (the tool says so): do not wait for it, carry on with the rest. " +

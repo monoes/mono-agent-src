@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -88,7 +89,12 @@ func newCoderSessionsSteerCmd(cfg *Deps) *cobra.Command {
 				if bossHasWaitingCommand(cfg, profileID, bossConv) {
 					return clicore.InvalidInput("the boss's first turn is queued and has not started yet; try again in a moment: nothing was sent")
 				}
-				return clicore.InvalidInput("the boss has not had its first turn yet: nothing was sent")
+				// A first turn that failed before it started (#1817) is queued again, and the steering waits behind it.
+				if retried, err := retryBossFirstTurn(cfg, profileID, bossConv); err != nil {
+					return err
+				} else if !retried {
+					return clicore.InvalidInput("the boss has not had its first turn yet: nothing was sent")
+				}
 			}
 			// The bounds (at most maxSteerPending waiting, a repeat within steerDedupe is one message) are applied by the insert.
 			c, deduped, err := queueBossTurn(cfg, profileID, coderhost.Command{ProfileID: profileID, ConversationID: bossConv, Kind: coderhost.KindSend,
@@ -118,4 +124,30 @@ func bossHasWaitingCommand(cfg *Deps, profileID, conversation string) bool {
 	}
 	defer db.Close()
 	return coderhost.NewStore(db.DB).PendingFor(profileID, conversation) > 0
+}
+
+// retryBossFirstTurn queues the boss's first turn again when the last one failed before it started (the host refused or could
+// not run it), so steering a run whose boss never started is not a dead end (#1817). It queues the same text the start
+// queued, under the same bound as the start (nothing waiting, no turn yet). It says false when there is no failed first turn.
+func retryBossFirstTurn(cfg *Deps, profileID, conversation string) (bool, error) {
+	db, err := cfg.OpenDB()
+	if err != nil {
+		return false, err
+	}
+	var msg string
+	err = db.DB.QueryRow(`SELECT message FROM coder_session_commands WHERE profile_id = ? AND conversation_id = ? AND kind = 'send'
+		AND issuer = '' AND substr(turn_id, 1, 2) = 't-' AND status = ? ORDER BY id DESC LIMIT 1`, profileID, conversation, coderhost.CmdFailed).Scan(&msg)
+	db.Close()
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !strings.HasPrefix(msg, bossFirstTurnLead)) {
+		return false, nil // no first turn failed (a failed send that is not the start's own text is not retried)
+	}
+	if err != nil {
+		return false, err
+	}
+	_, _, err = queueBossTurn(cfg, profileID, coderhost.Command{ProfileID: profileID, ConversationID: conversation, Kind: coderhost.KindSend,
+		TurnID: "t-" + uuid.NewString(), Message: msg}, coderhost.SendBounds{MaxPending: 1, NoTurnYet: true})
+	if errors.Is(err, coderhost.ErrTooManyWaiting) || errors.Is(err, coderhost.ErrTurnExists) {
+		return true, nil // a concurrent retry or the first turn itself got there first: the steering waits behind it
+	}
+	return err == nil, err
 }
