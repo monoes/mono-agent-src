@@ -17,6 +17,7 @@ import (
 	"github.com/monoes/mono-agent/internal/imagescan"
 	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/storage"
+	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/vault"
 
 	"github.com/zalando/go-keyring"
@@ -34,6 +35,7 @@ func newMonoagentTestDB(t *testing.T) *storage.Database {
 		t.Fatalf("ApplyMigrations failed: %v", err)
 	}
 	t.Cleanup(func() { db.DB.Close() })
+	testdb.AddDefaultProfile(t, db.DB) // the profile 'default' the tests name
 	return db
 }
 
