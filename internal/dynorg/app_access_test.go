@@ -236,3 +236,35 @@ func TestAFailedProfileReadIsNotKept(t *testing.T) {
 		t.Errorf("hook read %d times, want 2 (the failure, then one kept read)", n)
 	}
 }
+
+// org_roster lists each access profile without the long browser rules, which four profiles would otherwise
+// repeat on every call (#1837): one short line says the browser is there, and a worker still gets the full rules.
+func TestRosterListsProfilesWithoutRepeatingTheBrowserRules(t *testing.T) {
+	ex := &execScript{}
+	c := newAppAccessConductor(t, ex, false)
+	v := c.Roster()
+	b, err := json.Marshal(v.Profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "browser sweep") {
+		t.Errorf("org_roster repeats the browser rules: %s", b)
+	}
+	if len(b) > 2*len(BrowserRules) { // 2214 bytes with the line, about 9300 with the rules in four profiles
+		t.Errorf("org_roster access profiles take %d bytes, more than twice the browser rules (%d)", len(b), len(BrowserRules))
+	}
+	for _, p := range []string{ProfileWorkspace, ProfileCoding, ProfileQA, ProfileAutomation} {
+		if !strings.Contains(v.Profiles[p], rosterBrowserLine) {
+			t.Errorf("profile %s does not say the browser is there: %q", p, v.Profiles[p])
+		}
+	}
+	if !strings.Contains(v.Profiles[ProfileAutomation], "publication register") || !strings.Contains(v.Profiles[ProfileQA], "Test like a user would") {
+		t.Errorf("the profiles lost their own rules: %v", v.Profiles)
+	}
+	if _, err := c.Spawn(context.Background(), SpawnRequest{Brief: "check the page", Access: ProfileCoding, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.calls) != 1 || !strings.Contains(ex.calls[0].SystemPrompt, BrowserRules) {
+		t.Errorf("the worker's prompt lacks the full browser rules")
+	}
+}

@@ -323,7 +323,7 @@ func (c *Conductor) Roster() RosterView {
 		ModelHints: s.ModelHints(),
 	}
 	for _, p := range s.profiles() {
-		v.Profiles[p] = profileRules[p]
+		v.Profiles[p] = rosterProfileRules(p)
 	}
 	for _, r := range builtinRoles {
 		v.Roles = append(v.Roles, map[string]any{"id": r.ID, "title": r.Title, "category": r.Category, "default_access": s.fitAccess(r.Profile), "does": firstSentence(r.Body)})
@@ -340,6 +340,16 @@ func (c *Conductor) Roster() RosterView {
 		v.Workers = append(v.Workers, c.infoLocked(c.workers[id], false))
 	}
 	return v
+}
+
+// rosterBrowserLine stands in org_roster for BrowserRules: the lead staffs by them, it does not drive the browser,
+// and a worker gets the full rules in its own prompt.
+const rosterBrowserLine = "You may use the user's browser (`monoagentcli browser`), on the sites the user allows."
+
+// rosterProfileRules is an access profile's rules as org_roster lists them: the worker's text with the long browser
+// rules, which every profile but research repeats, cut to one line, so each call does not carry them once per profile.
+func rosterProfileRules(profile string) string {
+	return strings.Replace(profileRules[profile], BrowserRules, rosterBrowserLine, 1)
 }
 
 func marshal(v any) (string, error) {

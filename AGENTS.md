@@ -2056,7 +2056,8 @@ acceptance is the final checks). Once the conversation has a session it also get
 the lead names no session, the conversation's is the only one it reaches. A review round is
 a `plan_revised` event of the session, so a restart keeps the count. `mission_verify
 {task_id}` starts a verifier on a task in Review: another agent, on another model when one
-is ready, read only, started with a verifier-role mission token for that task,
+is ready (the one nearest the executor's price by its validation turn's cost, at or above it,
+else the priciest below; a plan's reviewer is picked the same way from the lead's), read only, started with a verifier-role mission token for that task,
 which lets it comment on, attach evidence to and verify that one task and nothing else.
 It records its own verdict with `task verify`; the lead never does. A pass marks the task
 verified (auto-close closes it if the operator set it); a fail sends it back to Ready with
@@ -2699,7 +2700,7 @@ tools:
 
 | Tool | What it does |
 |---|---|
-| `org_roster` | The models, roles and access profiles it can staff with, the limits, and the workers so far. |
+| `org_roster` | The models, roles and access profiles it can staff with, the limits, and the workers so far. The profiles' long browser rules are one line there; a worker gets them in full. |
 | `org_spawn` | Starts a worker on a brief. The lead may choose the worker's `role`, `skills`, `runtime`/`model`, `effort` and `access`; anything left out is picked for it. With `wait` it waits up to 100s. `allow_spawn` lets the worker start sub-workers (below). |
 | `org_wait` | Waits for workers and returns their reports. |
 | `org_message` | Sends a follow-up to a finished worker, or to a veteran from an earlier turn (below), resuming its session when the runtime can. |
