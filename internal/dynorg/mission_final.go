@@ -336,6 +336,11 @@ func (c *Conductor) finalReport(ctx context.Context, mc *MissionRun, se tasks.Se
 	}
 	b.WriteString(".\n\n## Tasks\n\n" + strings.Join(lines, "\n") + "\n")
 	p.Report = boundText(b.String(), maxFinalReport)
+	if mc.Record != nil {
+		if rec, err := mc.Record(ctx, se.ID); err == nil {
+			p.Record = &rec
+		}
+	}
 	return p.Report, p
 }
 
