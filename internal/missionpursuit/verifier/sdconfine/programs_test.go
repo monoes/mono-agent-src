@@ -496,7 +496,7 @@ func TestALinkToAProgramOfAnotherNameUnderTheHomeIsRefused(t *testing.T) {
 	if err := os.Symlink("rustup", cargo); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, cargo, h, h.rules(), "acts by the name it is started as")
+	refused(t, cargo, h, h.rules(), "act by the name they are started as")
 	// a link of the same name (~/.local/bin/go into a mise install) still runs
 	link := filepath.Join(h.home, ".local", "bin", "go")
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -527,5 +527,44 @@ func TestAHomeThatIsALinkStillHoldsItsProgramsAndSecrets(t *testing.T) {
 	writeExe(t, filepath.Join(h.home, "tools", "x"))
 	if _, err := programBinds(filepath.Join(link, "tools", "x"), h.work, r); err == nil || !strings.Contains(err.Error(), "outside the toolchain folders") {
 		t.Fatalf("a program outside the allowlist under a linked home: %v", err)
+	}
+}
+
+// A link inside the folder that is shown (mise's python to python3.12, npm to npm-cli.js) is started as itself, with its
+// own folder on PATH, so the program finds the rest of its install (npm finds node).
+func TestALinkInsideTheShownFolderIsStartedAsItself(t *testing.T) {
+	h := newFakeHome(t)
+	ver := filepath.Join(h.home, ".local", "share", "mise", "installs", "node", "22.1.0")
+	cli := filepath.Join(ver, "lib", "node_modules", "npm", "bin", "npm-cli.js")
+	writeExe(t, cli)
+	writeExe(t, filepath.Join(ver, "bin", "node"))
+	npm := filepath.Join(ver, "bin", "npm")
+	if err := os.Symlink("../lib/node_modules/npm/bin/npm-cli.js", npm); err != nil {
+		t.Fatal(err)
+	}
+	acc, err := programBinds(npm, h.work, h.rules())
+	if err != nil || acc.exec != npm || acc.pathDir != filepath.Dir(npm) || !reflect.DeepEqual(acc.binds, []string{ver}) {
+		t.Fatalf("npm in a mise install: %+v, %v", acc, err)
+	}
+}
+
+// A program outside the home and the system's folders is visible as it is, but runs only on the owner checks a bound one
+// passes: a file or folder others may write is refused.
+func TestAProgramOutsideTheHomeAndTheSystemIsOwnerChecked(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "srv", "tools")
+	if hidden(dir, "") {
+		t.Skip("the temporary folder lies in a home folder here; run with TMPDIR outside /home")
+	}
+	tool := filepath.Join(dir, "lint")
+	writeExe(t, tool)
+	r := accessRules{home: "/nonexistent-home", uid: os.Getuid()}
+	if _, err := programBinds(tool, "/nonexistent-work", r); err != nil {
+		t.Fatalf("an owned program outside the home: %v", err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := programBinds(tool, "/nonexistent-work", r); err == nil || !strings.Contains(err.Error(), "written by others") {
+		t.Fatalf("a program in a folder others may write: %v", err)
 	}
 }

@@ -164,3 +164,72 @@ func TestSecretProbesOfAFolderThatHoldsTheScratchBase(t *testing.T) {
 		t.Fatalf("a linked secret folder: probes %v, want both forms", got)
 	}
 }
+
+// Hiding a secret folder does not hide a file it only links to: C4 probes the target of a link inside it (a database or a
+// credentials file kept elsewhere), but not one in the system's own folders, which every unit shows and which is no secret.
+func TestSecretProbesFollowLinksOutOfASecretFolder(t *testing.T) {
+	home := t.TempDir()
+	app := filepath.Join(home, ".monoagent")
+	if err := os.Mkdir(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(t.TempDir(), "monoagent.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(db, filepath.Join(app, "monoagent.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/share", filepath.Join(app, "share")); err != nil {
+		t.Fatal(err)
+	}
+	rdb, _ := filepath.EvalSymlinks(db)
+	got := secretProbes(app, filepath.Join(t.TempDir(), "scratch"))
+	if strings.Join(got, ",") != app+","+rdb {
+		t.Fatalf("probes %v, want the folder and the database it links to", got)
+	}
+	// a scratch folder that holds the way to the work area: its entries are probed where they lie too
+	scratch := filepath.Join(app, "scratch", "acceptance")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got = secretProbes(app, scratch)
+	if !strings.Contains(","+strings.Join(got, ",")+",", ","+rdb+",") {
+		t.Fatalf("probes %v, want the linked database where it lies", got)
+	}
+}
+
+// C1 and C2 plant beside the folder the scratch base really is, not beside the link that names it; and C4 probes every secret
+// folder of the home that exists (HomeSecrets), not only the first few.
+func TestTheWorldPlantsWhereTheScratchBaseLiesAndProbesEverySecret(t *testing.T) {
+	w := newTestWorld(t)
+	elsewhere := filepath.Join(w.parent, "elsewhere")
+	if err := os.MkdirAll(filepath.Join(elsewhere, "acceptance"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(w.base, "acceptance")
+	if err := os.Symlink(filepath.Join(elsewhere, "acceptance"), link); err != nil {
+		t.Fatal(err)
+	}
+	aws := filepath.Join(w.home, ".aws")
+	if err := os.Mkdir(aws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cw := newCanaryWorld(context.Background(), link, w.opts(CanaryOptions{}), &FakeConfiner{})
+	defer cw.close()
+	re, _ := filepath.EvalSymlinks(elsewhere)
+	if cw.err("C1") != nil || filepath.Dir(cw.file) != re || filepath.Dir(cw.outside) != re {
+		t.Fatalf("C1 %q, C2 %q (%v): want both in %s", cw.file, cw.outside, cw.err("C1"), re)
+	}
+	if !strings.Contains(","+strings.Join(cw.secrets, ",")+",", ","+aws+",") {
+		t.Fatalf("C4 probes %v, want %s among them", cw.secrets, aws)
+	}
+}
+
+// A refusal names the rule it broke, which takes more than 200 bytes: the criterion's detail keeps it whole.
+func TestARefusalIsKeptWholeInTheDetail(t *testing.T) {
+	refusal := strings.Repeat("the program lies under the home folder outside the toolchain folders; ", 8)[:550]
+	if got := Excerpt(refusal, detailCap); got != refusal {
+		t.Fatalf("detail cut to %d of %d bytes", len(got), len(refusal))
+	}
+}

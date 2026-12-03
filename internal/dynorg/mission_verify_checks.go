@@ -195,7 +195,7 @@ func checkResultsSection(cmds []string, res []CheckResult) string {
 			fmt.Fprintf(&body, "   result: %s, exit code %d\n", r.Result, r.ExitCode)
 		}
 		if d := strings.TrimSpace(r.Detail); d != "" {
-			fmt.Fprintf(&body, "   detail: %s\n", boundText(oneLine(d), 300))
+			fmt.Fprintf(&body, "   detail: %s\n", boundText(oneLine(d), 600))
 		}
 		if o := strings.TrimSpace(r.Output); o != "" {
 			body.WriteString("   output:\n" + boundText(o, maxCheckOutput) + "\n")

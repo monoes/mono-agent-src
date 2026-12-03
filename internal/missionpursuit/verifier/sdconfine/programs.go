@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/monoes/mono-agent/internal/missionpursuit/verifier"
 )
 
 // What a unit may see of the computer beyond the root (read-only through ProtectSystem=strict) and its working area: the
@@ -22,8 +24,8 @@ import (
 //     <home>/go/pkg/mod/golang.org/toolchain@<version>: the Go root, for any program in its bin folder.
 //   - <home>/go/bin/<program> or <home>/.cargo/bin/<program>: that one file only (~/.cargo holds credentials).
 //
-// A link under a home to a file of another name is refused (a multi-call program: rustup's cargo, a busybox link), since
-// the unit starts the real file. Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
+// A link under a home from outside the folder shown to a file of another name is refused (a multi-call program: rustup's
+// cargo), since the unit starts the real file; a link inside it is started as itself. Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
 // included, as is a mise shim (it would run mise, not the tool). Behind the allowlist the old denylist still holds: never the
 // home itself or anything that holds it, the root or a top-level folder, any folder that is, holds or lies inside a secret
 // folder of the home (homeSecrets), the app's database folder (Config.Protect), the project folder or the working area; nor a
@@ -35,9 +37,8 @@ import (
 // public module cache is readable by the project's test code by design (owner decision 2026-11-30). Where it may hold private
 // modules (Config.GoModCacheWithheld) it is not bound: go runs offline without it and the criterion's result says why.
 
-// homeSecrets are the folders and files of the home a unit never sees, whatever program it runs.
-var homeSecrets = []string{".ssh", ".config", ".monoagent", ".gnupg", ".aws", ".docker", ".netrc", ".git-credentials", ".local/share/keyrings",
-	".claude", ".codex", ".kube", ".password-store", ".mozilla", ".npmrc", ".pypirc", ".terraform.d"}
+// homeSecrets are the folders and files of the home a unit never sees (verifier.HomeSecrets, which C4 probes).
+var homeSecrets = verifier.HomeSecrets
 
 // allowRule is the rule a program under the home outside the allowlist breaks; every such refusal names it.
 const allowRule = "the program %s lies under the home folder outside the toolchain folders a unit may see (a mise install's version " +
@@ -97,17 +98,21 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 		return acc, fmt.Errorf("the program %s is outside the system's folders, and the home folder is not known", real)
 	}
 	isGo := filepath.Base(real) == "go"
-	bound := false
+	bound, viaLink := false, false
 	if hidden(real, r.home) {
-		if filepath.Base(real) != filepath.Base(prog) {
-			// The unit starts the real file, so a program that acts by the name it is started as (rustup's cargo, a busybox
-			// link) would run as itself: cargo test would be rustup's arguments, and cargo --version rustup's answer.
-			return acc, fmt.Errorf("the program %s is a link to %s, which acts by the name it is started as (as rustup's proxies do), "+
-				"so it is not run", prog, real)
-		}
 		b, err := r.allowed(real)
 		if err != nil {
 			return acc, err
+		}
+		// A link inside the folder that is shown (python to python3.12, npm to npm-cli.js in a mise install) is started as
+		// itself. A link from outside it is not shown in the unit, which then starts the real file: only where the names
+		// match, since some programs act by the name they are started as (rustup's cargo would run as rustup).
+		if within(prog, b) && prog != real {
+			viaLink = true
+		} else if filepath.Base(real) != filepath.Base(prog) {
+			return acc, fmt.Errorf("the program %s is a link to %s, a file of another name outside the folder the unit is shown, "+
+				"and some programs act by the name they are started as (rustup's proxies do), so it is not run: put the folder that "+
+				"holds the program itself on the app's PATH", prog, real)
 		}
 		if err := acc.bind(b, func() error {
 			if err := ownedFile(real, r.uid); err != nil {
@@ -145,8 +150,22 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 			acc.env = append(acc.env, "GOMODCACHE="+mc)
 		}
 	}
-	if bound {
+	switch {
+	case bound && viaLink:
+		acc.pathDir, acc.exec = filepath.Dir(prog), prog
+	case bound:
 		acc.pathDir, acc.exec = filepath.Dir(real), real
+	case !systemProgram(real):
+		// A program outside the home and the system's folders (a PATH folder such as /usr/local/go/bin is a system one; /srv
+		// or /var/tmp is not) is visible as it is, but it is run only on the same owner checks as one that is bound.
+		if _, err := os.Lstat(real); err == nil {
+			if err := ownedFile(real, r.uid); err != nil {
+				return programAccess{}, err
+			}
+			if err := ownedDirs("/", filepath.Dir(real), r.uid); err != nil {
+				return programAccess{}, err
+			}
+		}
 	}
 	return acc, nil
 }
@@ -349,7 +368,8 @@ func ownedDirs(top, dir string, uid int) error {
 }
 
 func owned(p string, st os.FileInfo, uid int) error {
-	if st.Mode().Perm()&0o022 != 0 {
+	sticky := st.IsDir() && st.Mode()&os.ModeSticky != 0 // /tmp: no one may rename away or replace an entry of another's
+	if st.Mode().Perm()&0o022 != 0 && !sticky {
 		return fmt.Errorf("%s can be written by others than its owner, so it is not run", p)
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)

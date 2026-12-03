@@ -114,7 +114,7 @@ func TestTheHostsProbeIsPublishedAndReadBack(t *testing.T) {
 	old := buildConfiner
 	t.Cleanup(func() { buildConfiner = old })
 	buildConfiner = func(context.Context, string) (verifier.Confiner, error) { return nil, errors.New("no user manager") }
-	p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+	p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
 	deadline := 0
 	for p.status().State == sandboxProbing && deadline < 2000 {
 		deadline++
@@ -146,13 +146,38 @@ func TestTheHostsProbeRunsTheSelfTest(t *testing.T) {
 	}{{nil, sandboxOK}, {errors.New("C4 secrets by path: broken"), sandboxUnavailable}} {
 		fake := &verifier.FakeConfiner{TestErr: tc.testErr}
 		buildConfiner = func(context.Context, string) (verifier.Confiner, error) { return fake, nil }
-		p := startAcceptanceProbe(context.Background(), t.TempDir(), func(string, ...any) {})
+		p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
 		for i := 0; p.status().State == sandboxProbing && i < 2000; i++ {
 			time.Sleep(time.Millisecond)
 		}
 		if s := p.status(); s.State != tc.want || fake.Tests != 1 || (tc.testErr != nil && !strings.Contains(s.Reason, "C4")) {
 			t.Fatalf("self test %v: probe %+v after %d self tests", tc.testErr, s, fake.Tests)
 		}
+	}
+}
+
+// A probe that failed is tried again, so one failed self test does not take the checks away until the host restarts.
+func TestAFailedHostProbeIsTriedAgain(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the probe answers at once off Linux")
+	}
+	oldBuild, oldRetry := buildConfiner, probeRetry
+	t.Cleanup(func() { buildConfiner, probeRetry = oldBuild, oldRetry })
+	probeRetry = time.Millisecond
+	fake := &verifier.FakeConfiner{}
+	var builds int32
+	buildConfiner = func(context.Context, string) (verifier.Confiner, error) {
+		if atomic.AddInt32(&builds, 1) == 1 {
+			return nil, errors.New("the self test timed out")
+		}
+		return fake, nil
+	}
+	p := startAcceptanceProbe(t.Context(), t.TempDir(), func(string, ...any) {})
+	for i := 0; p.status().State != sandboxOK && i < 2000; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	if s := p.status(); s.State != sandboxOK || atomic.LoadInt32(&builds) != 2 {
+		t.Fatalf("probe %+v after %d builds: a failed probe was not tried again", s, atomic.LoadInt32(&builds))
 	}
 }
 
