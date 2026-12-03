@@ -27,7 +27,7 @@ mkdir -p "$TMPDIR"
 # shellcheck source=lib/mono.sh
 . "$(dirname "$0")/lib/mono.sh"
 run() { mono_guard "$cli" --db-path "$home/.monoagent/monoagent.db" "$@"; }
-prof=default # the profile doctor creates in an empty HOME; every scoped call names it
+prof=Smoke # a new database has no profile: the script creates this one once the database exists, and every scoped call names it
 fail() { echo "::error::doctor smoke: $*"; exit 1; }
 
 echo "== fresh HOME: plain doctor writes nothing; a required check fails, exit 1, valid v1 report"
@@ -47,13 +47,24 @@ jq -e 'all(.results[]; (.id | length > 0) and (.group | length > 0) and (.title 
         and (.fix == null or (.fix.safety | IN("auto","confirm","manual"))))' "$out/fresh.json" >/dev/null \
   || fail "every result needs id, group, title, summary, a known status, and a fix with a known safety"
 
-echo "== doctor --fix: applies the fixes over several passes, exit 0"
+echo "== doctor --fix with no profile: makes the data folder and the database, exit 0; no profile exists yet"
+run --json doctor --group core --fix > "$out/fixed0.json" || fail "doctor --fix with no profile exited $?"
+for id in core.home core.db; do
+  jq -e --arg id "$id" '.results[] | select(.id == $id) | .status == "ok"' "$out/fixed0.json" >/dev/null || fail "$id not ok after --fix with no profile"
+done
+jq -e '.results[] | select(.id == "core.profile") | .status == "skip"' "$out/fixed0.json" >/dev/null || fail "core.profile should wait for a profile to be named"
+jq -e '[.fixes[] | select(.outcome == "applied") | .id] == ["core.home.create","core.db.migrate"]' "$out/fixed0.json" >/dev/null \
+  || fail "--fix with no profile should apply core.home.create and core.db.migrate, got $(jq -c '[.fixes[] | select(.outcome == "applied") | .id]' "$out/fixed0.json")"
+[ "$(run --json profile list | jq 'length')" -eq 0 ] || fail "a new database should have no profile"
+
+echo "== a profile is created with its folder; doctor --fix finds the core healthy, exit 0"
+run --json profile create "$prof" >/dev/null || fail "profile create"
 run --profile "$prof" --json doctor --group core --fix > "$out/fixed.json" || fail "doctor --fix exited $?"
 for id in core.home core.db core.profile; do
   jq -e --arg id "$id" '.results[] | select(.id == $id) | .status == "ok"' "$out/fixed.json" >/dev/null || fail "$id not ok after --fix"
 done
-jq -e '[.fixes[] | select(.outcome == "applied") | .id] | (index("core.home.create") != null) and (index("core.db.migrate") != null) and (index("core.profile.layout") != null)' "$out/fixed.json" >/dev/null \
-  || fail "--fix should report core.home.create, core.db.migrate and core.profile.layout as applied"
+jq -e '[.fixes[] | select(.outcome == "applied")] | length == 0' "$out/fixed.json" >/dev/null \
+  || fail "after profile create nothing in core should need a fix, got $(jq -c '[.fixes[] | select(.outcome == "applied") | .id]' "$out/fixed.json")"
 
 echo "== doctor fix <id> --json: NDJSON, ends with done, idempotent"
 run --profile "$prof" --json doctor fix core.db.migrate > "$out/fix.ndjson" || fail "doctor fix exited $?"
@@ -71,7 +82,7 @@ echo "== setup with no terminal: exit 0, NDJSON progress, nothing that needs a y
 setup_home="$root/setup-home"
 mkdir -p "$setup_home"
 set +e
-HOME="$setup_home" USERPROFILE="$setup_home" mono_guard timeout 120 "$cli" --db-path "$setup_home/.monoagent/monoagent.db" --profile "$prof" --json setup \
+HOME="$setup_home" USERPROFILE="$setup_home" mono_guard timeout 120 "$cli" --db-path "$setup_home/.monoagent/monoagent.db" --json setup \
   < /dev/null > "$out/setup.json" 2> "$out/setup.ndjson"
 code=$?
 set -e
@@ -85,11 +96,11 @@ auto_ok='["core.home.create","core.db.migrate","core.profile.layout"]'
 jq -e --argjson ok "$auto_ok" '([.fixes[] | select(.outcome == "applied") | .id] - $ok) | length == 0' "$out/setup.json" >/dev/null \
   || fail "setup with no terminal applied a fix that needs a yes: $(jq -c '[.fixes[] | select(.outcome == "applied") | .id]' "$out/setup.json")"
 
-echo "== setup --yes --json --group core in a clean HOME: healthy core, stage and per-fix events"
+echo "== setup --yes --json --group core in a clean HOME: healthy core (no profile yet), stage and per-fix events"
 core_home="$root/core-home"
 mkdir -p "$core_home"
 set +e
-HOME="$core_home" USERPROFILE="$core_home" mono_guard timeout 120 "$cli" --db-path "$core_home/.monoagent/monoagent.db" --profile "$prof" --json setup --group core --yes --mcp \
+HOME="$core_home" USERPROFILE="$core_home" mono_guard timeout 120 "$cli" --db-path "$core_home/.monoagent/monoagent.db" --json setup --group core --yes --mcp \
   < /dev/null > "$out/setup-core.json" 2> "$out/setup-core.ndjson"
 code=$?
 set -e
@@ -99,15 +110,15 @@ set -e
 jq -e 'all(.results[] | select(.id != "core.monoes_account"); .group == "core" and .status != "fail")' "$out/setup-core.json" >/dev/null \
   || fail "setup --group core left a failing or non-core row: $(jq -c '[.results[] | select(.id != "core.monoes_account") | select(.status == "fail" or .group != "core") | .id]' "$out/setup-core.json")"
 # core.home.create applied proves the first check saw the empty HOME (no pre-run made the folder first).
-jq -e '[.fixes[] | select(.outcome == "applied") | .id] == ["core.home.create","core.db.migrate","core.profile.layout"]' "$out/setup-core.json" >/dev/null \
+jq -e '[.fixes[] | select(.outcome == "applied") | .id] == ["core.home.create","core.db.migrate"]' "$out/setup-core.json" >/dev/null \
   || fail "setup --group core applied $(jq -c '[.fixes[] | select(.outcome == "applied") | .id]' "$out/setup-core.json")"
 jq -e '.fixes[] | select(.id == "integrations.mcp_monoagent.register") | .outcome == "skipped" and (.reason | length > 0)' "$out/setup-core.json" >/dev/null \
   || fail "--mcp that can't be done should be reported as skipped, with a reason"
 grep '^{' "$out/setup-core.ndjson" > "$out/setup-core.events" || fail "setup streamed no events"
 jq -se '[.[] | select(.kind == "stage") | .message] | index("Fixing what is missing") != null' "$out/setup-core.events" >/dev/null \
   || fail "setup streamed no stage events"
-jq -se '([.[] | select(.kind == "fix_start") | .fix_id] == ["core.home.create","core.db.migrate","core.profile.layout"])
-        and ([.[] | select(.kind == "fix_end" and .outcome == "applied") | .fix_id] == ["core.home.create","core.db.migrate","core.profile.layout"])' \
+jq -se '([.[] | select(.kind == "fix_start") | .fix_id] == ["core.home.create","core.db.migrate"])
+        and ([.[] | select(.kind == "fix_end" and .outcome == "applied") | .fix_id] == ["core.home.create","core.db.migrate"])' \
   "$out/setup-core.events" >/dev/null || fail "setup's fix_start/fix_end events don't match the applied fixes"
 
 echo "== full report: every group renders as valid v1 JSON, and nothing required fails after --fix"
