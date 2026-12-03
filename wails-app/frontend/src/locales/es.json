@@ -367,7 +367,7 @@
       "sectionTitle": "Estado del sistema",
       "checking": "Comprobando…",
       "notChecked": "Aún sin comprobar",
-      "ready": "Todo lo que monoagent necesita está instalado y funciona",
+      "ready": "Todo lo que MonoAgent necesita está instalado y funciona",
       "issues": "{{n}} asunto(s) por revisar",
       "broken": "La configuración no está terminada — faltan {{n}} elemento(s) obligatorio(s)",
       "lastChecked": "Comprobado",
