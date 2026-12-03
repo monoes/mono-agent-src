@@ -568,3 +568,22 @@ func TestAProgramOutsideTheHomeAndTheSystemIsOwnerChecked(t *testing.T) {
 		t.Fatalf("a program in a folder others may write: %v", err)
 	}
 }
+
+// The folder that holds a link inside the shown folder passes the owner checks too: whoever may write it may point the link
+// at another file of the install.
+func TestALinksFolderThatOthersMayWriteIsRefused(t *testing.T) {
+	h := newFakeHome(t)
+	ver := filepath.Join(h.home, ".local", "share", "mise", "installs", "node", "22.1.0")
+	writeExe(t, filepath.Join(ver, "lib", "node_modules", "npm", "bin", "npm-cli.js"))
+	writeExe(t, filepath.Join(ver, "bin", "node"))
+	npm := filepath.Join(ver, "bin", "npm")
+	if err := os.Symlink("../lib/node_modules/npm/bin/npm-cli.js", npm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(npm), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := programBinds(npm, h.work, h.rules()); err == nil || !strings.Contains(err.Error(), "written by others") {
+		t.Fatalf("a link in a folder others may write: %v", err)
+	}
+}

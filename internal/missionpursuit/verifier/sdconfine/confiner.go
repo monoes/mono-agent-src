@@ -270,7 +270,7 @@ func (c *Confiner) Hide(root string) verifier.Confiner {
 
 // SelfTest runs the canaries through this confiner. The light ones (C0 to C7) run every time, the heavy ones (C8 to C11: a fork
 // bomb, a memory hog, an outliving child, a timeout) at the first call and then at most every ten minutes, on a proof keyed on
-// the property list and the systemd version. Any canary that does not hold fails the self test and says which; a failure never
+// the property list and the systemd version, and never after a light one failed. Any canary that does not hold fails the self test and says which; a failure never
 // leaves a cached proof.
 func (c *Confiner) SelfTest(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -288,7 +288,7 @@ func (c *Confiner) SelfTest(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	rs := c.canaries(runCtx, c, c.cfg.ScratchBase, verifier.CanaryOptions{SkipHeavy: !heavy})
+	rs := c.canaries(runCtx, c, c.cfg.ScratchBase, verifier.CanaryOptions{SkipHeavy: !heavy, LightFirst: true})
 	if err := ctx.Err(); err != nil {
 		return err
 	}
