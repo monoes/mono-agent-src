@@ -3,6 +3,7 @@ package doomsday
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -90,7 +91,7 @@ func (l *StrategyLoop) Run(ctx context.Context) {
 	}
 	tk := time.NewTicker(every)
 	defer tk.Stop()
-	var lastErr string
+	var lastErr, lastPanic string
 	for {
 		if _, err := l.Step(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			if msg := err.Error(); msg != lastErr { // a persistent fault is logged once, not every tick
@@ -101,7 +102,7 @@ func (l *StrategyLoop) Run(ctx context.Context) {
 			lastErr = ""
 		}
 		if l.AfterStep != nil && ctx.Err() == nil {
-			l.afterStep(ctx)
+			l.afterStep(ctx, &lastPanic)
 		}
 		select {
 		case <-ctx.Done():
@@ -112,11 +113,14 @@ func (l *StrategyLoop) Run(ctx context.Context) {
 }
 
 // afterStep runs AfterStep (the finish check and drive, #1816) under the same recovery as a tick: a panic there is logged and
-// the loop goes on, so it never takes the coder host down.
-func (l *StrategyLoop) afterStep(ctx context.Context) {
+// the loop goes on, so it never takes the coder host down. A panic that recurs is logged once, as a tick's fault is.
+func (l *StrategyLoop) afterStep(ctx context.Context, last *string) {
 	defer func() {
 		if r := recover(); r != nil {
-			l.logf("doomsday strategy: the step after a tick panicked (%T) and was recovered", r)
+			if msg := fmt.Sprintf("doomsday strategy: the step after a tick panicked (%T) and was recovered", r); msg != *last {
+				l.logf("%s", msg)
+				*last = msg
+			}
 		}
 	}()
 	l.AfterStep(ctx)

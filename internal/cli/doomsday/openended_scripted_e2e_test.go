@@ -35,7 +35,7 @@ import (
 // lead's conductor (Conductor.Handle). The stand-ins on those paths are the adapters a build wires in package main or in
 // the chat (bossInstallers, leadSpawner). A direction's lead works its session's board as its `task` commands do. Each
 // turn's cost is charged the way the chat charges a lead's turn (Conductor.ChargeLeadTurn). The person's acts are the
-// operator's commands (`task session budget`, `doomsday finish`, `doomsday rubric`). The record of the run
+// operator's commands (`doomsday finish`, `doomsday rubric`). The record of the run
 // (missionrecord) is read back from the rows the run left.
 
 // openCharterJSON is the finish rig's charter with the per-ask limits the boss's plan approvals are held to.

@@ -125,7 +125,7 @@ func (a *App) SetLeadSpendLimit(conversationID string, usd float64) string {
 	if math.IsNaN(usd) || usd <= 0 || usd > maxLeadCapUSD {
 		return taskRefusal(fmt.Sprintf("the lead's spend limit is above 0 and at most %d from the app (use the CLI for more)", maxLeadCapUSD))
 	}
-	if conversationID == "" || strings.HasPrefix(conversationID, "-") {
+	if conversationID == "" || strings.HasPrefix(conversationID, "-") || checkChatID(conversationID) != nil {
 		return taskRefusal("no chat to set the limit of")
 	}
 	if why := opgate.Refusal(); why != "" {

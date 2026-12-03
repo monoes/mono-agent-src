@@ -251,7 +251,7 @@ func TestStrategyLoopRecoversAPanicInTheStepAfterATick(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loop did not go on after the panic")
 	}
-	if calls.Load() < 3 || logs.Load() < 3 {
+	if calls.Load() < 3 || logs.Load() != 1 { // the same panic again is logged once
 		t.Fatalf("calls %d logs %d", calls.Load(), logs.Load())
 	}
 }
