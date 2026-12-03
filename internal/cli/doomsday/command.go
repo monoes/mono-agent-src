@@ -52,6 +52,21 @@ type Deps struct {
 	// UnboundWarning is "running without peer-credential binding: <reason>" while binding is off because the machine cannot run it, for
 	// `status` of an open run. Nil: status says nothing about it.
 	UnboundWarning func(ctx context.Context) string
+	// BossMCPRegistered says whether the boss's runtime has monoagent's MCP server in its own settings (integrations.
+	// MCPRegisteredFor), for the warning `start` and `run` print before a run starts. Nil: no warning.
+	BossMCPRegistered func(runtimeID string) (registered, known bool)
+}
+
+// warnBossTools prints a warning when the boss's runtime has no monoagent MCP server: the boss's tools come from that
+// server, so without it the boss finds none of them and the run does nothing until Stop (#1837). It warns and never
+// refuses: a server registered for one project only is not seen.
+func (d Deps) warnBossTools(w io.Writer, runtimeID string) {
+	if d.BossMCPRegistered == nil || runtimeID == "" {
+		return
+	}
+	if registered, known := d.BossMCPRegistered(runtimeID); known && !registered {
+		fmt.Fprintf(w, "warning: %s has no monoagent MCP server in its settings, so the boss may find none of its tools and the run would do nothing: run `monoagentcli doctor --fix` first (a server registered for one project only is not seen here)\n", runtimeID)
+	}
 }
 
 func (d Deps) engine() Engine {
@@ -250,6 +265,7 @@ func (d Deps) newStart() *cobra.Command {
 				human = cmd.ErrOrStderr()
 			}
 			fmt.Fprintln(human, Render(ch, canon.Hash))
+			d.warnBossTools(human, ch.Pins.Boss.Provider)
 			ack, err := d.acknowledge(cmd, len(ch.Lines), canon.Hash, yes, hash, guiPhrase)
 			if err != nil {
 				return err

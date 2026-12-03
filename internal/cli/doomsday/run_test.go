@@ -303,3 +303,39 @@ func TestBuildRunCharterRefusesHiddenAndLongText(t *testing.T) {
 		t.Fatalf("a newline in the goal was refused: %v", err)
 	}
 }
+
+// `run` and `start` warn, before the run starts, when the boss's runtime has no monoagent MCP server in its settings: the boss's
+// tools come from it, so without it the run does nothing (#1837). They still start, and say nothing when it is there or unknown.
+func TestStartAndRunWarnWhenTheBossRuntimeHasNoMonoagentServer(t *testing.T) {
+	const warning = "has no monoagent MCP server"
+	for _, tc := range []struct {
+		registered, known bool
+		warn              bool
+	}{{false, true, true}, {true, true, false}, {false, false, false}} {
+		var asked []string
+		check := func(rt string) (bool, bool) { asked = append(asked, rt); return tc.registered, tc.known }
+
+		c, _ := runRig(t, []Pin{pinA, pinB})
+		c.deps.BossMCPRegistered = check
+		out, err := run(t, c.deps, "", "run", "fix the thing", "--budget", "2", "--cwd", "/work")
+		if err != nil {
+			t.Fatalf("run: %v %s", err, out)
+		}
+		if strings.Contains(out, warning) != tc.warn || c.steps() != "lock,make,budget,check,enter,bind,turn" {
+			t.Errorf("run, registered %v known %v: warned %v, steps %s:\n%s", tc.registered, tc.known, strings.Contains(out, warning), c.steps(), out)
+		}
+
+		s := newChatRig(t, guiCharter)
+		s.deps.BossMCPRegistered = check
+		out, err = s.start(t)
+		if err != nil {
+			t.Fatalf("start: %v %s", err, out)
+		}
+		if strings.Contains(out, warning) != tc.warn || s.steps() != "lock,make,budget,check,enter,bind,turn" {
+			t.Errorf("start, registered %v known %v: warned %v, steps %s:\n%s", tc.registered, tc.known, strings.Contains(out, warning), s.steps(), out)
+		}
+		if strings.Join(asked, ",") != "claude,p" {
+			t.Errorf("asked about %v, want the boss pins' runtimes claude and p", asked)
+		}
+	}
+}
