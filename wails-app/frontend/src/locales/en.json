@@ -2817,7 +2817,18 @@
       "title": "Notifications",
       "sound": "Sound a chime when something needs me (a plan waiting for approval, or a question from a lead)",
       "hint": "The chime plays at most once every five seconds and never twice for the same item. The notification shows whatever this says."
-    }
+    },
+    "pursuitWaitHeading": "A mission pursuit waits for you",
+    "pursuitWaitLabel": "Pursuit of {{title}} waits for you",
+    "next": "Next: {{next}}",
+    "goalCheck": "Goal check #{{id}}: the criteria only you can judge",
+    "goalCheckMoved": "A newer check replaced this one: read the inbox again.",
+    "exitCode": "exit {{code}}",
+    "checkerVerdict": "The checker's verdict: {{verdict}}",
+    "answered": "answered {{answer}}",
+    "goalYes": "Yes, met",
+    "goalNo": "No, not met",
+    "goalNote": "Your words to the lead (optional, sent with your answer)"
   },
   "chatMode": {
     "label": "Chat mode",
@@ -2859,7 +2870,7 @@
     "loading": "Loading...",
     "off": "The open-ended mode is not available in this install.",
     "noRun": "No run yet.",
-    "noRunHow": "The open-ended mode is started from your terminal, not from here. Then this page shows the run and lets you stop it.",
+    "noRunHow": "Start an open-ended run from a chat in open-ended mode, or from your terminal. Then this page shows the run and lets you stop it.",
     "noRunCommands": "monoagentcli --profile <profile> doomsday render --charter <file>\nmonoagentcli --profile <profile> doomsday start --charter <file> --boss-session <N>\nmonoagentcli --profile <profile> doomsday status",
     "error": "Could not read the control room: {{message}}",
     "integrity": {
@@ -2873,7 +2884,8 @@
       "stopping": "Run stopping",
       "ended": "Run ended",
       "generation": "generation {{n}}",
-      "charter": "Charter"
+      "charter": "Charter",
+      "finishing": "Run ended: its finish needs you"
     },
     "errorCode": {
       "db_unavailable": "The run's database could not be opened, so the control room cannot show it. The run may still be going; Stop is still available.",
@@ -2916,7 +2928,12 @@
       "rate": "About {{rate}} per hour (approx, from this window)",
       "rateNone": "Rate: not enough readings yet (approx, from this window)",
       "split": "asks {{ask}}, grants {{grant}}",
-      "unauthenticated": "These counters are not authenticated: the totals are not covered by the audit chain's signatures."
+      "unauthenticated": "These counters are not authenticated: the totals are not covered by the audit chain's signatures.",
+      "modelTitle": "Model turns",
+      "modelSplit": "boss {{boss}}, planners {{planners}}, doers {{doers}}",
+      "runBudget": "{{used}} of the run's budget of {{budget}} is committed",
+      "runBudgetSpent": "The run's budget is spent: nothing new starts and the run waits.",
+      "modelNote": "What the sessions' model turns cost, read from their usage: shown for information, apart from the asks and grants above."
     },
     "feed": {
       "title": "Decisions",
@@ -2949,6 +2966,34 @@
       "failed": "NOT confirmed stopped",
       "partial": "Stopped, but the cleanup did not finish",
       "retry": "Retry cleanup"
+    },
+    "goal": {
+      "title": "Goal",
+      "progressNote": "Progress as the judge last reported it (its opinion, not a finish):"
+    },
+    "finish": {
+      "title": "Finish",
+      "state": {
+        "quiescent": "The finish has begun: it waits to be frozen and verified.",
+        "verifying": "The finish is being verified: it is not finished yet.",
+        "finish-parked": "The finish is parked: the run is NOT finished.",
+        "finished": "Finished and verified.",
+        "stopped": "The finish was stopped.",
+        "unknown": "The finish could not be read: the run may still need you."
+      },
+      "round": "(round {{n}})",
+      "reason": "Reason: {{reason}}.",
+      "waiting": "Waiting for your answer: {{ids}}",
+      "next": {
+        "run_finish": "Next: drive the finish from your terminal (doomsday finish; the first call names the folder to verify with --subject).",
+        "answer_rubrics": "Next: answer the rubrics below. Each answer is recorded once; then drive the finish again from your terminal (doomsday finish).",
+        "reverify_or_stop": "Next: start another round from your terminal (doomsday finish --reverify), or stop the run.",
+        "read_status": "Next: read the run's state from your terminal (doomsday status)."
+      },
+      "dossierHash": "dossier {{hash}}",
+      "note": "Your reason (optional)",
+      "approve": "Approve rubric",
+      "reject": "Reject rubric"
     }
   },
   "steering": {
@@ -3149,7 +3194,43 @@
     "idle": "Pursuit is on but idle until a judge model is chosen.",
     "paused": "Paused.",
     "failed": "The pause did not go through.",
-    "broken": "The pursuit panel could not be shown (unexpected data)."
+    "broken": "The pursuit panel could not be shown (unexpected data).",
+    "resume": "Resume pursuit",
+    "resumed": "Resumed.",
+    "stateLabel": "Pursuit state",
+    "state": {
+      "running": "The pursuit is running.",
+      "paused": "The pursuit is paused: nothing is woken or judged.",
+      "waiting": "The pursuit waits.",
+      "off-host": "The pursuit cannot move: no coder host runs its loop."
+    },
+    "needsYou": "It needs you.",
+    "counters": "Since you last acted: {{wakes}} of {{wakesMax}} wake-ups, {{parked}} of {{parkedMax}} parked questions, {{spent}} spent (limit {{pct}}% of the budget).",
+    "ofBudget": "Budget {{budget}}.",
+    "lastRound": "The last judge round: {{outcome}}.",
+    "next": {
+      "resume_pursuit": "Next: resume it when you want work to go on.",
+      "act_on_mission": "Next: look at the mission and act on it (answer a question, approve a plan, or tell the lead what you want); that resets the away counters.",
+      "set_mission_budget": "Next: give the mission a budget it is not past.",
+      "set_lead_cap": "Next: set a spend limit for the lead's chat.",
+      "choose_judge": "Next: choose a judge model that differs from the lead's.",
+      "answer_goal_check": "Next: read the goal check and answer the criteria only you can judge.",
+      "unblock_task": "Next: look at the blocked task and unblock it, or decide on the lead's proposal to drop or replace it.",
+      "close_mission": "Next: this mission has no chat to wake; close it, or run the work from a chat.",
+      "fix_host": "Next: fix what is missing for the coder host's loop (listed below).",
+      "operator_change": "Next: a setting of the coder host must change; the mission's status in the terminal says which.",
+      "wait": "Nothing to do now: it goes on by itself.",
+      "none": "Nothing needed: the pursuit is working. Close the mission when the goal is met."
+    },
+    "restartHost": "Restart coder host",
+    "restarted": "The coder host was restarted.",
+    "leadCap": "Lead's spend limit (USD)",
+    "setLeadCap": "Set limit",
+    "capSet": "The lead's spend limit is set.",
+    "judge": "Judge model (runtime/model)",
+    "judgePlaceholder": "runtime/model",
+    "setJudge": "Use as judge and restart host",
+    "judgeSet": "The judge is saved and the coder host restarted."
   },
   "htmlView": {
     "confirm": "The interactive view wants to send this message:",

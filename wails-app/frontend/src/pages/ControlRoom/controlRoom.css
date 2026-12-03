@@ -28,3 +28,6 @@
 .cr-stop { border-color: var(--danger-border); }
 .cr-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cr-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; margin: 6px 0 0; }
+.cr-rubrics { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.cr-rubric input { margin: 4px 6px 4px 0; }
+.cr-dossier { max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 4px 0; }

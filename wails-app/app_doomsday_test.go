@@ -72,7 +72,9 @@ func TestDoomsdayArgvIsAnAllowlist(t *testing.T) {
 
 // The App has exactly these Doomsday bindings; a new one fails here until it is reviewed. The read bindings, the probe
 // and Stop were four; the open-ended start form adds three, reviewed as a set: OpenEntry (the probe verb), Render (the
-// preview) and Start (operator-gated, the typed phrase re-derived by the CLI, TestDoomsdayRenderAndStartNeedTheOperator).
+// preview) and Start (operator-gated, the typed phrase re-derived by the CLI, TestDoomsdayRenderAndStartNeedTheOperator). The
+// finish's rubrics add two (#1835): Rubrics (the list) and RubricDecide (operator-gated, the native dialog, a fixed argv:
+// TestDoomsdayRubricDecideAsksThePersonFirst).
 func TestDoomsdayBindingsAreExactlyTheReviewedOnes(t *testing.T) {
 	typ := reflect.TypeOf(&App{})
 	var got []string
@@ -81,7 +83,7 @@ func TestDoomsdayBindingsAreExactlyTheReviewedOnes(t *testing.T) {
 			got = append(got, n)
 		}
 	}
-	if strings.Join(got, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayStart,DoomsdayStatus,DoomsdayStop" {
+	if strings.Join(got, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayRubricDecide,DoomsdayRubrics,DoomsdayStart,DoomsdayStatus,DoomsdayStop" {
 		t.Fatalf("doomsday bindings: %v", got)
 	}
 }

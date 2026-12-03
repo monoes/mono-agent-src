@@ -146,6 +146,8 @@ export function CoderDisable():Promise<string>;
 
 export function CoderEnable():Promise<string>;
 
+export function CoderHostRestart():Promise<string>;
+
 export function CoderSet(arg1:string,arg2:number,arg3:string,arg4:number,arg5:string,arg6:string):Promise<string>;
 
 export function CoderSetAppAccess(arg1:boolean):Promise<string>;
@@ -243,6 +245,10 @@ export function DoomsdayOverview():Promise<string>;
 export function DoomsdayProbe():Promise<string>;
 
 export function DoomsdayRender(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function DoomsdayRubricDecide(arg1:string,arg2:boolean,arg3:string,arg4:string):Promise<string>;
+
+export function DoomsdayRubrics():Promise<string>;
 
 export function DoomsdayStart(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
@@ -657,6 +663,10 @@ export function InstallExtension():Promise<main.ExtensionInfo>;
 
 export function PauseOrgAutonomy(arg1:string,arg2:string):Promise<string>;
 
+export function PersonGoalAnswer(arg1:number,arg2:number,arg3:string,arg4:boolean,arg5:string,arg6:string):Promise<string>;
+
+export function PersonGoalCheck(arg1:number):Promise<string>;
+
 export function PersonItemAnswerAsk(arg1:number,arg2:string):Promise<string>;
 
 export function PersonItemApprove(arg1:number,arg2:number,arg3:string):Promise<string>;
@@ -674,6 +684,10 @@ export function PickCoderFolder():Promise<string>;
 export function PlatformNames():Promise<Record<string, string>>;
 
 export function PromoteRoleToRoot(arg1:string,arg2:string):Promise<string>;
+
+export function PursuitResume(arg1:number):Promise<string>;
+
+export function PursuitSetJudge(arg1:string):Promise<string>;
 
 export function PursuitStart(arg1:number,arg2:main.PursuitLimits,arg3:string,arg4:string):Promise<string>;
 
@@ -811,6 +825,7 @@ export function SetChatMode(arg1:string,arg2:string):Promise<string>;
 export function SetChatOrgMode(arg1:string,arg2:string):Promise<string>;
 
 export function SetCoderSessionSettings(arg1:string,arg2:string,arg3:string):Promise<string>;
+export function SetLeadSpendLimit(arg1:string,arg2:number):Promise<string>;
 export function SetOAuthCredentials(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function SetOrgAutonomy(arg1:string,arg2:string):Promise<string>;

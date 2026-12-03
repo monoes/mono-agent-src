@@ -8,7 +8,8 @@ import '../../../i18n.js'
 
 const { sess, go, ask } = vi.hoisted(() => ({
   sess: { show: vi.fn(), pulse: vi.fn(), list: vi.fn(), board: vi.fn() },
-  go: { PursuitHostStatus: vi.fn(), PursuitReadiness: vi.fn(), PursuitPause: vi.fn(), MissionChildrenState: vi.fn(), SetMissionChildren: vi.fn(), GetChatMissionToggle: vi.fn(), SetAgentApproval: vi.fn(), PursuitStart: vi.fn(), PursuitStartPreview: vi.fn() },
+  go: { PursuitHostStatus: vi.fn(), PursuitReadiness: vi.fn(), PursuitPause: vi.fn(), PursuitResume: vi.fn(), MissionChildrenState: vi.fn(), SetMissionChildren: vi.fn(), GetChatMissionToggle: vi.fn(), SetAgentApproval: vi.fn(), PursuitStart: vi.fn(), PursuitStartPreview: vi.fn(),
+    PursuitSetJudge: vi.fn(), CoderHostRestart: vi.fn(), SetLeadSpendLimit: vi.fn(), AgentRoster: vi.fn() },
   ask: vi.fn(),
 }))
 vi.mock('../../../services/api.js', () => ({ api: { openURL: vi.fn() }, notify: vi.fn() }))
@@ -39,6 +40,11 @@ beforeEach(() => {
   go.PursuitPause.mockReturnValue(j({ ok: true }))
   go.SetMissionChildren.mockReturnValue(j({ missionChildrenEnabled: true }))
   go.SetAgentApproval.mockReturnValue(j({ ok: true }))
+  go.PursuitResume.mockReturnValue(j({ ok: true }))
+  go.PursuitSetJudge.mockReturnValue(j({ ok: true }))
+  go.CoderHostRestart.mockReturnValue(j({ stopped: true, started: true, running: true }))
+  go.SetLeadSpendLimit.mockReturnValue(j({ ok: true }))
+  go.AgentRoster.mockReturnValue(j({ runtimes: [{ runtime: 'codex', version: '1', installed: true, models: [{ model: 'gpt-5', state: 'ready' }] }] }))
 })
 afterEach(cleanup)
 
@@ -228,5 +234,75 @@ describe('pursuit panel', () => {
     await strip()
     expect(await screen.findByTestId('pursuit-pause')).toBeInTheDocument()
     expect(screen.queryByTestId('pursuit-notice')).toBeNull()
+  })
+})
+
+// A started pursuit, as `task session pursuit readiness --json` shows it.
+const started = (over = {}) => ({ ready: true, items: [{ id: 'goal', status: 'ok', detail: 'fine' }], pursuit: { started: true, state: 'running', needs: 'none', next: 'Nothing needed: the pursuit is working. Close the mission yourself when the goal is met.', next_action: 'none',
+  progress: { seen: true, wakes_used: 2, wakes_max: 6, parked: 1, parked_max: 3, spent_away_usd: 1.5, budget_usd: 20, pct_max: 20, last_round: 'applied' }, ...over } })
+
+describe('pursuit state, resume and fixes (#1831, #1832, #1836)', () => {
+  it('shows the pursuit state, its counters and the next step in the app\'s words, never the CLI\'s command line', async () => {
+    go.PursuitReadiness.mockReturnValue(j(started({ state: 'waiting', needs: 'you', waiting: 'wakes', why: 'waiting for you: the pursuit woke the lead as often as it may since you last acted',
+      next: 'Look at the mission (task session pursuit resume)', next_action: 'act_on_mission' })))
+    await strip()
+    const box = await screen.findByTestId('pursuit-state')
+    expect(screen.getByTestId('pursuit-state-state')).toHaveTextContent('waits')
+    expect(screen.getByTestId('pursuit-state-state')).toHaveTextContent('needs you')
+    expect(screen.getByTestId('pursuit-state-why')).toHaveTextContent('woke the lead as often')
+    expect(screen.getByTestId('pursuit-state-counters')).toHaveTextContent('2 of 6 wake-ups')
+    expect(screen.getByTestId('pursuit-state-counters')).toHaveTextContent('1 of 3 parked')
+    expect(screen.getByTestId('pursuit-state-counters')).toHaveTextContent('$1.50 spent')
+    expect(screen.getByTestId('pursuit-state-last-round')).toHaveTextContent('applied')
+    expect(screen.getByTestId('pursuit-state-next')).toHaveTextContent('act on it')
+    expect(box).not.toHaveTextContent('task session')
+  })
+  it('a paused pursuit offers Resume, not Pause; Resume runs the resume binding and reads again', async () => {
+    go.PursuitReadiness.mockReturnValue(j(started({ state: 'paused', needs: 'you', next_action: 'resume_pursuit' })))
+    await strip()
+    const resume = await screen.findByTestId('pursuit-resume')
+    expect(screen.queryByTestId('pursuit-pause')).toBeNull()
+    const reads = go.PursuitReadiness.mock.calls.length
+    fireEvent.click(resume)
+    await waitFor(() => expect(go.PursuitResume).toHaveBeenCalledWith(7))
+    expect(await screen.findByTestId('pursuit-done')).toHaveTextContent('Resumed')
+    await waitFor(() => expect(go.PursuitReadiness.mock.calls.length).toBeGreaterThan(reads))
+  })
+  it('reads again on the session pulse and after a start, so Pause is enabled right after Start', async () => {
+    go.PursuitReadiness.mockReturnValue(j({ ready: true, items: [], pursuit: { started: false } }))
+    const { rerender } = render(<PursuitPanel sessionId={7} conversationId="c1" pulse={1} startedAt={0} />)
+    await waitFor(() => expect(screen.getByTestId('pursuit-pause')).toBeDisabled())
+    go.PursuitReadiness.mockReturnValue(j(started()))
+    rerender(<PursuitPanel sessionId={7} conversationId="c1" pulse={1} startedAt={123} />)
+    await waitFor(() => expect(screen.getByTestId('pursuit-pause')).toBeEnabled())
+    const reads = go.PursuitReadiness.mock.calls.length
+    rerender(<PursuitPanel sessionId={7} conversationId="c1" pulse={2} startedAt={123} />)
+    await waitFor(() => expect(go.PursuitReadiness.mock.calls.length).toBe(reads + 1))
+  })
+  it('a missing item the app can fix gets its control instead of the terminal command', async () => {
+    go.PursuitReadiness.mockReturnValue(j({ ready: false, items: [
+      { id: 'host_loop', status: 'missing', detail: 'the coder host is not running', fix: 'ask the operator to run `monoagentcli coder host run`', action: 'restart_host' },
+      { id: 'judge_pin', status: 'missing', detail: 'no judge model is chosen yet', fix: 'ask the operator to run `monoagentcli coder host pursuit judge set`', action: 'choose_judge' },
+      { id: 'lead_cap', status: 'missing', detail: 'the lead has no spend cap', fix: 'ask the operator to run `monoagentcli coder sessions settings set c1 --budget-usd N`', action: 'set_lead_cap' },
+      { id: 'checker', status: 'missing', detail: 'no checker', fix: 'set MONOAGENT_PURSUIT_VERIFIER' },
+    ], pursuit: { started: false } }))
+    await strip()
+    const list = await screen.findByTestId('pursuit-missing')
+    expect(list).not.toHaveTextContent('ask the operator')
+    expect(screen.getByTestId('pursuit-missing-checker')).toHaveTextContent('MONOAGENT_PURSUIT_VERIFIER') // no app fix: the CLI's words stay
+    fireEvent.click(screen.getByTestId('pursuit-fix-restart'))
+    await waitFor(() => expect(go.CoderHostRestart).toHaveBeenCalledTimes(1))
+    const judge = screen.getByTestId('pursuit-fix-judge')
+    await waitFor(() => expect(go.AgentRoster).toHaveBeenCalled())
+    expect(screen.getByTestId('pursuit-fix-judge-set')).toBeDisabled()
+    fireEvent.change(judge, { target: { value: 'codex/gpt-5' } })
+    await waitFor(() => expect(screen.getByTestId('pursuit-fix-judge-set')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('pursuit-fix-judge-set'))
+    await waitFor(() => expect(go.PursuitSetJudge).toHaveBeenCalledWith('codex/gpt-5'))
+    expect(screen.getByTestId('pursuit-fix-cap-set')).toBeDisabled()
+    fireEvent.change(screen.getByTestId('pursuit-fix-cap'), { target: { value: '15' } })
+    await waitFor(() => expect(screen.getByTestId('pursuit-fix-cap-set')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('pursuit-fix-cap-set'))
+    await waitFor(() => expect(go.SetLeadSpendLimit).toHaveBeenCalledWith('c1', 15))
   })
 })

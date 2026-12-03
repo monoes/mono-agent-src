@@ -206,3 +206,57 @@ func TestReadinessFixesNamingOperatorCommandsAreAsks(t *testing.T) {
 		t.Errorf("only %d operator-command fixes checked", n)
 	}
 }
+
+// #1836: a missing item the app can fix itself names that fix as an action id; the others name none.
+func TestReadinessItemsNameTheAppsFix(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, item, action string
+		mut                func(*readinessInput, *missionpursuit.LiveFacts)
+	}{
+		{"all set", ItemHostLoop, "", nil},
+		{"host not running", ItemHostLoop, FixRestartHost, func(in *readinessInput, f *missionpursuit.LiveFacts) { in.HostAlive, f.HostOn = false, false }},
+		{"host info invalid", ItemHostLoop, FixRestartHost, func(in *readinessInput, f *missionpursuit.LiveFacts) { f.HostInvalid = true }},
+		{"idle for want of a judge", ItemHostLoop, FixChooseJudge, func(in *readinessInput, f *missionpursuit.LiveFacts) {
+			in.Host = coderhost.PursuitHostInfo{Missing: coderhost.PursuitMissingJudgePin}
+			f.HostOn = false
+		}},
+		{"judge item when idle", ItemJudgePin, FixChooseJudge, func(in *readinessInput, f *missionpursuit.LiveFacts) {
+			in.Host = coderhost.PursuitHostInfo{Missing: coderhost.PursuitMissingJudgePin}
+			f.HostOn = false
+		}},
+		{"judge is the lead's", ItemJudgePin, FixChooseJudge, func(in *readinessInput, f *missionpursuit.LiveFacts) { f.PinWhy = "the judge's model is the lead's" }},
+		{"turned off by the operator", ItemHostLoop, "", func(in *readinessInput, f *missionpursuit.LiveFacts) {
+			in.Host = coderhost.PursuitHostInfo{OperatorOff: true, OffSource: "saved", Reason: "turned off"}
+			f.HostOn = false
+		}},
+		{"lead uncapped", ItemLeadCap, FixSetLeadCap, func(in *readinessInput, f *missionpursuit.LiveFacts) { f.LeadCapped = false }},
+		{"lead capped", ItemLeadCap, "", nil},
+		{"no budget", ItemMissionBudget, "", func(in *readinessInput, f *missionpursuit.LiveFacts) { f.BudgetKnown = false }},
+	}
+	for _, c := range cases {
+		if got := itemOf(t, buildReadiness(readyInput(c.mut)), c.item).Action; got != c.action {
+			t.Errorf("%s: %s action = %q, want %q", c.name, c.item, got, c.action)
+		}
+	}
+}
+
+// #1832: a started pursuit carries its counters and its next step as an id, so the app shows the limits used and never a
+// terminal command.
+func TestReadinessOfAStartedPursuitCarriesItsCountersAndNextAction(t *testing.T) {
+	t.Parallel()
+	in := readyInput(func(in *readinessInput, f *missionpursuit.LiveFacts) {
+		in.View.Pursuit = &missionpursuit.Pursuit{SessionID: 7, Enabled: true, LockedBy: "user", PausedBy: "user"}
+	})
+	in.Progress = missionpursuit.Progress{Seen: true, WakesUsed: 2, WakesMax: 6, Parked: 1, ParkedMax: 3, SpentAwayUSD: 1.5, BudgetUSD: 20, PctMax: 20, LastRound: "applied"}
+	d := buildReadiness(in)
+	p := d.Pursuit
+	if p.State != missionpursuit.StatePaused || p.NextAction != missionpursuit.ActionResume || p.Progress == nil || p.Progress.WakesUsed != 2 || p.Progress.LastRound != "applied" {
+		t.Fatalf("pursuit block = %+v (progress %+v)", p, p.Progress)
+	}
+	in.View.Pursuit.PausedBy = ""
+	in.Progress.Waiting = "lead-uncapped"
+	if p := buildReadiness(in).Pursuit; p.NextAction != missionpursuit.ActionSetLeadCap || p.State != missionpursuit.StateWaiting {
+		t.Fatalf("waiting pursuit = %+v", p)
+	}
+}

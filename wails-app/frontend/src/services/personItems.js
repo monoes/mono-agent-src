@@ -22,4 +22,8 @@ export const personItemsApi = {
   ask: (sessionId, text) => run(() => GoApp.PersonItemAsk(sessionId, text)),
   // {profile, askId, status: 'answered', commandId}: the answer to a critical ask of a lead; the item closes.
   answerAsk: (askId, text) => run(() => GoApp.PersonItemAnswerAsk(askId, text)),
+  // `task session goal check ID`: {check: {id, dossier, rubric[{criterion, spec, answer}], results[], reviewer_verdict, ...}, notice?}.
+  goalCheck: (sessionId) => run(() => GoApp.PersonGoalCheck(sessionId)),
+  // One yes or no on one rubric criterion of the check; the app asks the person in a native dialog first.
+  goalAnswer: (sessionId, checkId, criterion, yes, note, dossier) => run(() => GoApp.PersonGoalAnswer(sessionId, checkId, criterion, yes, note || '', dossier)),
 }

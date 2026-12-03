@@ -217,7 +217,7 @@ func newCoderHostCmd(cfg *Deps) *cobra.Command {
 			"`coder sessions send`. Stopping it does not stop a running turn; the next host picks the turn up. " +
 			"The host and the turns it starts keep the environment of the terminal that started the host.",
 	}
-	cmd.AddCommand(newCoderHostRunCmd(cfg), newCoderHostStatusCmd(cfg), newCoderHostStopCmd(cfg), newCoderHostPursuitCmd(cfg))
+	cmd.AddCommand(newCoderHostRunCmd(cfg), newCoderHostStatusCmd(cfg), newCoderHostStopCmd(cfg), newCoderHostRestartCmd(cfg), newCoderHostPursuitCmd(cfg))
 	return cmd
 }
 
@@ -556,28 +556,72 @@ func newCoderHostStopCmd(cfg *Deps) *cobra.Command {
 			if err := clicore.RequireOperator(cfg.RequireOperator, "stop the coder host"); err != nil {
 				return err
 			}
-			info, ok := readHostInfo(cfg)
-			if !hostRunning(cfg) || !ok {
-				return printQueueJSON(cmd, map[string]any{"stopped": false, "reason": "no host is running"})
-			}
-			if info.PID <= 1 || info.Stamp == "" || stampOf(info.PID) != info.Stamp {
-				return clicore.InvalidInput("host.json names a process that is not the host any more; remove %s", filepath.Join(hostDir(cfg), hostInfoFile))
-			}
-			forcedWhy, err := stopHost(cfg, info)
-			if forcedWhy != "" { // said whether or not the end succeeded: the host's own cleanup did not run
-				fmt.Fprintf(cmd.ErrOrStderr(), "forced (%s); the host's own cleanup did not run\n", forcedWhy)
-			}
+			res, err := stopRunningHost(cfg, cmd)
 			if err != nil {
 				return err
 			}
-			for deadline := time.Now().Add(hostStopSettle); hostRunning(cfg) && time.Now().Before(deadline); {
-				time.Sleep(50 * time.Millisecond)
+			return printQueueJSON(cmd, res)
+		},
+	}
+	clicore.WithJSONErrors(cfg.JSONOutput, cmd)
+	return cmd
+}
+
+// stopRunningHost stops the running host, if any, and says what happened: {stopped, pid, forced?, forcedReason?}, or
+// {stopped:false, reason} when none runs. A forced end is also said on stderr.
+func stopRunningHost(cfg *Deps, cmd *cobra.Command) (map[string]any, error) {
+	info, ok := readHostInfo(cfg)
+	if !hostRunning(cfg) || !ok {
+		return map[string]any{"stopped": false, "reason": "no host is running"}, nil
+	}
+	if info.PID <= 1 || info.Stamp == "" || stampOf(info.PID) != info.Stamp {
+		return nil, clicore.InvalidInput("host.json names a process that is not the host any more; remove %s", filepath.Join(hostDir(cfg), hostInfoFile))
+	}
+	forcedWhy, err := stopHost(cfg, info)
+	if forcedWhy != "" { // said whether or not the end succeeded: the host's own cleanup did not run
+		fmt.Fprintf(cmd.ErrOrStderr(), "forced (%s); the host's own cleanup did not run\n", forcedWhy)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for deadline := time.Now().Add(hostStopSettle); hostRunning(cfg) && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	res := map[string]any{"stopped": !hostRunning(cfg), "pid": info.PID}
+	if forcedWhy != "" {
+		res["forced"] = true
+		res["forcedReason"] = forcedWhy
+	}
+	return res, nil
+}
+
+// newCoderHostRestartCmd stops the running host (as `stop` does) and starts a new one in the background, so it reads the saved
+// settings again (the pursuit's judge and switch are read once, at start). Running turns keep going and the new host picks them
+// up. The app runs it after the person confirms.
+func newCoderHostRestartCmd(cfg *Deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "restart",
+		Short: "Stop the host and start a new one in the background, so it reads the saved settings (you only)",
+		Long: "Stops the running coder host, if any, and starts a new one in the background, so it reads the saved settings again " +
+			"(the pursuit loop's judge and switch are read once, when the host starts). Running turns keep going and the new host " +
+			"picks them up. Refused inside a coder session or a mission task. --json gives {stopped, pid?, forced?, started, running}.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := requireMissionOperator(cfg, "restart the coder host"); err != nil {
+				return err
 			}
-			res := map[string]any{"stopped": !hostRunning(cfg), "pid": info.PID}
-			if forcedWhy != "" {
-				res["forced"] = true
-				res["forcedReason"] = forcedWhy
+			res, err := stopRunningHost(cfg, cmd)
+			if err != nil {
+				return err
 			}
+			if hostRunning(cfg) {
+				return fmt.Errorf("the coder host did not stop, so no new one was started (pid %v)", res["pid"])
+			}
+			started, err := ensureHostStarted(cfg)
+			if err != nil {
+				return err
+			}
+			res["started"], res["running"] = started, hostRunning(cfg)
 			return printQueueJSON(cmd, res)
 		},
 	}

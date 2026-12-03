@@ -283,6 +283,9 @@ const (
 
 // confirmLabelFor is the affirmative button of the dialog with this title (shown on macOS only; the answer is read against it).
 func confirmLabelFor(title string) string {
+	if l, ok := personConfirmLabels[title]; ok {
+		return l
+	}
 	if title == pursuitDialogTitle {
 		return pursuitStartLabel
 	}

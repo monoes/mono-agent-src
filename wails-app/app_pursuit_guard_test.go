@@ -233,7 +233,9 @@ func other() { _ = []string{"task", "session", "goal", "confirm", "5"} }`)))) ==
 func TestPursuitReadBindingsUseAnAllowList(t *testing.T) {
 	allowed := map[string]bool{"task": true, "session": true, "pursuit": true, "preview": true, "status": true, "list": true, "pause": true, "resume": true, "show": true, "begin": true,
 		// the read of what is missing, and the host switch's read-only status (`coder host pursuit status`; its writes are not bound here)
-		"readiness": true, "coder": true, "host": true}
+		"readiness": true, "coder": true, "host": true,
+		// the readiness checklist's judge fix (#1836): `coder host pursuit judge set PIN`, after the person's native confirmation
+		"judge": true, "set": true}
 	check := func(f srcFile) (bad []string) {
 		literalGroups(f, func(g []string, pos token.Pos, in string) {
 			if !has(g, "pursuit") {
@@ -290,7 +292,8 @@ func TestPursuitDialogGoesThroughTheSharedSeam(t *testing.T) {
 }
 
 // Both bindings are for the page only: no Go code of the app calls them, none names them as a string (reflection), and the
-// App has no other Pursuit binding than these (a new one must come with its own guard).
+// App has no other Pursuit binding than these (a new one must come with its own guard). PursuitResume and PursuitSetJudge
+// (#1831, #1836) are guarded by TestPursuitFixesAskThePersonThenRunTheirVerbs and TestPursuitFixesRunNothingWhenDeclinedOrRefused.
 func TestPursuitBindingsAreFrontendOnly(t *testing.T) {
 	for _, f := range nonTestSources(t) {
 		ast.Inspect(f.file, func(n ast.Node) bool {
@@ -313,7 +316,7 @@ func TestPursuitBindingsAreFrontendOnly(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	if strings.Join(got, ",") != "PursuitHostStatus,PursuitPause,PursuitReadiness,PursuitStart,PursuitStartPreview" {
+	if strings.Join(got, ",") != "PursuitHostStatus,PursuitPause,PursuitReadiness,PursuitResume,PursuitSetJudge,PursuitStart,PursuitStartPreview" {
 		t.Fatalf("Pursuit bindings: %v", got)
 	}
 }
