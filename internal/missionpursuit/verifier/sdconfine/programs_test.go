@@ -486,17 +486,25 @@ func TestAnUnknownHomeStillRunsASystemProgram(t *testing.T) {
 	}
 }
 
-// rustup's proxies are links to rustup in ~/.cargo/bin: started by its real path, cargo would run as rustup (cargo test as
-// rustup's arguments, cargo --version as rustup's answer), so a link to a file of another name under the home is refused.
+// A multi-call program acts by the name it is started as: started by its real path, a link of another name to it would run
+// as the program itself, so such a link under the home is refused (rustup's proxies aside: see the next test), and so is a
+// link of a name that is not one of rustup's proxies to rustup.
 func TestALinkToAProgramOfAnotherNameUnderTheHomeIsRefused(t *testing.T) {
 	h := newFakeHome(t)
-	rustup := filepath.Join(h.home, ".cargo", "bin", "rustup")
-	writeExe(t, rustup)
-	cargo := filepath.Join(h.home, ".cargo", "bin", "cargo")
-	if err := os.Symlink("rustup", cargo); err != nil {
+	multi := filepath.Join(h.home, "go", "bin", "multi")
+	writeExe(t, multi)
+	tool := filepath.Join(h.home, "go", "bin", "tool")
+	if err := os.Symlink("multi", tool); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, cargo, h, h.rules(), "act by the name they are started as")
+	refused(t, tool, h, h.rules(), "act by the name they are started as")
+	rustup := filepath.Join(h.home, ".cargo", "bin", "rustup")
+	writeExe(t, rustup)
+	other := filepath.Join(h.home, ".cargo", "bin", "cargo-nextest")
+	if err := os.Symlink("rustup", other); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, other, h, h.rules(), "act by the name they are started as")
 	// a link of the same name (~/.local/bin/go into a mise install) still runs
 	link := filepath.Join(h.home, ".local", "bin", "go")
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -567,4 +575,91 @@ func TestAProgramOutsideTheHomeAndTheSystemIsOwnerChecked(t *testing.T) {
 	if _, err := programBinds(tool, "/nonexistent-work", r); err == nil || !strings.Contains(err.Error(), "written by others") {
 		t.Fatalf("a program in a folder others may write: %v", err)
 	}
+}
+
+// rustupHome lays out rustup in the fake home: ~/.cargo/bin/rustup, cargo and rustc linked to it, and ~/.rustup with a
+// toolchain, its settings and its update hashes (and a downloads folder that is not shown).
+func rustupHome(t *testing.T, h fakeHome) (rustup, cargo, rh string) {
+	t.Helper()
+	rustup = filepath.Join(h.home, ".cargo", "bin", "rustup")
+	writeExe(t, rustup)
+	for _, n := range []string{"cargo", "rustc"} {
+		if err := os.Symlink("rustup", filepath.Join(h.home, ".cargo", "bin", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rh = filepath.Join(h.home, ".rustup")
+	writeExe(t, filepath.Join(rh, "toolchains", "1.98.1-x86_64-unknown-linux-gnu", "bin", "cargo"))
+	for _, d := range []string{"update-hashes", "downloads"} {
+		if err := os.MkdirAll(filepath.Join(rh, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rh, "settings.toml"), []byte("version = \"12\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(h.home, ".cargo"), filepath.Join(h.home, ".cargo", "bin"), rh, filepath.Join(rh, "toolchains"),
+		filepath.Join(rh, "update-hashes"), filepath.Join(rh, "downloads")} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(rh, "settings.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return rustup, filepath.Join(h.home, ".cargo", "bin", "cargo"), rh
+}
+
+// One of rustup's proxies (cargo, a link to rustup) runs: rustup is bound at its own path and at every proxy's path of its
+// folder, so the unit starts it as cargo and cargo finds rustc as rustup too; of ~/.rustup only the toolchains, the settings and
+// the update hashes are shown; cargo stays offline and rustup is told where its folder is.
+func TestARustupProxyRunsAsItselfWithRustupsToolchains(t *testing.T) {
+	h := newFakeHome(t)
+	rustup, cargo, rh := rustupHome(t, h)
+	acc, err := programBinds(cargo, h.work, h.rules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{rustup, filepath.Join(rh, "toolchains"), filepath.Join(rh, "settings.toml"), filepath.Join(rh, "update-hashes")}
+	if !reflect.DeepEqual(acc.binds, want) {
+		t.Fatalf("binds %v, want %v", acc.binds, want)
+	}
+	if acc.exec != cargo || acc.pathDir != filepath.Dir(cargo) {
+		t.Fatalf("starts %s with %s on PATH, want cargo by its own name", acc.exec, acc.pathDir)
+	}
+	at := map[string]string{}
+	for _, b := range acc.at {
+		at[b[1]] = b[0]
+	}
+	for _, n := range []string{"cargo", "rustc", "rustdoc"} {
+		if at[filepath.Join(h.home, ".cargo", "bin", n)] != rustup {
+			t.Fatalf("rustup is not shown as %s: %v", n, acc.at)
+		}
+	}
+	if !reflect.DeepEqual(acc.env, []string{"RUSTUP_HOME=" + rh, "CARGO_NET_OFFLINE=true"}) {
+		t.Fatalf("env %v", acc.env)
+	}
+	if err := acc.recheck(); err != nil {
+		t.Fatal(err)
+	}
+	// rustup's folder and its settings are owner checked like the program's own folder
+	if err := os.Chmod(filepath.Join(rh, "settings.toml"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, cargo, h, h.rules(), "written by others")
+	if err := os.Chmod(filepath.Join(rh, "settings.toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rh, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, cargo, h, h.rules(), "written by others")
+	if err := os.Chmod(rh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// with no ~/.rustup there is no toolchain to show, and it says so
+	if err := os.Rename(rh, rh+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, cargo, h, h.rules(), "rustup's folder")
 }

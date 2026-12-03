@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -15,7 +16,7 @@ import (
 
 // What a unit may see of the computer beyond the root (read-only through ProtectSystem=strict) and its working area: the
 // toolchain folder of the ONE program the criterion names, and for go the module cache, both read-only. The home folders are an
-// empty tmpfs in a unit (ProtectHome=tmpfs), so a program installed under one (go from mise) cannot run without a bind; a program
+// empty tmpfs in a unit (ProtectHome=tmpfs, and a tmpfs of its own over a home outside /home: Spec.Homes), so a program installed under one (go from mise) cannot run without a bind; a program
 // anywhere else is already visible and needs nothing new.
 //
 // An allowlist decides what under the home may be bound, by the program's real path (its links followed):
@@ -23,9 +24,13 @@ import (
 //   - a Go root (a folder holding bin/go and pkg/tool) at <home>/sdk/go<version> or in the default module cache's toolchains,
 //     <home>/go/pkg/mod/golang.org/toolchain@<version>: the Go root, for any program in its bin folder.
 //   - <home>/go/bin/<program> or <home>/.cargo/bin/<program>: that one file only (~/.cargo holds credentials).
+//   - one of rustup's proxies (cargo, rustc and the others of rustupProxies), a link to <home>/.cargo/bin/rustup: rustup, bound
+//     at its own path and at the path of every proxy in ~/.cargo/bin (rustup acts by the name it is started as, and cargo
+//     starts rustc and rustdoc by name), and of ~/.rustup only its toolchains, settings.toml and update-hashes. Cargo is told to
+//     stay offline (CARGO_NET_OFFLINE) and rustup where its folder is (RUSTUP_HOME).
 //
-// A link under a home from outside the folder shown to a file of another name is refused (a multi-call program: rustup's
-// cargo), since the unit starts the real file; a link inside it is started as itself. Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
+// Any other link under a home from outside the folder shown to a file of another name is refused (a multi-call program),
+// since the unit starts the real file; a link inside it is started as itself. Everything else under a home is refused, ~/.local/bin, the rest of ~/.local/share, ~/tools and links into a repository
 // included, as is a mise shim (it would run mise, not the tool). Behind the allowlist the old denylist still holds: never the
 // home itself or anything that holds it, the root or a top-level folder, any folder that is, holds or lies inside a secret
 // folder of the home (homeSecrets), the app's database folder (Config.Protect), the project folder or the working area; nor a
@@ -65,6 +70,8 @@ type programAccess struct {
 	// exec is the program's real path where it was bound ("" not bound): the unit starts that, since a link the program was
 	// found as (e.g. ~/.local/bin/go into a mise install) is not visible in the unit.
 	exec string
+	// at are files bound read-only at another path, source then target: rustup at the path of each of its proxies.
+	at   [][2]string
 	note string // what was withheld from the program on purpose, for the criterion's result ("" nothing)
 }
 
@@ -107,12 +114,15 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 		// A link inside the folder that is shown (python to python3.12, npm to npm-cli.js in a mise install) is started as
 		// itself. A link from outside it is not shown in the unit, which then starts the real file: only where the names
 		// match, since some programs act by the name they are started as (rustup's cargo would run as rustup).
+		proxy := false
 		if within(prog, b) && prog != real {
 			viaLink = true
 		} else if filepath.Base(real) != filepath.Base(prog) {
-			return acc, fmt.Errorf("the program %s is a link to %s, a file of another name outside the folder the unit is shown, "+
-				"and some programs act by the name they are started as (rustup's proxies do), so it is not run: put the folder that "+
-				"holds the program itself on the app's PATH", prog, real)
+			if proxy = r.rustupProxy(prog, real); !proxy {
+				return acc, fmt.Errorf("some programs act by the name they are started as, so a link to a file of another name "+
+					"outside the folder the unit is shown is not run (rustup's proxies are, from ~/.cargo/bin): put the folder that "+
+					"holds the program itself on the app's PATH; %s is a link to %s", prog, real)
+			}
 		}
 		if err := acc.bind(b, func() error {
 			if err := ownedFile(real, r.uid); err != nil {
@@ -126,6 +136,12 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 			return programAccess{}, err
 		}
 		bound = true
+		if proxy {
+			if err := acc.rustup(real, work, r); err != nil {
+				return programAccess{}, err
+			}
+			acc.exec = filepath.Join(filepath.Dir(real), filepath.Base(prog))
+		}
 	}
 	if isGo {
 		tmp := filepath.Join(work, "scratch", "tmp")
@@ -153,6 +169,8 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 	switch {
 	case bound && viaLink:
 		acc.pathDir, acc.exec = filepath.Dir(prog), prog
+	case bound && acc.exec != "": // a rustup proxy, started by its own name
+		acc.pathDir = filepath.Dir(real)
 	case bound:
 		acc.pathDir, acc.exec = filepath.Dir(real), real
 	case !systemProgram(real):
@@ -168,6 +186,52 @@ func programBinds(prog, work string, r accessRules) (programAccess, error) {
 		}
 	}
 	return acc, nil
+}
+
+// rustupProxies are the names rustup acts as: its links in ~/.cargo/bin.
+var rustupProxies = []string{"cargo", "cargo-clippy", "cargo-fmt", "cargo-miri", "clippy-driver", "rls", "rust-analyzer", "rust-gdb",
+	"rust-gdbgui", "rust-lldb", "rustc", "rustdoc", "rustfmt"}
+
+// rustupProxy says whether prog is one of rustup's proxies: a link of a proxy's name to <home>/.cargo/bin/rustup (real).
+func (r accessRules) rustupProxy(prog, real string) bool {
+	return real == filepath.Join(r.home, ".cargo", "bin", "rustup") && slices.Contains(rustupProxies, filepath.Base(prog))
+}
+
+// rustup adds what a rustup proxy needs besides rustup itself: rustup at the path of every proxy in its own folder, so the
+// unit starts it by the proxy's name and cargo finds rustc and rustdoc on PATH, and of ~/.rustup (resolved) the toolchains,
+// the settings and the update hashes (rustup creates that folder when it is missing, which a read-only unit cannot), each
+// that exists, on the same checks as the program's own folder.
+func (a *programAccess) rustup(real, work string, r accessRules) error {
+	rh, err := filepath.EvalSymlinks(filepath.Join(r.home, ".rustup"))
+	if err != nil {
+		return fmt.Errorf("rustup's folder %s cannot be resolved: %v", filepath.Join(r.home, ".rustup"), err)
+	}
+	for _, n := range []string{"toolchains", "settings.toml", "update-hashes"} {
+		p := filepath.Join(rh, n)
+		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := a.bind(p, func() error {
+			if err := r.refuse(p, work); err != nil {
+				return err
+			}
+			dir := p
+			if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() {
+				if err := owned(p, st, r.uid); err != nil {
+					return err
+				}
+				dir = filepath.Dir(p)
+			}
+			return ownedDirs(r.home, dir, r.uid)
+		}); err != nil {
+			return err
+		}
+	}
+	for _, n := range rustupProxies {
+		a.at = append(a.at, [2]string{real, filepath.Join(filepath.Dir(real), n)})
+	}
+	a.env = append(a.env, "RUSTUP_HOME="+rh, "CARGO_NET_OFFLINE=true")
+	return nil
 }
 
 // bind records what b is, runs the checks, and adds it: the identity is taken BEFORE the checks, so recheck finds a path
