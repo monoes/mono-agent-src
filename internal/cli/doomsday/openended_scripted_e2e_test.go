@@ -7,16 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	taskcli "github.com/monoes/mono-agent/internal/cli/task"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/epoch"
@@ -186,7 +181,7 @@ func (leadSpawner) Spawn(context.Context, int64, int64, string) error {
 func (leadSpawner) Mark(context.Context, int64, int64, string, float64) error {
 	return errors.New("no task children in this rig")
 }
-func (leadSpawner) Report(context.Context, string) string { return "" }
+func (leadSpawner) Report(context.Context, string) dynorg.ChildReport { return dynorg.ChildReport{} }
 
 // start is the person's start from the chat, confirmed with the phrase the app shows for the charter's hash; it binds
 // the boss and starts the strategy host over the run.
@@ -316,38 +311,6 @@ func (r *openRun) firstTurn(t *testing.T, conv string) string {
 	return turn
 }
 
-// operatorTask runs `monoagentcli task ARGS...` as the operator at the terminal, on the run's database.
-func (r *openRun) operatorTask(t *testing.T, args ...string) {
-	t.Helper()
-	path := r.dbPath(t)
-	var out bytes.Buffer
-	cmd := taskcli.NewCommand(taskcli.Deps{
-		JSONOutput: func() bool { return false },
-		ProfileID:  func() string { return "p1" },
-		OpenDB: func() (*storage.Database, error) {
-			db, err := storage.NewDatabase(path)
-			if err != nil {
-				return nil, err
-			}
-			return db, db.ApplyMigrations()
-		},
-		NotFound:       func(f string, a ...interface{}) error { return fmt.Errorf(f, a...) },
-		InvalidInput:   func(f string, a ...interface{}) error { return fmt.Errorf(f, a...) },
-		WriteJSON:      func(w io.Writer, v any) error { return json.NewEncoder(w).Encode(v) },
-		WithJSONErrors: func(*cobra.Command) {},
-		Getenv:         func(string) string { return "" },
-		NotOperator:    func() string { return "" },
-		AddedBy:        func() string { return "" },
-	})
-	cmd.SetArgs(args)
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SilenceErrors, cmd.SilenceUsage = true, true
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("task %v: %v\n%s", args, err, out.String())
-	}
-}
-
 // wiring is the run's wiring on the strategy clock, for the boss's reading of the finish-ready state.
 func (r *openRun) wiring() Wiring {
 	w := r.w
@@ -383,13 +346,6 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 		}
 	})
 	r.wake(t) // the host's first sight of the boss: the baseline
-
-	// WORKAROUND (spawned directions hold no budget): a session the boss spawns has no budget of its own, and the per-ask
-	// limits count a plan with none as unbounded, so the boss's approval below would park. Until a spawn gives the task
-	// session its carve, the person gives each direction its budget at the terminal. Remove this block then.
-	for _, d := range r.dirs {
-		r.operatorTask(t, "session", "budget", strconv.FormatInt(d.session, 10), "--usd", "0.5")
-	}
 
 	// Each direction's lead plans its one task on its session's board (what its `task add --session` does); the plan
 	// waits as a draft for the boss.
@@ -456,17 +412,27 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 			t.Fatalf("finish.begin: %v", res)
 		}
 	})
-	if run, _ := r.w.Store.GetRun(bg, "p1", 1); run.State != store.StateQuiescent || run.Cause != store.FinishCause {
-		t.Fatalf("the run after finish.begin: %+v", run)
+	// The boss's finish asks for a check (#1816): the run is held, not stopped, until the host has checked it.
+	if run, _ := r.w.Store.GetRun(bg, "p1", 1); run.State != store.StateRunning || !r.w.FinishHeld(bg) {
+		t.Fatalf("the run after finish.begin: %+v held=%v", run, r.w.FinishHeld(bg))
 	}
 	if tid, _ := r.wake(t); tid != "" {
 		t.Fatalf("the boss of a finishing run was woken: %s", tid)
 	}
 
-	// The operator verifies: the command criterion runs, the rubric is approved on the dossier shown, and the run finishes.
-	if out := r.mustDo(t, "finish", "--subject", r.subject); !strings.Contains(out, "NOT finished: verifying") {
-		t.Fatalf("%s", out)
+	// The host checks the criteria on a copy of the work, stops the run for its finish and takes the finish as far as it
+	// goes: frozen, verified, and waiting for the person on the rubric.
+	if line, err := r.fe.DriveFinish(bg); err != nil || !strings.Contains(line, "passed") {
+		t.Fatalf("the host's finish step: %q %v", line, err)
 	}
+	if run, _ := r.w.Store.GetRun(bg, "p1", 1); run.State != store.StateQuiescent || run.Cause != store.FinishCause {
+		t.Fatalf("the run after the passed check: %+v", run)
+	}
+	if f, err := r.w.Chained().FinishLedger("p1", 1).Facts(bg); err != nil || f.Round.N != 1 || f.State != "verifying" {
+		t.Fatalf("the finish was not driven: %+v %v", f, err)
+	}
+
+	// The person approves the rubric on the dossier shown, and the run finishes.
 	list := r.mustDo(t, "rubric")
 	i := strings.Index(list, "dossier hash: ")
 	if i < 0 {
@@ -485,11 +451,10 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 	t.Logf("record: %s", b)
 	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
 	c := rec.CostUSD
-	// The boss's four turns and the judge's call are charged to the boss's session, each under its own role.
-	// WORKAROUND (direction leads' turns are not charged): a direction's lead charges its turn the way the chat does, but
-	// the conductor finds only a mission session in its chat, so no charge reaches a direction's session today. Once it
-	// does, add: near(c[missionrecord.RoleLead], 2*openLeadCost).
+	// The boss's four turns and the judge's call are charged to the boss's session, each under its own role; each
+	// direction's lead charges its turns to its own session.
 	if !near(c[missionrecord.RoleBoss], 4*openBossCost) || !near(c[missionrecord.RoleJudge], openJudgeCost) ||
+		!near(c[missionrecord.RoleLead], 2*openLeadCost) ||
 		c[missionrecord.RoleWorker] != 0 || c[missionrecord.RoleVerifier] != 0 {
 		t.Fatalf("cost by role %v", c)
 	}
