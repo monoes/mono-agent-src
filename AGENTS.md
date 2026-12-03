@@ -5453,7 +5453,15 @@ limits on by default (`openCharter.js`); a charter file without `per_ask` still 
 A fourth, `session_boss_finish_begin` (`internal/mcp/boss_tools_finish.go`), is the typed operation finish.begin (note 13.6 A3): no
 approval and no per-ask limit, only the top lead of the run (a lead below another lead is refused), through
 `mcp.SetBossFinishBeginner` into the ops package's `BeginFinish` (live charter, verified caller) and then the
-finish engine's `FinishBegin`: the run stops with cause finish, and the operator's `doomsday finish` verbs verify and commit. Finish
+finish engine's `BossFinishRequest` (#1816, `internal/cli/doomsday/finishcheck.go`): the same preconditions as `FinishBegin`,
+then a `finish-check-request` audit row (round r of `MaxFinishChecks` = 3; the subject is the recorded one, else the boss's
+working folder) instead of a Stop. While the request is open the run is held (`Wiring.FinishHeld`: the governor defers every
+turn start with `coderhost.ErrDeferred`; at most 2 hours). The coder host's strategy loop (`FinishEngine.DriveFinish`, on
+`AfterStep`) snapshots the subject and runs the machine criteria on it in the run's own unit: a pass stops the run with cause
+finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person); a failure writes
+a `finish-check` row, lifts the hold and queues a host message to the boss naming what failed; after 3 failures the boss's
+finish.begin is refused and the person decides. The operator's `doomsday finish --begin` (`FinishBegin`) stops at once, as before,
+and the operator's `doomsday finish` verbs verify and commit. Finish
 criteria run under process limits (CPU, address space, open files, file size, process count), a scratch byte cap and, where the
 kernel allows an unprivileged user namespace, without a network (`denied(enforced)`; otherwise `denied(declared-only)`, and
 `doomsday finish --require-net-deny` parks with `enforcement-required`); each round's verification unit is witnessed and a `verify`

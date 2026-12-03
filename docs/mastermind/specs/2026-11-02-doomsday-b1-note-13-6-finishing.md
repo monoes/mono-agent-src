@@ -7,6 +7,28 @@ not redefine them; the requirements it places on them are collected in section 1
 before this note can close. Note 13.4's operation table is extended by one operator-only operation (section 8).
 Wording is class level: this repository is public.
 
+**Revision 2 (2026-12-03, #1816): the boss's finish is checked before the run stops.** The owner decided on
+2026-11-29: pause, verify, and stop only on a pass; a failure goes back to the boss, up to 3 rounds; the person
+still judges the items marked for them. This changes the finish order of section 7 for the **boss's** `finish.begin`
+(the operator's `doomsday finish --begin` keeps the order of section 7 and is the person's direct path):
+
+1. `finish.begin` checks the preconditions of 7.1 and records a **check request** (an audit row, round r of at most
+   3); it does not stop the run.
+2. While the request is open the run is **held**: the resource governor defers every turn start (the send waits,
+   nothing fails); turns already running go on. A request older than 2 hours holds nothing.
+3. The coder host takes the request: it snapshots the subject (the recorded subject, else the boss's working folder,
+   which is then recorded) and runs the charter's **machine** criteria on the snapshot, each process born in the
+   run's own unit. Rubrics are not checked here.
+4. **Pass:** the Stop path with `cause=finish` runs as in 7.1, and the host then drives the finish of section 7
+   itself (freeze, evidence on the frozen subject, the pinned verifier, the commit). The check's results are
+   advisory in the sense of section 7: they never satisfy the commit, which needs the evidence of the frozen
+   round. A rubric still waits for the person's decision (section 10).
+5. **Fail:** a check row records what failed, the hold is lifted and the boss is told what failed as a host
+   message. After 3 failed checks the boss's `finish.begin` is refused and the person decides.
+
+What section 7 says about option B's weakness still holds for the check: workers may change the subject after the
+snapshot. The check is a gate in front of the Stop, not evidence; the evidence is the frozen round's, as before.
+
 ## 1. The problem, restated
 
 The boss can end the mode by finishing, and finishing is the one exit that claims **success**. Stop claims
@@ -214,7 +236,8 @@ one route by which the workers could define it.
 | A. Freeze first | the finish closes admission, quiesces the run, then snapshots and verifies | the verified bytes are those of a quiet run; a rubric decision is on a version that cannot move by mediated means | a failed verification leaves the run closed (the gate is one-way, Q2) |
 | B. Verify first, recheck at the close | verify on a live snapshot, then close and compare the digest | a failed check does not end the run | workers change the subject while the person decides a rubric; a mediated writer may change it after the recheck and before the close |
 
-**Recommended: A, preceded by an advisory pre-flight.** The one-way gate (note 13.1) and the terminal Stop (Q2)
+**Recommended: A, preceded by an advisory pre-flight** (for the boss's finish the pre-flight is now mandatory and
+gates the Stop: see revision 2 at the top). The one-way gate (note 13.1) and the terminal Stop (Q2)
 make "verify, then maybe reopen" impossible, and B cannot give a person a stable version to judge. The cost of A
 is stated: **entering the finish is a commitment**; a verification that fails leaves the generation closed, in
 `finish-parked`, and the operator continues in a new run. To keep that cost rare:

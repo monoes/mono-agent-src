@@ -65,6 +65,9 @@ func TestOnlyTheRecordedBossOfTheRunBeginsTheFinish(t *testing.T) {
 	if runs, _ := r.w.Store.OpenRuns(ctx, "p1"); len(runs) != 1 || runs[0].State != "running" {
 		t.Fatalf("the refused lead changed the run: %+v", runs)
 	}
+	if _, err := r.fe.subjectRoot(1, r.subject); err != nil { // the folder the boss's finish is checked on
+		t.Fatal(err)
+	}
 	res, err := r.w.BossFinishBegin(ctx, newer)
 	if err != nil || !res.Accepted {
 		t.Fatalf("the boss: %+v %v", res, err)

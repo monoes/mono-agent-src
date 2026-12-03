@@ -25,57 +25,17 @@ const KindFinishDenied = "denied-attempt"
 // Accepted, it IS the Stop path with cause=finish: the same marker, intent, revocation and unit end, the same outcomes. The
 // run reaches quiescent only when a Stop would; until then the finish waits for cleanup.
 //
-// What registers this as a typed operation the boss may call is the ops allowlist (not part of this package); it calls
-// this method.
+// It is the operator's `doomsday finish --begin`, the direct path. The boss's finish.begin (the ops allowlist calls it through
+// finishBeginner) is BossFinishRequest instead: the same preconditions, then a check of the criteria before the Stop (#1816).
 func (e *FinishEngine) FinishBegin(ctx context.Context) (BeginReport, error) {
+	run, rep, why, err := e.beginPreconditions(ctx)
+	if err != nil || run == nil {
+		return rep, err
+	}
+	if why != "" {
+		return e.denyBegin(ctx, *run, rep, why)
+	}
 	w := e.W
-	runs, err := w.Store.OpenRuns(ctx, w.Profile)
-	if err != nil {
-		return BeginReport{}, fmt.Errorf("the open runs cannot be read, nothing was begun: %w", err)
-	}
-	var run *store.Run
-	for i := range runs {
-		if runs[i].State == store.StateRunning {
-			run = &runs[i]
-		}
-	}
-	if run == nil {
-		return BeginReport{Refused: "there is no running run to finish"}, nil
-	}
-	rep := BeginReport{Generation: run.Generation}
-	deny := func(why string) (BeginReport, error) {
-		rep.Refused = why
-		// A boss that keeps asking for a finish that cannot begin gets the same answer without a new row each time (the
-		// count is the stream's own, so it holds across the processes that serve boss calls).
-		n, cerr := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, run.Generation, "kind = '"+KindFinishDenied+"'")
-		if w.DB != nil && (cerr != nil || n >= ops.MaxParkRows) {
-			return rep, nil
-		}
-		if _, aerr := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishDenied, why); aerr != nil {
-			rep.Refused += " (and the refusal could not be recorded: " + aerr.Error() + ")"
-		}
-		return rep, nil
-	}
-	facts, err := w.Chained().FinishFacts(ctx, w.Profile, run.Generation)
-	if err != nil {
-		return BeginReport{}, fmt.Errorf("the charter of generation %d cannot be read: %w", run.Generation, err)
-	}
-	if why := facts.Charter.CannotFinish(); why != "" {
-		return deny(why)
-	}
-	if w.DB == nil {
-		return deny("the open person items cannot be read, so a finish cannot be shown to be free of them")
-	}
-	items, err := coderhost.NewStore(w.DB).OpenPersonItems(w.Profile)
-	if err == nil {
-		items, err = w.runTreeItems(ctx, *run, items)
-	}
-	if err != nil {
-		return deny("the open person items cannot be read: " + err.Error())
-	}
-	if len(items) > 0 {
-		return deny(fmt.Sprintf("%d person item(s) are open: answer them first (a finish cannot be begun while one blocks completion)", len(items)))
-	}
 	if w.Tokens == nil {
 		return BeginReport{}, errors.New("token revocation is not wired; nothing was begun")
 	}
@@ -84,6 +44,64 @@ func (e *FinishEngine) FinishBegin(ctx context.Context) (BeginReport, error) {
 	rep.Accepted, rep.State = true, string(report.Final)
 	if !report.Stopped() { // a best-effort stop prints its lines too: they carry the limit
 		rep.Lines = report.Lines() // the run is not quiescent yet: the finish waits for cleanup
+	}
+	return rep, nil
+}
+
+// beginPreconditions checks what finish.begin needs before anything is begun: a running run (nil run with the refusal in rep
+// when there is none), a charter that can finish and no open person item of the run's own tree. why is the first unmet
+// precondition ("" when all hold); the caller records it with denyBegin.
+func (e *FinishEngine) beginPreconditions(ctx context.Context) (*store.Run, BeginReport, string, error) {
+	w := e.W
+	runs, err := w.Store.OpenRuns(ctx, w.Profile)
+	if err != nil {
+		return nil, BeginReport{}, "", fmt.Errorf("the open runs cannot be read, nothing was begun: %w", err)
+	}
+	var run *store.Run
+	for i := range runs {
+		if runs[i].State == store.StateRunning {
+			run = &runs[i]
+		}
+	}
+	if run == nil {
+		return nil, BeginReport{Refused: "there is no running run to finish"}, "", nil
+	}
+	rep := BeginReport{Generation: run.Generation}
+	facts, err := w.Chained().FinishFacts(ctx, w.Profile, run.Generation)
+	if err != nil {
+		return nil, BeginReport{}, "", fmt.Errorf("the charter of generation %d cannot be read: %w", run.Generation, err)
+	}
+	if why := facts.Charter.CannotFinish(); why != "" {
+		return run, rep, why, nil
+	}
+	if w.DB == nil {
+		return run, rep, "the open person items cannot be read, so a finish cannot be shown to be free of them", nil
+	}
+	items, err := coderhost.NewStore(w.DB).OpenPersonItems(w.Profile)
+	if err == nil {
+		items, err = w.runTreeItems(ctx, *run, items)
+	}
+	if err != nil {
+		return run, rep, "the open person items cannot be read: " + err.Error(), nil
+	}
+	if len(items) > 0 {
+		return run, rep, fmt.Sprintf("%d person item(s) are open: answer them first (a finish cannot be begun while one blocks completion)", len(items)), nil
+	}
+	return run, rep, "", nil
+}
+
+// denyBegin records a refused finish.begin as a `denied-attempt` row and returns the refusal. A boss that keeps asking for a
+// finish that cannot begin gets the same answer without a new row each time (the count is the stream's own, so it holds
+// across the processes that serve boss calls).
+func (e *FinishEngine) denyBegin(ctx context.Context, run store.Run, rep BeginReport, why string) (BeginReport, error) {
+	w := e.W
+	rep.Refused = why
+	n, cerr := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, run.Generation, "kind = '"+KindFinishDenied+"'")
+	if w.DB != nil && (cerr != nil || n >= ops.MaxParkRows) {
+		return rep, nil
+	}
+	if _, aerr := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishDenied, why); aerr != nil {
+		rep.Refused += " (and the refusal could not be recorded: " + aerr.Error() + ")"
 	}
 	return rep, nil
 }

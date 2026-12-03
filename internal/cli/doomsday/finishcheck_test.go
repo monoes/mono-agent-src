@@ -1,0 +1,163 @@
+package doomsday
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/monoes/mono-agent/internal/ai"
+	"github.com/monoes/mono-agent/internal/coderhost"
+	"github.com/monoes/mono-agent/internal/doomsday/store"
+)
+
+// checkRig is a finish rig with a running run, its boss recorded and the subject named.
+func checkRig(t *testing.T, charter string) (*finRig, int64) {
+	t.Helper()
+	r := newFinRig(t, charter)
+	top := r.topLead(t, "conv-boss")
+	r.start(t)
+	if err := r.boss(t, top); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.fe.subjectRoot(1, r.subject); err != nil {
+		t.Fatal(err)
+	}
+	return r, top
+}
+
+const failingCharterJSON = `{"goal":"ship it","limits":{"budget_micro":5000000},
+"criteria":[{"kind":"command","command":"echo nope","expected":"hello"},{"kind":"rubric","text":"the docs read well"}],
+"pins":{"boss":{"provider":"p","model":"m","version":"1"},"verifier":{"provider":"p","model":"v","version":"2"},"judging_policy":"j1"}}`
+
+// The boss's finish holds the run, checks the criteria on a snapshot, and only on a pass stops the run and starts the
+// finish itself (#1816): the person no longer has to run a terminal command for anything to be verified.
+func TestTheBossFinishIsCheckedBeforeTheRunStopsAndThenDrivenByTheHost(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if r.w.FinishHeld(ctx) {
+		t.Fatal("held before any request")
+	}
+	res, err := r.w.BossFinishBegin(ctx, top)
+	if err != nil || !res.Accepted || res.State != "checking" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if !r.w.FinishHeld(ctx) {
+		t.Fatal("the run is not held while its finish waits to be checked")
+	}
+	if again, err := r.w.BossFinishBegin(ctx, top); err != nil || !again.Accepted || count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind = '`+KindFinishRequest+`'`) != 1 {
+		t.Fatalf("a repeated request: %+v %v", again, err)
+	}
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+		t.Fatalf("stopped before the check: %+v", run)
+	}
+	line, err := r.fe.DriveFinish(ctx)
+	if err != nil || !strings.Contains(line, "passed") {
+		t.Fatalf("%q %v", line, err)
+	}
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateQuiescent || run.Cause != store.FinishCause {
+		t.Fatalf("a passed check did not stop the run for the finish: %+v", run)
+	}
+	// the host took the finish on: frozen and verified, and waiting for the person on the rubric
+	f, err := r.w.Chained().FinishLedger("p1", 1).Facts(ctx)
+	if err != nil || f.Round.N != 1 || f.State != "verifying" {
+		t.Fatalf("the finish was not driven: %+v %v", f, err)
+	}
+	if r.placed < 2 {
+		t.Fatalf("the criterion ran %d time(s): once in the check and once in the finish", r.placed)
+	}
+	// nothing more for the host: the rubric is the person's
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a second step: %q %v", line, err)
+	}
+}
+
+// A failed check does not stop the run: the hold is lifted, the boss is told what failed, and after MaxFinishChecks failed
+// checks the boss's finish is refused and the person decides.
+func TestAFailedFinishCheckGoesBackToTheBossUpToThreeTimes(t *testing.T) {
+	r, top := checkRig(t, failingCharterJSON)
+	ctx := context.Background()
+	host := coderhost.NewStore(r.w.DB)
+	for round := 1; round <= MaxFinishChecks; round++ {
+		res, err := r.w.BossFinishBegin(ctx, top)
+		if err != nil || !res.Accepted {
+			t.Fatalf("round %d: %+v %v", round, res, err)
+		}
+		line, err := r.fe.DriveFinish(ctx)
+		if err != nil || !strings.Contains(line, "failed") || !strings.Contains(line, "c0") {
+			t.Fatalf("round %d: %q %v", round, line, err)
+		}
+		if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+			t.Fatalf("round %d: a failed check stopped the run: %+v", round, run)
+		}
+		if r.w.FinishHeld(ctx) {
+			t.Fatalf("round %d: the run is still held after its check", round)
+		}
+	}
+	cmds, err := host.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told int
+	for _, c := range cmds {
+		if c.ConversationID == "conv-boss" && strings.HasPrefix(c.TurnID, coderhost.CheckinTurnPrefix) && strings.Contains(c.Message, "did not pass") && strings.Contains(c.Message, "c0") {
+			told++
+		}
+	}
+	if told != MaxFinishChecks {
+		t.Fatalf("the boss was told %d time(s), want %d", told, MaxFinishChecks)
+	}
+	res, err := r.w.BossFinishBegin(ctx, top)
+	if err != nil || res.Accepted || !strings.Contains(res.Refused, "person decides") {
+		t.Fatalf("a fourth request: %+v %v", res, err)
+	}
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+		t.Fatalf("the run: %+v", run)
+	}
+}
+
+// While the finish is checked a turn start waits (deferred, not failed), and starts once the check is done.
+func TestATurnWaitsWhileTheFinishIsChecked(t *testing.T) {
+	r := newGovRig(t, "")
+	r.start(t)
+	held := true
+	r.gw.Hold = func(context.Context) bool { return held }
+	if _, err := r.startTurn("a"); !errors.Is(err, coderhost.ErrDeferred) {
+		t.Fatalf("a start while the finish is checked: %v, want deferred", err)
+	}
+	if r.l.count() != 0 || r.liveSlots(t) != 0 {
+		t.Fatalf("a held start started %d turn(s), %d slot(s)", r.l.count(), r.liveSlots(t))
+	}
+	held = false
+	if _, err := r.startTurn("a"); err != nil {
+		t.Fatalf("after the check: %v", err)
+	}
+}
+
+// With no subject named, the boss's finish checks the boss's own working folder, and records it as the finish's subject.
+func TestTheBossFinishChecksTheBossFolderWhenNoSubjectIsNamed(t *testing.T) {
+	r := newFinRig(t, finishCharterJSON)
+	if _, err := r.w.DB.Exec(`INSERT OR IGNORE INTO profiles (id, name) VALUES ('p1', 'P1')`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := ai.NewAIStore(r.w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := a.CreateConversationAccess("p1", "agent", "", "claude", "", "m1", "workspace", r.subject, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := r.topLead(t, conv.ID)
+	r.start(t)
+	if err := r.boss(t, top); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, err := r.fe.subjectRoot(1, ""); err != nil || got != abs(r.subject) {
+		t.Fatalf("the recorded subject is %q (%v), want the boss's folder %q", got, err, r.subject)
+	}
+}

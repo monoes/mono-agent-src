@@ -12,9 +12,9 @@ import (
 
 // The boss's fourth typed operation, finish.begin (note 13.6 A3): the boss starts the finish of the run. Like the other boss
 // tools it is the lead whose token this process holds (an operator scope is not accepted), it works only while a run is
-// running for the profile, and it cannot start, stop or edit a run otherwise. What it begins is the Stop path with
-// cause=finish: the run stops, and the operator's `finish` verbs freeze, verify and commit. It writes no result, no evidence
-// and no decision.
+// running for the profile, and it cannot start, stop or edit a run otherwise. What it begins is a checked finish (#1816): the host
+// holds the run and checks the criteria on a snapshot; only a pass takes the Stop path with cause=finish, after which the host
+// freezes, verifies and commits as far as it can without the person. It writes no result, no evidence and no decision.
 
 // BossFinishResult is what finish.begin reports: accepted, or refused with the reason of the first precondition not met.
 type BossFinishResult struct {
@@ -52,9 +52,11 @@ func bossFinishTool() tool {
 	return tool{
 		name: "session_boss_finish_begin", mutating: true,
 		annotations: map[string]bool{"readOnlyHint": false, "destructiveHint": false}, handler: toolSessionBossFinishBegin,
-		description: bossIntro + "Begins the finish of the run: the run stops (cause finish) and the person then verifies it with `doomsday finish`. " +
+		description: bossIntro + "Asks for the finish of the run. The host first holds the run (no new turn starts) and checks the charter's criteria on a snapshot of the work: " +
+			"only if they all pass does the run stop (cause finish) and the finish go on by itself (rubrics wait for the person). A failed check does not stop the run: " +
+			"what failed comes back to you as a message, and you may ask again, at most 3 checks in all; after that the person decides. " +
 			"Refused, with the reason and nothing changed, while the charter cannot finish (no criteria, or no distinct pinned verifier) or a person item is open. " +
-			"Returns {generation, accepted, refused, state, lines}.",
+			"Returns {generation, accepted, refused, state (checking), lines}.",
 		schema: objSchema(nil),
 	}
 }
