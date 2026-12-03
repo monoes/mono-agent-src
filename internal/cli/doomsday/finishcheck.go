@@ -250,12 +250,13 @@ func (e *FinishEngine) checkSandbox(gen int64, scratch string) (finish.Sandbox, 
 // pass, giving a failure back to the boss), then takes a finish that has stopped but is not frozen as far as it goes. It
 // returns a line for the log ("" when there was nothing to do).
 func (e *FinishEngine) DriveFinish(ctx context.Context) (string, error) {
-	// The cheap look first: with no check ever asked for in the profile, a step is this one count.
+	// The cheap look first: with no check asked for in the newest run, a step is this one count.
 	var asked int
 	if e.W.DB == nil {
 		return "", nil
 	}
-	if err := e.W.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_audit WHERE profile = ? AND kind = ?`, e.W.Profile, KindFinishRequest).Scan(&asked); err != nil || asked == 0 {
+	if err := e.W.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_audit WHERE profile = ? AND kind = ?
+		AND generation = (SELECT MAX(generation) FROM doomsday_runs WHERE profile = ?)`, e.W.Profile, KindFinishRequest, e.W.Profile).Scan(&asked); err != nil || asked == 0 {
 		return "", err
 	}
 	line, err := e.checkOpenRequest(ctx)

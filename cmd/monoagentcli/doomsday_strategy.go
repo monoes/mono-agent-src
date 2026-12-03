@@ -88,8 +88,8 @@ func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 		},
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
 		// The resource governor pumps its queue and reports on this loop; with no running run it does nothing. The finish
-		// driver checks a boss's finish request and takes a checked finish as far as it goes (#1816); with no request ever
-		// made in the profile it is one count.
+		// driver checks a boss's finish request and takes a checked finish as far as it goes (#1816); with no request in the
+		// newest run it is one count.
 		AfterStep: func(ctx context.Context) {
 			processGovernor(cfg, db).Tick(ctx)
 			if line, err := w.FinishEngine().DriveFinish(ctx); err != nil && ctx.Err() == nil {
