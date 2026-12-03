@@ -76,11 +76,16 @@ type Result struct {
 // cause stays in the chain (errors.Is finds a tamper error there).
 var ErrLookup = errors.New("novelty: the run's own tables could not be read")
 
+// ErrNoSource is what a corpus's Similar answers when no memory or knowledge source is set up at all, as opposed to one that
+// failed: the gate then lets up to types.MaxUncheckedNoSource unchecked proposals through an epoch, not types.MaxUncheckedPerEpoch.
+var ErrNoSource = errors.New("novelty: no memory or knowledge source is set up")
+
 // ErrBatchCap marks proposals beyond MaxBatch.
 var ErrBatchCap = errors.New("novelty: proposal list over the batch cap")
 
 // Check judges proposals in order. unchecked is how many accepted-unchecked proposals this epoch already has; the new
-// count is returned and never exceeds types.MaxUncheckedPerEpoch. A proposal whose key repeats an earlier accepted one in
+// count is returned and never exceeds types.MaxUncheckedPerEpoch, or types.MaxUncheckedNoSource when the corpus has no
+// similarity source at all (ErrNoSource). A proposal whose key repeats an earlier accepted one in
 // the same list is refused-ledger citing "batch:<index>", so a list cannot sneak the same idea in twice.
 func (c *Checker) Check(ctx context.Context, props []types.Proposal, unchecked int) ([]Result, int) {
 	if unchecked < 0 {
@@ -132,9 +137,13 @@ func (c *Checker) judge(ctx context.Context, r *Result, unchecked int) int {
 		r.Outcome, r.MatchedID, r.Reason = types.NoveltyRefusedDirection, m.ID, "matches an open or pruned direction"
 		return unchecked
 	}
+	limit := types.MaxUncheckedPerEpoch
 	hits, err := c.corpus.Similar(ctx, r.Normalised)
 	if err != nil {
 		failed = true
+		if errors.Is(err, ErrNoSource) {
+			hits, limit = nil, types.MaxUncheckedNoSource
+		}
 	}
 	if len(hits) > MaxHits {
 		hits = hits[:MaxHits]
@@ -150,7 +159,7 @@ func (c *Checker) judge(ctx context.Context, r *Result, unchecked int) int {
 		r.Outcome = types.NoveltyAccepted
 		return unchecked
 	}
-	if unchecked >= types.MaxUncheckedPerEpoch {
+	if unchecked >= limit {
 		r.Outcome, r.Reason = types.NoveltyRefusedCorpus, "corpus unavailable and the unchecked allowance of this epoch is used"
 		return unchecked
 	}

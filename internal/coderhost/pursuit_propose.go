@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,9 +27,9 @@ import (
 // the judge) pairs the oldest proposed direction with it, which is what lets the scorer score it.
 
 const (
-	maxProposalsPerEpoch     = 3 // the most proposals read from one round; only the first one the gate has not seen is submitted
-	submittedPerEpoch        = 1 // the novelty gate lets one unchecked proposal through per epoch (no memory corpus), so one is submitted
-	maxOpenPursuitDirections = 8 // no proposal while this many directions are open: the lead has enough to work on
+	maxProposalsPerEpoch     = 3                          // the most proposals read from one round; only the ones the gate has not seen are submitted
+	submittedPerEpoch        = types.MaxUncheckedNoSource // the novelty gate lets this many unchecked proposals through per epoch (no memory corpus is set up)
+	maxOpenPursuitDirections = 8                          // no proposal while this many directions are open: the lead has enough to work on
 	pursuitProposer          = "host"
 )
 
@@ -71,14 +71,14 @@ func notIDChar(r rune) bool {
 	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 }
 
-// pursuitCorpus is the novelty gate's corpus over the mission strategy store. Memory and knowledge are not reachable from
-// here, so the gate lets at most one unchecked proposal through per epoch.
+// pursuitCorpus is the novelty gate's corpus over the mission strategy store. No memory or knowledge source is set up here
+// (novelty.ErrNoSource), so the gate lets at most types.MaxUncheckedNoSource unchecked proposals through per epoch.
 type pursuitCorpus struct {
 	st      *strategy.Store
 	profile string
 }
 
-var errNoSimilarity = errors.New("pursuit: memory and knowledge are not reachable")
+var errNoSimilarity = fmt.Errorf("pursuit: memory and knowledge are not reachable: %w", novelty.ErrNoSource)
 
 func (c pursuitCorpus) LedgerKey(ctx context.Context, key [32]byte) (novelty.Match, bool, error) {
 	n, ok, err := c.st.FindNovelty(ctx, c.profile, 1, key)
@@ -156,9 +156,9 @@ func (h *Host) pursuitPropose(ctx context.Context, rd *inputs.Reader, m pursuitM
 		return
 	}
 	corpus := pursuitCorpus{st: st, profile: prof}
-	// The gate lets one unchecked proposal through per round and writes every other one to its ledger as refused, which would
-	// shut that criterion out for good. So the criteria that already have a direction or a ledger row are skipped here, and one
-	// new one is submitted: each round advances the next criterion.
+	// The gate lets submittedPerEpoch unchecked proposals through per round and writes every other one to its ledger as refused,
+	// which would shut that criterion out for good. So the criteria that already have a direction or a ledger row are skipped
+	// here, and at most that many new ones are submitted.
 	props = corpus.unseen(ctx, props, submittedPerEpoch)
 	if len(props) == 0 {
 		return

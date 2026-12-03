@@ -3,6 +3,7 @@ package doomsday
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/epoch"
+	"github.com/monoes/mono-agent/internal/doomsday/strategy/novelty"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/sstore"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
 )
@@ -145,16 +147,26 @@ func TestSinkProposeStoresRefusesDuplicatesAndChains(t *testing.T) {
 	}
 }
 
-// Q4: with no similarity source at most one proposal per epoch is accepted unchecked.
-func TestSinkUncheckedAllowanceIsOnePerEpoch(t *testing.T) {
+// Q4 as #1818 relaxed it: with no similarity source set up at most types.MaxUncheckedNoSource proposals per epoch are accepted
+// unchecked (the run's own ledger still refuses a repeat); a source that is set up and fails keeps the allowance of one.
+func TestSinkUncheckedAllowancePerEpoch(t *testing.T) {
 	e := newFenv(t, func(d *StrategyHostDeps) { d.Similar = nil })
-	a := e.propose(t, "first idea")
-	b := e.propose(t, "second idea")
-	if a.Outcome != types.NoveltyAcceptedUnchecked || !a.Accepted {
+	for i := 0; i < types.MaxUncheckedNoSource; i++ {
+		if a := e.propose(t, fmt.Sprintf("idea number %d", i)); a.Outcome != types.NoveltyAcceptedUnchecked || !a.Accepted {
+			t.Fatalf("proposal %d: %+v", i, a)
+		}
+	}
+	if b := e.propose(t, "one idea too many"); b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
+		t.Fatalf("over the allowance: %+v", b)
+	}
+	failing := newFenv(t, func(d *StrategyHostDeps) {
+		d.Similar = func(context.Context, string) ([]novelty.Hit, error) { return nil, errors.New("down") }
+	})
+	if a := failing.propose(t, "first idea"); !a.Accepted {
 		t.Fatalf("%+v", a)
 	}
-	if b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
-		t.Fatalf("%+v", b)
+	if b := failing.propose(t, "second idea"); b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
+		t.Fatalf("a failing source let a second unchecked proposal through: %+v", b)
 	}
 }
 

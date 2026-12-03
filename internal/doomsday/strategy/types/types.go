@@ -13,6 +13,9 @@ const (
 	MinEpochInterval      = 5 * time.Minute  // code floor between two epochs, whatever the trigger
 	MaxParkedFinishRounds = 5                // then strategy stops requesting a finish and notifies the operator
 	MaxUncheckedPerEpoch  = 1                // novelty store down: at most one unchecked proposal per epoch
+	// MaxUncheckedNoSource: no memory or knowledge source is set up at all (not one that failed). The run's own ledger and
+	// direction table still refuse a repeated key, so a few unchecked proposals an epoch are let through (#1818).
+	MaxUncheckedNoSource = 3
 )
 
 // Size caps for every text and list a model or a planner can hand in.

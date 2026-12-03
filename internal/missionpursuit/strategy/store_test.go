@@ -268,15 +268,17 @@ func TestUncheckedLimitPerEpoch(t *testing.T) {
 		d := f.direction(id, title)
 		return f.store.AcceptProposal(bg, d, types.NoveltyRow{EpochSeq: seq, Outcome: types.NoveltyAcceptedUnchecked})
 	}
-	if err := unchecked("d1", "one", 1); err != nil {
-		t.Fatal(err)
+	for i, title := range []string{"one", "two", "three"}[:types.MaxUncheckedNoSource] { // the most an epoch takes, with no similarity source set up
+		if err := unchecked("d"+string(rune('1'+i)), title, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
-	wantIs(t, unchecked("d2", "two", 1), ErrUncheckedLimit, "second unchecked in epoch 1")
-	if err := unchecked("d3", "three", 2); err != nil {
+	wantIs(t, unchecked("d7", "seven", 1), ErrUncheckedLimit, "one unchecked over the limit in epoch 1")
+	if err := unchecked("d8", "eight", 2); err != nil {
 		t.Errorf("a new epoch has its own allowance: %v", err)
 	}
-	if n := count(t, f.db, `SELECT COUNT(*) FROM mission_strategy_directions`); n != 2 {
-		t.Errorf("%d directions, want 2", n)
+	if n := count(t, f.db, `SELECT COUNT(*) FROM mission_strategy_directions`); n != types.MaxUncheckedNoSource+1 {
+		t.Errorf("%d directions, want %d", n, types.MaxUncheckedNoSource+1)
 	}
 	d := f.direction("d9", "nine")
 	wantIs(t, f.store.AcceptProposal(bg, d, types.NoveltyRow{EpochSeq: 1, Outcome: types.NoveltyRefusedLedger}), ErrInvalid, "a refusal outcome on an accepted proposal")

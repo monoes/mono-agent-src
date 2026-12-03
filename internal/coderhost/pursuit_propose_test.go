@@ -1,6 +1,7 @@
 package coderhost
 
 import (
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -227,8 +228,8 @@ func TestAScriptedPursuitWithAJudgeFromProposalToTheMoneyStop(t *testing.T) {
 	}
 }
 
-// Every criterion the judge names gets its direction, one new one per round: a criterion that is not first in a round is not
-// written off by the novelty gate.
+// Every criterion the judge names gets its direction: with no similarity source set up the gate takes up to
+// types.MaxUncheckedNoSource of them in one round (#1818), and a criterion named again later is not written off by it.
 func TestEveryCriterionTheJudgeNamesEventuallyGetsADirection(t *testing.T) {
 	rubric := func(spec string) missionpursuit.Criterion {
 		return missionpursuit.Criterion{Kind: missionpursuit.KindRubric, Spec: spec}
@@ -240,21 +241,17 @@ func TestEveryCriterionTheJudgeNamesEventuallyGetsADirection(t *testing.T) {
 		for _, d := range w.strategyDirections() {
 			out = append(out, strings.TrimPrefix(d.Title, "Work toward criterion "))
 		}
+		sort.Strings(out)
 		return strings.Join(out, ",")
 	}
 	w.rounds(1)
-	if got := titles(); got != "c1" {
-		t.Fatalf("after round 1: %q", got)
+	if got := titles(); got != "c1,c2,c3" {
+		t.Fatalf("after round 1: %q: the gate let fewer directions through than it may", got)
 	}
-	w.rounds(1)
-	if got := titles(); got != "c1,c2" {
-		t.Fatalf("after round 2: %q: c2 was written off by the gate", got)
-	}
-	w.rounds(1)
 	w.judgeSays("only c2 now") // a later round naming c2 again adds nothing, and does not fail
 	w.rounds(1)
 	if got := titles(); got != "c1,c2,c3" {
-		t.Fatalf("after round 4: %q", got)
+		t.Fatalf("after round 2: %q", got)
 	}
 	var refused int
 	_ = w.st.db.QueryRow(`SELECT COUNT(*) FROM mission_strategy_novelty WHERE session_id = 77 AND outcome LIKE 'refused%'`).Scan(&refused)
