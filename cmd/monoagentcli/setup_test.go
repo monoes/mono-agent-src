@@ -85,6 +85,7 @@ func TestSetupEmptyHomeToHealthyCore(t *testing.T) {
 	// These checks exercise local setup fixes independently of account enforcement.
 	account.SetEnforceFromForTest(t, time.Time{})
 	keyring.MockInit()
+	useDefaultProfileSeed(t)
 	home := t.TempDir()
 
 	out, errOut, err := runCLI(t, home, "--json", "setup", "--group", "core", "--yes")
@@ -178,6 +179,7 @@ func TestFixUntilStableRealChecks(t *testing.T) {
 	// These checks exercise local setup fixes independently of account enforcement.
 	account.SetEnforceFromForTest(t, time.Time{})
 	keyring.MockInit()
+	useDefaultProfileSeed(t)
 	run := func(jsonOut bool) string {
 		home := t.TempDir()
 		testhome.SetHome(t, home)

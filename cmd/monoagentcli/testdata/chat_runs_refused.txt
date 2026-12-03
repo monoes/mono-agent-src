@@ -115,6 +115,7 @@ browser network
 browser observe
 browser open
 browser permissions
+browser permissions preset
 browser permissions set
 browser permissions site
 browser pick

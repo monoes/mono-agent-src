@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,7 +12,7 @@ import (
 // does not choose the profile (#1765); elsewhere it says nothing about it.
 func TestProfileRefusalInASessionTurnSaysTheTokenNamesNoProfile(t *testing.T) {
 	testhome.SetHome(t, t.TempDir())
-	dbPath := filepath.Join(t.TempDir(), "gate.db")
+	dbPath := seededDBPath(t, "gate.db") // with the profile 'default' it names
 	if _, err := runGateCLIOn(dbPath, "--profile", "default", "people", "list"); err != nil {
 		t.Fatalf("seeding the database: %v", err)
 	}

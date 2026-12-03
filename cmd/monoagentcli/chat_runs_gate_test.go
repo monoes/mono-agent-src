@@ -46,6 +46,7 @@ func chatTestEnv(t *testing.T) (string, *globalConfig) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	writeMigratedDB(t, cfg.DBPath) // with the profile 'default' the tests name
 	return home, cfg
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/testhome"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ func TestNodeRunHonoursGlobalJSON(t *testing.T) {
 	if err := db.ApplyMigrations(); err != nil {
 		t.Fatal(err)
 	}
+	testdb.AddDefaultProfile(t, db.DB) // the profile 'default' the test names
 	db.DB.Close()
 	run := func(args ...string) string {
 		t.Helper()
