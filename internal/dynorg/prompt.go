@@ -108,7 +108,7 @@ func LeadPrompt(l Limits, appAccess bool) string {
 	}
 	return "\n\nYou lead a dynamic org. Besides your own tools you have org tools to bring in workers: " +
 		"org_roster (the models, roles and access profiles you can use), org_spawn (start a worker with a brief), " +
-		"org_wait (wait for workers and read their reports), org_message (a follow-up to a finished worker), " +
+		"org_wait (returns as soon as one of the workers you wait for finishes, with each report once; call it again for the rest), org_message (a follow-up to a finished worker), " +
 		"org_stop and org_rate (rate a worker's result). " + efficiencyRules +
 		"You decide each worker's brief and may choose its role, skills, model, effort and access profile " +
 		"(" + strings.Join(profiles, ", ") + "); leave any of them out and they are picked for you. " +

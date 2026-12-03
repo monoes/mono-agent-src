@@ -1,11 +1,132 @@
 package dynorg
 
 import (
+	"context"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/missionpursuit"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
+
+// leadAt is the mission lead of conversation conv-1 in a chat of the given mode ("" has no coder session row), its
+// session in state: fresh (no plan yet), draft (planned) or running (approved by the operator).
+func leadAt(t *testing.T, mode, state string) *MissionConfig {
+	t.Helper()
+	db := openMissionDB(t)
+	if mode != "" {
+		if _, err := db.Exec(`INSERT INTO coder_sessions (profile_id, conversation_id, chat_mode, created_at, updated_at) VALUES (?, 'conv-1', ?, 'x', 'x')`, missionProfile, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := tasks.NewStore(db)
+	c, _, m := missionConductor(t, st, "conv-1", true, nil)
+	m.Goals = missionpursuit.NewStore(db)
+	if state == "fresh" {
+		return m
+	}
+	res, err := call(t, c, ToolMissionPlan, goodPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state == "running" {
+		if _, err := st.ApproveSession(context.Background(), missionProfile, int64(res["session_id"].(float64)), operator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
+// leadPrompt is the dynamic-org part of a lead's system prompt and its tool list, as internal/cli/chat builds them.
+func leadPrompt(m *MissionConfig, isolated bool) (string, []string) {
+	tools := LeadToolSpecs(context.Background(), true, m, isolated)
+	p := LeadPrompt(Limits{MaxAgents: 4, MaxConcurrent: 2}, true) + LeadExtras("") + MissionPrompt(m, tools)
+	if isolated {
+		p += IsolatedLeadPrompt
+	}
+	names := make([]string, len(tools))
+	for i, s := range tools {
+		names[i] = s.Name
+	}
+	return p, names
+}
+
+// toolWord is a word of a prompt that names a tool of the lead's kind.
+var toolWord = regexp.MustCompile(`\b(?:org|mission|ask|session|ui)_[a-z_]+\b`)
+
+// The contract of #1827: in every state of a mission (no plan, a draft, a running plan), in a mission chat or not, with
+// writers shared or isolated, every tool the lead's prompt names is in that turn's tool list, and every step the prompt
+// spells out has its tools in that list; a step whose tools come later is only announced.
+func TestEveryToolTheLeadsPromptNamesIsInItsTurn(t *testing.T) {
+	steps := map[string][]string{
+		"5. EXECUTE": {ToolMissionNext, ToolMissionAddTasks, ToolMissionSplit}, "6. VERIFY": {ToolMissionVerify, ToolMissionReport},
+		"7. FINISH": {ToolMissionFinish}, "\nEVALUATE:": {ToolMissionEvaluate}, "\nDIRECT:": {ToolMissionSessionSpawn},
+		"\nRUN:": {ToolMissionReevaluate}, "\nCONVERGE:": {ToolMissionFinish},
+	}
+	for _, mode := range []string{"mission", "off"} {
+		for _, state := range []string{"fresh", "draft", "running"} {
+			for _, isolated := range []bool{false, true} {
+				m := leadAt(t, mode, state)
+				p, tools := leadPrompt(m, isolated)
+				name := mode + "/" + state
+				if isolated {
+					name += "/isolated"
+				}
+				listed := map[string]bool{}
+				for _, n := range tools {
+					listed[n] = true
+				}
+				for _, w := range toolWord.FindAllString(p, -1) {
+					if !listed[w] {
+						t.Errorf("%s: the prompt names %s, which the turn does not have (tools: %v)", name, w, tools)
+					}
+				}
+				for step, need := range steps {
+					if !strings.Contains(p, step) {
+						continue
+					}
+					for _, tool := range need {
+						if !listed[tool] {
+							t.Errorf("%s: the prompt spells out step %q without its tool %s", name, strings.TrimSpace(step), tool)
+						}
+					}
+				}
+				// What each state must still carry, so the contract is not met by saying nothing.
+				switch state {
+				case "fresh":
+					if !strings.Contains(p, "AFTER APPROVAL") || strings.Contains(p, "5. EXECUTE") {
+						t.Errorf("%s: a turn without a plan is not told that execution comes later", name)
+					}
+				case "draft", "running":
+					if !strings.Contains(p, "5. EXECUTE") || !strings.Contains(p, "\nEVALUATE:") {
+						t.Errorf("%s: a planned mission lacks its execution steps", name)
+					}
+					// #1823/#1826: mission_next starts a task's first verifier; the evidence is a commit that changes a
+					// declared file, which the host makes and attaches for an isolated writer.
+					if !strings.Contains(p, "mission_next starts its first verifier by itself") || !strings.Contains(p, "changes at least one file the task declares") {
+						t.Errorf("%s: the verify step does not say how verifiers start or what evidence is", name)
+					}
+					if got := strings.Contains(p, "attaches that commit for it"); got != isolated {
+						t.Errorf("%s: host-made commit named = %v, want it only with isolated writers", name, got)
+					}
+					if got := strings.Contains(p, "git rev-parse HEAD"); got == isolated {
+						t.Errorf("%s: workers told to attach their commit = %v, want it only with shared writers", name, got)
+					}
+				}
+				if got := strings.Contains(p, "\nDIRECT:"); got != (state == "running") {
+					t.Errorf("%s: directions spelled out = %v; only an approved plan starts sessions of their own", name, got)
+				}
+				if got := strings.Contains(p, ToolMissionGoalPropose); got != (mode == "mission") {
+					t.Errorf("%s: goal proposal named = %v, want it only in a mission chat", name, got)
+				}
+				if !strings.Contains(p, "research only with your own read-only workers (org_spawn") {
+					t.Errorf("%s: research before approval is not the lead's own read-only workers", name)
+				}
+			}
+		}
+	}
+}
 
 func TestMissionPromptOnlyForCodingAccessAndConfirmedMission(t *testing.T) {
 	st := missionStore(t)
@@ -24,13 +145,17 @@ func TestMissionPromptOnlyForCodingAccessAndConfirmedMission(t *testing.T) {
 		{"empty (full) confirmed", &MissionConfig{Store: st, Access: "", Confirmed: true}, true},
 	}
 	for _, c := range cases {
-		got := MissionPrompt(c.m)
+		got := MissionPrompt(c.m, nil)
 		if (got != "") != c.want {
 			t.Errorf("%s: prompt present=%v, want %v", c.name, got != "", c.want)
 		}
 	}
-	p := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true})
-	for _, must := range []string{"UNDERSTAND", "PLAN", "REVIEW", "WAIT FOR APPROVAL", "EXECUTE", "state draft", "must NOT execute", "ask_user", "mission_status", "2 review rounds", "Integration check", "mission_next", "mission_verify", "mission_finish", "evidence", "ready_to_close", "only the operator does"} {
+	m := leadAt(t, "mission", "running")
+	p := MissionPrompt(m, LeadToolSpecs(context.Background(), true, m, false))
+	if strings.Contains(p, "ask_user") {
+		t.Error("the prompt names ask_user, a worker's tool the lead does not have")
+	}
+	for _, must := range []string{"UNDERSTAND", "PLAN", "REVIEW", "WAIT FOR APPROVAL", "EXECUTE", "state draft", "must NOT execute", "put every question in your reply", "mission_status", "2 review rounds", "Integration check", "mission_next", "mission_verify", "mission_finish", "evidence", "ready_to_close", "only the operator does"} {
 		if !strings.Contains(p, must) {
 			t.Errorf("prompt lacks %q", must)
 		}
@@ -107,7 +232,9 @@ func TestMissionReviewerIsAnotherModelInResult(t *testing.T) {
 
 func TestMissionPromptHasTheDirectionPhasesAndTheNoForcedSpawnRule(t *testing.T) {
 	st := missionStore(t)
-	p := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true})
+	running := leadAt(t, "mission", "running")
+	tools := LeadToolSpecs(context.Background(), true, running, false)
+	p := MissionPrompt(running, tools)
 	for _, must := range []string{
 		"UNDERSTAND -> RESEARCH -> EVALUATE -> DIRECT -> RUN -> CONVERGE",
 		"RESEARCH:", "EVALUATE:", "DIRECT:", "RUN:", "CONVERGE:",
@@ -120,7 +247,7 @@ func TestMissionPromptHasTheDirectionPhasesAndTheNoForcedSpawnRule(t *testing.T)
 		"Never approve anything, never raise a budget or access",
 		"only the operator closes the mission",
 		"Giant work waits for the person",
-		"ask_user",
+		"ask once in your reply",
 		"at most 3 at the start of this turn",
 		"the operator's current setting is enforced when you call mission_evaluate",
 		"TASK STEPS",
@@ -137,11 +264,11 @@ func TestMissionPromptHasTheDirectionPhasesAndTheNoForcedSpawnRule(t *testing.T)
 		}
 		last = i
 	}
-	two := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: 2})
+	two := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: 2}, tools)
 	if !strings.Contains(two, "at most 2 at the start of this turn") || strings.Contains(two, "at most 3 at the start") || strings.Contains(two, "you have 2") {
 		t.Error("the prompt does not follow the operator's K")
 	}
-	if !strings.Contains(MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: 99}), "at most 6 at the start of this turn") {
+	if !strings.Contains(MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: 99}, tools), "at most 6 at the start of this turn") {
 		t.Error("the prompt promises more than the hard cap")
 	}
 }
@@ -150,7 +277,7 @@ func TestMissionPromptHasTheDirectionPhasesAndTheNoForcedSpawnRule(t *testing.T)
 func TestMissionPromptKeepsTheNoSpawnWhenOneSessionCanRule(t *testing.T) {
 	st := missionStore(t)
 	for _, k := range []int{0, 2, 99} {
-		p := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: k})
+		p := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true, MaxDirections: k}, nil)
 		rule := strings.Index(p, "Do not spawn when one session can do the work")
 		research := strings.Index(p, "\nRESEARCH:")
 		if rule < 0 || research < 0 || rule > research {
@@ -165,8 +292,8 @@ func TestMissionPromptKeepsTheNoSpawnWhenOneSessionCanRule(t *testing.T) {
 // The lead is told to propose the goal's criteria while it understands the mission (a pursuit start is refused without them),
 // and is never told to accept them: that stays the person's.
 func TestMissionPromptTellsTheLeadToProposeGoalCriteriaAndNeverToAcceptThem(t *testing.T) {
-	st := missionStore(t)
-	p := MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true})
+	m := leadAt(t, "mission", "fresh")
+	p := MissionPrompt(m, LeadToolSpecs(context.Background(), true, m, false))
 	for _, must := range []string{
 		ToolMissionGoalPropose,
 		"what \"done\" means",

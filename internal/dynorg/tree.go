@@ -122,12 +122,12 @@ func messageScope(from, w *worker) error {
 // waits only for its own sub-workers (all of them when ids is empty). A
 // worker holds nothing while it waits: its sub-workers may need its slot
 // or its lease.
-func (c *Conductor) waitFor(ctx context.Context, parent *worker, ids []string, timeout time.Duration) []WorkerInfo {
+func (c *Conductor) waitFor(ctx context.Context, parent *worker, ids []string, timeout time.Duration, mode waitMode) []WorkerInfo {
 	if parent == nil {
 		// A lead that waits for workers is not editing: a writer it waits
 		// for must not wait on the lead's lease.
 		c.leadStopsEditing()
-		return c.wait(ctx, ids, timeout)
+		return c.wait(ctx, nil, ids, timeout, mode)
 	}
 	c.mu.Lock()
 	var mine []string
@@ -147,7 +147,7 @@ func (c *Conductor) waitFor(ctx context.Context, parent *worker, ids []string, t
 		return append([]WorkerInfo{}, foreign...)
 	}
 	c.suspend(parent)
-	out := c.wait(ctx, mine, timeout)
+	out := c.wait(ctx, parent, mine, timeout, mode)
 	// Back to working only once it holds its slot again: a question it
 	// asked meanwhile may still be waiting (waiting_user).
 	if retook, err := c.unsuspend(ctx, parent); retook && err == nil {
