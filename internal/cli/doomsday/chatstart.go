@@ -204,7 +204,7 @@ func (d Deps) printChatEntry(w io.Writer, r ChatEntry) error {
 	}
 	fmt.Fprintf(w, "run %s started (charter %s, generation %d); boss session %d\n", r.RunID, short(r.Hash), r.Generation, r.BossSession)
 	if r.FirstTurn == "failed" {
-		fmt.Fprintf(w, "the boss has no first turn: %s (steer it from the chat, or press Stop)\n", r.FirstTurnError)
+		fmt.Fprintf(w, "the boss has no first turn: %s (a steering message from the chat queues the first turn again, or press Stop)\n", r.FirstTurnError)
 	}
 	return nil
 }

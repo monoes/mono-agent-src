@@ -82,6 +82,11 @@ func cleanLines(in []string) []string {
 // the verdict: "sessions ended: 4, 5", "transcript <conversation>: <message>" (the app reads the chat's own line) and a
 // "... NOT ..." line for anything it could not do.
 func (w Wiring) afterStop(ctx context.Context, o StopOutcome, verdict string, at time.Time) AfterReport {
+	return w.endRunSessions(ctx, o, verdict, stopMessage(verdict, at), at)
+}
+
+// endRunSessions is afterStop with the transcript message msg (a stop the app made by itself says so, not "by you").
+func (w Wiring) endRunSessions(ctx context.Context, o StopOutcome, verdict, msg string, at time.Time) AfterReport {
 	if w.DB == nil || len(o.Runs) == 0 {
 		return AfterReport{}
 	}
@@ -97,7 +102,6 @@ func (w Wiring) afterStop(ctx context.Context, o StopOutcome, verdict string, at
 		if endedConv[c] == 0 {
 			continue
 		}
-		msg := stopMessage(verdict, at)
 		l, failed := w.noteChat(ctx, c, msg)
 		if l != "" {
 			lines = append(lines, l)

@@ -260,3 +260,36 @@ func (s *Store) spawnRoom(c Caller) (Settings, error) {
 	}
 	return ps, err
 }
+
+// retireFinishedSpawns stops the child coder sessions whose task session a lead spawned (session_spawn) has ended: done,
+// stopped, failed or archived. Every child that is not stopped counts against its master's max_children, so a finished
+// direction or research session would otherwise hold its slot for good. Only a session that is idle with nothing queued
+// and with no child of its own still live is stopped (StopIfIdle's own write decides it), so a turn that runs, a message
+// that waits or a sub-session below it keeps it; such a session is retired on a later pass.
+func (h *Host) retireFinishedSpawns() {
+	rows, err := h.Store.db.Query(`SELECT c.profile_id, c.conversation_id FROM coder_sessions c
+		WHERE c.role = 'child' AND c.state = ? AND c.turn_id = ''
+		AND EXISTS (SELECT 1 FROM task_sessions t WHERE t.profile_id = c.profile_id AND t.conversation_id = c.conversation_id AND COALESCE(t.parent_session_id, 0) <> 0)
+		AND NOT EXISTS (SELECT 1 FROM task_sessions t WHERE t.profile_id = c.profile_id AND t.conversation_id = c.conversation_id
+			AND t.archived_at = '' AND t.state IN (?, ?, ?))
+		AND NOT EXISTS (SELECT 1 FROM coder_sessions k WHERE k.profile_id = c.profile_id AND k.parent_conversation_id = c.conversation_id AND k.state <> ?)`,
+		string(StateIdle), string(tasks.SessionDraft), string(tasks.SessionRunning), string(tasks.SessionPaused), string(StateStopped))
+	if err != nil {
+		h.logf("coder host: finished sessions: %v", err)
+		return
+	}
+	var ended [][2]string
+	for rows.Next() {
+		var p [2]string
+		if err := rows.Scan(&p[0], &p[1]); err != nil {
+			rows.Close()
+			h.logf("coder host: finished sessions: %v", err)
+			return
+		}
+		ended = append(ended, p)
+	}
+	rows.Close()
+	for _, p := range ended {
+		h.retireIdle(p[0], p[1])
+	}
+}

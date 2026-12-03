@@ -55,6 +55,7 @@ func (h *Host) missionChildPassIfDue() {
 	if now := h.Store.now(); now.Sub(h.lastMissionPass) >= every {
 		h.lastMissionPass = now
 		h.missionChildPass()
+		h.retireFinishedSpawns() // a session a lead spawned frees its slot once its task session ended
 	}
 }
 

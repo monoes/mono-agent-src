@@ -151,22 +151,25 @@ func TestAHeldSendExpiresAsDocumentedAndAnExpiredAnswerNoteIsNotAFailure(t *test
 	}
 	_ = h.Tick()
 	clk.t = clk.t.Add(MaxCheckinAge + time.Minute)
-	_ = h.Tick() // expires what the cap held past 15 minutes
-	_ = h.Tick() // gives the question back
-	if c, _, _ := st.GetCommand(held.ID); c.Status != CmdFailed || !strings.HasPrefix(c.Error, expiredMarker) {
+	_ = h.Tick() // a send the cap holds waits for a slot: it is not abandoned after 15 minutes (#1815)
+	if c, _, _ := st.GetCommand(held.ID); c.Status != CmdPending {
 		t.Fatalf("a held master send after 15 minutes = %+v", c)
 	}
 	if c, _, _ := st.GetCommand(person.ID); c.Status != CmdPending {
 		t.Fatalf("a held person's send after 15 minutes = %+v", c)
 	}
+	clk.t = clk.t.Add(MaxSendAge)
+	_ = h.Tick() // expires what the cap held past 6 hours
+	_ = h.Tick() // gives the question back
+	if c, _, _ := st.GetCommand(held.ID); c.Status != CmdFailed || !strings.HasPrefix(c.Error, expiredMarker) {
+		t.Fatalf("a held master send after 6 hours = %+v", c)
+	}
+	if c, _, _ := st.GetCommand(person.ID); c.Status != CmdFailed {
+		t.Fatalf("a held person's send after 6 hours = %+v", c)
+	}
 	got, _ := st.GetQuestion("p", q.ID)
 	if n, _ := st.reopenCount(q.ID); got.Status != questionStatusOpen || n != 0 {
 		t.Fatalf("the expired answer note: status %s, reopen count %d (want open, 0)", got.Status, n)
-	}
-	clk.t = clk.t.Add(MaxSendAge)
-	_ = h.Tick()
-	if c, _, _ := st.GetCommand(person.ID); c.Status != CmdFailed {
-		t.Fatalf("a held person's send after 6 hours = %+v", c)
 	}
 }
 

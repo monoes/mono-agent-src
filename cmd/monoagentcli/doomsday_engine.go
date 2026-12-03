@@ -93,7 +93,16 @@ func init() {
 			}
 			w := doomsdayWiring(hostCfg, db)
 			// A run the host starts beside is known before the first dispatch (one read-only count, no key, nothing written).
-			doomsdaycli.OpenRunPrecheck(db, hostCfg.ProfileID, processRunActivity(hostCfg.ProfileID), func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })(context.Background())
+			open := doomsdaycli.OpenRunPrecheck(db, hostCfg.ProfileID, processRunActivity(hostCfg.ProfileID), func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })(context.Background())
+			// A running run whose unit is gone (a reboot) can start no turn: it is stopped here, before the host takes any
+			// command, with the reason in its cause and in the chat (#1817). It is never resumed.
+			if open {
+				if d, ok, err := w.StopDeadRun(context.Background()); err != nil {
+					fmt.Fprintf(os.Stderr, "coder host: the open-ended run's unit could not be checked or its run stopped: %v\n", err)
+				} else if ok {
+					fmt.Fprintf(os.Stderr, "coder host: %s\n", d)
+				}
+			}
 			g := processHostGate(hostCfg, db)
 			// The boss's typed operations (plan.approve, ask.answer, spend.grant) are enforced against the open run's
 			// charter, witnessed; the route is the mode off whenever no run is running.
