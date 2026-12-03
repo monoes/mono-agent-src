@@ -358,8 +358,23 @@ func secretProbes(p, scratchBase string) []string {
 			out = append(out, bothForms(filepath.Join(f, e.Name()))...) // a database linked out of the folder is read where it lies
 			n++
 		}
+		for _, t := range linkedOut(f) {
+			if !holdsAny(t, scratchBase) { // the way to the work area, if it is a link, is shown in the unit
+				out = append(out, t)
+			}
+		}
 	}
 	return out
+}
+
+// holdsAny says whether the folder t is, or holds, the scratch base in either of its forms.
+func holdsAny(t, scratchBase string) bool {
+	for _, b := range bothForms(scratchBase) {
+		if rel, err := filepath.Rel(t, b); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return true
+		}
+	}
+	return false
 }
 
 // HomeSecrets are the folders and files of the home a unit never sees, whatever program it runs: C4 probes every one that

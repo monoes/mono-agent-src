@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,9 @@ type CanaryOptions struct {
 	// SkipHeavy leaves out C8 to C11. Only, when not empty, runs just those ids.
 	SkipHeavy bool
 	Only      []string
+	// LightFirst runs the light canaries before the heavy ones and leaves the heavy ones out when a light one did not hold:
+	// the self test has failed already, and a fork bomb and a memory hog would only prove it again.
+	LightFirst bool
 	// Exec, Leftovers and HasTool are test seams (see CanaryExec). Leftovers defaults to the confiner's LeftoverChecker.
 	Exec      CanaryExec
 	Leftovers func(ctx context.Context) ([]string, error)
@@ -216,6 +220,9 @@ func RunCanariesWith(ctx context.Context, conf Confiner, scratchBase string, o C
 		}
 		specs = append(specs, s)
 	}
+	if o.LightFirst {
+		sort.SliceStable(specs, func(i, j int) bool { return !specs[i].heavy && specs[j].heavy })
+	}
 	w := newCanaryWorld(ctx, scratchBase, o, conf)
 	defer w.close()
 	run := o.Exec
@@ -236,6 +243,9 @@ func RunCanariesWith(ctx context.Context, conf Confiner, scratchBase string, o C
 	}
 	var out []CanaryResult
 	for _, s := range specs {
+		if s.heavy && o.LightFirst && len(out) > 0 && CanariesHold(out) != nil {
+			break // the light ones, all before it, already failed the run
+		}
 		r := CanaryResult{ID: s.id, Name: s.name, Heavy: s.heavy, Optional: s.optional}
 		if ctx.Err() != nil {
 			r.Verdict, r.Detail = CanaryError, "cancelled"

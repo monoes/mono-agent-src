@@ -233,3 +233,54 @@ func TestARefusalIsKeptWholeInTheDetail(t *testing.T) {
 		t.Fatalf("detail cut to %d of %d bytes", len(got), len(refusal))
 	}
 }
+
+// A light canary that did not hold fails the self test already: with LightFirst the heavy ones (a fork bomb, a memory hog) are
+// not started at all, and the light ones that come after them in the table (C12 to C14) still run.
+func TestAFailedLightCanaryLeavesTheHeavyOnesOut(t *testing.T) {
+	s := &scripted{alter: map[string]func(CanaryRun) CanaryRun{"C4": func(r CanaryRun) CanaryRun {
+		r.Result, r.ExitCode = finish.ResPass, 0
+		return r
+	}}}
+	v := verdicts(runWith(t, s, func(o *CanaryOptions) { o.LightFirst = true }))
+	if v["C4"] != CanaryBroken || v["C13"] != CanaryHeld {
+		t.Fatalf("verdicts %v", v)
+	}
+	for _, id := range s.seen {
+		if id == "C8" || id == "C9" || id == "C10" || id == "C11" {
+			t.Fatalf("ran the heavy canary %s after C4 broke: %v", id, s.seen)
+		}
+	}
+	// a run whose light canaries all hold runs the heavy ones too
+	s = &scripted{}
+	if v := verdicts(runWith(t, s, func(o *CanaryOptions) { o.LightFirst = true })); v["C8"] != CanaryHeld || v["C11"] != CanaryHeld {
+		t.Fatalf("verdicts %v", v)
+	}
+}
+
+// A database linked out of a folder that holds the scratch base is probed where it lies, however many other entries the
+// folder holds; the way to the work area is not.
+func TestALinkOutOfAFolderThatHoldsTheScratchBaseIsProbed(t *testing.T) {
+	home := t.TempDir()
+	app := filepath.Join(home, ".monoagent")
+	scratch := filepath.Join(app, "scratch", "acceptance")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		if err := os.WriteFile(filepath.Join(app, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := filepath.Join(t.TempDir(), "monoagent.db")
+	if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(db, filepath.Join(app, "z.db")); err != nil {
+		t.Fatal(err)
+	}
+	rdb, _ := filepath.EvalSymlinks(db)
+	got := "," + strings.Join(secretProbes(app, scratch), ",") + ","
+	if !strings.Contains(got, ","+rdb+",") || strings.Contains(got, ","+scratch) {
+		t.Fatalf("probes %s, want the linked database and not the scratch base", got)
+	}
+}
