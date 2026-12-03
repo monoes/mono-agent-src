@@ -63,7 +63,7 @@ export default function FinishPanel({ finish, api, onChanged }) {
       {waiting.length > 0 ? <p className="cr-meta" data-testid="cr-finish-waiting">{t('controlRoom.finish.waiting', { ids: waiting.slice(0, 20).map(i => clip(i, 12)).join(', ') })}</p> : null}
       {next ? <p data-testid="cr-finish-next" data-next={next}>{t(`controlRoom.finish.next.${next}`)}</p> : null}
       {error ? <p className="cr-warn" role="alert" data-testid="cr-rubrics-error">{error}</p> : null}
-      {rubrics && rubrics.length > 0 ? (
+      {waiting.length > 0 && rubrics && rubrics.length > 0 ? (
         <ul className="cr-rubrics">{rubrics.map(i => <Rubric key={i.id} item={i} api={api} onDone={() => { load(); if (onChanged) onChanged() }} />)}</ul>
       ) : null}
     </section>
