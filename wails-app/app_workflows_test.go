@@ -74,6 +74,7 @@ func TestWorkflowBindingsThroughCLI(t *testing.T) {
 	cliBin := buildTestCLI(t) // before HOME moves, so the build cache stays put
 	home := t.TempDir()
 	testhome.SetHome(t, home)
+	seedCLIHomeDB(t, home) // the app below names the profile "default"
 	t.Setenv("MONOAGENTCLI_BIN", cliBin)
 	t.Setenv("MONOAGENT_DAEMON_HEARTBEAT", filepath.Join(home, "hb.json"))
 	a := newTestApp(t)
