@@ -227,3 +227,31 @@ func TestOpenRunPrecheckLogsAnUnreadableTableOncePerFaultOnlyWhenARunIsKnown(t *
 		t.Fatalf("log lines: known-run precheck %d (want 1), no-run precheck %d (want 0)", known.Load(), unknown.Load())
 	}
 }
+
+// A panic in the step after a tick (the finish check and drive) is recovered: the loop goes on ticking.
+func TestStrategyLoopRecoversAPanicInTheStepAfterATick(t *testing.T) {
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	var calls, logs atomic.Int32
+	l := &StrategyLoop{
+		Every:  time.Millisecond,
+		Active: func(context.Context) bool { return false },
+		Logf:   func(string, ...any) { logs.Add(1) },
+		AfterStep: func(context.Context) {
+			if calls.Add(1) >= 3 {
+				cancel()
+			}
+			panic("boom")
+		},
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); l.Run(ctx) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop did not go on after the panic")
+	}
+	if calls.Load() < 3 || logs.Load() < 3 {
+		t.Fatalf("calls %d logs %d", calls.Load(), logs.Load())
+	}
+}

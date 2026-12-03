@@ -63,9 +63,17 @@ func TestAFailedCheckWhoseWakeUpIsStillOwedDoesNotWaitForThePerson(t *testing.T)
 
 func TestAFailedCheckBeyondTheEnginesParkLimitWaitsForThePerson(t *testing.T) {
 	w := awake(t)
-	for i := 0; i < 6; i++ {
-		w.hostCheck(verifier.OutcomeFailed, verifier.ReasonCriteriaFailed, true)
-		w.personActs()
+	// Six checks that did not pass, the fourth one the person's no: fewer than six since that verdict, so only the park limit binds.
+	for i := 0; i < 7; i++ {
+		w.advance(2 * time.Second)
+		if i == 3 {
+			w.answer(w.hostCheck(verifier.OutcomePassedMachine, "", false), false)
+		} else {
+			w.hostCheck(verifier.OutcomeFailed, verifier.ReasonCriteriaFailed, true)
+		}
+		if i < 6 { // the person has not acted since the last
+			w.personActs()
+		}
 	}
 	for i := 0; i < 14; i++ {
 		w.pass()
@@ -75,6 +83,11 @@ func TestAFailedCheckBeyondTheEnginesParkLimitWaitsForThePerson(t *testing.T) {
 	}
 	if got := w.waiting(); got != pursuitWaitingParkRounds {
 		t.Fatalf("waiting = %q, want %q: the sixth failed check earns no wake-up (epochs %v)", got, pursuitWaitingParkRounds, w.epochTriggers())
+	}
+	// The person does what the status asks (tells the lead what to fix): the wait lifts, so a check may run on the new work.
+	w.personActs()
+	if got := w.waiting(); got != "" {
+		t.Errorf("after the person acted waiting = %q: their action lets the next check run", got)
 	}
 }
 

@@ -90,7 +90,7 @@ func (a *App) PursuitSetJudge(pin string) string {
 	if why := opgate.Refusal(); why != "" {
 		return taskRefusal("only the user can choose the pursuit's judge model: " + why + " (operator_only)")
 	}
-	if bad := personConfirm(a, judgeDialogTitle, "Use "+pin+" as the judge of mission pursuits, and restart the coder host so it takes effect? The judge is called while you are away (each call is capped), and running turns keep going across the restart."); bad != "" {
+	if bad := personConfirm(a, judgeDialogTitle, "Use "+pin+" as the judge of mission pursuits, and restart the coder host so it takes effect? The judge is called while you are away (each call is capped), and running turns keep going across the restart. An open-ended run whose turns run in a process group (as on macOS) is stopped by the restart."); bad != "" {
 		return bad
 	}
 	saved := a.jsonResult("coder", "host", "pursuit", "judge", "set", pin)
@@ -111,7 +111,7 @@ func (a *App) CoderHostRestart() string {
 	if why := opgate.Refusal(); why != "" {
 		return taskRefusal("only the user can restart the coder host: " + why + " (operator_only)")
 	}
-	if bad := personConfirm(a, hostRestartDialogTitle, "Restart the coder host so it reads the saved settings? Running turns keep going and the new host picks them up."); bad != "" {
+	if bad := personConfirm(a, hostRestartDialogTitle, "Restart the coder host so it reads the saved settings? Running turns keep going and the new host picks them up. An open-ended run whose turns run in a process group (as on macOS) is stopped by the restart."); bad != "" {
 		return bad
 	}
 	return a.jsonResult("coder", "host", "restart")
@@ -133,7 +133,7 @@ func (a *App) SetLeadSpendLimit(conversationID string, usd float64) string {
 		return taskRefusal("only the user can set the lead's spend limit: " + why + " (operator_only)")
 	}
 	amount := strconv.FormatFloat(usd, 'f', 2, 64)
-	if bad := personConfirm(a, leadCapDialogTitle, "Let the lead of this chat spend at most $"+amount+"? Its child sessions are carved from this limit, and a pursuit's wake-ups count against it."); bad != "" {
+	if bad := personConfirm(a, leadCapDialogTitle, "Let the lead of chat "+conversationID+" spend at most $"+amount+"? Its child sessions are carved from this limit, and a pursuit's wake-ups count against it."); bad != "" {
 		return bad
 	}
 	return a.jsonResult("coder", "sessions", "settings", "set", "--budget-usd="+amount, "--", conversationID)

@@ -101,7 +101,7 @@ func (l *StrategyLoop) Run(ctx context.Context) {
 			lastErr = ""
 		}
 		if l.AfterStep != nil && ctx.Err() == nil {
-			l.AfterStep(ctx)
+			l.afterStep(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -109,4 +109,15 @@ func (l *StrategyLoop) Run(ctx context.Context) {
 		case <-tk.C:
 		}
 	}
+}
+
+// afterStep runs AfterStep (the finish check and drive, #1816) under the same recovery as a tick: a panic there is logged and
+// the loop goes on, so it never takes the coder host down.
+func (l *StrategyLoop) afterStep(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			l.logf("doomsday strategy: the step after a tick panicked (%T) and was recovered", r)
+		}
+	}()
+	l.AfterStep(ctx)
 }

@@ -64,7 +64,7 @@ func (h *Host) pursuitCheckWaiting(ctx context.Context, m pursuitMission, st pur
 
 // pursuitChecksSpent says why a settled mission whose lead is free cannot move again without the person, or "": the goal is not
 // met, no wake-up for a check that did not pass is owed, and either the engine has opened its most finish-park epochs while the
-// latest check is one more park (park-rounds-used), or the checks of the away window or of the mission are used up (checks-used).
+// latest check is one more park and the person has not acted since it (park-rounds-used), or the checks of the away window or of the mission are used up (checks-used).
 // Without it the pursuit would sit idle while it says it is working. A read that fails says nothing: the gate reads again.
 func (h *Host) pursuitChecksSpent(ctx context.Context, m pursuitMission, st pursuitState, snap inputs.Snapshot, f missionpursuit.CheckFacts, selfWakes int) string {
 	if f.Running || h.checkLeadBusy(m) != "" {
@@ -78,7 +78,9 @@ func (h *Host) pursuitChecksSpent(ctx context.Context, m pursuitMission, st purs
 	if err != nil || h.parkWakeOwed(m, snap.Epochs, gc, parks, selfWakes) {
 		return ""
 	}
-	if ep := snap.Epochs; latestIsPark(gc) && parks > ep.ParkedFinishRounds && ep.ParkedFinishRounds >= types.MaxParkedFinishRounds {
+	// The person's action since the latest check lifts it, as it lifts a failing reviewer: the counts it reads never go down.
+	if ep := snap.Epochs; latestIsPark(gc) && parks > ep.ParkedFinishRounds && ep.ParkedFinishRounds >= types.MaxParkedFinishRounds &&
+		!st.PersonAt.After(f.LatestStarted) {
 		return pursuitWaitingParkRounds
 	}
 	win, err := missionpursuit.CheckSpendAfter(ctx, h.Store.db, m.ID, st.BaseCheckID)

@@ -604,7 +604,7 @@ func newCoderHostRestartCmd(cfg *Deps) *cobra.Command {
 		Short: "Stop the host and start a new one in the background, so it reads the saved settings (you only)",
 		Long: "Stops the running coder host, if any, and starts a new one in the background, so it reads the saved settings again " +
 			"(the pursuit loop's judge and switch are read once, when the host starts). Running turns keep going and the new host " +
-			"picks them up. Refused inside a coder session or a mission task. --json gives {stopped, pid?, forced?, started, running}.",
+			"picks them up. An open-ended run whose turns run in a process group (as on macOS) cannot be taken over by the new host and is stopped. Refused inside a coder session or a mission task. --json gives {stopped, pid?, forced?, started, running}.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireMissionOperator(cfg, "restart the coder host"); err != nil {
