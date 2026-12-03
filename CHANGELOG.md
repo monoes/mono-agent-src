@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **A plan the boss leaves for you shows up in your inbox.** When a plan is over what the charter lets the boss approve, it now waits in `task session person inbox`, where you can approve it; before, nothing told you and only the plain session approve worked.
 - **The boss of an open-ended run can approve the directions it starts.** A direction's task session now carries the budget set aside for it, and one the boss starts holds no more tasks than the charter lets the boss approve by itself; before, every such plan waited for you.
 - **A direction's lead works its own session.** The lead of a direction, research or task session finds that session with the mission tools, and the cost of its own turns counts against it; before, it was told to plan a mission first and its spend was not recorded.
 - **An open-ended run is checked before it stops for its finish (#1816).** When the boss declares the run done, the app now holds the run, checks the charter's criteria on a copy of the work, and stops the run only if they all pass; it then carries the finish on by itself, so nothing needs a terminal command (questions marked for you still wait for you). If a check fails the run goes on and the boss is told what failed; after 3 failed checks you decide. Finishing from the terminal with `doomsday finish --begin` still stops at once.

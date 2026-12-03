@@ -126,3 +126,22 @@ func TestTheBossReadsTheOpenBudgetRequestsBelowIt(t *testing.T) {
 		t.Fatalf("a session below the requester read its request: %+v", mine.Budget)
 	}
 }
+
+// A plan the boss's approval parks for the person waits in the person's inbox, and the person approves it there.
+func TestAPlanTheBossParksWaitsInThePersonsInbox(t *testing.T) {
+	ctx := context.Background()
+	lim := planLim
+	lim.Tasks = 1
+	f, _, _, kid, v := planFixture(t, lim)
+	if _, err := f.st.BossApprovePlan(ctx, f.lead(f.pc), "p", kid.ID, v.Rev, v.Digest); !errors.Is(err, ErrParked) {
+		t.Fatalf("over the task limit: %v", err)
+	}
+	it, ok, err := f.st.PlanApprovalItem("p", kid.ID)
+	if err != nil || !ok || it.ConversationID != f.pc {
+		t.Fatalf("the parked plan's person item: %+v %v %v", it, ok, err)
+	}
+	se, err := f.ts.ApproveSessionAsPerson(ctx, "p", kid.ID, opActor, tasks.PlanGuard{Rev: v.Rev, Digest: v.Digest})
+	if err != nil || se.State != tasks.SessionRunning {
+		t.Fatalf("the person approving it: %+v %v", se, err)
+	}
+}

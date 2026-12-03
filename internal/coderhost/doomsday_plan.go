@@ -36,6 +36,10 @@ func (s *Store) BossApprovePlan(ctx context.Context, sc CallerScope, profileID s
 		return tasks.Session{}, err
 	}
 	if d.Verdict != ops.Approved {
+		// Parked for the person: the plan waits in the person's inbox, where `task session person approve` answers it.
+		if err := s.RaisePersonItem(ctx, profileID, conv, session); err != nil {
+			return tasks.Session{}, fmt.Errorf("%w (%v), and the person's item could not be raised: %v", ErrParked, d.Exceeded, err)
+		}
 		return tasks.Session{}, fmt.Errorf("%w (%v)", ErrParked, d.Exceeded)
 	}
 	return tasks.NewStore(s.db).ApprovePlanAsBoss(ctx, profileID, session, actor, tasks.PlanGuard{Rev: rev, Digest: digest})
