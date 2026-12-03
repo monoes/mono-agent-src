@@ -102,6 +102,17 @@ func TestEveryToolTheLeadsPromptNamesIsInItsTurn(t *testing.T) {
 					if !strings.Contains(p, "5. EXECUTE") || !strings.Contains(p, "\nEVALUATE:") {
 						t.Errorf("%s: a planned mission lacks its execution steps", name)
 					}
+					// #1823/#1826: mission_next starts a task's first verifier; the evidence is a commit that changes a
+					// declared file, which the host makes and attaches for an isolated writer.
+					if !strings.Contains(p, "mission_next starts its first verifier by itself") || !strings.Contains(p, "changes at least one file the task declares") {
+						t.Errorf("%s: the verify step does not say how verifiers start or what evidence is", name)
+					}
+					if got := strings.Contains(p, "attaches that commit for it"); got != isolated {
+						t.Errorf("%s: host-made commit named = %v, want it only with isolated writers", name, got)
+					}
+					if got := strings.Contains(p, "git rev-parse HEAD"); got == isolated {
+						t.Errorf("%s: workers told to attach their commit = %v, want it only with shared writers", name, got)
+					}
 				}
 				if got := strings.Contains(p, "\nDIRECT:"); got != (state == "running") {
 					t.Errorf("%s: directions spelled out = %v; only an approved plan starts sessions of their own", name, got)
