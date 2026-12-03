@@ -238,16 +238,19 @@ func TestBossRoutingIsLiveForTheRunAndOffOtherwise(t *testing.T) {
 	}
 	r.fresh(t)
 
-	// Stop: the route ends with the running state
-	if out, err := run(t, r.deps, "", "stop"); err != nil || !strings.HasPrefix(out, "stopped\n") {
-		t.Fatalf("stop: %v %q", err, out)
-	}
+	// Stop: the route ends with the running state. The ask is made before the stop, which also ends the sessions below the boss.
 	asked2, err := r.host.AskAncestor(lead(gc), "p1", coderhost.AskRequest{Question: "q1", Importance: coderhost.AskCritical})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if out, err := run(t, r.deps, "", "stop"); err != nil || !strings.HasPrefix(out, "stopped\n") {
+		t.Fatalf("stop: %v %q", err, out)
+	}
 	if _, _, err := r.host.BossAnswerAsk(ctx, lead(rc), "p1", asked2.AskID, coderhost.ClassAskCritical, "yes"); !errors.Is(err, coderhost.ErrDoomsdayOff) {
 		t.Fatalf("after stop: %v", err)
+	}
+	if _, err := r.host.AskAncestor(lead(gc), "p1", coderhost.AskRequest{Question: "q2", Importance: coderhost.AskCritical}); err == nil {
+		t.Fatal("a session the stop ended could still ask")
 	}
 }
 
