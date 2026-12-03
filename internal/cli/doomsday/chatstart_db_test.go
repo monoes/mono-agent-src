@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/ai"
+	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -31,10 +32,10 @@ func TestSetBossBudgetIsExactIncludingNoCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetBossBudget(context.Background(), ref.SessionID, 1.5); err != nil || r.session(t, ref.SessionID).BudgetUSD != 1.5 {
+	if _, err := s.SetBossBudget(context.Background(), ref.SessionID, 1.5); err != nil || r.session(t, ref.SessionID).BudgetUSD != 1.5 {
 		t.Fatalf("fixed: %v %v", err, r.session(t, ref.SessionID).BudgetUSD)
 	}
-	if err := s.SetBossBudget(context.Background(), ref.SessionID, 0); err != nil || r.session(t, ref.SessionID).BudgetUSD != 0 {
+	if _, err := s.SetBossBudget(context.Background(), ref.SessionID, 0); err != nil || r.session(t, ref.SessionID).BudgetUSD != 0 {
 		t.Fatalf("unlimited kept the old ceiling: %v %v", err, r.session(t, ref.SessionID).BudgetUSD)
 	}
 }
@@ -79,5 +80,42 @@ func TestEndBossRefusesAnUnknownSessionAndQueueNeedsItsWire(t *testing.T) {
 	}
 	if err := s.QueueFirstTurn(context.Background(), "c", FirstTurn{}); err == nil || !strings.Contains(err.Error(), "cannot queue") {
 		t.Fatalf("queue without a wire: %v", err)
+	}
+}
+
+// The boss's two budgets are written in one transaction: a coder cap the store refuses (below what the coder session already
+// gave its children) leaves the task session's budget as it was; restore puts back both previous values.
+func TestSetBossBudgetWritesBothOrNeitherAndRestores(t *testing.T) {
+	r := newBossRig(t)
+	s := r.starter()
+	ref, err := s.MakeBoss(context.Background(), r.chat(t, ai.AccessFull).ID, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := coderhost.NewStore(r.db.DB)
+	if _, err := s.SetBossBudget(context.Background(), ref.SessionID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.DB.Exec(`INSERT INTO coder_sessions (profile_id, conversation_id, role, parent_conversation_id, budget_usd, created_at, updated_at) VALUES ('p1', 'kid', 'child', ?, 2, 'x', 'x')`, ref.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetBossBudget(context.Background(), ref.SessionID, 1); err == nil {
+		t.Fatal("a cap below the children's carve was set")
+	}
+	if b := r.session(t, ref.SessionID).BudgetUSD; b != 3 {
+		t.Fatalf("a refused coder cap left the task budget at %v, want 3", b)
+	}
+	restore, err := s.SetBossBudget(context.Background(), ref.SessionID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cb, _ := cs.Budget("p1", ref.ConversationID); cb != 5 || r.session(t, ref.SessionID).BudgetUSD != 5 {
+		t.Fatalf("set: coder %v task %v", cb, r.session(t, ref.SessionID).BudgetUSD)
+	}
+	if err := restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if cb, _ := cs.Budget("p1", ref.ConversationID); cb != 3 || r.session(t, ref.SessionID).BudgetUSD != 3 {
+		t.Fatalf("restored: coder %v task %v, want 3 and 3", cb, r.session(t, ref.SessionID).BudgetUSD)
 	}
 }

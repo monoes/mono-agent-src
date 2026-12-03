@@ -6,12 +6,15 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/agenttokens"
+	"github.com/monoes/mono-agent/internal/ai/chatevents"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/gitsafe"
 	"github.com/monoes/mono-agent/internal/missionpursuit"
+	"github.com/monoes/mono-agent/internal/missionrecord"
 	"github.com/monoes/mono-agent/internal/tasks"
 	"github.com/monoes/mono-agent/internal/tasks/gitevidence"
 )
@@ -97,7 +100,10 @@ func missionRun(m *dynorg.MissionConfig, db *sql.DB, turnID string) *dynorg.Miss
 	return &dynorg.MissionRun{Store: m.Store, ProfileID: m.ProfileID, Tokens: agenttokens.NewStore(db),
 		WorkerReservations: workerReservationsOn(db, m.ProfileID, m.ConversationID),
 		Owner:              dynorg.TurnOwner(m.ProfileID, m.ConversationID, turnID), Live: turnRunning(db, m.ProfileID),
-		Children: newMissionChildren(db, m.ProfileID, m.ConversationID)}
+		Children: newMissionChildren(db, m.ProfileID, m.ConversationID),
+		Record: func(ctx context.Context, session int64) (chatevents.RunRecord, error) {
+			return missionrecord.Build(ctx, db, m.ProfileID, session, time.Now())
+		}}
 }
 
 // turnRunning reports, for the owner of a turn's mission tokens, whether that turn is still

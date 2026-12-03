@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   LayoutDashboard, Users,
   Terminal, PlayCircle, Settings, Image, Mail, KeyRound,
-  ChevronDown, Plus, Check, Building2, FolderOpen, FolderCog, Loader2, Briefcase, FileText, IdCard, Send, KanbanSquare, Radar
+  ChevronDown, Plus, Check, Building2, FolderOpen, FolderCog, Loader2, Briefcase, FileText, IdCard, Send, KanbanSquare, Radar, LifeBuoy
 } from 'lucide-react'
 import { GetVersion } from '../wailsjs/go/main/App'
 import * as WailsApp from '../wailsjs/go/main/App'
@@ -14,6 +14,7 @@ import AccountMenu from './account/AccountMenu.jsx'
 import NewProfileModal from './NewProfileModal.jsx'
 import { iconUrl } from './orgdesigner/roleIcons.js'
 import { tasksApi, onTasksChanged } from '../services/tasks.js'
+import i18nOr from '../lib/i18nOr.js'
 
 const GetProfiles          = WailsApp.GetProfiles          ?? (async () => [])
 const SwitchProfile        = WailsApp.SwitchProfile        ?? (async () => {})
@@ -37,6 +38,7 @@ const NAV_ITEMS = [
   { id: 'tasks',       labelKey: 'tasks',       icon: KanbanSquare,    section: 'DATA' },
   { id: 'controlroom', labelKey: 'controlroom', icon: Radar,           section: 'DATA', hidden: true }, // shown only when the probe says so
   { id: 'logs',        labelKey: 'logs',        icon: Terminal,        section: 'DEBUG' },
+  { id: 'help',        labelKey: 'help',        icon: LifeBuoy,        section: 'SYSTEM' },
   { id: 'settings',    labelKey: 'settings',    icon: Settings,        section: 'SYSTEM' },
 ]
 
@@ -117,7 +119,7 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
       // Reload the page to re-fetch all profile-scoped data.
       window.location.reload()
     } catch (e) {
-      setProfileError(e?.message || 'Failed to switch profile')
+      setProfileError(e?.message || t('sidebar.switchFailed'))
     }
   }
 
@@ -136,16 +138,16 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
       // outcome on the app toast bus rather than the dropdown's inline
       // error line (which closes with the dropdown and is easy to miss).
       const ok = await confirm(
-        'This moves the entire profile folder — workflows keep running may fail. Continue?',
-        { title: 'Move profile folder', confirmLabel: 'Move', danger: true },
+        t('sidebar.moveFolderBody'),
+        { title: t('sidebar.moveFolderTitle'), confirmLabel: t('sidebar.moveFolderConfirm'), danger: true },
       )
       if (!ok) return
       setMovingProfileID(id)
       await MoveProfileFolder(id, path)
-      notify('profile move', `Profile folder moved to ${path}`)
+      notify(t('ui6Set.op_profile_move'), t('sidebar.moveFolderDone', { path }))
       await loadProfiles()
     } catch (e) {
-      notify('profile move', e?.message || 'Failed to move profile folder')
+      notify(t('ui6Set.op_profile_move'), e?.message || t('sidebar.moveFolderFailed'))
     } finally {
       setMovingProfileID(null)
     }
@@ -155,11 +157,11 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
     try {
       await RevealProfileFolder(id)
     } catch (e) {
-      setProfileError(e?.message || 'Failed to open folder')
+      setProfileError(e?.message || t('sidebar.openFolderFailed'))
     }
   }
 
-  const activeProfileName = profiles.find(p => p.id === activeProfileID)?.name ?? 'New profile'
+  const activeProfileName = profiles.find(p => p.id === activeProfileID)?.name ?? i18nOr('newProfileModal.title')
 
   // Tasks: what waits for a person (Inbox plus Review), from the board pulse.
   const [taskWaiting, setTaskWaiting] = useState(0)
@@ -323,7 +325,7 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
                 onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-secondary)' }}
                 onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)' }}
               >
-                <Plus size={11} /> New profile
+                <Plus size={11} /> {i18nOr('newProfileModal.title')}
               </button>
             </div>
           </div>,
@@ -337,7 +339,7 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
         onCreated={handleProfileCreated}
       />
 
-      <nav className="sidebar-nav" aria-label="Main navigation">
+      <nav className="sidebar-nav" aria-label={t('sidebar.mainNav')}>
         {sections.map(section => (
           <div key={section}>
             <div className="nav-section-label">{t(`sidebar.section.${section}`)}</div>
@@ -364,7 +366,7 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
                     <span className="nav-badge" data-testid="nav-run-active">{t('sidebar.runActive')}</span>
                   )}
                   {badge != null && (
-                    <span className="nav-badge" aria-label={`${badge} items`}>{badge > 999 ? '999+' : badge}</span>
+                    <span className="nav-badge" aria-label={t('sidebar.itemsBadge', { count: badge })}>{badge > 999 ? '999+' : badge}</span>
                   )}
                 </div>
               )
@@ -378,7 +380,7 @@ export default function Sidebar({ activePage, onNavigate, stats, dbConnected, co
         <div className="db-status">
           <span className={`status-dot ${dbConnected ? 'connected pulse' : 'disconnected'}`} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {dbConnected ? 'DB connected' : 'DB offline'}
+            {dbConnected ? t('sidebar.dbConnected') : t('sidebar.dbOffline')}
           </span>
         </div>
       </div>

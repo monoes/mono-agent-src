@@ -62,6 +62,12 @@ func mask(s string) string {
 // Get returns the profile's values in catalog order. Encrypted fields are
 // masked unless reveal is set.
 func Get(ctx context.Context, db *sql.DB, profile string, reveal bool) ([]Entry, error) {
+	return GetWhere(ctx, db, profile, reveal, nil)
+}
+
+// GetWhere is Get for the fields keep accepts (nil keeps all); a field keep
+// rejects is neither decrypted nor sealed.
+func GetWhere(ctx context.Context, db *sql.DB, profile string, reveal bool, keep func(Field) bool) ([]Entry, error) {
 	rows, err := db.QueryContext(ctx, `SELECT key, value, source, origin, updated_at FROM profile_info WHERE profile_id = ?`, profile)
 	if err != nil {
 		return nil, err
@@ -81,7 +87,7 @@ func Get(ctx context.Context, db *sql.DB, profile string, reveal bool) ([]Entry,
 	out := make([]Entry, 0, len(have))
 	for _, fd := range Catalog {
 		e, ok := have[fd.Key]
-		if !ok {
+		if !ok || (keep != nil && !keep(fd)) {
 			continue
 		}
 		if fd.Encrypted() {
@@ -146,15 +152,13 @@ func sealStored(ctx context.Context, db *sql.DB, profile, key, plain string) ([]
 // Values returns the plain values of the fields keep accepts, for the AI step
 // and the extension; an encrypted field is decrypted only if keep takes it.
 func Values(ctx context.Context, db *sql.DB, profile string, keep func(Field) bool) (map[string]string, error) {
-	all, err := Get(ctx, db, profile, true)
+	all, err := GetWhere(ctx, db, profile, true, keep)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
 	for _, e := range all {
-		if fd := Lookup(e.Key); fd != nil && keep(*fd) {
-			out[e.Key] = e.Value
-		}
+		out[e.Key] = e.Value
 	}
 	return out, nil
 }
@@ -286,10 +290,16 @@ func Remove(ctx context.Context, db *sql.DB, profile, key string) error {
 	if _, err := db.ExecContext(ctx, `DELETE FROM profile_info WHERE profile_id = ? AND key = ?`, profile, key); err != nil {
 		return err
 	}
-	if rel != "" {
+	if photoRel(rel) {
 		_ = os.Remove(filepath.Join(profiledir.Root(db, profile), filepath.FromSlash(rel)))
 	}
 	return nil
+}
+
+// photoRel reports a stored photo path that stays inside the profile's info folder; a value from
+// a hand-edited or imported database that climbs out of it is never read or removed.
+func photoRel(rel string) bool {
+	return strings.HasPrefix(rel, photoFolder+"/") && filepath.IsLocal(filepath.FromSlash(rel))
 }
 
 var photoExts = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true, ".pdf": true}
@@ -307,7 +317,23 @@ func SetPhoto(ctx context.Context, db *sql.DB, profile, key, src string) error {
 	if !photoExts[ext] {
 		return errors.New("a photo must be a png, jpg, webp, gif or pdf file")
 	}
-	st, err := os.Stat(src)
+	// Lstat first: a link to another file, or a FIFO or device that would block the open, is refused.
+	l, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if l.Mode()&os.ModeSymlink != 0 {
+		return errors.New("the photo must be the file itself, not a link to one")
+	}
+	if !l.Mode().IsRegular() {
+		return errors.New("the photo must be a regular file")
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat() // the opened file, not whatever the name points at now
 	if err != nil {
 		return err
 	}
@@ -317,11 +343,6 @@ func SetPhoto(ctx context.Context, db *sql.DB, profile, key, src string) error {
 	if st.Size() > maxPhotoMB<<20 {
 		return fmt.Errorf("the photo is larger than %d MB", maxPhotoMB)
 	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
 	root := profiledir.Root(db, profile)
 	if root == "" {
 		return errors.New("this profile has no folder")
@@ -355,7 +376,7 @@ func SetPhoto(ctx context.Context, db *sql.DB, profile, key, src string) error {
 	if err := put(ctx, db, profile, key, rel, SourceUser, ""); err != nil {
 		return err
 	}
-	if old != "" && old != rel {
+	if photoRel(old) && old != rel {
 		_ = os.Remove(filepath.Join(root, filepath.FromSlash(old)))
 	}
 	return nil
@@ -367,7 +388,7 @@ func PhotoPath(ctx context.Context, db *sql.DB, profile, key string) string {
 		return ""
 	}
 	var rel string
-	if err := db.QueryRowContext(ctx, `SELECT value FROM profile_info WHERE profile_id = ? AND key = ?`, profile, key).Scan(&rel); err != nil || rel == "" {
+	if err := db.QueryRowContext(ctx, `SELECT value FROM profile_info WHERE profile_id = ? AND key = ?`, profile, key).Scan(&rel); err != nil || !photoRel(rel) {
 		return ""
 	}
 	return filepath.Join(profiledir.Root(db, profile), filepath.FromSlash(rel))

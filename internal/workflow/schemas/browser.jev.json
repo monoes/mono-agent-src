@@ -10,6 +10,20 @@
       "type": "text"
     },
     {
+      "help": "Use this open tab instead of a new one (monoagentcli browser tabs): nothing is navigated and the tab is not closed. It must be on the start URL's site.",
+      "key": "tab_id",
+      "label": "Existing Tab",
+      "required": false,
+      "type": "number"
+    },
+    {
+      "help": "Leave the tab the run opened open; the output's tab_id names it for the next step or browser command.",
+      "key": "keep_tab",
+      "label": "Keep Tab Open",
+      "required": false,
+      "type": "boolean"
+    },
+    {
       "help": "What to achieve in plain language — include every value to enter. The run stops at DONE or BLOCKED.",
       "key": "goal",
       "label": "Goal",
@@ -18,8 +32,15 @@
       "type": "textarea"
     },
     {
+      "help": "A decision provider added with `monoagentcli jev provider add`. Empty = the default.",
+      "key": "provider",
+      "label": "Decision Provider",
+      "required": false,
+      "type": "text"
+    },
+    {
       "default": "@secret:typesafe",
-      "help": "Falls back to the profile's vault secret `typesafe`, then TYPESAFE_API_KEY.",
+      "help": "Applies to the TypeSafe provider. Falls back to the profile's vault secret `typesafe`, then TYPESAFE_API_KEY.",
       "key": "api_key",
       "label": "TypeSafe API Key",
       "required": false,
@@ -27,6 +48,7 @@
     },
     {
       "default": "jev-latest",
+      "help": "Applies to the TypeSafe provider (another provider uses its own model unless this node also names that provider).",
       "key": "model",
       "label": "Jev Model",
       "required": false,

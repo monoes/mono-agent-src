@@ -78,6 +78,9 @@ type Options struct {
 	// MONOAGENT_MCP_ALLOW_MUTATIONS=="1". Mirrors internal/httpapi's
 	// identically-named/shaped AllowMutations gate.
 	AllowMutations bool
+	// AllowBossTools serves the session_boss_* tools without AllowMutations (boss_allow.go) and no other mutating tool.
+	// Also settable via MONOAGENT_MCP_BOSS_TOOLS=="1", which the chat child sets for a boss's turn.
+	AllowBossTools bool
 	// AllowAPIExposure lets api_config_set save a change that makes the
 	// OpenAI-compatible API's server reach further than it did (a listener
 	// beyond this machine, a higher confinement class, more runtimes: see
@@ -168,6 +171,10 @@ type Server struct {
 	// epoch counts closeRuntime calls, under rtMu (see runtimeAt).
 	epoch uint64
 
+	// calls is the tool calls in flight, which a client may cancel
+	// (cancel_request.go).
+	calls inflight
+
 	// refusals rate-limits and tracks the ledger rows of never-served
 	// grant-mode names (grant_refusal.go).
 	refusals refusalLog
@@ -179,12 +186,28 @@ type Server struct {
 	clientName  string
 	actorName   string
 	actorSuffix string
+
+	// startedRuns holds the executions this server's workflow_run started: the
+	// caller may not approve a Human-in-Loop gate of its own run (hil_approve).
+	startedRuns sync.Map
+}
+
+// noteStartedRun records an execution that workflow_run started here.
+func (s *Server) noteStartedRun(executionID string) { s.startedRuns.Store(executionID, struct{}{}) }
+
+// startedRun says whether workflow_run on this server started the execution.
+func (s *Server) startedRun(executionID string) bool {
+	_, ok := s.startedRuns.Load(executionID)
+	return ok
 }
 
 // NewServer creates a Server with the given options.
 func NewServer(opts Options) *Server {
 	if !opts.AllowMutations {
 		opts.AllowMutations = os.Getenv("MONOAGENT_MCP_ALLOW_MUTATIONS") == "1"
+	}
+	if !opts.AllowBossTools {
+		opts.AllowBossTools = os.Getenv(BossToolsEnv) == "1"
 	}
 	if !opts.AllowAPIExposure {
 		opts.AllowAPIExposure = os.Getenv("MONOAGENT_MCP_ALLOW_API_EXPOSURE") == "1"
@@ -230,6 +253,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s.opts.Grant == "" && workflowToolsRequested(s.opts.WorkflowTools) && (s.opts.TasksOnly || s.opts.APIOnly) {
 		return ErrWorkflowToolsWithNarrowMode
 	}
+	if s.opts.AllowMutations {
+		fmt.Fprintln(os.Stderr, "mcp: mutating tools are ENABLED (MONOAGENT_MCP_ALLOW_MUTATIONS or --allow-mutations); a connected client can change workflows, orgs and data")
+	}
 
 	// serveCtx is cancelled as soon as the read loop ends (client closed
 	// stdin) — handlers below receive it, so waitForExecution-style waits
@@ -266,10 +292,17 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	handlerCtx := withNotifier(serveCtx, notify)
 	dispatch := func(line []byte) {
+		lineCtx, done, handled := s.calls.admit(handlerCtx, line)
+		if handled {
+			return
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp := s.handleLine(handlerCtx, line)
+			resp := s.handleLine(lineCtx, line)
+			if done != nil && done() {
+				return // cancelled: the client expects no response
+			}
 			if resp == nil {
 				return
 			}

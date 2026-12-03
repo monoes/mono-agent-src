@@ -13,14 +13,19 @@ vi.mock('../../wailsjs/go/main/App', () => go)
 import i18n from '../../i18n.js'
 import { OnboardingContext } from '../../onboarding/onboardingContext.js'
 import FinishSetupCard from './FinishSetupCard.jsx'
-import { DISMISS_KEY } from './getStarted.js'
+import { DISMISS_KEY, loadDismissed, saveDismissed } from './getStarted.js'
 import { resetSetupSession, markSetupStale } from './setupSession.js'
 
 const IDS = ['welcome', 'system', 'profile', 'about', 'monomind', 'agents', 'browser', 'permissions', 'firstRun', 'finish']
 const stateOf = (statuses = {}) => ({ completed: true, currentStep: 'finish', profileId: 'p1', steps: IDS.map(id => ({ id, status: statuses[id] || 'done' })) })
 
 let ctx
-const card = (props = {}) => <OnboardingContext.Provider value={ctx}><FinishSetupCard {...props} /></OnboardingContext.Provider>
+// Hiding is the dashboard's (Dashboard.jsx): the same remembered key, the same state.
+function Hideable(props) {
+  const [hidden, setHidden] = React.useState(loadDismissed)
+  return <FinishSetupCard hidden={hidden} onDismiss={() => { saveDismissed(); setHidden(true) }} {...props} />
+}
+const card = (props = {}) => <OnboardingContext.Provider value={ctx}><Hideable {...props} /></OnboardingContext.Provider>
 const show = (state, props = {}) => {
   if (state !== undefined) go.GetOnboardingStateFull.mockResolvedValue(state)
   return render(card(props))

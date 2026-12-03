@@ -62,6 +62,11 @@ func (d Deps) newListCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("list workflows: %w", err)
 			}
+			// Read after the list, which is what takes a changed file in.
+			notes, err := store.SwitchedOffNotes(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			}
 
 			if jsonOut || d.JSONOutput() {
 				// One grouped count for every row; a failure costs the
@@ -75,11 +80,13 @@ func (d Deps) newListCmd() *cobra.Command {
 					NodeCount int `json:"node_count"`
 					// SchedulesPaused: the engine drops this workflow's triggers until the monoes.me sign-in is back.
 					SchedulesPaused bool `json:"schedules_paused"`
+					// Notice: why the workflow was switched off without the user asking.
+					Notice string `json:"notice,omitempty"`
 				}
 				paused := d.pausedWorkflows(ctx, store, workflows)
 				rows := make([]listed, 0, len(workflows))
 				for _, wf := range workflows {
-					rows = append(rows, listed{Workflow: wf, NodeCount: counts[wf.ID], SchedulesPaused: paused[wf.ID]})
+					rows = append(rows, listed{Workflow: wf, NodeCount: counts[wf.ID], SchedulesPaused: paused[wf.ID], Notice: notes[wf.ID]})
 				}
 				return json.NewEncoder(os.Stdout).Encode(rows)
 			}
@@ -87,6 +94,11 @@ func (d Deps) newListCmd() *cobra.Command {
 			if n := len(d.pausedWorkflows(ctx, store, workflows)); n > 0 {
 				fmt.Fprintf(cmd.ErrOrStderr(), "notice: scheduled workflows are paused (%d workflow(s)): the monoes.me sign-in is missing or expired. "+
 					"Run `monoagentcli account login`; runs missed meanwhile are not made up.\n", n)
+			}
+			for _, wf := range workflows {
+				if note := notes[wf.ID]; note != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "notice: workflow %s was %s\n", wf.ID, note)
+				}
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "ID\tNAME\tACTIVE\tVERSION\tUPDATED AT")
@@ -139,12 +151,18 @@ func (d Deps) newGetCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("review hash: %w", err)
 			}
+			notes, err := store.SwitchedOffNotes(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			}
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			return enc.Encode(struct {
 				*workflow.Workflow
 				ReviewHash string `json:"review_hash"`
-			}{wf, hash})
+				// Notice: why the workflow was switched off without the user asking.
+				Notice string `json:"notice,omitempty"`
+			}{wf, hash, notes[wf.ID]})
 		},
 	}
 }
@@ -273,12 +291,26 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			if existing != nil && d.OwnedWorkflow(context.Background(), store, preDB.DB, d.ProfileID(), workflowID) == nil {
 				existing = nil // another profile's: not found here, and its grants untouched
 			}
+			// The user's own terminal and the app approve what they do; any other caller deletes no
+			// active or approved workflow, and none with a run waiting on a review only the user decides. Asked
+			// before the org grants a --force delete revokes.
+			actx := operator.ApprovingContext(context.Background())
+			var refused error
+			if existing != nil {
+				refused = workflow.RefuseDelete(actx, preDB.DB, workflowID)
+				if refused == nil && opgate.Refusal() != "" {
+					refused = operator.WorkflowReviewRefusal(actx, preDB.DB, d.ProfileID(), workflowID)
+				}
+			}
 			closeErr := preDB.Close()
 			if gerr != nil {
 				return fmt.Errorf("get workflow: %w", gerr)
 			}
 			if existing == nil {
 				return d.NotFound("workflow %q not found", workflowID)
+			}
+			if refused != nil {
+				return refused
 			}
 			if closeErr != nil {
 				return fmt.Errorf("close database: %w", closeErr)
@@ -288,13 +320,15 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			}
 
 			if !force && !yes {
-				fmt.Fprintf(os.Stdout, "Delete workflow %q? This is irreversible. [y/N] ", workflowID)
+				if d.JSONOutput() || !stdinIsTerminal() {
+					return d.InvalidInput("pass --yes to delete %q", workflowID)
+				}
+				fmt.Fprintf(os.Stderr, "Delete workflow %q? This is irreversible. [y/N] ", workflowID)
 				reader := bufio.NewReader(os.Stdin)
 				answer, _ := reader.ReadString('\n')
 				answer = strings.TrimSpace(strings.ToLower(answer))
 				if answer != "y" && answer != "yes" {
-					fmt.Fprintln(os.Stdout, "Aborted.")
-					return nil
+					return d.InvalidInput("workflow %q not deleted", workflowID)
 				}
 			}
 
@@ -310,7 +344,7 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			}
 			defer engine.Stop() //nolint:errcheck
 
-			if err := engine.DeleteWorkflow(ctx, workflowID); err != nil {
+			if err := engine.DeleteWorkflow(actx, workflowID); err != nil {
 				return fmt.Errorf("delete workflow: %w", err)
 			}
 			if d.JSONOutput() {
@@ -391,14 +425,7 @@ func (d Deps) newExecutionsCmd() *cobra.Command {
 			// Load the workflow and enforce the profile boundary before
 			// listing executions — otherwise an ID guessed from another
 			// profile leaks that profile's execution history here.
-			wf, err := store.GetWorkflow(ctx, args[0])
-			if err != nil {
-				return fmt.Errorf("get workflow: %w", err)
-			}
-			if wf == nil {
-				return d.NotFound("workflow %q not found", args[0])
-			}
-			if wf.ProfileID != "" && wf.ProfileID != d.ProfileID() {
+			if d.OwnedWorkflow(ctx, store, db.DB, d.ProfileID(), args[0]) == nil {
 				return d.NotFound("workflow %q not found", args[0])
 			}
 
@@ -511,4 +538,10 @@ func (d Deps) newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&description, "description", "", "Workflow description")
 	cmd.Flags().BoolVar(&active, "active", false, "Mark workflow as active immediately")
 	return cmd
+}
+
+// stdinIsTerminal reports whether a person can answer a prompt on stdin.
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

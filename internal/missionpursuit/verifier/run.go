@@ -33,14 +33,24 @@ func (k *Checker) runCriteria(ctx context.Context, sb finish.Sandbox, conf Confi
 				break
 			}
 			if isProgram(c.Kind) {
-				if perr := programOutside(plan.Argv[0], finish.SystemPath, []string{req.Root, k.cfg.ScratchBase}); perr != nil {
+				path := k.searchPath()
+				if perr := programOutside(plan.Argv[0], path, []string{req.Root, k.cfg.ScratchBase}); perr != nil {
 					cr.Result, cr.Detail = ResError, perr.Error()
 					break
+				}
+				if k.programPath != "" {
+					if p := lookProgram(plan.Argv[0], path); p != "" {
+						plan.Argv[0] = p // the sandbox runs the program the app's PATH names; the confiner shows its folder
+					}
 				}
 			}
 			ir, _ := conf.(InfraReporter)
 			if ir != nil {
 				ir.TakeInfra()
+			}
+			nr, _ := conf.(Noter)
+			if nr != nil {
+				nr.TakeNotes()
 			}
 			m := sb.Run(ctx, snap, tree, plan)
 			if ir != nil {
@@ -54,6 +64,11 @@ func (k *Checker) runCriteria(ctx context.Context, sb finish.Sandbox, conf Confi
 			cr.ExitCode, cr.StdoutDigest, cr.StderrDigest = m.ExitCode, m.StdoutDigest, m.StderrDigest
 			cr.Stdout, cr.Stderr = Excerpt(m.Stdout, ExcerptCap), Excerpt(m.Stderr, ExcerptCap)
 			cr.Detail, cr.Net, cr.RunsSubjectCode = Excerpt(m.Detail, detailCap), Excerpt(m.Net, 64), m.RunsSubjectCode
+			if nr != nil {
+				if notes := nr.TakeNotes(); len(notes) > 0 {
+					cr.Detail = Excerpt(strings.TrimPrefix(m.Detail+"; "+strings.Join(notes, "; "), "; "), detailCap)
+				}
+			}
 		}
 		res.Criteria = append(res.Criteria, cr)
 	}

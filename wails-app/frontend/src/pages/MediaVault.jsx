@@ -5,12 +5,15 @@ import { isVaultImage, vaultFileKind, vaultKind } from '../lib/vaultItems.js'
 import ImageDetailModal from '../components/ImageDetailModal'
 import RefreshButton from '../components/RefreshButton.jsx'
 import { limiter } from '../lib/limiter.js'
+import i18nOr from '../lib/i18nOr.js'
 
 // Each thumbnail is one `monoagentcli media data` call, so they load when
 // scrolled into view and at most 4 at a time — a vault of hundreds of images
 // must not start hundreds of processes at once.
 const loadThumb = limiter(4)
 import { onImagesChanged } from '../services/api.js'
+import { useTranslation } from 'react-i18next'
+import { confirm } from '../components/ConfirmDialog.jsx'
 import { useReloadOnActivate } from '../lib/useReloadOnActivate'
 
 function VaultThumb({ id }) {
@@ -41,12 +44,15 @@ function VaultThumb({ id }) {
 // (audio, video, or a PDF or text file the extension saved): an icon and its
 // kind, no <img>.
 function FileThumb({ item }) {
+  const { t } = useTranslation()
   const kind = vaultKind(item)
   const Icon = kind === 'audio' ? Music : kind === 'video' ? Film : FileText
   return (
     <div
       role="img"
-      aria-label={`${kind || 'file'} ${item.label || item.filename}`}
+      aria-label={kind === 'audio' ? i18nOr('ui6PagesImages.audio_named', { name: item.label || item.filename })
+        : kind === 'video' ? i18nOr('ui6PagesImages.video_named', { name: item.label || item.filename })
+          : `${kind || t('mediaVaultBody.fileKind')} ${item.label || item.filename}`}
       title={item.label || item.filename}
       style={{
         width: '100%', height: '100%', display: 'flex', flexDirection: 'column',
@@ -92,7 +98,14 @@ const sourceBadge = (source) => {
   )
 }
 
+// Wails' WebKit sets File.path on a dropped file; a webview that does not
+// cannot hand the vault a path, so the hint says to use the button.
+const dropHasPaths = () => typeof File === 'undefined' || 'path' in File.prototype
+
 export default function MediaVault({ isActive = true }) {
+  const { t } = useTranslation()
+  const [loadError, setLoadError] = useState(null)
+  const [loaded, setLoaded] = useState(false)
   const [images, setImages] = useState([])
   const [stats, setStats] = useState(null)
   const [search, setSearch] = useState('')
@@ -110,10 +123,13 @@ export default function MediaVault({ isActive = true }) {
       ])
       setImages(imgs || [])
       setStats(st)
+      setLoadError(null)
     } catch (e) {
-      setError('Failed to load vault: ' + e)
+      setLoadError(t('mediaVaultBody.loadFailed', { error: String(e) }))
+    } finally {
+      setLoaded(true)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     load()
@@ -133,10 +149,10 @@ export default function MediaVault({ isActive = true }) {
 
   const filtered = search
     ? images.filter(img =>
-        img.id.includes(search) ||
+        String(img.id ?? '').toLowerCase().includes(search.toLowerCase()) ||
         (img.label || '').toLowerCase().includes(search.toLowerCase()) ||
-        img.filename.toLowerCase().includes(search.toLowerCase()) ||
-        img.source.includes(search)
+        (img.filename || '').toLowerCase().includes(search.toLowerCase()) ||
+        (img.source || '').toLowerCase().includes(search.toLowerCase())
       )
     : images
 
@@ -148,7 +164,7 @@ export default function MediaVault({ isActive = true }) {
       await WailsApp.AddVaultImage(path, '')
       load()
     } catch (e) {
-      setError('Upload failed: ' + e)
+      setError(t('mediaVaultBody.uploadFailed', { error: String(e) }))
     }
   }
 
@@ -162,12 +178,12 @@ export default function MediaVault({ isActive = true }) {
     const promises = files.map(async (file) => {
       const path = file.path
       if (!path) {
-        setError('Drag-drop path unavailable — use the Add Media button instead')
+        setError(t('mediaVaultBody.dropPathUnavailable'))
         return
       }
       await WailsApp.AddVaultImage(path, '')
     })
-    Promise.all(promises).then(load).catch(e => setError('Upload failed: ' + e))
+    Promise.all(promises).then(load).catch(e => setError(t('mediaVaultBody.uploadFailed', { error: String(e) })))
   }
 
   const handleDelete = async (id) => {
@@ -196,9 +212,9 @@ export default function MediaVault({ isActive = true }) {
         display: 'flex', alignItems: 'center', gap: 12,
       }}>
         <div>
-          <div style={{ color: '#e2e8f0', fontSize: 16, fontWeight: 600 }}>Media Vault</div>
+          <div style={{ color: '#e2e8f0', fontSize: 16, fontWeight: 600 }}>{t('mediaVaultBody.title')}</div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#475569' }}>
-            {stats ? `${stats.count} items · ${fmtBytes(stats.total_bytes)}` : 'loading…'}
+            {stats ? t('mediaVaultBody.summary', { count: stats.count, size: fmtBytes(stats.total_bytes) }) : loadError ? t('mediaVaultPage.unavailable') : t('mediaVaultBody.loadingShort')}
           </div>
         </div>
         <div style={{ flex: 1 }} />
@@ -207,7 +223,7 @@ export default function MediaVault({ isActive = true }) {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="search…"
+            placeholder={t('mediaVaultBody.searchPlaceholder')}
             style={{
               background: '#0d1a26', border: '1px solid #1e3a4f', borderRadius: 5,
               padding: '5px 8px 5px 26px', color: '#e2e8f0',
@@ -225,7 +241,7 @@ export default function MediaVault({ isActive = true }) {
             display: 'flex', alignItems: 'center', gap: 5,
           }}
         >
-          <Plus size={12} /> Add Media
+          <Plus size={12} /> {t('mediaVaultBody.addMedia')}
         </button>
       </div>
 
@@ -237,13 +253,14 @@ export default function MediaVault({ isActive = true }) {
         color: dragging ? '#00b4d8' : '#1e3a4f', textAlign: 'center',
         transition: 'all 0.15s',
       }}>
-        {dragging ? 'Drop to add to vault' : 'Drop images, audio or video anywhere to add them to the vault'}
+        {!dropHasPaths() ? t('mediaVaultPage.noDrop')
+          : dragging ? t('mediaVaultBody.dropNow') : t('mediaVaultBody.dropHint')}
       </div>
 
       {/* Error */}
-      {error && (
-        <div style={{ margin: '8px 20px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 5, padding: '7px 10px', fontFamily: 'var(--font-mono)', fontSize: 11, color: '#fca5a5' }}>
-          {error}
+      {(error || loadError) && (
+        <div role="alert" style={{ margin: '8px 20px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 5, padding: '7px 10px', fontFamily: 'var(--font-mono)', fontSize: 11, color: '#fca5a5' }}>
+          {error || loadError}
         </div>
       )}
 
@@ -255,25 +272,28 @@ export default function MediaVault({ isActive = true }) {
         letterSpacing: '1px', textTransform: 'uppercase',
       }}>
         <div style={{ width: 44 }} />
-        <div style={{ width: 72 }}>ID</div>
-        <div style={{ flex: 1 }}>Label / Filename</div>
-        <div style={{ width: 80 }}>Source</div>
-        <div style={{ width: 120, overflow: 'hidden' }}>Workflow</div>
-        <div style={{ width: 56 }}>Size</div>
-        <div style={{ width: 56 }}>Date</div>
+        <div style={{ width: 72 }}>{t('mediaVaultBody.colId')}</div>
+        <div style={{ flex: 1 }}>{t('mediaVaultBody.colLabel')}</div>
+        <div style={{ width: 80 }}>{t('mediaVaultBody.colSource')}</div>
+        <div style={{ width: 120, overflow: 'hidden' }}>{t('mediaVaultBody.colWorkflow')}</div>
+        <div style={{ width: 56 }}>{t('mediaVaultBody.colSize')}</div>
+        <div style={{ width: 56 }}>{t('mediaVaultBody.colDate')}</div>
         <div style={{ width: 28 }} />
       </div>
 
       {/* Rows */}
       <div style={{ flex: 1, overflowY: 'auto' }}>
-        {filtered.length === 0 && (
+        {filtered.length === 0 && !loaded && (
+          <div role="status" style={{ padding: 20, fontFamily: 'var(--font-mono)', fontSize: 12, color: '#334155' }}>{t('mediaVaultPage.loading')}</div>
+        )}
+        {filtered.length === 0 && loaded && (
           <div style={{
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
             height: 200, gap: 12, color: '#334155',
           }}>
             <ImageIcon size={32} style={{ opacity: 0.3 }} />
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-              {search ? 'Nothing matches your search' : 'Nothing here yet — run a workflow or drop images, audio or video here'}
+              {search ? t('mediaVaultBody.noMatch') : t('mediaVaultBody.empty')}
             </div>
           </div>
         )}
@@ -317,6 +337,7 @@ export default function MediaVault({ isActive = true }) {
               <button
                 onClick={async (e) => {
                   e.stopPropagation()
+                  if (!(await confirm(t('mediaVaultPage.confirmDelete', { name: img.label || img.filename || img.id }), { confirmLabel: t('mediaVaultPage.delete') }))) return
                   try {
                     await WailsApp.DeleteVaultImage(img.id)
                     setImages(prev => prev.filter(i => i.id !== img.id))
@@ -324,8 +345,10 @@ export default function MediaVault({ isActive = true }) {
                       const st = await WailsApp.GetVaultStats()
                       setStats(st)
                     } catch (_) {}
-                  } catch (err) { setError('Delete failed: ' + err) }
+                  } catch (err) { setError(t('mediaVaultBody.deleteFailed', { error: err?.message || String(err) })) }
                 }}
+                aria-label={t('mediaVaultPage.deleteItem', { name: img.label || img.filename || img.id })}
+                title={t('mediaVaultPage.delete')}
                 style={{
                   background: 'none', border: 'none', cursor: 'pointer',
                   color: '#4b5563', padding: 4, borderRadius: 3,

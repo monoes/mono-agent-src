@@ -64,17 +64,14 @@ func monoagentAdaptedTools() []tool {
 	tools := []tool{
 		{
 			name:        "message_list",
-			description: "List message/interaction history, optionally for one person. Results carry an untrusted-content provenance fence.",
-			schema: objSchema(map[string]interface{}{
-				"person_id": strParam("Optional: limit to one person"),
-				"limit":     intParam("Max results (default 50)"),
-			}),
+			description: "List message/interaction history, newest first, with sender and a snippet of each: {messages, truncated}; filter and page it (offset). Results carry an untrusted-content provenance fence.",
+			schema:      objSchema(aichat.MessageListParams()),
 			annotations: map[string]bool{"readOnlyHint": true},
 			handler:     chatToolHandler("list_messages"),
 		},
 		{
 			name:        "message_get",
-			description: "Get a single message's full body. Result carries an untrusted-content provenance fence.",
+			description: "Get a single message: full body, sender, sent time and attachment file paths. Result carries an untrusted-content provenance fence.",
 			schema: objSchema(map[string]interface{}{
 				"message_id": strParam("Message ID"),
 			}, "message_id"),
@@ -86,7 +83,7 @@ func monoagentAdaptedTools() []tool {
 		// engine-aware tools in tools.go — see the plan's Dedup section).
 		{
 			name:        "workflow_create",
-			description: "Create a new, empty workflow to add nodes to with workflow_node_add, then run with the native workflow_run tool.",
+			description: "Create a new, empty, inactive workflow to add nodes to with workflow_node_add. It cannot run until it has a trigger and is active: wire it with workflow_connect, check it with workflow_validate, then activate it (an agent's definition needs the user's approval for that) before workflow_run.",
 			schema: objSchema(map[string]interface{}{
 				"name":        strParam("Workflow name"),
 				"description": strParam("Optional description"),
@@ -151,10 +148,8 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "profile_document_search",
-			description: "Search the profile's second brain (uploaded documents, captured pages) and get ranked passages with section paths. Use this first for questions about the user's documents or saved pages. Requires the monomind CLI on PATH — fails with an install hint if it isn't.",
-			schema: objSchema(map[string]interface{}{
-				"query": strParam("Search query"),
-			}, "query"),
+			description: "Search the profile's second brain (uploaded and saved documents, captured pages) for ranked passages, each with the ID of its document: read more of it with document_get. Use this first for questions about the user's documents or saved pages. Requires the monomind CLI on PATH — fails with an install hint if it isn't.",
+			schema:      objSchema(aichat.ProfileSearchParams(), "query"),
 			annotations: map[string]bool{"readOnlyHint": true},
 			handler:     chatToolHandler("search_profile_documents"),
 		},
@@ -187,12 +182,13 @@ func monoagentAdaptedTools() []tool {
 			name:        "secret_update",
 			description: "Update a credential entry's metadata or fields (values are write-only).",
 			schema: objSchema(map[string]interface{}{
-				"id":       strParam("Secret entry id"),
-				"name":     strParam("New name (omit to leave unchanged)"),
-				"username": strParam("New username (omit to leave unchanged)"),
-				"url":      strParam("New URL (omit to leave unchanged)"),
-				"notes":    strParam("New notes (omit to leave unchanged)"),
-				"fields":   map[string]interface{}{"type": "object", "description": "Fields to add/overwrite (omit to leave unchanged)"},
+				"id":             strParam("Secret entry id"),
+				"name":           strParam("New name (omit to leave unchanged)"),
+				"username":       strParam("New username (omit to leave unchanged)"),
+				"url":            strParam("New URL (omit to leave unchanged)"),
+				"notes":          strParam("New notes (omit to leave unchanged)"),
+				"fields":         map[string]interface{}{"type": "object", "description": "The entry's whole new field set (omit to leave unchanged). One that leaves out a field the entry has is refused"},
+				"replace_fields": map[string]interface{}{"type": "boolean", "description": "true to drop the fields that fields leaves out"},
 			}, "id"),
 			annotations: map[string]bool{"readOnlyHint": false},
 			mutating:    true,
@@ -232,14 +228,14 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "person_upsert",
-			description: "Create a person, or update one if platform_username+platform already exists.",
+			description: "Create a person, or update one if platform_username+platform already exists. An update changes only the fields you pass; an empty string clears one. A new introduction for an approved person puts them back in the review queue.",
 			schema: objSchema(map[string]interface{}{
 				"platform_username": strParam("Username on the platform"),
 				"platform":          strParam("Platform, e.g. instagram, linkedin"),
-				"full_name":         strParam("Optional full name"),
-				"category":          strParam("Optional category"),
-				"job_title":         strParam("Optional job title"),
-				"introduction":      strParam("Optional drafted outreach message (not the profile bio)"),
+				"full_name":         strParam("Optional full name (omit to leave unchanged)"),
+				"category":          strParam("Optional category (omit to leave unchanged)"),
+				"job_title":         strParam("Optional job title (omit to leave unchanged)"),
+				"introduction":      strParam("Optional drafted outreach message, not the profile bio (omit to leave unchanged)"),
 			}, "platform_username", "platform"),
 			annotations: map[string]bool{"readOnlyHint": false},
 			mutating:    true,
@@ -411,7 +407,7 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "org_grant_set",
-			description: "Grant (or with revoke:true, revoke) one org role the right to call one of the org's automations as a tool. This only proposes the change (the user confirms it in the org screen); so does revoke:true (a pending revoke the user confirms there).",
+			description: "Grant (or with revoke:true, revoke) one org role the right to call one of the org's automations as a tool. This only proposes the change (the user confirms it in the org screen); so does revoke:true (a pending revoke the user confirms there). approval none is the user's to set and is refused here.",
 			schema: objSchema(map[string]interface{}{
 				"org_name":          strParam("The org's name"),
 				"role_id":           strParam("The agent role receiving the tool"),
@@ -419,7 +415,7 @@ func monoagentAdaptedTools() []tool {
 				"mode":              strParam("run | trigger | status"),
 				"wait":              boolParam("Wait for the run and return its output"),
 				"timeout_seconds":   intParam("Seconds to wait"),
-				"approval":          strParam("none | required"),
+				"approval":          strParam("required (none is the user's to set and is refused here)"),
 				"max_calls_per_run": intParam("Calls allowed per org run"),
 				"revoke":            boolParam("Revoke instead of set"),
 			}, "org_name", "role_id", "automation"),
@@ -429,15 +425,16 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "org_autonomy_set",
-			description: "Set who decides an org's approvals, questions, and gates: level manual, mid, or full, and the decider (model, boss, parent, or jev — TypeSafe Jev picks the verdict when its top probability reaches decider_threshold, default 0.8, else the model decider decides; needs a TypeSafe key). This only proposes the change: the user confirms it in the org screen.",
+			description: "Set who decides an org's approvals, questions, and gates: level manual or mid (full and the policy are the user's to set and are refused here), and the decider (model, boss, parent, or jev — Jev picks the verdict when its top probability reaches decider_threshold, default 0.8, else the model decider decides; Jev is TypeSafe, which needs a TypeSafe key, or the decision provider named by decider_provider). This only proposes the change: the user confirms it in the org screen.",
 			schema: objSchema(map[string]interface{}{
 				"org_name":           strParam("The org's name"),
-				"level":              strParam("manual | mid | full"),
+				"level":              strParam("manual | mid (full is the user's to set and is refused here)"),
 				"decider":            strParam(strings.Join(orgdesign.DeciderKinds, " | ")),
 				"decider_threshold":  map[string]interface{}{"type": "number", "description": "jev decider only: lowest top-verdict probability Jev decides at, in (0,1] (default 0.8)"},
+				"decider_provider":   strParam("jev decider only: decision provider that answers — typesafe or one the user configured (jev provider list); omit for the default"),
 				"decider_model":      strParam("Model id for the model decider"),
 				"decider_runtime":    strParam("Runtime for the model decider"),
-				"policy":             strParam("Instructions the decider follows"),
+				"policy":             strParam("Instructions the decider follows: the user writes them; a change from here is refused"),
 				"on_decider_failure": strParam("deny | human"),
 			}, "org_name"),
 			annotations: map[string]bool{"readOnlyHint": false},

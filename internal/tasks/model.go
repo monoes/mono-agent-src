@@ -107,6 +107,9 @@ type Actor struct {
 	// MissionPlanner marks the in-process mission planner of a chat (set only by trusted code, never
 	// read from a label, a flag or a token): it alone may start a session of kind mission.
 	MissionPlanner bool
+	// WrapUp marks the in-process mission lead handing back a task under its mission's wrap-up allowance (set only
+	// by trusted code): the store still checks that the allowance applies and lasts (session_wrapup.go).
+	WrapUp bool
 }
 
 // Label is how the actor is written in an event and in a claim.
@@ -182,6 +185,10 @@ type Task struct {
 	LastEvent *LastEvent `json:"last_event"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	// ClaimStuck is set by List on an In progress task that holds a claim and has
+	// MaxEventsToClaim events: nobody, its holder included, can claim or renew it
+	// any more, so only the operator can free it.
+	ClaimStuck bool `json:"claim_stuck,omitempty"`
 
 	// Of a task of a session (session_id is not NULL); all are left out of the
 	// JSON of a personal task, which reads as it always did.

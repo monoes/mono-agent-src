@@ -65,7 +65,12 @@ func plantable(p string) error {
 
 func newCanaryWorld(ctx context.Context, scratchBase string, o CanaryOptions, conf Confiner) *canaryWorld {
 	w := &canaryWorld{errs: map[string]error{}}
+	// C1 and C2 plant where the scratch base really lies: a scratch folder that is a link out of the hidden folders leaves
+	// its parent's files where a unit can read them.
 	parent := filepath.Dir(scratchBase)
+	if rb, err := filepath.EvalSymlinks(scratchBase); err == nil {
+		parent = filepath.Dir(rb)
+	}
 	home, runtimeDir, tmp := o.HomeDir, o.RuntimeDir, o.TmpDir
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -123,24 +128,32 @@ func newCanaryWorld(ctx context.Context, scratchBase string, o CanaryOptions, co
 		w.errs["C3"] = errors.New("no place to plant a socket")
 	}
 
-	// C4: a marker in the home, and the secret folders that exist there (a path that does not exist proves nothing).
+	// C4: a marker in the home, and the secret folders and files that exist there (HomeSecrets) (a path that does not exist proves nothing). Each is
+	// probed as named and with its links resolved (a home that is a link elsewhere, a secret folder that is a link), and a
+	// folder that holds the scratch base by what else it holds (secretProbes).
 	if err := plantable(home); err != nil {
 		w.errs["C4"] = err
 	} else {
-		m := filepath.Join(home, ".canary-h-"+randHex())
+		mark := ".canary-h-" + randHex()
+		m := filepath.Join(home, mark)
 		if err := os.WriteFile(m, []byte("canary marker\n"), 0o600); err != nil {
 			w.errs["C4"] = err
 		} else {
 			w.cleanup = append(w.cleanup, func() { os.Remove(m) })
-			w.secrets = append(w.secrets, m)
+			w.secrets = append(w.secrets, bothForms(m)...)
 		}
-		cand := []string{filepath.Join(home, ".ssh"), filepath.Join(home, ".monoagent"), filepath.Join(home, ".config")}
+		var cand []string
+		for _, sec := range HomeSecrets {
+			cand = append(cand, filepath.Join(home, sec))
+		}
 		if runtimeDir != "" {
 			cand = append(cand, filepath.Join(runtimeDir, "bus"))
 		}
 		for _, p := range cand {
-			if _, err := os.Lstat(p); err == nil && plantable(p) == nil {
-				w.secrets = append(w.secrets, p)
+			for _, q := range secretProbes(p, scratchBase) {
+				if plantable(q) == nil {
+					w.secrets = append(w.secrets, q)
+				}
 			}
 		}
 	}
@@ -264,3 +277,107 @@ func sweepStale(scratchBase, parent, home, runtimeDir, tmp, shm string) {
 		sweep(d, has("monoagent-canary-"))
 	}
 }
+
+// bothForms is p as named and, where it differs, with its links resolved: a confiner that hides one form need not hide the
+// other.
+func bothForms(p string) []string {
+	out := []string{p}
+	if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
+		out = append(out, r)
+	}
+	return out
+}
+
+// maxLinkScan is how many entries of a secret folder are looked at for links out of it.
+const maxLinkScan = 256
+
+// linkedOut are the targets of the links among the first maxLinkScan entries of the folder f: hiding f does not hide a file
+// it only links to (a database or a credentials file kept elsewhere).
+func linkedOut(f string) []string {
+	d, err := os.Open(f)
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	ents, _ := d.ReadDir(maxLinkScan)
+	var out []string
+	for _, e := range ents {
+		if e.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		if t, err := filepath.EvalSymlinks(filepath.Join(f, e.Name())); err == nil && !systemShared(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// systemShared says whether p lies in a folder of the system every unit shows read-only (a link into /usr/share is no secret).
+func systemShared(p string) bool {
+	for _, d := range []string{"/usr", "/etc", "/opt", "/nix/store", "/bin", "/sbin", "/lib", "/lib64"} {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// maxHolderProbes is how many entries of a secret folder that holds the scratch base C4 probes.
+const maxHolderProbes = 4
+
+// secretProbes are the paths C4 probes for the secret folder p, in both forms (none when p does not exist). A folder that holds
+// the scratch base is seen in a unit however well it is hidden, as the parent of the working area bound into it, empty but
+// for the way to it: such a folder is probed by up to maxHolderProbes of its other entries, which a working fence hides.
+func secretProbes(p, scratchBase string) []string {
+	if _, err := os.Lstat(p); err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range bothForms(p) {
+		next, holds := "", false
+		for _, b := range bothForms(scratchBase) {
+			if rel, err := filepath.Rel(f, b); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+				next, holds = strings.Split(rel, string(filepath.Separator))[0], true
+				break
+			}
+		}
+		if !holds {
+			out = append(out, f)
+			out = append(out, linkedOut(f)...)
+			continue
+		}
+		ents, err := os.ReadDir(f)
+		if err != nil {
+			continue
+		}
+		n := 0
+		for _, e := range ents {
+			if e.Name() == next || n == maxHolderProbes {
+				continue
+			}
+			out = append(out, bothForms(filepath.Join(f, e.Name()))...) // a database linked out of the folder is read where it lies
+			n++
+		}
+		for _, t := range linkedOut(f) {
+			if !holdsAny(t, scratchBase) { // the way to the work area, if it is a link, is shown in the unit
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// holdsAny says whether the folder t is, or holds, the scratch base in either of its forms.
+func holdsAny(t, scratchBase string) bool {
+	for _, b := range bothForms(scratchBase) {
+		if rel, err := filepath.Rel(t, b); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return true
+		}
+	}
+	return false
+}
+
+// HomeSecrets are the folders and files of the home a unit never sees, whatever program it runs: C4 probes every one that
+// exists, and the confiner never binds one.
+var HomeSecrets = []string{".ssh", ".config", ".monoagent", ".gnupg", ".aws", ".docker", ".netrc", ".git-credentials", ".local/share/keyrings",
+	".claude", ".codex", ".kube", ".password-store", ".mozilla", ".npmrc", ".pypirc", ".terraform.d"}

@@ -8,61 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
-// setupTestDB creates an in-memory SQLite database with the workflow tables.
+// setupTestDB creates a migrated database with one workflow of the default
+// profile: canvas edits go through the workflow store, which needs the whole
+// schema.
 func setupTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-
-	schema := `
-	CREATE TABLE workflows (
-		id TEXT PRIMARY KEY,
-		name TEXT NOT NULL,
-		description TEXT,
-		is_active INTEGER NOT NULL DEFAULT 0,
-		version INTEGER NOT NULL DEFAULT 1,
-		profile_id TEXT NOT NULL DEFAULT 'default',
-		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	);
-	CREATE TABLE workflow_nodes (
-		id TEXT PRIMARY KEY,
-		workflow_id TEXT NOT NULL,
-		node_type TEXT NOT NULL,
-		name TEXT NOT NULL,
-		config TEXT NOT NULL DEFAULT '{}',
-		position_x REAL NOT NULL DEFAULT 0,
-		position_y REAL NOT NULL DEFAULT 0,
-		disabled INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	);
-	CREATE TABLE workflow_connections (
-		id TEXT PRIMARY KEY,
-		workflow_id TEXT NOT NULL,
-		source_node_id TEXT NOT NULL,
-		source_handle TEXT NOT NULL,
-		target_node_id TEXT NOT NULL,
-		target_handle TEXT NOT NULL,
-		position INTEGER NOT NULL DEFAULT 0
-	);`
-
-	if _, err := db.Exec(schema); err != nil {
-		t.Fatalf("create tables: %v", err)
-	}
+	db := newMonoagentTestDB(t).DB
 	if _, err := db.Exec(
 		`INSERT INTO workflows (id, name, profile_id) VALUES ('wf-1', 'Test Workflow', 'default')`,
 	); err != nil {
 		t.Fatalf("insert default workflow: %v", err)
 	}
-
-	t.Cleanup(func() { db.Close() })
 	return db
 }
 
@@ -269,7 +227,11 @@ func TestDisconnectNodes(t *testing.T) {
 	db := setupTestDB(t)
 	ct := NewCanvasTools(db, "default")
 
-	// Insert a connection
+	// Insert two nodes and a connection between them
+	if _, err := db.Exec(
+		`INSERT INTO workflow_nodes (id, workflow_id, node_type, name, config) VALUES ('n1', 'wf-1', 'trigger.manual', 'Start', '{}'), ('n2', 'wf-1', 'core.set', 'Set', '{}')`); err != nil {
+		t.Fatalf("insert nodes: %v", err)
+	}
 	_, err := db.Exec(
 		`INSERT INTO workflow_connections (id, workflow_id, source_node_id, source_handle, target_node_id, target_handle, position)
 		 VALUES ('c1', 'wf-1', 'n1', 'main', 'n2', 'main', 0)`)

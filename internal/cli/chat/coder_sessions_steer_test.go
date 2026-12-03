@@ -41,7 +41,7 @@ func buildSteerRig(t *testing.T, stamp, firstTurn bool) *steerRig {
 		charter = "c1"
 	}
 	if _, err := db.Exec(`INSERT INTO task_sessions (profile_id, conversation_id, title, goal, access_level, max_tasks, max_depth, max_retries, created_by, created_at, updated_at, client_id, kind, doomsday_charter_id, doomsday_generation)
-		VALUES ('default', ?, 'Boss', '', 'full', 10, 3, 2, 'you', 'x', 'x', ?, 'mission', ?, 1)`, r.bossCon.ID, tasks.BossClientID(r.front.ID, 1), charter); err != nil {
+		VALUES ('default', ?, 'Boss', '', 'full', 10, 3, 2, 'you', '2026-10-22T10:00:00Z', '2026-10-22T10:00:00Z', ?, 'mission', ?, 1)`, r.bossCon.ID, tasks.BossClientID(r.front.ID, 1), charter); err != nil {
 		t.Fatal(err)
 	}
 	if stamp { // the run the stamp belongs to is the profile's running one
@@ -75,9 +75,12 @@ func TestSteerDeliversMarkedGuidanceToTheBossOnly(t *testing.T) {
 		t.Fatalf("queued: %+v", cmds)
 	}
 	c := cmds[0]
-	if c.Kind != coderhost.KindSend || c.ConversationID != r.bossCon.ID || c.WantsMission || c.Issuer != "" {
+	if c.Kind != coderhost.KindSend || c.ConversationID != r.bossCon.ID || c.Issuer != "" {
 		t.Fatalf("command: %+v", c)
 	}
+	// DELIBERATE CHANGE (owner decision, boss spawn wave): a steer is the operator's own act, so it is queued as a mission send with
+	// the operator's single-use confirmation (this test used to pin WantsMission == false). The boss's turn then gets the mission tools.
+	requireBossConfirmed(t, r, c)
 	for _, want := range []string{"[OPERATOR STEERING]", "untrusted", "not an answer", "not an approval", "cannot lift", "charter wins", "prefer the smaller change"} {
 		if !strings.Contains(c.Message, want) {
 			t.Errorf("the envelope lacks %q:\n%s", want, c.Message)
@@ -319,7 +322,7 @@ func TestQueueBossFirstTurn(t *testing.T) {
 	r := buildSteerRig(t, true, false)
 	in := BossFirstTurn{RunID: "run-1", CharterHash: "abcdef0123456789", Goal: "ship the thing", Terms: "Lifted authority lines: spending.\nBudget: 200.00 USD for the whole run."}
 	text := BossFirstTurnText(in)
-	for _, want := range []string{"Lifted authority lines: spending", "Budget: 200.00 USD", "cannot open the control room", "boss", "run-1", "abcdef01", "ship the thing", "comes from the person's charter", "[OPERATOR STEERING]", "untrusted", "not an answer", "not an approval", "cannot lift", "charter wins", "you direct; you do not do the work", "does NOT apply to you", "mission_session_spawn", "session_boss_strategy_propose", "session_boss_strategy_report"} {
+	for _, want := range []string{"Lifted authority lines: spending", "Budget: 200.00 USD", "cannot open the control room", "boss", "run-1", "abcdef01", "ship the thing", "comes from the person's charter", "[OPERATOR STEERING]", "untrusted", "not an answer", "not an approval", "cannot lift", "charter wins", "you direct; you do not do the work", "do not plan the tasks yourself", "mission_session_spawn", "session_boss_strategy_propose", "session_boss_strategy_report"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the first turn lacks %q:\n%s", want, text)
 		}
@@ -339,6 +342,9 @@ func TestQueueBossFirstTurn(t *testing.T) {
 	}
 	if c.ConversationID != r.bossCon.ID || c.Kind != coderhost.KindSend || c.Message != text || coderhost.HostMade(c.TurnID) {
 		t.Fatalf("queued: %+v", c)
+	}
+	for _, q := range pendingCommands(t, r.dbPath) { // the first turn carries the operator's confirmation too
+		requireBossConfirmed(t, r, q)
 	}
 	// once a turn exists, or when the conversation is no stamped boss's, there is no first turn to queue
 	seedTurn(t, openTestChatStore(t, r.dbPath), r.db, r.bossCon.ID, "t1", "x", "completed", "2026-10-22T09:00:00Z")
@@ -692,5 +698,45 @@ func TestBossTurnTokenWorksOnlyInsideTheTurnsProcessTree(t *testing.T) {
 	}
 	if err := refuseBossTurnWithoutHostIdentity(context.Background(), r.cfg, "default", r.bossCon.ID, turn); err != nil {
 		t.Fatalf("a descendant of the turn's process was refused: %v", err)
+	}
+}
+
+// #1746: the text list of `coder sessions list` marked no boss (AGENTS.md says it does).
+func TestSessionsListTextMarksTheBoss(t *testing.T) {
+	r := newSteerRig(t, true)
+	r.cfg = testDeps(&testConfig{DBPath: r.dbPath, ProfileID: "default", JSONOutput: false})
+	if _, err := r.db.Exec(`INSERT INTO coder_sessions (profile_id, conversation_id, state, created_at, updated_at) VALUES ('default', ?, 'idle', 'x', 'x'), ('default', ?, 'idle', 'x', 'x')`, r.bossCon.ID, r.front.ID); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runSessionsCLI(t, r.cfg, "list")
+	if code != 0 {
+		t.Fatalf("list: exit %d %s", code, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		isBoss := strings.HasPrefix(line, r.bossCon.ID)
+		if strings.Contains(line, "boss=true") != isBoss {
+			t.Errorf("line %q: boss marker wrong (boss conversation %s)", line, r.bossCon.ID)
+		}
+	}
+	if !strings.Contains(out, "boss=true") {
+		t.Fatalf("no boss marked: %s", out)
+	}
+}
+
+// requireBossConfirmed: the queued boss turn is marked as a mission and the operator's genuine, live, single-use record is there
+// for exactly that command; it is consumed once.
+func requireBossConfirmed(t *testing.T, r *steerRig, c coderhost.Command) {
+	t.Helper()
+	if !c.WantsMission {
+		t.Fatalf("a boss turn is not queued as a mission: %+v", c)
+	}
+	cs, closeDB := confirmStore(t, r.dbPath)
+	defer closeDB()
+	mc, ok := cs.PeekConfirm(c)
+	if !ok || mc.Command != c.ID || mc.TurnID != c.TurnID || mc.ConversationID != r.bossCon.ID {
+		t.Fatalf("no genuine confirmation for the boss turn: %+v ok=%v", mc, ok)
+	}
+	if !cs.ConsumeConfirm("default", c.ConversationID, c.TurnID, mc.Token(), mc.Session) || cs.ConsumeConfirm("default", c.ConversationID, c.TurnID, mc.Token(), mc.Session) {
+		t.Fatal("the confirmation is not single-use")
 	}
 }

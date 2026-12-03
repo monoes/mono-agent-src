@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/missionrecord"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -437,6 +438,9 @@ func (c *Conductor) recordSpend(ctx context.Context, mc *MissionRun, w *worker) 
 		return false
 	}
 	note := fmt.Sprintf("%s on task #%d", w.id, w.task.task.ID)
+	if w.task.verifier {
+		note = missionrecord.VerifierSpendPrefix + note // the run's record counts it as the verifier's
+	}
 	if _, err := mc.Store.AddSessionSpend(ctx, mc.ProfileID, w.task.session, delta, note, operatorActor()); err != nil {
 		w.task.spendMu.Unlock()
 		c.notice("mission.spend", fmt.Sprintf("The cost of %s ($%.4f) could not be added to the session: %v", w.id, delta, err), chatevents.SeverityWarning)
@@ -458,6 +462,9 @@ func (c *Conductor) missionClose() {
 	for id, oc := range held {
 		if c.childHolds(oc.session, id) {
 			continue // its own session works on: the claim is kept, and the next turn's reconcile renews it
+		}
+		if oc.name == missionLeadName && c.wrapUpKeepsLeadClaims(context.WithoutCancel(c.ctx), oc.session) {
+			continue
 		}
 		c.releaseClaim(oc.session, id, oc.name, "the turn that held this task ended")
 	}

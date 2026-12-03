@@ -400,3 +400,49 @@ func SupportsCaptureCompanions(ctx context.Context) bool {
 func CaptureIndexingSupported(version string, hasCapability bool) bool {
 	return hasCapability || versionAtLeast(version, CaptureCompanionsVersion)
 }
+
+// SearchKnowledgeGraph searches profileID's entity/relation knowledge graph
+// (people, messages, media items and workflow run outcomes) with
+// `monomind mcp exec -t memory_kg_search` and returns the tool's own JSON.
+// Its text comes from synced and generated content: a caller shows it as
+// untrusted data.
+func SearchKnowledgeGraph(ctx context.Context, db *sql.DB, profileID, query string) (string, error) {
+	bin, err := Find()
+	if err != nil {
+		return "", err
+	}
+	// MONOMIND_CWD must exist, or monomind walks up past it into a store
+	// shared with other profiles (see kgsync.go).
+	dir := profiledir.MonomindDir(db, profileID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: creating profile monomind dir: %w", err)
+	}
+	raw, err := json.Marshal(map[string]string{"query": query, "dbPath": dir})
+	if err != nil {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: %w", err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, "mcp", "exec", "-t", "memory_kg_search", "-p", string(raw), "--format", "json")
+	cmd.Env = PinEnv(append(FilteredEnviron(), "MONOMIND_CWD="+dir), bin)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: memory_kg_search: %w", err)
+	}
+	jsonStr, err := extractJSONObject(string(out))
+	if err != nil {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: %w", err)
+	}
+	var envelope cliEnvelope
+	if err := json.Unmarshal([]byte(jsonStr), &envelope); err != nil {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: decoding CLI envelope: %w", err)
+	}
+	if len(envelope.Result.Content) == 0 {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: empty response content")
+	}
+	text := envelope.Result.Content[0].Text
+	if envelope.Result.IsError {
+		return "", fmt.Errorf("monomind.SearchKnowledgeGraph: memory_kg_search: %.300s", text)
+	}
+	return text, nil
+}

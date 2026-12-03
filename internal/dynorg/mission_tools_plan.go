@@ -28,7 +28,8 @@ const (
 // IsMissionPlanTool says whether name is one of the tools above.
 func IsMissionPlanTool(name string) bool {
 	switch name {
-	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus:
+	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus,
+		ToolMissionTaskDropPropose:
 		return true
 	}
 	return false
@@ -93,8 +94,9 @@ func MissionPlanToolSpecs(m *MissionConfig) []monomind.ToolSpec {
 			Description: "Read the mission as it stands: the session, its state, every task with its state and dependencies, recent events, and the review rounds left. It is rebuilt from the board, so use it after a restart or a long gap. Takes no arguments.",
 			Schema:      obj(map[string]any{})},
 		monomind.ToolSpec{Name: ToolMissionReplan,
-			Description: "Revise the draft after the plan review: add tasks and split tasks in one call, with a note on why. At most 2 review rounds; after that the plan stands for the operator.",
-			Schema:      obj(map[string]any{"note": str("Why the plan changes (the reviewer's points you accepted)."), "add": planTaskSchema(), "split": splitsSchema()}, "note")},
+			Description: "Revise the draft after the plan review: add tasks, split tasks and edit the title, notes or acceptance of tasks that have not begun, in one call, with a note on why. At most 2 review rounds; after that the plan stands for the operator.",
+			Schema:      obj(map[string]any{"note": str("Why the plan changes (the reviewer's points you accepted)."), "add": planTaskSchema(), "split": splitsSchema(), "edit": editsSchema()}, "note")},
+		missionDropToolSpec(),
 	)
 }
 
@@ -146,6 +148,8 @@ func (c *Conductor) handleMission(ctx context.Context, name string, args json.Ra
 		return c.missionStatus(ctx, m)
 	case ToolMissionReplan:
 		return c.missionReplan(ctx, m, args)
+	case ToolMissionTaskDropPropose:
+		return c.missionTaskDropPropose(ctx, m, args)
 	}
 	return "", fmt.Errorf("unknown org tool %q", name)
 }
@@ -218,6 +222,7 @@ func (c *Conductor) missionReplan(ctx context.Context, m *MissionConfig, args js
 		Note  string      `json:"note"`
 		Add   []PlanTask  `json:"add"`
 		Split []SplitSpec `json:"split"`
+		Edit  []TaskEdit  `json:"edit"`
 	}
 	if err := json.Unmarshal(orEmpty(args), &a); err != nil {
 		return "", fmt.Errorf("bad arguments: %v", err)
@@ -225,8 +230,8 @@ func (c *Conductor) missionReplan(ctx context.Context, m *MissionConfig, args js
 	if strings.TrimSpace(a.Note) == "" {
 		return "", errors.New("say why the plan changes (note)")
 	}
-	if len(a.Add) == 0 && len(a.Split) == 0 {
-		return "", errors.New("nothing to change: pass add or split")
+	if len(a.Add) == 0 && len(a.Split) == 0 && len(a.Edit) == 0 {
+		return "", errors.New("nothing to change: pass add, split or edit")
 	}
 	se, err := m.mustActive(ctx)
 	if err != nil {
@@ -242,6 +247,11 @@ func (c *Conductor) missionReplan(ctx context.Context, m *MissionConfig, args js
 		}
 	}
 	out := map[string]any{}
+	if len(a.Edit) > 0 {
+		if err := m.editTasks(ctx, se, a.Edit); err != nil {
+			return "", err
+		}
+	}
 	if len(a.Add) > 0 {
 		ids, err := m.writeTasks(ctx, se, a.Add)
 		if err != nil {
@@ -370,6 +380,13 @@ func (c *Conductor) missionStatus(ctx context.Context, m *MissionConfig) (string
 		out["next"] = "Approved and running: work the Ready tasks in dependency order."
 	case tasks.SessionPaused:
 		out["next"] = "Paused by the operator: do not start new work."
+		if w, err := m.Store.WrapUpOf(ctx, m.ProfileID, se.ID, m.actor(se.ID)); err == nil && w != nil {
+			out["wrap_up"] = w
+			out["next"] = "Halted: the budget is used up. Start nothing new: report (mission_report), hand back your own tasks (mission_task_finish), bring the plan up to date (mission_replan) and ask the user for more budget."
+			if !w.HandBack {
+				out["next"] = "Paused by the operator, and the budget is used up: do not start new work; report (mission_report) and ask the user for more budget."
+			}
+		}
 	default:
 		out["next"] = "The session is closed: tell the user how it ended; a new mission needs a new plan."
 	}

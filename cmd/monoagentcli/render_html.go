@@ -9,6 +9,7 @@ import (
 	"time"
 
 	browserpkg "github.com/monoes/mono-agent/internal/browser"
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -18,6 +19,16 @@ import (
 // no browser of its own to fall back on: without the extension it fails.
 func renderHTML(cfg *globalConfig) func(context.Context, string, time.Duration) (string, error) {
 	return func(ctx context.Context, rawURL string, wait time.Duration) (string, error) {
+		if agentCaller() {
+			// The same pages as a person's, and the browser rules besides.
+			if err := checkRenderURL(rawURL); err != nil {
+				return "", err
+			}
+			if cfg.ProfileID == "" {
+				return "", errInvalidInput("pass --profile <id>: an agent's crawl opens the page in that profile's browser")
+			}
+			return agentRenderHTML(ctx, cfg, rawURL, wait)
+		}
 		return renderHTMLAs(vault.ContextWithProfileID(ctx, browserProfile(cfg)), rawURL, wait)
 	}
 }
@@ -60,6 +71,21 @@ func checkRenderURL(rawURL string) error {
 		return fmt.Errorf("unsupported URL scheme %q — only http and https pages can be captured", parsed.Scheme)
 	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if err := checkRenderHost(host); err != nil {
+		return err
+	}
+	// And as the browser reads it: fullwidth digits and dots, other spellings of "local", a number
+	// that is an IPv4 address.
+	read, ok := browserctl.CanonicalHost(parsed.Hostname())
+	if !ok {
+		return fmt.Errorf("%q is not a name that can be checked; only public web pages can be captured", host)
+	}
+	return checkRenderHost(read)
+}
+
+// checkRenderHost refuses a host, lowercase and without a trailing dot, that is
+// this machine's or its network's.
+func checkRenderHost(host string) error {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
 			return fmt.Errorf("%s is a local or private address; only public web pages can be captured", host)

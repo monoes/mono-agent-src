@@ -51,7 +51,14 @@ func (e *WorkflowEngine) resolveCredential(ctx context.Context, profileID, idOrP
 	if conn == nil {
 		return nil, fmt.Errorf("no connection %q in profile %q", idOrPlatform, profileID)
 	}
-	return conn.Data, nil
+	// credential_platform lets the registrar refuse a connection of another
+	// service than its package's.
+	data := make(map[string]interface{}, len(conn.Data)+1)
+	for k, v := range conn.Data {
+		data[k] = v
+	}
+	data["credential_platform"] = conn.Platform
+	return data, nil
 }
 
 // handleWebhookTrigger is handleTrigger for a webhook delivery: it creates

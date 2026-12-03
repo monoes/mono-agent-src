@@ -18,7 +18,7 @@ func TestValidProfileID(t *testing.T) {
 			t.Errorf("ValidProfileID(%q) = false, want true", id)
 		}
 	}
-	invalid := []string{"", "..", "a/b", `a\b`, "../evil", "evil/..", "a..b", "..a", MachineProfileID}
+	invalid := []string{"", "..", "a/b", `a\b`, "../evil", "evil/..", "a..b", "..a", MachineProfileID, ".", "a:b", "x.", "x ", "a\x00b", "a\nb"}
 	for _, id := range invalid {
 		if ValidProfileID(id) {
 			t.Errorf("ValidProfileID(%q) = true, want false", id)
@@ -144,6 +144,29 @@ func TestEnsureLayout_NeverOverwritesExistingMonoagentGitignore(t *testing.T) {
 	}
 	if string(got) != custom {
 		t.Errorf("EnsureLayout overwrote a customized .gitignore: got %q, want %q", got, custom)
+	}
+}
+
+// A dangling symlink planted at .monoagent/.gitignore must not make EnsureLayout create its target.
+func TestEnsureLayout_DoesNotFollowADanglingGitignoreLink(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetHome(t, home)
+	if err := EnsureLayout(nil, "work"); err != nil {
+		t.Fatalf("EnsureLayout: %v", err)
+	}
+	gitignorePath := filepath.Join(Root(nil, "work"), ".monoagent", ".gitignore")
+	target := filepath.Join(t.TempDir(), "created-by-mistake")
+	if err := os.Remove(gitignorePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, gitignorePath); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if err := EnsureLayout(nil, "work"); err != nil {
+		t.Fatalf("EnsureLayout (repeat): %v", err)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		t.Fatal("the link's target was created")
 	}
 }
 

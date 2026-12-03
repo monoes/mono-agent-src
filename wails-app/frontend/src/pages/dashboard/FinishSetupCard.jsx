@@ -7,22 +7,21 @@
 // the card's refresh; never once the card is hidden, and not again while the
 // last read left nothing to do. The result stays local, so a read never re-renders the
 // app. Welcome and You're set are never rows: they are not setup left to do.
-// Hiding it is remembered (getStarted.js, the key the old Get started
-// checklist used).
+// Hiding it is the dashboard's (hidden, onDismiss): it remembers it with
+// getStarted.js, under the key the old Get started checklist used, and can
+// show the card again.
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Circle, RefreshCw, Rocket, X } from 'lucide-react'
 import { OnboardingContext } from '../../onboarding/onboardingContext.js'
 import { STEPS, statusesOf, railLabel } from '../../onboarding/steps.js'
-import { loadDismissed, saveDismissed } from './getStarted.js'
 import { setupSnapshot, readSetupState, onSetupStale } from './setupSession.js'
 
 const SETUP_STEPS = STEPS.filter(s => s.id !== 'welcome' && s.id !== 'finish').map(s => s.id)
 
-export default function FinishSetupCard({ isActive = true }) {
+export default function FinishSetupCard({ isActive = true, hidden = false, onDismiss }) {
   const { t } = useTranslation()
   const { openOnboarding } = useContext(OnboardingContext)
-  const [hidden, setHidden] = useState(loadDismissed)
   const [snap, setSnap] = useState(setupSnapshot)
   const [opening, setOpening] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -56,7 +55,7 @@ export default function FinishSetupCard({ isActive = true }) {
     // no stale mark here: the gate marks it when the onboarding closes
     try { await openOnboarding(id) } finally { setOpening('') }
   }
-  const dismiss = () => { saveDismissed(); setHidden(true) }
+  const dismiss = () => onDismiss?.()
   const refresh = async () => {
     if (refreshing) return
     setRefreshing(true)
@@ -78,7 +77,7 @@ export default function FinishSetupCard({ isActive = true }) {
           <X size={13} />
         </button>
       </div>
-      <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <ol aria-label={t('onboarding.finishCard.title')} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         {left.map(id => (
           <li key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px', borderTop: '1px solid var(--border-dim)' }}>
             <Circle size={15} aria-hidden="true" style={{ color: 'var(--text-dim)', flexShrink: 0 }} />

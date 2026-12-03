@@ -139,6 +139,14 @@ func summaryDaemon() *summary.DaemonStatus {
 		Version: hb.Version, HeartbeatAgeMS: time.Since(hb.TS).Milliseconds()}
 }
 
+// bridgeSkipped is why summary asks no bridge, "" when it may.
+func bridgeSkipped() string {
+	if err := extension.PortRefusal(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // summaryBridge probes the addresses `extension status` uses, in parallel,
 // and reports the first (in probe order) that answers as a bridge.
 func (d Deps) summaryBridge() (*summary.BridgeStatus, error) {
@@ -220,7 +228,10 @@ func printSummaryText(out io.Writer, s summary.Summary) {
 	}
 	if sv := s.Services; sv != nil {
 		fmt.Fprintf(out, "services      daemon %s · bridge %s · org serve %s\n",
-			onOff(sv.Daemon.Running), bridgeState(sv.Bridge), onOff(sv.OrgServe.Running))
+			onOff(sv.Daemon.Running), bridgeState(sv.Bridge, sv.BridgeSkipped), onOff(sv.OrgServe.Running))
+		if sv.BridgeSkipped != "" {
+			fmt.Fprintf(out, "              bridge not checked: %s\n", sv.BridgeSkipped)
+		}
 	}
 }
 
@@ -231,7 +242,10 @@ func onOff(b bool) string {
 	return "stopped"
 }
 
-func bridgeState(b *summary.BridgeStatus) string {
+func bridgeState(b *summary.BridgeStatus, skipped string) string {
+	if skipped != "" {
+		return "not checked"
+	}
 	if b == nil {
 		return "stopped"
 	}

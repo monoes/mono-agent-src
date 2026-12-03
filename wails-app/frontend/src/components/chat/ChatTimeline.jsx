@@ -3,8 +3,11 @@ import { ChatMarkdown } from './ChatMarkdown.jsx'
 import { ToolActivityCard } from './ToolActivityCard.jsx'
 import { CoderBackgroundBanner } from './CoderBackgroundBanner.jsx'
 import { SandboxBadge } from './SandboxBadge.jsx'
+import { UnsandboxedWarning } from './ChatWarnings.jsx'
 import { AgentRow } from './AgentRow.jsx'
 import { ChatBlocksScope } from './blocks/context.js'
+import { A2UISurface, planTree } from '../a2ui/A2UISurface.jsx'
+import { isAskCard } from '../../lib/a2uiModel.js'
 
 const NOTICE_ICON = {
   info: Info,
@@ -16,6 +19,9 @@ const NOTICE_COLOR = {
   warning: '#fbbf24',
   error: '#ef4444',
 }
+
+// Whether the card draws a button that sends something: only such a card waits for the person.
+const hasButton = sf => planTree(sf.components || {}).order.some(id => sf.components[id]?.component === 'Button' && sf.components[id].action?.event?.name)
 
 function NoticeBanner({ notice }) {
   const Icon = NOTICE_ICON[notice.severity] || Info
@@ -50,12 +56,31 @@ function NoticeBanner({ notice }) {
 //
 // onNavigate (the app's navigate) lets a tool card that ran monoagentcli on
 // one of the app's tabs link to it (#473).
+// onA2UIAction(actionEnvelope): CALL SITE for a pressed A2UI button. The
+// envelope is the v1.0 {version, action:{name,surfaceId,sourceComponentId,
+// timestamp,context}} object; the chat view will pass a Wails binding here
+// (CoderChatView passes useA2UIActions). surfaces: this turn's cards after the
+// conversation-wide fold (default: the turn's own). Default: the renderer logs it.
 // entityLinks: false when the view already shows result cards (the coder
 // chat's artifact cards), so a card does not also link its entity.
-export function ChatTimeline({ state, turnId = '', isLive = true, agentFilter = null, onNavigate, entityLinks = true }) {
+export function ChatTimeline({ state, turnId = '', isLive = true, agentFilter = null, onNavigate, entityLinks = true, onA2UIAction, surfaces: conversationSurfaces }) {
   const { parts, calls } = state
   const notices = state.notices || []
-  if (parts.length === 0 && notices.length === 0 && !state.sandbox) return null
+  const allSurfaces = conversationSurfaces || state.surfaces || []
+  // A filter hides the cards, but never one that waits for the person: those are answered together.
+  const waits = sf => sf.status !== 'resolved' && hasButton(sf) && (isAskCard(sf) || sf.provenance === 'agent')
+  const surfaces = agentFilter && agentFilter !== 'lead' ? allSurfaces.filter(waits) : allSurfaces
+  if (parts.length === 0 && notices.length === 0 && !state.sandbox && surfaces.length === 0) return null
+  const surfacesAt = (i, last) => surfaces.filter(sf => (last ? sf.partIndex >= i : sf.partIndex === i)).map(sf => (
+    <A2UISurface key={`a2ui-${sf.surfaceId}`} surface={sf} onAction={onA2UIAction} group={turnId} live={!state.terminal} />
+  ))
+  // A worker's question is answered in its card, not in its row, when the card
+  // holds several questions or anything else of the turn waits with it.
+  const openCards = state.terminal ? [] : allSurfaces.filter(waits)
+  const answerInCard = agent => {
+    const card = agent?.question && openCards.find(sf => sf.surfaceId === `ask-${agent.agentId}.${agent.question.id}`)
+    return !!card && (openCards.length > 1 || !!card.components['q-q1'])
+  }
 
   const childrenOf = {}
   for (const part of parts) {
@@ -77,8 +102,27 @@ export function ChatTimeline({ state, turnId = '', isLive = true, agentFilter = 
     />
   )
 
+  const renderPart = (part, i) => {
+    if (agentFilter && (part.kind === 'agent' ? agentFilter === 'lead' || part.agentId !== agentFilter : agentFilter !== 'lead')) return null
+    if (part.kind === 'text') {
+      return part.text ? (
+        <ChatBlocksScope.Provider key={`text-${part.partId}-${i}`} value={{ scope: `${turnId}:${part.partId}`, turn: turnId, live: isLive && !state.terminal }}>
+          <ChatMarkdown content={part.text} onNavigate={onNavigate} />
+        </ChatBlocksScope.Provider>
+      ) : null
+    }
+    if (part.kind === 'agent') {
+      const agent = (state.agents || {})[part.agentId]
+      return <AgentRow key={`agent-${part.agentId}`} agent={agent} scope={state.scope} answerInCard={answerInCard(agent)} />
+    }
+    const call = calls[part.callId]
+    if (!call || childrenOf[call.parentCallId]) return null
+    return renderCall(call)
+  }
+
   // A coder turn's cards take the turn's full width (commands and paths
-  // are long); other turns keep sizing to their content.
+  // are long), and so does a turn with A2UI cards (they have forms to read;
+  // a2ui.css caps them); other turns keep sizing to their content.
   const hasNative = Object.values(calls).some(c => c.native)
   const statusNotices = notices.filter(n => n.code === 'coder.status')
   const lastStatus = statusNotices[statusNotices.length - 1]?.message || ''
@@ -88,8 +132,9 @@ export function ChatTimeline({ state, turnId = '', isLive = true, agentFilter = 
   const showStatus = isLive && !state.terminal && parts.length === 0 && !!lastStatus && !/^Ready\b/.test(lastStatus)
 
   return (
-    <div data-testid="chat-timeline" style={hasNative ? { alignSelf: 'stretch' } : undefined}>
+    <div data-testid="chat-timeline" style={hasNative || surfaces.length > 0 ? { alignSelf: 'stretch' } : undefined}>
       {state.sandbox && <SandboxBadge status={state.sandbox} detail={state.sandboxDetail} />}
+      {state.sandboxMissing && <UnsandboxedWarning />}
       {notices.filter(n => n.code === 'coder.workspace').slice(-1).map((notice, i) => (
         <div key={`ws-${i}`} data-testid="coder-workspace-line" style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
           <FolderOpen size={10} style={{ flexShrink: 0 }} />
@@ -102,20 +147,8 @@ export function ChatTimeline({ state, turnId = '', isLive = true, agentFilter = 
           {readyNote}
         </div>
       )}
-      {parts.map((part, i) => {
-        if (agentFilter && (part.kind === 'agent' ? agentFilter === 'lead' || part.agentId !== agentFilter : agentFilter !== 'lead')) return null
-        if (part.kind === 'text') {
-          return part.text ? (
-            <ChatBlocksScope.Provider key={`text-${part.partId}-${i}`} value={{ scope: `${turnId}:${part.partId}`, live: isLive && !state.terminal }}>
-              <ChatMarkdown content={part.text} onNavigate={onNavigate} />
-            </ChatBlocksScope.Provider>
-          ) : null
-        }
-        if (part.kind === 'agent') return <AgentRow key={`agent-${part.agentId}`} agent={(state.agents || {})[part.agentId]} scope={state.scope} />
-        const call = calls[part.callId]
-        if (!call || childrenOf[call.parentCallId]) return null
-        return renderCall(call)
-      })}
+      {/* One list, so a card keeps its place in it (and what was typed into it) when parts arrive after it. */}
+      {parts.flatMap((part, i) => [...surfacesAt(i, false), renderPart(part, i)]).concat(surfacesAt(parts.length, true))}
       {showStatus && (
         <div data-testid="coder-status-line" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>
           <Loader size={10} className="chat-spin" style={{ color: '#00b4d8' }} />

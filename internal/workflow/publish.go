@@ -74,6 +74,10 @@ type Publication struct {
 	// approved already nor approved by this very change (WithApproval). Checked under the write
 	// lock when the change is planned and again when it commits.
 	RequireApproved bool
+	// activeSwitch marks the publication that only switches a workflow on or off
+	// (SetWorkflowActive): the one change an active workflow takes without the user's approval on
+	// ctx (see active_guard.go). Not exported, so no caller outside this package can claim it.
+	activeSwitch bool
 	// Build maps the committed definition (nil when there are no rows) to the one to publish.
 	Build func(cur *Workflow) (*Workflow, error)
 }
@@ -262,6 +266,11 @@ func (h *HybridWorkflowStore) publishOnce(ctx context.Context, p Publication) (*
 	default:
 		return nil, ErrPublicationBusy
 	}
+	if p.Kind != PubDelete {
+		if err := keepApprovedDefinition(ctx, tx, p.WorkflowID); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := h.plan(ctx, tx, p)
 	if err != nil {
 		return nil, err
@@ -351,6 +360,11 @@ func (h *HybridWorkflowStore) plan(ctx context.Context, tx *sql.Tx, p Publicatio
 			return nil, err
 		}
 	}
+	if !p.activeSwitch {
+		if err := refuseActive(ctx, pl.cur); err != nil {
+			return nil, err
+		}
+	}
 	if p.ExpectHash != "" || p.Guarded {
 		if pl.cur == nil {
 			return nil, fmt.Errorf("workflow %s not found", p.WorkflowID)
@@ -360,6 +374,9 @@ func (h *HybridWorkflowStore) plan(ctx context.Context, tx *sql.Tx, p Publicatio
 		}
 	}
 	if p.Kind == PubDelete {
+		if err := refuseApprovedDelete(ctx, tx, p.WorkflowID, pl.profileID()); err != nil {
+			return nil, err
+		}
 		return pl, nil
 	}
 	if pl.target, err = p.Build(pl.cur); err != nil {
@@ -464,7 +481,10 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		if _, err := tx.ExecContext(ctx, deleteWorkflowRowSQL, p.WorkflowID); err != nil {
 			return fmt.Errorf("removing workflow %s: %w", p.WorkflowID, err)
 		}
-		return nil
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
+		return forgetApproved(ctx, tx, p.WorkflowID)
 	}
 	if id := pl.profileID(); id != "" && pl.profileKnown {
 		var n int
@@ -489,6 +509,11 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 	if v != pl.version {
 		return fmt.Errorf("workflow %s: the version moved from %d to %d during the change", p.WorkflowID, pl.version, v)
 	}
+	if pl.target.IsActive {
+		if err := forgetSwitchedOff(ctx, tx, p.WorkflowID); err != nil {
+			return err
+		}
+	}
 	if approvalFrom(ctx) && p.Kind != PubDelete {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_approvals (workflow_id, definition_hash) VALUES (?, ?)`,
 			p.WorkflowID, pl.targetHash); err != nil && !isNoTable(err) {
@@ -496,8 +521,8 @@ func (h *HybridWorkflowStore) applyRows(ctx context.Context, tx *sql.Tx, p Publi
 		}
 	}
 	if p.RevokeApprovals {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_approvals WHERE workflow_id = ?`, p.WorkflowID); err != nil && !isNoTable(err) {
-			return fmt.Errorf("revoking approvals: %w", err)
+		if err := revokeApprovals(ctx, tx, p.WorkflowID); err != nil {
+			return err
 		}
 	}
 	if hook := txHookFrom(ctx); hook != nil {

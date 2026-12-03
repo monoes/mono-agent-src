@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { ChevronDown, ChevronUp, KeyRound, Zap, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { JevSetSurface } from '../../wailsjs/go/main/App'
-import { mono, card, hint, errText, errMsg, keyChip, formatUSD } from './jevShared.jsx'
+import { JevSetSurface, JevUseProvider } from '../../wailsjs/go/main/App'
+import { mono, card, hint, errText, errMsg, keyChip, formatUSD, defaultTarget } from './jevShared.jsx'
 import { useJevData } from './useJevData.js'
 import JevKeyRow, { useJevKey } from './JevKeyRow.jsx'
 import JevFeaturesBlock from './JevFeaturesBlock.jsx'
+import JevProvidersBlock from './JevProvidersBlock.jsx'
 
 // TypeSafe Jev settings. Everything goes through `monoagentcli jev …` (Go
 // side: app_jev.go); the key is sent once on Save and never read back.
@@ -40,15 +41,16 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
     if (expandToken) setIsExpanded(true)
   }, [expandToken])
 
-  const { status, loadErr, usage, usageErr, load } = jev
+  const { status, loadErr, usage, usageErr, providers, providersErr, load } = jev
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const [pending, setPending] = useState('')
 
-  // run wraps one CLI call: one in flight at a time, errors shown inline.
-  const run = async (what, fn) => {
+  // run wraps one CLI call: one in flight at a time, errors shown inline
+  // (below the key row, or where onErr shows them).
+  const run = async (what, fn, onErr) => {
     setBusy(what); setErr('')
-    try { return await fn() } catch (e) { setErr(errMsg(e)); return undefined } finally { setBusy('') }
+    try { return await fn() } catch (e) { (onErr || setErr)(errMsg(e)); return undefined } finally { setBusy('') }
   }
   const keyState = useJevKey(run, load)
   const setSurface = (surface, enabled, threshold) => run(`surface:${surface}`, async () => {
@@ -56,6 +58,13 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
     setPending('')
     await load()
   })
+  // name '' puts the surface back on the default provider. onErr shows the
+  // CLI's refusal (e.g. a provider that does not answer a kind the surface
+  // asks) by the feature's select.
+  const setSurfaceProvider = (surface, name, onErr) => run(`surface:${surface}`, async () => {
+    await JevUseProvider(name, surface)
+    await load()
+  }, onErr)
 
   const header = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
@@ -71,11 +80,11 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
       <div style={card}>
         {loadErr ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ ...errText, flex: 1 }}>Couldn't read Jev settings: {loadErr}</div>
-            <button className="btn btn-secondary btn-sm" onClick={load}>Retry</button>
+            <div style={{ ...errText, flex: 1 }}>{t('ui6SetJev.load_failed', { error: loadErr })}</div>
+            <button className="btn btn-secondary btn-sm" onClick={load}>{t('ui6Set.retry')}</button>
           </div>
         ) : (
-          <div style={hint}>Loading Jev settings…</div>
+          <div style={hint}>{t('ui6SetJev.loading')}</div>
         )}
       </div>
     )
@@ -123,7 +132,7 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
                     color: 'var(--red)', background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.25)',
                     borderRadius: 99, padding: '2px 9px',
                   }}>
-                    Error reading settings
+                    {t('ui6SetJev.error_reading')}
                   </span>
                 ) : (
                   <span style={{
@@ -131,7 +140,7 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
                     color: 'var(--cyan)', background: 'rgba(0,180,216,.1)', border: '1px solid rgba(0,180,216,.25)',
                     borderRadius: 99, padding: '2px 9px',
                   }}>
-                    <Loader2 size={11} className="spin" style={{ color: 'var(--cyan)' }} /> Loading…
+                    <Loader2 size={11} className="spin" style={{ color: 'var(--cyan)' }} /> {t('ui6Set.loading')}
                   </span>
                 )}
               </div>
@@ -151,11 +160,13 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
   const hasKey = status.key_source && status.key_source !== 'none'
   const activeCount = (status.surfaces || []).filter(s => s.enabled).length
   const machine = part === 'machine'
+  const target = defaultTarget(status, providers)
 
   const featuresBlock = (
     <JevFeaturesBlock
       part={part} status={status} usage={usage} usageErr={usageErr} busy={busy} pending={pending}
       onPending={setPending} onClearErr={() => setErr('')} onSetSurface={setSurface}
+      providers={providers} onSetSurfaceProvider={setSurfaceProvider}
     />
   )
 
@@ -229,14 +240,14 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
                 borderRadius: 99, padding: '2px 9px',
               }}
             >
-              {activeCount} {activeCount === 1 ? 'feature' : 'features'} active
+              {t('ui6SetJev.active', { count: activeCount })}
             </span>}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {!machine && usage?.total?.calls ? (
               <span style={{ fontFamily: mono, fontSize: 10, color: 'var(--text-muted)' }}>
-                {usage.total.calls} {usage.total.calls === 1 ? 'call' : 'calls'} (7d) · {formatUSD(usage.total.estimated_usd)}
+                {t('ui6SetJev.calls_7d', { count: usage.total.calls, cost: formatUSD(usage.total.estimated_usd) })}
               </span>
             ) : null}
             {isExpanded ? (
@@ -250,10 +261,17 @@ function JevSectionView({ collapsible = false, defaultExpanded = false, expandTo
 
       {(!collapsible || isExpanded) && (
         <div style={card}>
-        <div style={hint}>
-          Fast pick-one and yes/no decisions for a few monoagent features. Jev never writes text,
-          and nothing is sent to TypeSafe until you turn a feature on{machine ? " in a profile's settings" : ' below'}. Get an API key at console.typesafe.ai.
-        </div>
+        {target.typesafe ? (
+          <div style={hint}>
+            {t(machine ? 'ui6SetJev.about_machine' : 'ui6SetJev.about_below')}
+          </div>
+        ) : (
+          <div style={hint}>
+            {t(machine ? 'settings.jev.providers.sectionIntroMachine' : 'settings.jev.providers.sectionIntro', { host: target.host })}
+          </div>
+        )}
+
+        <JevProvidersBlock status={status} providers={providers} providersErr={providersErr} busy={busy} run={run} reload={load} />
 
         <JevKeyRow status={status} busy={busy} k={keyState} />
 

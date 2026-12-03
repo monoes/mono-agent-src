@@ -34,6 +34,9 @@ type MonoagentTools struct {
 	// it — only the chat session's explicit opt-in (CLI --tools
 	// monoagent,runs; GUI persisted setting) sets it at construction.
 	allowRuns bool
+	// armingNeedsRuns: without allowRuns, also refuse what arms a later run
+	// (RequireRunsToArm).
+	armingNeedsRuns bool
 	// sawUntrustedContent records that content nobody vouches for entered
 	// this session's context: get_message/list_messages returned synced
 	// communications, or the turn carries text from a web page. Gated
@@ -122,6 +125,29 @@ func (mt *MonoagentTools) SetAllowRuns(allow bool) {
 	mt.mu.Unlock()
 }
 
+// RequireRunsToArm is a chat session's: without the runs opt-in, its tools
+// also refuse what arms a later run, as switching a workflow on does. The MCP
+// server, whose changes have a switch of their own, does not call it.
+func (mt *MonoagentTools) RequireRunsToArm() {
+	mt.mu.Lock()
+	mt.armingNeedsRuns = true
+	mt.mu.Unlock()
+}
+
+// armingRefusal refuses tool when it would arm a run in a session that may not.
+func (mt *MonoagentTools) armingRefusal(tool string) error {
+	mt.mu.RLock()
+	defer mt.mu.RUnlock()
+	if mt.armingNeedsRuns && !mt.allowRuns {
+		return runsRefusal(tool)
+	}
+	return nil
+}
+
+func runsRefusal(tool string) error {
+	return fmt.Errorf("%s refused: run execution is not enabled in this session — restart the chat with runs explicitly enabled (CLI: --tools monoagent,runs; GUI: enable the run-execution setting) to execute", tool)
+}
+
 func (mt *MonoagentTools) runsAllowed() bool {
 	mt.mu.RLock()
 	defer mt.mu.RUnlock()
@@ -201,13 +227,23 @@ func pageReadAllows(name string) bool {
 	return false
 }
 
+// injectionGatedTools are the tools that write durable or executable state
+// without their own gate call (workflows, secrets, orgs, people). They are
+// refused once untrusted content has entered the session.
+var injectionGatedTools = map[string]bool{
+	"create_workflow": true, "add_workflow_node": true, "connect_workflow_nodes": true, "set_workflow_active": true, "delete_workflow": true,
+	"add_secret": true, "update_secret": true, "delete_secret": true,
+	"create_org": true, "add_org_role": true, "update_org_role": true, "set_role_reports_to": true, "remove_org_role": true,
+	"upsert_person": true, "delete_person": true,
+}
+
 // checkRunGate enforces the mechanical preconditions every run tool must
 // pass before doing anything else — session-level runs opt-in, then the
 // injection guard. Both refusals are tool errors the model can relay to
 // the user; neither can be satisfied by any argument the model supplies.
 func (mt *MonoagentTools) checkRunGate(tool string) error {
 	if !mt.runsAllowed() {
-		return fmt.Errorf("%s refused: run execution is not enabled in this session — restart the chat with runs explicitly enabled (CLI: --tools monoagent,runs; GUI: enable the run-execution setting) to execute", tool)
+		return runsRefusal(tool)
 	}
 	return mt.checkInjectionGate(tool)
 }
@@ -368,6 +404,14 @@ func (mt *MonoagentTools) ExecuteContext(ctx context.Context, name string, args 
 	if mt.pageRead() && !pageReadAllows(name) {
 		return "", fmt.Errorf("%s is not available in this session", name)
 	}
+	if injectionGatedTools[name] {
+		if err := mt.checkInjectionGate(name); err != nil {
+			return "", err
+		}
+	}
+	if err := mt.noRunsGate(ctx, name, args); err != nil {
+		return "", err
+	}
 	switch name {
 	case "list_workflows":
 		return mt.listWorkflows(args)
@@ -385,6 +429,12 @@ func (mt *MonoagentTools) ExecuteContext(ctx context.Context, name string, args 
 		return mt.listNodeTypes(args)
 	case "add_workflow_node":
 		return mt.addWorkflowNode(args)
+	case "get_node_schema":
+		return mt.getNodeSchema(args)
+	case "connect_workflow_nodes":
+		return mt.connectWorkflowNodes(args)
+	case "validate_workflow":
+		return mt.validateWorkflow(args)
 	case "list_vault_items":
 		return mt.listVaultItems(args)
 	case "get_vault_item_path":

@@ -17,6 +17,9 @@
  * nonce the page never sees. allow_once lets exactly the next submit
  * through, then the guard blocks again.
  *
+ * Each report also carries a number for the raw values it held (never the
+ * values), so that attempts which look the same masked are still told apart.
+ *
  * installRelay runs in the extension's isolated world of the same frame and
  * forwards those events to the worker (agent_submit_guard.js).
  *
@@ -65,6 +68,20 @@
     const MASK = "•••";
     let armed = true;
     let allow = 0;
+    // Which raw submissions were seen, so that two that look the same masked or
+    // cut short are still told apart. Only the number leaves the page.
+    const seenStates = new Map();
+    const document0 = Math.random().toString(36).slice(2, 10);
+
+    function stateOf(raw) {
+      let n = seenStates.get(raw);
+      if (!n) {
+        n = seenStates.size + 1;
+        if (n > 200) return `${document0}:${Math.random().toString(36).slice(2)}`; // too many to remember: its own
+        seenStates.set(raw, n);
+      }
+      return `${document0}:${n}`;
+    }
 
     function control(action) {
       if (action === "arm") {
@@ -157,22 +174,15 @@
       return parts.join(" > ");
     }
 
-    function defaultButton(form) {
-      return Array.from(form.elements || []).find((el) => {
-        const tag = String(el.tagName || "").toLowerCase();
-        const type = String(el.type || "").toLowerCase();
-        return (tag === "button" && type === "submit") || (tag === "input" && (type === "submit" || type === "image"));
-      });
-    }
-
+    // Only the control that did submit it: what a replay repeats.
     function summarize(form, submitter) {
-      const sub = submitter || defaultButton(form) || null;
+      const sub = submitter || null;
       const has = (el, name) => !!(el && el.hasAttribute && el.hasAttribute(name));
       const action = has(sub, "formaction") ? sub.formAction : form.action;
       const method = (has(sub, "formmethod") ? sub.formMethod : form.method) || "get";
       const fields = [];
+      const raw = [];
       for (const el of Array.from(form.elements || [])) {
-        if (fields.length >= 100) break;
         const tag = String(el.tagName || "").toLowerCase();
         if (!["input", "select", "textarea"].includes(tag) || el.disabled) continue;
         const type = tag === "input" ? String(el.type || "text").toLowerCase() : tag === "select" ? (el.multiple ? "select-multiple" : "select-one") : "textarea";
@@ -182,6 +192,8 @@
         if (type === "file") value = Array.from(el.files || []).map((f) => f.name).join(", ");
         else if (tag === "select") value = Array.from(el.selectedOptions || []).map((o) => o.value).join(", ");
         else value = String(el.value == null ? "" : el.value);
+        raw.push([el.name || el.id, type, value, type === "file" ? Array.from(el.files || []).map((f) => [f.size, f.lastModified]) : null]);
+        if (fields.length >= 100) continue;
         if (value && sensitive(el, type, value)) value = MASK;
         fields.push({ name: cut(el.name || el.id, 200), type, label: cut(labelOf(el), 200), value: cut(value, 500) });
       }
@@ -191,16 +203,19 @@
         fields,
         submitter: sub ? selectorOf(sub) : "",
         selector: selectorOf(form),
+        state: stateOf(toJSON(raw)),
       };
     }
 
-    function report(form, submitter) {
+    /** report records a stopped attempt; how is "submit" or "requestSubmit" for a script's call, else "event". */
+    function report(form, submitter, how) {
       let summary;
       try {
         summary = summarize(form, submitter);
       } catch {
         summary = { action: "", method: "", fields: [], submitter: "", selector: "" };
       }
+      summary.how = how;
       try {
         dispatch.call(document, new Custom(eventName, { detail: toJSON({ url: String(location.href), form: summary }) }));
       } catch {
@@ -231,14 +246,14 @@
         }
         event.preventDefault();
         event.stopImmediatePropagation();
-        report(event.target, event.submitter || null);
+        report(event.target, event.submitter || null, "event");
       },
       true
     );
 
     proto.submit = function submit() {
       if (armed && allow === 0) {
-        report(this, null);
+        report(this, null, "submit");
         return undefined;
       }
       if (armed) allow -= 1;
@@ -251,7 +266,7 @@
         if (!armed || allow > 0) return nativeRequestSubmit.apply(this, arguments);
         const skip = this.noValidate || (submitter && submitter.formNoValidate);
         if (!skip && !this.reportValidity()) return undefined; // invalid: nothing would have been sent
-        report(this, submitter || null);
+        report(this, submitter || null, "requestSubmit");
         return undefined;
       };
     }

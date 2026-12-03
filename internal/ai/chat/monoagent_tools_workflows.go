@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/monoes/mono-agent/internal/noderegistry"
-	"github.com/monoes/mono-agent/internal/nodes/browserjev"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -96,7 +96,7 @@ func (mt *MonoagentTools) getWorkflow(args string) (string, error) {
 				// result crosses the LLM boundary.
 				n.Config = redactConfigSecrets(cfg)
 			} else {
-				n.Config = configStr
+				n.Config = unreadableConfig // it may hold a credential no key names
 			}
 		} else {
 			n.Config = map[string]interface{}{}
@@ -136,6 +136,15 @@ func (mt *MonoagentTools) deleteWorkflow(args string) (string, error) {
 		return "", err
 	}
 
+	// An active workflow, one the user approved, and one with a run waiting on a review only the user
+	// decides stay; refused before the backup is written.
+	if err := workflow.RefuseDelete(context.Background(), mt.db, a.WorkflowID); err != nil {
+		return "", err
+	}
+	if err := operator.WorkflowReviewRefusal(context.Background(), mt.db, mt.ProfileID(), a.WorkflowID); err != nil {
+		return "", err
+	}
+
 	// Snapshot everything user-authored that the delete removes (workflow
 	// row, nodes, connections — run-history executions are logs, not
 	// rebuildable content) and fail closed if the backup can't be written.
@@ -162,32 +171,18 @@ func (mt *MonoagentTools) deleteWorkflow(args string) (string, error) {
 		return "", fmt.Errorf("snapshot before delete: %w", err)
 	}
 
-	tx, err := mt.db.Begin()
-	if err != nil {
-		return "", fmt.Errorf("begin tx: %w", err)
+	// The store removes the workflow, file and rows in one change (rows alone without a workflow
+	// folder), and refuses one switched on since the check above before anything else goes.
+	st := mt.workflowStore()
+	if st == nil {
+		st = workflow.NewHybridWorkflowStore(nil, workflow.NewSQLiteWorkflowStore(mt.db))
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM workflow_connections WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete connections: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflow_nodes WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete nodes: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflow_executions WHERE workflow_id = ?`, a.WorkflowID); err != nil {
-		return "", fmt.Errorf("delete executions: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM workflows WHERE id = ?`, a.WorkflowID); err != nil {
+	if err := st.DeleteWorkflow(context.Background(), a.WorkflowID); err != nil {
 		return "", fmt.Errorf("delete workflow: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit: %w", err)
-	}
-	// Remove the workflow file too: otherwise the store still lists the
-	// workflow (its file wins) after its rows are gone.
-	if st := mt.workflowStore(); st != nil {
-		if err := st.DeleteWorkflow(context.Background(), a.WorkflowID); err != nil {
-			return "", fmt.Errorf("delete workflow file: %w", err)
-		}
+	// The run history goes with it, also where foreign keys do not cascade.
+	if _, err := mt.db.Exec(`DELETE FROM workflow_executions WHERE workflow_id = ?`, a.WorkflowID); err != nil {
+		return "", fmt.Errorf("delete executions: %w", err)
 	}
 	return marshalJSON(map[string]interface{}{"deleted_workflow_id": a.WorkflowID, "backup_path": backupPath})
 }
@@ -201,6 +196,11 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 	var a setWorkflowActiveArgs
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
+	}
+	if a.Active {
+		if err := mt.armingRefusal("set_workflow_active"); err != nil {
+			return "", err
+		}
 	}
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
@@ -219,9 +219,7 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 		// Switching on arms triggers, and only the workflow store checks that the operator approved
 		// the definition: never with a raw UPDATE.
 		return "", fmt.Errorf("update workflow: %w: activating needs the workflow store, which checks the approval", workflow.ErrApprovalRequired)
-	} else if _, err := mt.db.Exec(
-		`UPDATE workflows SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		a.Active, a.WorkflowID); err != nil {
+	} else if err := workflow.NewSQLiteWorkflowStore(mt.db).SetWorkflowActive(context.Background(), a.WorkflowID, false); err != nil {
 		return "", fmt.Errorf("update workflow: %w", err)
 	}
 	return marshalJSON(map[string]interface{}{"workflow_id": a.WorkflowID, "is_active": a.Active})
@@ -230,15 +228,46 @@ func (mt *MonoagentTools) setWorkflowActive(args string) (string, error) {
 type runWorkflowArgs struct {
 	WorkflowID string `json:"workflow_id"`
 	Confirm    bool   `json:"confirm"`
+	DryRun     bool   `json:"dry_run"`
 }
 
-// runSelfExec is the exec boundary for run_workflow — a package
-// var so tests can stub subprocess execution without a real binary.
+// runWorkflowResult is run_workflow's answer; the ids come before the output,
+// which a long run's result may be cut in.
+type runWorkflowResult struct {
+	ExecutionID string `json:"execution_id,omitempty"`
+	WorkflowID  string `json:"workflow_id"`
+	Ran         bool   `json:"ran"`
+	Running     bool   `json:"running,omitempty"`
+	DryRun      bool   `json:"dry_run,omitempty"`
+	Note        string `json:"note,omitempty"`
+	Output      string `json:"output,omitempty"`
+}
+
+// refuseRunInput refuses a run_workflow call that carries input. A run the
+// chat starts of a workflow the user approved sends without a card, so data
+// the model chose would pick the recipient and the text of any send reading
+// it ({{ $json.* }}).
+func refuseRunInput(args string) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &keys); err != nil {
+		return fmt.Errorf("invalid args: %w", err)
+	}
+	for k := range keys {
+		if strings.EqualFold(k, "input") {
+			return fmt.Errorf("run_workflow takes no input: the chat cannot pass data into a run. Ask the user to run it with the input in the app or their terminal")
+		}
+	}
+	return nil
+}
+
+// runStartedLine is the line `workflow run` prints as soon as it has a run.
+var runStartedLine = regexp.MustCompile(`(?m)^Execution started: (\S+)`)
+
+// runSelfExec is the exec boundary for the CLI calls a tool waits for — a
+// package var so tests can stub subprocess execution without a real binary.
 var runSelfExec = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	// A chat tool call started the run: browser.jev holds its form submits
-	// on real sites for the user's approval.
-	cmd.Env = append(os.Environ(), browserjev.EnvAICaller+"=chat")
+	cmd.Env = chatCallerEnv()
 	return cmd.CombinedOutput()
 }
 
@@ -255,9 +284,22 @@ func truncateRunErrOutput(s string) string {
 	return s[:maxRunErrOutputBytes] + "...[truncated]"
 }
 
-// maxRunExecTimeout caps run-tool subprocess lifetime. The effective
-// timeout is min(maxRunExecTimeout, remaining ctx deadline) so the child
-// never outlives the OnToolCall context it derives from.
+// maxRunOutputBytes bounds a finished run's output in the result: its start
+// and its end, where the status is.
+const maxRunOutputBytes = 24 * 1024
+
+func truncateRunOutput(s string) string {
+	if len(s) <= maxRunOutputBytes {
+		return s
+	}
+	const head = maxRunOutputBytes / 6
+	return strings.ToValidUTF8(s[:head], "") + "\n...[truncated]...\n" + strings.ToValidUTF8(s[len(s)-(maxRunOutputBytes-head):], "")
+}
+
+// maxRunExecTimeout caps the subprocess lifetime of a CLI call a tool waits
+// for. The effective timeout is min(maxRunExecTimeout, remaining ctx
+// deadline) so the child never outlives the OnToolCall context it derives
+// from. A workflow run is not one: see runDetached.
 const maxRunExecTimeout = 2 * time.Minute
 
 // runExecTimeoutCtx derives the child's context: from the caller's ctx
@@ -285,13 +327,16 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	if err := json.Unmarshal([]byte(args), &a); err != nil {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
+	if err := refuseRunInput(args); err != nil {
+		return "", err
+	}
 	if err := mt.checkRunGate("run_workflow"); err != nil {
 		return "", err
 	}
 	if err := mt.checkWorkflowOwnership(a.WorkflowID); err != nil {
 		return "", err
 	}
-	if !a.Confirm {
+	if !a.Confirm && !a.DryRun {
 		return marshalJSON(map[string]interface{}{
 			"would_run":   true,
 			"workflow_id": a.WorkflowID,
@@ -301,16 +346,49 @@ func (mt *MonoagentTools) runWorkflow(ctx context.Context, args string) (string,
 	if mt.selfBin == "" {
 		return "", fmt.Errorf("run_workflow: execution is unavailable in this session")
 	}
+	command := []string{"workflow", "run", a.WorkflowID, "--profile", mt.ProfileID()}
+	if a.DryRun {
+		return mt.dryRunWorkflow(ctx, a.WorkflowID, command)
+	}
+	out, finished, err := runDetached(ctx, runWindow(ctx), mt.selfBin, command...)
+	res := runWorkflowResult{WorkflowID: a.WorkflowID}
+	if m := runStartedLine.FindSubmatch(out); m != nil {
+		res.ExecutionID = string(m[1])
+	}
+	if err != nil {
+		of := ""
+		if res.ExecutionID != "" {
+			of = "execution " + res.ExecutionID + ": "
+		}
+		return "", fmt.Errorf("run workflow: %s%w: %s", of, err, truncateRunErrOutput(string(out)))
+	}
+	if finished {
+		res.Ran, res.Output = true, truncateRunOutput(string(out))
+		return marshalJSON(res)
+	}
+	res.Running = true
+	if res.ExecutionID == "" {
+		res.Note = fmt.Sprintf("the run has not reported its id yet; find it with `monoagentcli workflow executions %s --profile %s`", a.WorkflowID, mt.ProfileID())
+	} else {
+		res.Note = fmt.Sprintf("still running, and it goes on after this call (for up to 15 minutes). Read it with `monoagentcli workflow execution %s --profile %s`; stop it with `monoagentcli workflow cancel %s --profile %s`. Do not start it again",
+			res.ExecutionID, mt.ProfileID(), res.ExecutionID, mt.ProfileID())
+	}
+	return marshalJSON(res)
+}
+
+// dryRunWorkflow validates the workflow and returns its execution plan,
+// starting nothing.
+func (mt *MonoagentTools) dryRunWorkflow(ctx context.Context, workflowID string, command []string) (string, error) {
 	cctx, cancel, err := runExecTimeoutCtx(ctx)
 	if err != nil {
-		return "", fmt.Errorf("run workflow: %w", err)
+		return "", fmt.Errorf("dry run: %w", err)
 	}
 	defer cancel()
-	out, err := runSelfExec(cctx, mt.selfBin, "workflow", "run", a.WorkflowID, "--profile", mt.ProfileID())
+	out, err := runSelfExec(cctx, mt.selfBin, append(command, "--dry-run")...)
 	if err != nil {
-		return "", fmt.Errorf("run workflow: %w: %s", err, truncateRunErrOutput(string(out)))
+		return "", fmt.Errorf("dry run: %w: %s", err, truncateRunErrOutput(string(out)))
 	}
-	return marshalJSON(map[string]interface{}{"workflow_id": a.WorkflowID, "ran": true, "output": string(out)})
+	return marshalJSON(runWorkflowResult{WorkflowID: workflowID, DryRun: true, Output: truncateRunOutput(string(out))})
 }
 
 type mtCreateWorkflowArgs struct {
@@ -389,18 +467,18 @@ func (mt *MonoagentTools) addWorkflowNode(args string) (string, error) {
 	if a.Config == nil {
 		a.Config = map[string]interface{}{}
 	}
-	configJSON, err := json.Marshal(a.Config)
-	if err != nil {
-		return "", fmt.Errorf("encoding config: %w", err)
-	}
 	id := "node-" + uuid.New().String()
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := mt.db.Exec(
-		`INSERT INTO workflow_nodes (id, workflow_id, node_type, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, a.WorkflowID, a.NodeType, a.Name, string(configJSON), now, now); err != nil {
-		return "", fmt.Errorf("insert node: %w", err)
+	if err := editWorkflow(context.Background(), mt.db, mt.definitionStore(), a.WorkflowID, func(wf *workflow.Workflow) error {
+		wf.Nodes = append(wf.Nodes, workflow.WorkflowNode{ID: id, Type: a.NodeType, Name: a.Name, Config: a.Config})
+		return nil
+	}); err != nil {
+		return "", fmt.Errorf("add node: %w", err)
 	}
-	return marshalJSON(map[string]interface{}{"node_id": id, "workflow_id": a.WorkflowID, "node_type": a.NodeType})
+	result := map[string]interface{}{"node_id": id, "workflow_id": a.WorkflowID, "node_type": a.NodeType}
+	if issues := mt.nodeIssues(a.WorkflowID, id); len(issues) > 0 {
+		result["issues"] = issues
+	}
+	return marshalJSON(result)
 }
 
 type templateSummary struct {

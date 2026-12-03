@@ -239,12 +239,12 @@ func TestProbeRefusesOffLinux(t *testing.T) {
 	}
 }
 
-// macOS has a containment now (a process group, KindPGroup), so it no longer belongs in the "no mechanism at all" list
+// macOS has a containment now (the session unit, KindSession), so it no longer belongs in the "no mechanism at all" list
 // above. Here, off macOS, its mechanism has no API: the probe still refuses, now with the macOS wording instead of
 // "darwin is not supported".
 func TestProbeOfDarwinRefusesWithTheMacOSMechanismWording(t *testing.T) {
 	// the mechanism with no API, whatever the host: on a real Mac the real one would answer instead
-	swapContainment(t, KindPGroup, pgContainment{})
+	swapContainment(t, KindSession, sessContainment{})
 	err := probe("darwin", func() []ProbeStep { t.Fatal("linux steps consulted"); return nil })
 	if !errors.Is(err, ErrContainmentUnavailable) || !strings.Contains(err.Error(), "macOS") {
 		t.Fatalf("darwin: %v", err)
@@ -308,6 +308,24 @@ func TestEndUnitWithoutARegistryStillCallsAnUnreadableIdentityUnknown(t *testing
 	cg.subs["t-1"] = []*fakeProc{{pid: 23, dieOnTerm: true}}
 	out := EndUnit(noIdentCg{cg}, EndConfig{Clock: newStepClock()})
 	if out.Kind != UnitEndedWithUnknown || len(out.Unknown) != 1 || out.Unknown[0].Why != "identity unreadable" || len(out.Survivors) != 0 || !cg.removed["t-1"] {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// A member that exits between the listing and the read of its identity (the leaf of a tree whose parent was just ended)
+// is gone, not unreadable: it is no unknown process, and the unit is ended (found on a real Mac, where the first stop of a
+// run with a live turn said "identity unreadable" for the turn's last child and had to be run twice).
+type goneIdentCg struct{ *fakeCg }
+
+func (goneIdentCg) ProcInfo(string, int) (string, string, error) {
+	return "", "", errSessGone
+}
+
+func TestEndUnitMemberGoneBeforeItsIdentityIsReadIsNotUnknown(t *testing.T) {
+	cg := newFakeCg()
+	cg.subs["t-1"] = []*fakeProc{{pid: 24, dieOnTerm: true}}
+	out := EndUnit(goneIdentCg{cg}, EndConfig{Clock: newStepClock()})
+	if out.Kind != UnitEnded || len(out.Unknown) != 0 || len(out.Survivors) != 0 || !cg.removed["t-1"] {
 		t.Fatalf("%+v", out)
 	}
 }

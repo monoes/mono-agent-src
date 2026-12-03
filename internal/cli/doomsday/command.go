@@ -47,6 +47,8 @@ type Deps struct {
 	PinChoices func(ctx context.Context) ([]Pin, error)
 	// FirstTurn reads where the open run's boss's first turn stands, for `status`. Nil: status says nothing about it.
 	FirstTurn func(ctx context.Context) (FirstTurnState, error)
+	// ModelSpend reads what the open run's sessions' model turns cost (a display, see ModelSpend), for `status` and `overview`. Nil: they show none.
+	ModelSpend func(ctx context.Context) (*ModelSpend, error)
 	// UnboundWarning is "running without peer-credential binding: <reason>" while binding is off because the machine cannot run it, for
 	// `status` of an open run. Nil: status says nothing about it.
 	UnboundWarning func(ctx context.Context) string
@@ -256,9 +258,15 @@ func (d Deps) newStart() *cobra.Command {
 			if chat != "" {
 				return d.startFromChat(cmd, e, ch, canon, ack, chat)
 			}
+			var restore func(context.Context) error
+			if boss != 0 { // the run's budget is the boss's: it is set before the run exists, as the start from a chat does
+				if restore, err = d.setBossBudget(cmd.Context(), boss, ch); err != nil {
+					return err
+				}
+			}
 			entry, err := e.Enter(cmd.Context(), canon, canon.Hash, ack)
-			if err != nil {
-				return err
+			if err != nil { // the session was not bound to a run: it keeps the budget it had
+				return withRestored(cmd.Context(), err, restore)
 			}
 			if boss != 0 {
 				bb, ok := e.(BossBinder)
@@ -269,7 +277,11 @@ func (d Deps) newStart() *cobra.Command {
 					return fmt.Errorf("run %s started but session %d could not be recorded as its boss, so no boss tool works (run `doomsday stop`): %w", entry.RunID, boss, err)
 				}
 			}
+			first := d.queueBossFirstTurn(cmd.Context(), boss, entry, ch, canon.Hash)
 			if d.json() {
+				if first != nil {
+					return json.NewEncoder(out).Encode(first)
+				}
 				return json.NewEncoder(out).Encode(entry)
 			}
 			fmt.Fprintf(out, "run %s started (charter %s, generation %d)\n", entry.RunID, short(entry.Hash), entry.Generation)
@@ -280,6 +292,13 @@ func (d Deps) newStart() *cobra.Command {
 				fmt.Fprintln(out, "anchor-bound: yes")
 			} else {
 				fmt.Fprintf(out, "anchor-bound: no. %s\n", entry.AnchorNote)
+			}
+			if first != nil {
+				if first.FirstTurn == "failed" {
+					fmt.Fprintf(out, "the boss has no first turn: %s (press Stop and start again)\n", first.FirstTurnError)
+				} else {
+					fmt.Fprintln(out, "first turn: queued")
+				}
 			}
 			return nil
 		},
@@ -407,7 +426,11 @@ func (d Deps) newStop() *cobra.Command {
 				}
 				if o.BestEffort {
 					// PR #1503: on Windows/macOS the stop is best effort, and the verdict never reads as a bare "stopped".
-					verdict = "stopped (" + stop.BestEffortNote + ")"
+					limit := o.BestEffortLimit
+					if limit == "" {
+						limit = stop.BestEffortNote
+					}
+					verdict = "stopped (" + limit + ")"
 				}
 				fmt.Fprintln(out, verdict)
 			}
@@ -461,6 +484,11 @@ func (d Deps) newStatus() *cobra.Command {
 					}
 				}
 			}
+			if s.Active && d.ModelSpend != nil {
+				if ms, merr := d.ModelSpend(cmd.Context()); merr == nil {
+					s.ModelSpend = ms
+				}
+			}
 			if s.Active && d.UnboundWarning != nil {
 				s.Warning = d.UnboundWarning(cmd.Context())
 			}
@@ -488,11 +516,12 @@ func (d Deps) newStatus() *cobra.Command {
 				fmt.Fprintf(out, "audit: %d rows, head %s\n", s.AuditSeq, s.AuditHead)
 			}
 			WriteProgress(out, s.Progress)
+			writeModelSpend(out, s.ModelSpend)
 			switch s.FirstTurn {
 			case "failed":
 				fmt.Fprintf(out, "first turn failed: %s\n", s.FirstTurnError)
 			case "none":
-				fmt.Fprintln(out, "first turn: not queued (the boss has nothing to do until you type in its chat)")
+				fmt.Fprintln(out, "first turn: not queued (the boss has had no turn and cannot act; a message typed in the chat does not reach it: press Stop and start again)")
 			case "unknown":
 				fmt.Fprintf(out, "first turn: unknown (%s)\n", s.FirstTurnError)
 			}

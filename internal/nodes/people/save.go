@@ -98,7 +98,7 @@ func (n *PeopleSaveNode) Execute(
 		   following_count = COALESCE(excluded.following_count, people.following_count),
 		   introduction    = COALESCE(excluded.introduction,    people.introduction),
 		   is_verified     = COALESCE(excluded.is_verified,     people.is_verified),
-		   category        = COALESCE(excluded.category,        people.category),
+		   category        = CASE WHEN people.category = 'rejected' AND excluded.category = 'pending_approval' THEN people.category ELSE COALESCE(excluded.category, people.category) END,
 		   job_title       = COALESCE(excluded.job_title,       people.job_title),
 		   headline        = COALESCE(excluded.headline,        people.headline),
 		   location        = COALESCE(excluded.location,        people.location),
@@ -169,35 +169,17 @@ func (n *PeopleSaveNode) Execute(
 		website := prof.Website
 		jobTitle := prof.JobTitle
 		if jobTitle == "" {
-			if jt, ok := config["job_title"].(string); ok && jt != "" {
-				if res, err := exprEngine.EvaluateString(jt, exprCtx); err == nil && res != "" {
-					jobTitle = res
-				} else {
-					jobTitle = jt
-				}
-			}
+			jobTitle = rendered(exprEngine, config["job_title"], exprCtx)
 		}
 
 		introduction := firstString(data, "introduction")
 		if introduction == "" {
-			if introTmpl, ok := config["introduction"].(string); ok && introTmpl != "" {
-				if res, err := exprEngine.EvaluateString(introTmpl, exprCtx); err == nil && res != "" {
-					introduction = res
-				} else {
-					introduction = introTmpl
-				}
-			}
+			introduction = rendered(exprEngine, config["introduction"], exprCtx)
 		}
 
 		category := firstString(data, "category")
 		if category == "" {
-			if catTmpl, ok := config["category"].(string); ok && catTmpl != "" {
-				if res, err := exprEngine.EvaluateString(catTmpl, exprCtx); err == nil && res != "" {
-					category = res
-				} else {
-					category = catTmpl
-				}
-			}
+			category = rendered(exprEngine, config["category"], exprCtx)
 		}
 
 		// The row of this person under any spelling of the platform is the
@@ -308,6 +290,21 @@ func (n *PeopleSaveNode) Execute(
 	return []workflow.NodeOutput{
 		{Handle: "main", Items: savedItems},
 	}, nil
+}
+
+// rendered is the config value v, a plain text or a template, for one item. A
+// template that renders empty (the item lacks what it reads) or fails gives "",
+// which leaves the stored value as it is: its own text is never saved.
+func rendered(e *workflow.ExpressionEngine, v interface{}, ctx workflow.ExpressionContext) string {
+	tmpl, _ := v.(string)
+	if tmpl == "" {
+		return ""
+	}
+	res, err := e.EvaluateString(tmpl, ctx)
+	if err != nil {
+		return ""
+	}
+	return res
 }
 
 // platformFromURL infers the platform from a URL's host.

@@ -2,14 +2,21 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, CheckCheck, X, HelpCircle, ShieldQuestion, Flag, Loader, Send, Pencil, FileText, Link2, ExternalLink, User, Workflow } from 'lucide-react'
 import { ChatMarkdown } from '../chat/ChatMarkdown.jsx'
+import { ApprovalCall } from '../ApprovalCommand.jsx'
+import { NoRequestID } from '../NoRequestID.jsx'
 import { formatBytes, safeImageSrc, safeUrl } from '../../lib/askModel.js'
 import * as hil from '../../services/hilApi.js'
 import { askHilRef } from '../../lib/commsStatus.js'
 import './asks.css'
+import { useAnswerItem } from '../answerSet/AnswerSet.jsx'
+import { useDraft } from '../answerSet/useDraft.js'
 import { quoteClaim } from '../../lib/quoteClaim.js'
 import { confirm } from '../ConfirmDialog.jsx'
 
 const mono = 'var(--font-mono)'
+
+// The group of an org run's questions that wait together.
+export const ORG_ASKS = 'org-asks'
 
 function Muted({ children, style }) {
   return <div style={{ fontFamily: mono, fontSize: 9.5, color: 'var(--text-muted)', ...style }}>{children}</div>
@@ -50,21 +57,30 @@ function Frame({ ask, pending, icon: Icon, title, label, children }) {
 
 function QuestionBody({ ask, nameOf, canAct, readOnly, busy, outcome, onAnswer, onDismiss }) {
   const { t } = useTranslation()
-  const [text, setText] = useState('')
+  const key = `org|${ask.ref || ask.id}|text`
+  const [text, setText, dropText] = useDraft(key, '')
   const pending = ask.pending && !outcome?.state
-  const submit = () => { if (text.trim()) onAnswer?.(ask, text.trim()) }
+  // With other questions waiting, the answer is held and sent with theirs.
+  const { grouped, sending } = useAnswerItem(key, {
+    group: pending && canAct && !readOnly && onAnswer ? ORG_ASKS : '', ready: !!text.trim(),
+    collect: () => ({ run: () => onAnswer(ask, text.trim()) }),
+  })
+  const submit = () => { if (text.trim() && !grouped) onAnswer?.(ask, text.trim()) }
+  useEffect(() => { if (!pending) dropText() }, [pending, dropText])
   return (
     <Frame ask={ask} pending={pending} icon={HelpCircle} title={t('orgBubble.asks', { name: nameOf(ask.role) })}>
       <div style={{ marginTop: 4 }}><ChatMarkdown content={ask.text || ''} /></div>
       {ask.answer && <Muted style={{ marginTop: 4 }}>{t('orgBubble.yourAnswer', { answer: ask.answer })}</Muted>}
       {pending ? (
         <div className="ask-actions">
-          <input type="text" className="ask-input" value={text} onChange={e => setText(e.target.value)} disabled={!canAct || busy}
+          <input type="text" className="ask-input" value={text} onChange={e => setText(e.target.value)} disabled={!canAct || busy || sending}
             onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent?.isComposing) submit() }}
             aria-label={t('orgBubble.answerLabel')} placeholder={t('orgBubble.answerPlaceholder')} />
-          <button type="button" className="btn btn-primary btn-sm" data-testid="org-chat-answer" disabled={!canAct || busy || !text.trim()} onClick={submit}>
-            {busy ? <Loader size={11} className="spin" /> : t('orgBubble.answer')}
-          </button>
+          {!grouped && (
+            <button type="button" className="btn btn-primary btn-sm" data-testid="org-chat-answer" disabled={!canAct || busy || !text.trim()} onClick={submit}>
+              {busy ? <Loader size={11} className="spin" /> : t('orgBubble.answer')}
+            </button>
+          )}
           {ask.blocking && (
             <button type="button" className="btn btn-ghost btn-sm" data-testid="org-chat-dismiss" disabled={readOnly || busy}
               title={t('orgBubble.dismissHint')} onClick={() => onDismiss?.(ask)}>
@@ -78,27 +94,33 @@ function QuestionBody({ ask, nameOf, canAct, readOnly, busy, outcome, onAnswer, 
   )
 }
 
-function DecisionBody({ ask, nameOf, canAct, busy, outcome, onDecide }) {
+function DecisionBody({ ask, nameOf, org, canAct, busy, outcome, onDecide }) {
   const { t } = useTranslation()
   const [note, setNote] = useState('')
   const pending = ask.pending && !outcome?.state
   const isGate = ask.kind === 'gate'
+  // Only a request with an id can be approved on its own.
+  const noRequestID = !isGate && !ask.request_id
   const title = isGate
     ? t('orgBubble.gateTitle', { name: nameOf(ask.role), gate: ask.name || ask.ref })
     : t('orgBubble.approvalTitle', { name: nameOf(ask.role), action: ask.action })
   return (
     <Frame ask={ask} pending={pending} icon={isGate ? Flag : ShieldQuestion} title={title}>
       {ask.text && <div style={{ marginTop: 4 }}><ChatMarkdown content={ask.text} /></div>}
+      <ApprovalCall command={ask.command} truncated={ask.command_truncated} cwd={ask.cwd} input={ask.input} />
+      {pending && noRequestID && <NoRequestID org={org} role={ask.role} action={ask.action} canDeny />}
       {pending ? (
         <div className="ask-actions">
           {isGate && (
             <input type="text" className="ask-input" value={note} onChange={e => setNote(e.target.value)} disabled={!canAct || busy}
               aria-label={t('orgBubble.noteLabel')} placeholder={t('orgBubble.notePlaceholder')} />
           )}
-          <button type="button" className="btn btn-primary btn-sm" data-testid="org-chat-approve" disabled={!canAct || busy}
-            onClick={() => onDecide?.(ask, true, { note: note.trim() })} style={{ gap: 4 }}>
-            {busy ? <Loader size={11} className="spin" /> : <Check size={11} />} {t('orgBubble.approve')}
-          </button>
+          {!noRequestID && (
+            <button type="button" className="btn btn-primary btn-sm" data-testid="org-chat-approve" disabled={!canAct || busy}
+              onClick={() => onDecide?.(ask, true, { note: note.trim() })} style={{ gap: 4 }}>
+              {busy ? <Loader size={11} className="spin" /> : <Check size={11} />} {t('orgBubble.approve')}
+            </button>
+          )}
           <button type="button" className="btn btn-ghost btn-sm" data-testid="org-chat-deny" disabled={!canAct || busy}
             onClick={() => onDecide?.(ask, false, { note: note.trim() })} style={{ gap: 4 }}>
             <X size={11} /> {isGate ? t('orgBubble.reject') : t('orgBubble.deny')}
@@ -363,13 +385,14 @@ function SendBody({ ask, nameOf, canAct, readOnly, busy, outcome, onDecide, onNa
 //   ask      an item (lib/askModel.js, or an `org chat history` item)
 //   readOnly a finished run's record: nothing in the card may act (a stopped
 //            live org still lets a question be dismissed, so canAct is not enough)
+//   org      the org an approval belongs to (named when it has no request id)
 //   onAnswer(ask, text)  onDismiss(ask)  onDecide(ask, approve, {note, editText, data})
-export function AskCard({ ask, nameOf = id => id, canAct = true, readOnly = false, busy = false, outcome, onAnswer, onDismiss, onDecide, onNavigate }) {
+export function AskCard({ ask, org, nameOf = id => id, canAct = true, readOnly = false, busy = false, outcome, onAnswer, onDismiss, onDecide, onNavigate }) {
   const shared = { ask, nameOf, canAct, readOnly, busy, outcome }
   switch (ask.kind) {
     case 'question': return <QuestionBody {...shared} onAnswer={onAnswer} onDismiss={onDismiss} />
     case 'approval':
-    case 'gate': return <DecisionBody {...shared} onDecide={onDecide} />
+    case 'gate': return <DecisionBody {...shared} org={org} onDecide={onDecide} />
     case 'hil': return <HilBody {...shared} onDecide={onDecide} onNavigate={onNavigate} />
     case 'send': return <SendBody {...shared} onDecide={onDecide} onNavigate={onNavigate} />
     default: return null

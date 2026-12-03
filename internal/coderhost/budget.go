@@ -17,7 +17,9 @@ import (
 // Spend is read from the turn journal the way internal/aitask/budget/ledger.go does: a
 // usage.updated snapshot is a running total within its turn, so a turn's figure is the largest
 // non-negative cost it reported (a lower final snapshot does not lower it), and a worker's
-// agent.finished cost counts once per (turn, worker). A turn whose runtime reported NO cost does not
+// agent.finished cost counts once per (turn, worker). Claude's figure for a resumed session is a total for the session, so a claude
+// turn counts what it added over the previous turn of the same runtime session (coderspend.deltaOfResumedSessions),
+// unless its cost is marked CostWhole (the turn's own, or not confirmed to be the session's total). A turn whose runtime reported NO cost does not
 // count as $0: it counts as having spent the whole cap it ran under (turn caps are recorded when the
 // turn starts), so a runtime that cannot report cost cannot spend a multiple of the budget.
 
@@ -76,15 +78,6 @@ func (s *Store) DropTurnCap(profileID, conversationID, turnID string) {
 	_, _ = s.db.Exec(`DELETE FROM coder_session_turn_caps WHERE profile_id = ? AND conversation_id = ? AND turn_id = ?`, profileID, conversationID, turnID)
 }
 
-// runningCap is the cap of the turn the session is running now (0 when none, or none capped).
-func (s *Store) runningCap(profileID, conversationID string) (turn string, capUSD float64) {
-	return s.runningCapIn(s.db, profileID, conversationID)
-}
-
-func (s *Store) runningCapIn(q querier, profileID, conversationID string) (turn string, capUSD float64) {
-	return coderspend.RunningCap(q, profileID, conversationID)
-}
-
 // Spent is what the session's turns have cost.
 func (s *Store) Spent(profileID, conversationID string) (float64, error) {
 	return s.spentIn(s.db, profileID, conversationID)
@@ -101,8 +94,18 @@ func (s *Store) spentIn(q querier, profileID, conversationID string) (float64, e
 // TurnCap is the spend cap the session's next turn runs under: capped is false for a session
 // with no budget; a capped session with (almost) nothing left gets errBudgetUsedUp. The budget, the spend
 // and the carve are read in one snapshot, so a carve, a raise or a settle that commits meanwhile cannot give
-// a cap that no state of the rows ever had.
+// a cap that no state of the rows ever had. A session in the tree of an open-ended run is also held to the
+// run's budget (runTurnCap).
 func (s *Store) TurnCap(profileID, conversationID string) (capUSD float64, capped bool, err error) {
+	capUSD, capped, err = s.sessionTurnCap(profileID, conversationID)
+	if err != nil {
+		return capUSD, capped, err
+	}
+	return s.runTurnCap(profileID, conversationID, capUSD, capped)
+}
+
+// sessionTurnCap is TurnCap for the session's own budget alone.
+func (s *Store) sessionTurnCap(profileID, conversationID string) (capUSD float64, capped bool, err error) {
 	// A session with no budget has no cap to agree with anything: it is answered without a transaction. (The
 	// budget is read again in the snapshot below, so a budget set meanwhile is not mixed with older rows.)
 	if budget, err := s.Budget(profileID, conversationID); err != nil || budget <= 0 {

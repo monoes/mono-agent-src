@@ -70,6 +70,8 @@ type ProfileInfoAIFillResult struct {
 	Asked   int                 `json:"asked"`
 	Filled  []ProfileInfoFilled `json:"filled"`
 	Skipped int                 `json:"skipped"`
+	// SandboxStatus is set when the filling turn ran without a sandbox.
+	SandboxStatus string `json:"sandbox_status,omitempty"`
 }
 
 // GetProfileInfoFields returns the field catalog.
@@ -102,7 +104,7 @@ func (a *App) RevealProfileInfo(key string) (string, error) {
 		return "", err
 	}
 	var out ProfileInfoData
-	if err := a.runMonoCLI("", &out, "profile", "info", "get", "--reveal"); err != nil {
+	if err := a.runMonoCLI("", &out, "profile", "info", "get", key, "--reveal"); err != nil {
 		return "", err
 	}
 	for _, e := range out.Entries {

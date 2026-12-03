@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/capture"
 )
@@ -71,6 +72,38 @@ const (
 	maxNotes                 = 1000      // skips reported before they are only noise
 )
 
+// maxInflatedBytes bounds what the gzip layer may produce in all, members
+// this importer ignores included: tar.Next inflates and discards them, and
+// a bomb of out-of-scope members would otherwise cost unbounded time.
+var maxInflatedBytes = maxTotalBytes + 64<<20
+
+// derivedFiles are written by this machine's own classifier and summarizer
+// and later trusted as the user's state (a review decision, a finished
+// summary). An archive does not get to plant them; they are regenerated.
+var derivedFiles = map[string]bool{
+	"classification.json": true, // captureclassify.FileName
+	"summary.json":        true, // capturesummary.StatusFile
+	"summary.md":          true, // capturesummary.SummaryFile
+}
+
+// errInflated is returned by cappedReader past maxInflatedBytes.
+var errInflated = errors.New("captureexport: archive inflates past its size limit")
+
+// cappedReader fails once more than max bytes have been read through it.
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if c.left < 0 {
+		return n, errInflated
+	}
+	return n, err
+}
+
 // ImportOptions configures a restore.
 type ImportOptions struct {
 	// Inbox is where captures are restored to; empty means the default.
@@ -80,6 +113,9 @@ type ImportOptions struct {
 	// DryRun reports what would happen and writes nothing — no staging
 	// directory, no artifact, not one byte.
 	DryRun bool
+	// Profile is the profile the imported captures belong to; "" leaves them
+	// unprofiled. The archive's own profile is never trusted (R11-12).
+	Profile string
 }
 
 // Imported is one capture that landed (or would have).
@@ -141,7 +177,7 @@ func Import(r io.Reader, opts ImportOptions) (*ImportResult, error) {
 	imp := &importer{opts: opts, inbox: inbox, mode: mode, res: res, seen: map[string]bool{}}
 	defer imp.discard()
 
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(&cappedReader{r: gz, left: maxInflatedBytes})
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -246,6 +282,10 @@ func (im *importer) entry(hdr *tar.Header, tr io.Reader) error {
 		im.skip(name, "unsafe file name")
 		return drain(tr)
 	}
+	if derivedFiles[file] {
+		im.skip(name, "derived file; regenerated locally")
+		return drain(tr)
+	}
 	cur.bytes += hdr.Size
 	if im.opts.DryRun {
 		return cur.inspect(file, tr)
@@ -313,6 +353,11 @@ func (im *importer) finish() error {
 		im.drop(cur, "no readable "+capture.MetaFile)
 		return nil
 	}
+	if cur.dir != "" {
+		if err := im.adoptMeta(cur.dir, meta); err != nil {
+			return err
+		}
+	}
 	total := cur.bytes
 	if cur.dir != "" {
 		if total, err = dirBytes(cur.dir); err != nil {
@@ -342,13 +387,21 @@ func (im *importer) finish() error {
 			im.res.Imported = append(im.res.Imported, entry)
 			return nil
 		}
+		// An overwrite never has a moment with neither copy: the old one is
+		// renamed aside, the new one published, and only then the old one
+		// deleted (R11-11).
+		oldAside := ""
 		if exists && im.mode == CollisionOverwrite && !renamed {
-			if err := os.RemoveAll(dest); err != nil {
+			oldAside = filepath.Join(im.inbox, fmt.Sprintf(".tmp-old-%s-%d", filepath.Base(dest), time.Now().UnixNano()))
+			if err := os.Rename(dest, oldAside); err != nil {
 				return fmt.Errorf("replace %s: %w", dest, err)
 			}
 			entry.Replaced = true
 		}
 		if err := os.Rename(cur.dir, dest); err != nil {
+			if oldAside != "" {
+				_ = os.Rename(oldAside, dest) // put the original back
+			}
 			// Something took the name in the last instant. Ask again —
 			// the answer is different now — rather than fail an import
 			// that has nothing wrong with it.
@@ -359,10 +412,20 @@ func (im *importer) finish() error {
 			}
 			return fmt.Errorf("publish %s: %w", dest, err)
 		}
+		if oldAside != "" {
+			beforeOldRemoved(oldAside)
+			if err := os.RemoveAll(oldAside); err != nil {
+				return fmt.Errorf("remove the replaced %s: %w", oldAside, err)
+			}
+		}
 		im.res.Imported = append(im.res.Imported, entry)
 		return nil
 	}
 }
+
+// beforeOldRemoved runs between publishing an overwrite and deleting the
+// copy it replaced; tests use it to look at that moment.
+var beforeOldRemoved = func(oldPath string) {}
 
 // publishAttempts bounds the re-resolve loop above. Losing the same name
 // three times running is not a race any more, it is a fight.

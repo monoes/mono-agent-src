@@ -175,8 +175,12 @@ func ListenAddr() string {
 // ProbeAddrs lists the HTTP base URLs where an already-running
 // monoagent relay may be found: the env-overridden port when set, otherwise
 // the default port and its 9323 fallback (mirroring extension.Server's bind
-// candidates).
+// candidates). None for a process whose port was refused
+// (extension.PortRefusal).
 func ProbeAddrs() []string {
+	if extension.PortRefusal() != nil {
+		return nil
+	}
 	if p := extension.PortOverride(); p != "" {
 		return []string{"http://127.0.0.1:" + p}
 	}

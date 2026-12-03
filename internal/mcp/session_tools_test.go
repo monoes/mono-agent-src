@@ -13,12 +13,11 @@ import (
 
 // sessionFixture is a master with two children in the default profile and the tokens of their turns.
 type sessionFixture struct {
-	f              *taskFixture
-	store          *coderhost.Store
-	profile        string
-	master, a, b   string
-	tokM, tokA     string
-	callAsAnything func(string, map[string]any) (string, error)
+	f            *taskFixture
+	store        *coderhost.Store
+	profile      string
+	master, a, b string
+	tokM, tokA   string
 }
 
 func newSessionFixture(t *testing.T) *sessionFixture {
@@ -105,7 +104,7 @@ func TestSessionToolsAreServedAndGated(t *testing.T) {
 			found++
 		}
 	}
-	if found != 20 { // the eleven master tools plus session_ask_ancestor, session_reply_ask and the seven session_boss_* tools (ask_ancestor_tool.go, ask_reply_tool.go, boss_tools.go, boss_tools_finish.go, boss_tools_finish_ready.go, boss_tools_strategy.go)
+	if found != 21 { // the eleven master tools plus session_ask_ancestor, session_reply_ask and the eight session_boss_* tools (ask_ancestor_tool.go, ask_reply_tool.go, boss_tools.go, boss_tools_finish.go, boss_tools_finish_ready.go, boss_tools_strategy.go, boss_tools_model.go)
 		t.Fatalf("allTools serves %d session tools", found)
 	}
 }

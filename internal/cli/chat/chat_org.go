@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/a2ui"
 	"github.com/monoes/mono-agent/internal/agentpurposes"
 	"github.com/monoes/mono-agent/internal/agentroster"
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/coderspend"
 	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/jev/jevconf"
 	"github.com/monoes/mono-agent/internal/monomind"
@@ -108,18 +111,21 @@ func readOnlySandbox(st coderStatus, e *monomind.ScanEntry) bool {
 
 // startDynamicOrg wires a conductor into a dynamic-org coder turn: the lead
 // gets the org tools and the org part of its system prompt. It returns a
-// close func that ends every worker (call it before the turn finishes) and
-// the func the lead's own events go through (its file edits take the write
-// lease), or nils with the journal told why the turn runs solo.
-func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, settings coderSettings, st coderStatus, rt monomind.CoderRuntime, t coderTurn, opts *monomind.ExecOptions) (func(), func(monomind.Event)) {
+// close func that ends every worker (call it before the turn finishes), the
+// func the lead's own events go through (its file edits take the write
+// lease) and the func that settles the lead's own cost (call it as the lead's
+// turn ends, before close, and again with last set after the turn's
+// compaction: it then releases the org's database), or nils with the journal
+// told why the turn runs solo.
+func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, settings coderSettings, st coderStatus, rt monomind.CoderRuntime, t coderTurn, opts *monomind.ExecOptions) (func(), func(monomind.Event), func(res *monomind.TurnResult, last bool)) {
 	if reason := orgUnavailableReason(st, rt.ID); reason != "" {
 		journal.notice(noticeOrgUnavailable, reason, chatevents.SeverityWarning)
-		return nil, nil
+		return nil, nil, nil
 	}
 	db, err := cfg.OpenDB()
 	if err != nil {
 		journal.notice(noticeOrgUnavailable, "the agent works alone this turn: "+err.Error(), chatevents.SeverityWarning)
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Workers see the active profile (name, folder, counts, names only); the
 	// lead has it in its own prompt already.
@@ -143,13 +149,13 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	}
 	// The operator's model set per purpose limits every worker's model. It is
 	// read afresh at every spawn decision (the db handle stays open until the
-	// returned close func runs, after the turn), and a store that can't be
+	// returned settle func runs, after the turn), and a store that can't be
 	// read fails closed: no org this turn, no spawn later.
 	purposeStore := agentpurposes.Store{DB: db, ProfileID: cfg.ProfileID()}
 	if _, err := purposeStore.Usable(); err != nil {
 		db.Close()
 		journal.notice(noticeOrgUnavailable, "the agent works alone this turn: the model sets per purpose can't be read: "+err.Error(), chatevents.SeverityWarning)
-		return nil, nil
+		return nil, nil, nil
 	}
 	staffer.PurposesFn = purposeStore.Usable
 	if client, err := jevconf.NewClient(ctx, db.DB, cfg.ProfileID(), "", "", jevconf.DynamicOrg); err == nil {
@@ -161,14 +167,14 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	if isTask && taskExec == nil {
 		db.Close()
 		journal.notice(noticeOrgUnavailable, refuse, chatevents.SeverityWarning)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if isTask {
 		limits.BudgetUSD = pool
 	}
 	base := monomind.ExecOptions{
 		Bin: opts.Bin, Settings: monomind.CoderSettings, MaxTurns: settings.MaxTurns, Timeout: settings.timeout(),
-		EffortFlag: opts.EffortFlag, Env: agentSendEnv(journal, "", ""),
+		StartupTimeout: opts.StartupTimeout, EffortFlag: opts.EffortFlag, Env: agentSendEnv(journal, "", ""),
 	}
 	// Every stored worker id must be known before the first worker is made: a new worker that took the id of a stored
 	// one would be saved over it. A conversation whose ids cannot be read gets no conductor this turn.
@@ -176,7 +182,7 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	if err != nil {
 		db.Close()
 		journal.notice(noticeOrgUnavailable, "the agent works alone this turn: its earlier workers could not be listed: "+err.Error(), chatevents.SeverityWarning)
-		return nil, nil
+		return nil, nil, nil
 	}
 	mission := missionConfig(ctx, db.DB, cfg.ProfileID(), journal.conversationID, t)
 	if mission != nil {
@@ -202,9 +208,10 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 		}},
 		Remember: journal.rememberWorker,
 		Mission:  mission,
-		Missions: missionRun(mission, db.DB, journal.turnID),
+		Missions: withAcceptanceChecks(missionRun(mission, db.DB, journal.turnID), cfg),
 		// nil unless the engine is built with the open-ended mode (merges are then gated)
 		DoomsdayFor: cfg.doomsdayFor(db.DB),
+		UI:          uiConfig(db.DB, cfg.ProfileID(), journal.conversationID),
 	})
 	cond.AddVeterans(journal.veterans())
 	cond.ReserveWorkerIDs(storedIDs) // every stored id, not only the latest ones a turn loads
@@ -215,7 +222,9 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	opts.SystemPrompt += dynorg.LeadPrompt(limits, settings.appAccess()) + dynorg.LeadExtras(settings.OrgRouter)
 	opts.Tools = append(opts.Tools, dynorg.MissionPlanToolSpecs(cond.Mission())...)
 	opts.Tools = append(opts.Tools, dynorg.MissionRunToolSpecs(ctx, cond.Mission())...)
-	opts.SystemPrompt += dynorg.MissionPrompt(cond.Mission())
+	opts.SystemPrompt += missionSystemPrompt(ctx, db.DB, cfg.ProfileID(), journal.conversationID, cond.Mission())
+	opts.Tools = append(opts.Tools, dynorg.UIToolSpecs()...)
+	opts.SystemPrompt += a2ui.PromptSnippet()
 	if cond.Isolated() {
 		opts.Tools = append(opts.Tools, dynorg.MergeToolSpec())
 		opts.SystemPrompt += dynorg.IsolatedLeadPrompt
@@ -226,11 +235,50 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	if controlID.MatchString(journal.turnID) {
 		stopWatch = watchAgentStops(agentControlDir(cfg, journal.turnID), func(id string) { _, _ = cond.Stop(id) })
 	}
+	charged := 0.0 // of the lead's turn, on the mission's meter
 	return func() {
-		stopWatch()
-		cond.Close()
-		db.Close()
-	}, cond.LeadEvent
+			stopWatch()
+			cond.Close()
+		}, cond.LeadEvent, func(res *monomind.TurnResult, last bool) {
+			if last {
+				defer db.Close()
+			}
+			if t.wrapUp { // the wrap-up allowance records and charges this turn (chat_mission_wrapup.go)
+				cond.HaltIfSpent(ctx)
+				return
+			}
+			if owed := leadTurnOwed(db.DB, journal, res, charged); cond.ChargeLeadTurn(context.WithoutCancel(ctx), owed) {
+				charged += owed
+			}
+		}
+}
+
+// leadTurnOwed is what of the lead's turn is not on the mission's meter yet.
+func leadTurnOwed(q coderspend.Querier, journal *turnJournal, res *monomind.TurnResult, charged float64) float64 {
+	if charged > 0 {
+		res = nil // the exec's own figure holds what was charged: only the journal can say what came on top
+	}
+	return leadTurnCost(q, journal, res) - charged
+}
+
+// leadTurnCost is leadTurnFigure's amount: 0 when no cost was reported.
+func leadTurnCost(q coderspend.Querier, journal *turnJournal, res *monomind.TurnResult) float64 {
+	usd, _ := leadTurnFigure(q, journal, res)
+	return usd
+}
+
+// leadTurnFigure is what the lead's turn added: the figure the conversation's spend counts for it (claude reports a
+// resumed session's total, so the exec's own figure holds the earlier turns again, #1744), else, when the journal
+// can't say, what the exec reported. reported is false when neither names a cost.
+func leadTurnFigure(q coderspend.Querier, journal *turnJournal, res *monomind.TurnResult) (usd float64, reported bool) {
+	usd, reported, err := coderspend.LeadTurn(q, journal.profileID, journal.conversationID, journal.turnID)
+	if err == nil && reported {
+		return usd, true
+	}
+	if res != nil && res.HasCostUSD {
+		return res.CostUSD, true
+	}
+	return 0, false
 }
 
 // orgStoredIDs reads the ids of every worker stored for the conversation; tests replace it to inject a read error.
@@ -249,6 +297,7 @@ func (a journalAnswers) Answer(_ context.Context, agentID, questionID string) (s
 // Emit implements dynorg.Emitter: a worker's event, journaled in the
 // lead's turn. Events after the turn finished are dropped.
 func (j *turnJournal) Emit(typ chatevents.EventType, payload any) {
+	warnUnconfinedWorker(os.Stderr, typ, payload)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.finished {

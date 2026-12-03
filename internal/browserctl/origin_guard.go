@@ -125,6 +125,7 @@ func (s *Session) forget(id int) {
 		}
 	}
 	delete(s.state.Loads, key)
+	delete(s.state.Refs, key)
 	_ = s.saveState()
 	if s.tabID == id {
 		s.tabID, s.url, s.blankTab = 0, "", false

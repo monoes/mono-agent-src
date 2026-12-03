@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/capture"
 	"github.com/monoes/mono-agent/internal/extension"
 )
 
@@ -40,7 +41,12 @@ func (d Deps) newCapturePageCmd() *cobra.Command {
 			"the capture envelope (page.mhtml, page.pdf, readable.md, screenshot.png and\n" +
 			"meta.json) into ~/.monomind/inbox/<timestamp>-<slug>/.\n" +
 			"\n" +
-			"With no --tab, the active tab is captured. Formats the page cannot produce\n" +
+			"With no --tab, the active tab is captured. Run by an agent, the browser rules\n" +
+			"apply (`browser permissions`): only a page it may drive is captured, and with no\n" +
+			"--tab the tab its browser commands use, not the one on screen. Secrets are masked\n" +
+			"as in its reads, page.mhtml and page.pdf are left out, and the screenshot is not\n" +
+			"masked.\n" +
+			"Formats the page cannot produce\n" +
 			"are reported as warnings and simply left out of the envelope; the capture\n" +
 			"still lands.",
 		Example: "  monoagentcli capture page\n" +
@@ -62,16 +68,7 @@ func (d Deps) newCapturePageCmd() *cobra.Command {
 				return err
 			}
 
-			bridge := d.Page.Bridge()
-			capturer, ok := bridge.(extension.Capturer)
-			if !ok {
-				return d.AuthConnection("this extension bridge cannot capture pages (%T)%s", bridge, d.Page.Advice)
-			}
-			if err := d.Page.EnsureConnected(bridge, 30*time.Second); err != nil {
-				return d.AuthConnection("%v", err)
-			}
-
-			res, err := capturer.CapturePage(extension.CaptureRequest{
+			request := extension.CaptureRequest{
 				TabID:          tab,
 				Formats:        formats,
 				Selection:      selection,
@@ -83,19 +80,21 @@ func (d Deps) newCapturePageCmd() *cobra.Command {
 				SummaryModel:   sumModel,
 				Timeout:        timeout,
 				Inbox:          expandPath(out),
-			})
-			if err != nil {
-				// A capture that fails with the extension gone is almost
-				// always the extension going away mid-capture (Chrome
-				// suspends an idle service worker), not a bad page — and
-				// the bare timeout that used to come back said nothing
-				// about either. Exit code 4, not 1: this is a connection
-				// failure.
-				if !bridge.IsConnected() {
-					return d.AuthConnection("capturing page: %v\n\nThe browser extension is no longer connected to this process.%s",
-						err, d.Page.LifetimeHint(bridge))
+			}
+			var agent *AgentCapture
+			if d.Page.Agent != nil {
+				if agent, err = d.Page.Agent(cmd); err != nil {
+					return err
 				}
-				return fmt.Errorf("capturing page: %w", err)
+			}
+			var res *capture.Result
+			if agent != nil {
+				defer agent.Close()
+				if res, err = agent.Capture(request); err != nil {
+					return err
+				}
+			} else if res, err = d.captureAsUser(request); err != nil {
+				return err
 			}
 
 			if d.JSONOutput() {
@@ -161,4 +160,31 @@ func (d Deps) normalizeCaptureFormats(formats []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// captureAsUser captures through the profile's bridge, for a person.
+func (d Deps) captureAsUser(request extension.CaptureRequest) (*capture.Result, error) {
+	bridge := d.Page.Bridge()
+	capturer, ok := bridge.(extension.Capturer)
+	if !ok {
+		return nil, d.AuthConnection("this extension bridge cannot capture pages (%T)%s", bridge, d.Page.Advice)
+	}
+	if err := d.Page.EnsureConnected(bridge, 30*time.Second); err != nil {
+		return nil, d.AuthConnection("%v", err)
+	}
+	res, err := capturer.CapturePage(request)
+	if err != nil {
+		// A capture that fails with the extension gone is almost
+		// always the extension going away mid-capture (Chrome
+		// suspends an idle service worker), not a bad page — and
+		// the bare timeout that used to come back said nothing
+		// about either. Exit code 4, not 1: this is a connection
+		// failure.
+		if !bridge.IsConnected() {
+			return nil, d.AuthConnection("capturing page: %v\n\nThe browser extension is no longer connected to this process.%s",
+				err, d.Page.LifetimeHint(bridge))
+		}
+		return nil, fmt.Errorf("capturing page: %w", err)
+	}
+	return res, nil
 }

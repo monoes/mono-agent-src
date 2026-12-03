@@ -123,13 +123,6 @@ func definitionHash(w *Workflow) (string, error) {
 	return snapshotOf(w).hash()
 }
 
-// sameDefinition reports whether a and b have the same definition.
-func sameDefinition(a, b *Workflow) bool {
-	ha, errA := definitionHash(a)
-	hb, errB := definitionHash(b)
-	return errA == nil && errB == nil && ha == hb
-}
-
 // Apply returns a copy of base whose definition (name, description,
 // settings, nodes, connections) is s. Identity, profile and activation stay
 // base's.
@@ -292,12 +285,26 @@ func scanWorkflowVersion(row interface{ Scan(...any) error }) (*WorkflowVersion,
 
 // PruneWorkflowVersions deletes a workflow's versions except the keep newest
 // and any version an unfinished (queued, running or waiting) execution is
-// pinned to. It returns how many versions were deleted.
+// pinned to. It returns how many versions were deleted. A workflow the user
+// approved, or an active one, is pruned only with the user's approval on ctx
+// (ErrApprovedWorkflow).
 func (s *SQLiteWorkflowStore) PruneWorkflowVersions(ctx context.Context, workflowID string, keep int) (int64, error) {
 	if keep < 1 {
 		return 0, fmt.Errorf("prune versions: keep must be at least 1, got %d", keep)
 	}
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("beginning prune of workflow %s: %w", workflowID, err)
+	}
+	defer tx.Rollback()
+	// The write lock first, so no approval lands between the check and the delete.
+	if err := lockPublication(ctx, tx, workflowID); err != nil && !isNoTable(err) {
+		return 0, fmt.Errorf("locking workflow %s: %w", workflowID, err)
+	}
+	if err := refuseVersionPrune(ctx, tx, workflowID); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `
 		DELETE FROM workflow_versions
 		WHERE workflow_id = ?
 		  AND version NOT IN (
@@ -310,7 +317,14 @@ func (s *SQLiteWorkflowStore) PruneWorkflowVersions(ctx context.Context, workflo
 	if err != nil {
 		return 0, fmt.Errorf("pruning versions of workflow %s: %w", workflowID, err)
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("pruning versions of workflow %s: %w", workflowID, err)
+	}
+	return n, nil
 }
 
 // ExecutionWorkflowVersion returns the workflow version an execution was

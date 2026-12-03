@@ -139,7 +139,18 @@ MESSAGES AND LIFECYCLE
   org chat approve|deny <org> <gate-id|request-id|role:action> [-- note]
                                     idempotent ("already": true when resolved
                                     before); refused (exit 3) while the org is
-                                    not running, and nothing is sent
+                                    not running, and nothing is sent. An
+                                    approval is approved only by its request
+                                    id (role:action: deny only); one with no
+                                    id is refused: org approve releases all
+  org pending                       every question, approval and gate the
+                                    folder's orgs wait on you for
+  org approve|deny <org> <role> <action> [--request <id>]
+                                    with --request (a requestId of
+                                    org approvals) only that request, refused
+                                    when it is gone or monomind cannot resolve
+                                    by id; without it every pending request of
+                                    the role and action. approve: you only
   org queued <org>                  messages waiting for the org's next start
                                     (read-only view of monomind's inbox.jsonl)
   org stop|pause|resume <org>
@@ -169,7 +180,7 @@ AUTONOMY
   org autonomy show <org>
   org autonomy set <org> [--level manual|mid|full]
       [--decider model|boss|parent|jev] [--decider-model M] [--decider-runtime R]
-      [--decider-timeout 120] [--decider-threshold 0.8]
+      [--decider-timeout 120] [--decider-threshold 0.8] [--decider-provider P]
       [--policy TEXT | --policy-file F]
       [--tier <class>=routine|consequential|irreversible]... [--clear-tier C]...
       [--on-decider-failure deny|human] [--max-decisions N] [--max-decider-usd X]
@@ -203,7 +214,10 @@ AUTONOMY
   apply). jev needs a TypeSafe key for the profile (vault secret
   "typesafe" or TYPESAFE_API_KEY); choosing it is the opt-in — no
   "jev enable" needed. It sends the org name and goal, requester title,
-  item facts, and the agent-written text (marked untrusted) to TypeSafe. Tiers and
+  item facts, and the agent-written text (marked untrusted) to TypeSafe.
+  --decider-provider P (jev only) asks decision provider P instead
+  (typesafe or one from "jev provider list"; "" = the profile's decider
+  provider, else the machine default); its rows read jev:P/<model>. Tiers and
   routes above never change. decisions shows its confidence and
   probabilities.
 

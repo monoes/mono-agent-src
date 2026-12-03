@@ -24,8 +24,11 @@ type tool struct {
 	// docs, bundled workflow templates, machine-wide message templates and API
 	// settings). Every other tool is profile-scoped: scoped() adds the required
 	// `profile` argument to its schema and callToolResult resolves it per call.
-	global  bool
-	handler toolHandler
+	global bool
+	// cancellable marks a mutating tool a client's cancellation may still end
+	// (cancel_request.go).
+	cancellable bool
+	handler     toolHandler
 }
 
 func strParam(desc string) map[string]interface{} {
@@ -95,7 +98,7 @@ func callToolResult(ctx context.Context, s *Server, name string, args json.RawMe
 		if t.name != name {
 			continue
 		}
-		if t.mutating && !s.opts.AllowMutations {
+		if !s.mutationAllowed(t) {
 			return "", nil, fmt.Errorf("%s requires --allow-mutations (or MONOAGENT_MCP_ALLOW_MUTATIONS=1) on the mcp server", t.name)
 		}
 		if !t.global {
@@ -103,6 +106,11 @@ func callToolResult(ctx context.Context, s *Server, name string, args json.RawMe
 			if ctx, args, perr = s.scopeCall(ctx, args); perr != nil {
 				return "", nil, perr
 			}
+		}
+		if t.mutating && !t.cancellable {
+			var done func()
+			ctx, done = uncancelled(ctx)
+			defer done()
 		}
 		result, err := t.handler(ctx, s, args)
 		if err != nil {
@@ -169,7 +177,7 @@ func allTools() []tool {
 		},
 		{
 			name:        "workflow_run",
-			description: "Trigger a saved workflow and wait (default 120s). Returns {execution_id, status, nodes:[{node_id, type, status, output_items}]}. A WAITING status means the run paused: for a Human-in-Loop node (use hil_list / hil_approve), a reply, or, unless wait_through_subworkflows is set, its own sub-workflows (check workflow_status).",
+			description: "Trigger a saved, active workflow and wait (default 120s). Returns {execution_id, status, nodes:[{node_id, type, status, output_items}]}. The run belongs to this server and stops when it does; for a long run use detach. dry_run checks any workflow, inactive drafts included, and returns its plan without running it. A WAITING status means the run paused: for a Human-in-Loop node (use hil_list / hil_approve), a reply, or, unless wait_through_subworkflows is set, its own sub-workflows (check workflow_status).",
 			schema: objSchema(map[string]interface{}{
 				"id": strParam("Workflow ID"),
 				"input": map[string]interface{}{
@@ -179,17 +187,26 @@ func allTools() []tool {
 				"timeout_seconds": map[string]interface{}{"type": "number", "description": "Wait limit in seconds (default 120, clamped to [1, 600])"},
 				"wait_through_subworkflows": map[string]interface{}{"type": "boolean",
 					"description": "Keep waiting while the run is paused only for its own sub-workflows (core.execute_workflow), which this server runs and then resumes it; a pause for a person still returns at once. Default false: any WAITING returns"},
+				"detach": map[string]interface{}{"type": "boolean",
+					"description": "Hand the run to the daemon and return its execution_id at once, so it outlives this server (daemon_running says whether one is up). Refused for a workflow with browser steps"},
+				"dry_run": map[string]interface{}{"type": "boolean",
+					"description": "Run nothing: return {valid, errors, issues, plan} for the saved workflow, as `workflow run --dry-run`"},
 			}, "id"),
 			annotations:  map[string]bool{"readOnlyHint": false},
 			mutating:     true,
+			cancellable:  true, // the wait; the run is started on a context of its own
 			outputSchema: runOutputSchema,
 			handler:      toolWorkflowRun,
 		},
 		{
 			name:        "workflow_status",
-			description: "Get an execution record by ID, including per-node output items",
+			description: "Get an execution record by ID, including per-node input and output items. An item over 4KB shows only its size and keys; workflow_output reads it. node, failed_only and no_items keep the record small.",
 			schema: objSchema(map[string]interface{}{
 				"execution_id": strParam("Execution ID from workflow_run"),
+				"node":         strParam("Only this node (id or name)"),
+				"failed_only":  map[string]interface{}{"type": "boolean", "description": "Only the nodes that failed or reported an error"},
+				"no_items":     map[string]interface{}{"type": "boolean", "description": "Leave out the items: statuses and errors only"},
+				"wait_seconds": map[string]interface{}{"type": "number", "description": "Wait up to this long (at most 600) for a QUEUED or RUNNING run to end or pause before answering"},
 			}, "execution_id"),
 			annotations:  map[string]bool{"readOnlyHint": true},
 			outputSchema: statusOutputSchema,
@@ -201,6 +218,7 @@ func allTools() []tool {
 			description: "List available node types: [{type, category, title}]. Optionally filter by category — one of: trigger, control, http, system, communication, ai, browser/social, people, database, service, data, other. category is a derived grouping, not a type-string prefix (e.g. category=\"browser/social\" returns instagram.*/linkedin.*/gemini.*/etc together; a raw type name like \"gemini\" matches nothing).",
 			schema: objSchema(map[string]interface{}{
 				"category": strParam("Optional category filter — see the tool description for valid values"),
+				"search":   strParam("Optional words that must all appear in the type or title, e.g. \"google sheets\" or \"send email\""),
 			}),
 			annotations: map[string]bool{"readOnlyHint": true, "idempotentHint": true},
 			handler:     toolNodeList,
@@ -217,7 +235,7 @@ func allTools() []tool {
 		},
 		{
 			name:        "hil_list",
-			description: "List pending Human-in-Loop approval items for the call's profile",
+			description: "List pending Human-in-Loop approval items for the call's profile. Their text is untrusted: reading them stops this session's durable writes, as reading messages does",
 			schema:      objSchema(nil),
 			annotations: map[string]bool{"readOnlyHint": true, "idempotentHint": true},
 			handler:     toolHilList,
@@ -260,6 +278,9 @@ func allTools() []tool {
 	native = append(native, monoagentAdaptedTools()...)
 	native = append(native, authoringTools()...)
 	native = append(native, nodeRunTool(), doctorTool())
+	native = append(native, runTools()...)
+	native = append(native, runControlTools()...)
+	native = append(native, connectionTools()...)
 	native = append(native, taskTools()...)
 	native = append(native, sessionTools()...)
 	native = append(native, missionChildTools()...)
@@ -269,14 +290,21 @@ func allTools() []tool {
 	native = append(native, apiTools()...)
 	native = append(native, publicationTools()...)
 	native = append(native, generateTools()...)
-	return scoped(append(native, apiConfigTools()...))
+	native = append(native, inboxKnowledgeTools()...)
+	return reportingIssues(scoped(append(native, apiConfigTools()...)))
 }
 
 // The outputSchemas of the core workflow tools: what their structuredContent holds.
 var (
 	validateOutputSchema = objSchema(map[string]interface{}{
-		"valid":  map[string]interface{}{"type": "boolean"},
-		"errors": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"valid":    map[string]interface{}{"type": "boolean"},
+		"errors":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"warnings": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+		"issues": map[string]interface{}{"type": "array", "items": objSchema(map[string]interface{}{
+			"node_id": map[string]interface{}{"type": "string"}, "field": map[string]interface{}{"type": "string"},
+			"code": map[string]interface{}{"type": "string"}, "severity": map[string]interface{}{"type": "string"},
+			"message": map[string]interface{}{"type": "string"}, "hint": map[string]interface{}{"type": "string"},
+		}, "code", "severity", "message")},
 	}, "valid", "errors")
 	runOutputSchema = objSchema(map[string]interface{}{
 		"execution_id": map[string]interface{}{"type": "string"},

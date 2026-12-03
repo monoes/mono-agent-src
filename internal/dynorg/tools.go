@@ -155,8 +155,14 @@ func (c *Conductor) Handle(ctx context.Context, name string, args json.RawMessag
 // the lead let spawn (parent), which has org_spawn, org_wait and
 // org_message for its own sub-workers only.
 func (c *Conductor) handle(ctx context.Context, parent *worker, name string, args json.RawMessage) (string, error) {
+	if name == ToolUIRender {
+		return c.uiRender(ctx, parent, args)
+	}
 	if parent != nil && name != ToolSpawn && name != ToolWait && name != ToolMessage {
 		return "", fmt.Errorf("unknown org tool %q", name)
+	}
+	if err := c.refusePaidWork(ctx, name); err != nil {
+		return "", err
 	}
 	switch name {
 	case ToolRoster:
@@ -166,7 +172,12 @@ func (c *Conductor) handle(ctx context.Context, parent *worker, name string, arg
 		_ = json.Unmarshal(orEmpty(args), &a)
 		v := c.Roster()
 		if strings.TrimSpace(a.Brief) != "" {
-			v.Suggested = c.suggestTeam(ctx, a.Brief)
+			// The suggestion can cost a chooser call: a spent mission gets the roster without it.
+			if err := c.refuseIfSpent(ctx, ToolRoster+" with a brief"); err != nil {
+				v.SuggestedNote = err.Error()
+			} else {
+				v.Suggested = c.suggestTeam(ctx, a.Brief)
+			}
 		}
 		return marshal(v)
 	case ToolSpawn:
@@ -245,6 +256,8 @@ func (c *Conductor) handle(ctx context.Context, parent *worker, name string, arg
 	// --- mission execution tools (mission_exec_tools.go) ---
 	case ToolMissionNext, ToolMissionAssign, ToolMissionReport:
 		return c.handleMissionExec(ctx, name, args)
+	case ToolMissionTaskFinish:
+		return c.handleMissionTaskFinish(ctx, args)
 	// --- end of mission execution tools ---
 	// --- mission verification and closing tools (mission_verify.go, mission_final.go) ---
 	case ToolMissionVerify:
@@ -269,7 +282,8 @@ func (c *Conductor) handle(ctx context.Context, parent *worker, name string, arg
 		}
 		return marshal(res)
 	// --- mission planning tools (mission_tools_plan.go) ---
-	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus:
+	case ToolMissionPropose, ToolMissionPlan, ToolMissionAddTasks, ToolMissionSplit, ToolMissionStatus, ToolMissionReplan, ToolMissionGoalPropose, ToolMissionGoalStatus,
+		ToolMissionTaskDropPropose:
 		return c.handleMission(ctx, name, args)
 	}
 	return "", fmt.Errorf("unknown org tool %q", name)
@@ -289,6 +303,8 @@ type RosterView struct {
 	Agents     map[string][]AgentInfo `json:"registry_agents,omitempty"`
 	ModelHints []ModelHint            `json:"model_hints"`
 	Suggested  []SuggestedWorker      `json:"suggested_team,omitempty"`
+	// SuggestedNote says why no team was suggested for the brief.
+	SuggestedNote string `json:"suggested_team_note,omitempty"`
 }
 
 // Roster describes what the lead can staff with, and the workers so far.

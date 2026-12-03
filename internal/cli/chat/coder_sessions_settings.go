@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,7 +37,7 @@ type sessionSettingsView struct {
 	// MissionDirections is K as the cap reads it: Effective (not set or 0 is the default of 3) and whether the
 	// operator chose it (Explicit; an explicit 0 counts).
 	MissionDirections missionDirectionsView `json:"missionDirections"`
-	// Checkin is set for a master: how many check-in turns ran in a row with no message
+	// Checkin is set for a master and for a solo lead of an open mission: how many check-in turns ran in a row with no message
 	// from a person between them, against its limit. Waiting says the scheduler would check
 	// in (it is unattended and has children) but has reached the limit, so it waits until
 	// someone writes to the master.
@@ -99,7 +100,7 @@ func sessionSettingsFrom(cfg *Deps, profileID string, conv ai.Conversation, chan
 			"checkin_triggers": coderhost.CheckinEvents, "mesh_accept": coderhost.MeshAccepts,
 		},
 	}
-	display, _ := chatDisplayTitle(db.DB, profileID, conv.ID) // unreadable: no default shown
+	display, _ := chatOwnTitle(db.DB, profileID, conv.ID) // unreadable: no default shown
 	v.DefaultAlias = coderhost.AliasFromTitle(display)
 	v.MissionDirections = missionDirectionsView{Effective: settings.EffectiveMissionDirections(), Explicit: settings.MissionDirectionsExplicit()}
 	v.ChatMode = chatModeOf(context.Background(), db.DB, profileID, conv, settings.ChatMode)
@@ -109,10 +110,11 @@ func sessionSettingsFrom(cfg *Deps, profileID string, conv ai.Conversation, chan
 	} else if ok {
 		v.Role, v.Unattended = x.Role, x.Unattended
 	}
-	if v.Role == "master" {
+	if lead := (v.Role == "solo" || v.Role == "child") && v.Mission.SessionID != 0; v.Role == "master" || lead {
 		if streak, _, _, err := cs.CheckinStreak(profileID, conv.ID); err == nil {
 			// Waiting is what the scheduler would do: no check-in for a master that is not unattended or has
-			// no running child, and none past the limit.
+			// no running child (a lead: no open mission), and none past the limit the host applies now
+			// (EffectiveCheckinLimit: below the boss of an open-ended run, the run's), or at all while stop says why.
 			children := 0
 			if all, err := cs.ListSessions(profileID); err == nil {
 				for _, x := range all {
@@ -121,7 +123,8 @@ func sessionSettingsFrom(cfg *Deps, profileID string, conv ai.Conversation, chan
 					}
 				}
 			}
-			v.Checkin = &checkinView{Streak: streak, Limit: settings.CheckinLimit, Waiting: v.Unattended && children > 0 && streak >= settings.CheckinLimit}
+			limit, stop := cs.EffectiveCheckinLimit(profileID, conv.ID, settings)
+			v.Checkin = &checkinView{Streak: streak, Limit: limit, Waiting: v.Unattended && (children > 0 || lead) && (stop != "" || streak >= limit)}
 		}
 	}
 	return v, nil
@@ -210,6 +213,16 @@ func newCoderSessionsSettingsSetCmd(cfg *Deps) *cobra.Command {
 					return err
 				}
 				changed = keys
+				if st, gerr := cs.GetSettings(profileID, args[0]); gerr == nil && (st.ChatMode == coderhost.ChatModeMission || st.ChatMode == coderhost.ChatModeOpen) {
+					switched, err := ensureDynamicOrgForMission(cfg, args[0])
+					if err != nil {
+						db.Close()
+						return err
+					}
+					if switched {
+						fmt.Fprintln(cmd.ErrOrStderr(), dynamicOrgNotice)
+					}
+				}
 			}
 			if role != "" {
 				if parent != "" {

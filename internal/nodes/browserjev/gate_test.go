@@ -346,3 +346,34 @@ func TestMarkAICallerMarksAnUnapprovedRunsChild(t *testing.T) {
 		})
 	}
 }
+
+// An approved submit that may have gone through ends the run saying so; a new
+// attempt of the page gets its own item, and waits.
+func TestAMaybeSentSubmitEndsTheRunAndHoldsTheNewAttempt(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		g := &maybeGuard{fakeGuard: &fakeGuard{decisions: []string{"approved"}}, again: again}
+		g.blocked = []blockedSubmit{{Seq: 1, URL: "https://shop.example.com/"}}
+		end, err := settleSubmits(context.Background(), g, caller{})
+		want, id := "blocked", "hil-1"
+		if again {
+			want = "awaiting_approval"
+		}
+		if err != nil || end == nil || end.status != want || end.hilID != id || len(g.asked) != map[bool]int{false: 1, true: 2}[again] ||
+			!strings.Contains(end.reason, "may have been sent") {
+			t.Errorf("again=%v: %+v %v, asked %d", again, end, err, len(g.asked))
+		}
+	}
+}
+
+// maybeGuard's submit may have gone through; with again, the page tries anew.
+type maybeGuard struct {
+	*fakeGuard
+	again bool
+}
+
+func (g *maybeGuard) Submit(_ context.Context, b blockedSubmit, _ string) error {
+	if g.again {
+		g.blocked = []blockedSubmit{{Seq: b.Seq + 1, URL: b.URL}}
+	}
+	return fmt.Errorf("repeat the held submit: %w", &browserctl.MaybeSentError{Why: "test"})
+}

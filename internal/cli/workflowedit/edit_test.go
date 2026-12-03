@@ -55,6 +55,24 @@ func TestSaveCreatesAndEdits(t *testing.T) {
 	}
 }
 
+// save refuses a structurally invalid document (duplicate node ids, an empty
+// node type, a dangling edge) instead of persisting it.
+func TestSaveRejectsInvalidStructure(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	cfg := newTestDB(t, "")
+	for name, doc := range map[string]string{
+		"empty type":    `{"id":"wf-bad","name":"b","nodes":[{"id":"n1","node_type":"","config":{}}]}`,
+		"duplicate ids": `{"id":"wf-bad","name":"b","nodes":[{"id":"n1","node_type":"trigger.manual","config":{}},{"id":"n1","node_type":"core.set","config":{}}]}`,
+		"dangling edge": `{"id":"wf-bad","name":"b","nodes":[{"id":"n1","node_type":"trigger.manual","config":{}}],"connections":[{"id":"c1","source_node_id":"n1","target_node_id":"gone"}]}`,
+	} {
+		if out, err := run(t, cfg, doc, "save"); err == nil {
+			t.Errorf("%s: save accepted the document: %q", name, out)
+		}
+	}
+}
+
 // save takes the workflow-file shape `workflow import` and examples/ use
 // (type, position {x,y}, source/target) as well as the `workflow get` one.
 func TestSaveAcceptsWorkflowFileShape(t *testing.T) {
@@ -131,7 +149,7 @@ func TestNodeAndConnectionEdits(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(out), &conn) != nil {
 		t.Fatalf("connect = %q, %v", out, err)
 	}
-	if out, err = run(t, cfg, "", "disconnect", "wf-e", conn.ID); err != nil || out != "Connection "+conn.ID+" removed.\n" {
+	if out, err = run(t, cfg, "", "disconnect", "wf-e", conn.ID); err != nil || !strings.Contains(out, `"removed":true`) || !strings.Contains(out, conn.ID) {
 		t.Fatalf("disconnect = %q, %v", out, err)
 	}
 }
@@ -154,9 +172,11 @@ func TestEditErrors(t *testing.T) {
 		{[]string{"node", "remove", "wf-e", "nope"}, 2},
 		{[]string{"connect", "nope", "--from", "a", "--to", "b"}, 2},
 		{[]string{"disconnect", "nope", "c1"}, 2},
-		// Not one of the CLI's exit-code errors: exit 1, as before.
-		{[]string{"node", "add", "wf-e", "--type", "core.set", "--name", "x", "--config", "{"}, 1},
-		{[]string{"disconnect", "wf-e", "nope"}, 1},
+		{[]string{"node", "add", "wf-e", "--type", "core.set", "--name", "x", "--config", "{"}, 3},
+		{[]string{"disconnect", "wf-e", "nope"}, 2},
+		// connect names nodes that exist in the workflow.
+		{[]string{"connect", "wf-e", "--from", "n1", "--to", "ghost"}, 2},
+		{[]string{"connect", "wf-e", "--from", "ghost", "--to", "n1"}, 2},
 	} {
 		if err := execute(cfg, "", tc.args...); exitCode(err) != tc.code {
 			t.Errorf("%v: exit %d (%v), want %d", tc.args, exitCode(err), err, tc.code)

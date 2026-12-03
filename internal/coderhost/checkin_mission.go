@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/monoes/mono-agent/internal/missionpursuit"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -32,6 +33,10 @@ type missionFact struct {
 	// verified=1 after the operator closes it, so Done and Verified overlap and must not be summed). It is
 	// not part of the digest or of the change signal.
 	Open int `json:"-"`
+	// Held is the work that would be open but waits, directly or through other tasks, on a blocked task
+	// (missionpursuit.HeldByBlockedCTE); FirstBlocked is the lowest id of a blocked task. Neither is part of the digest.
+	Held         int   `json:"-"`
+	FirstBlocked int64 `json:"-"`
 	// Pursuing: the person started the mission's pursuit. The pursuit loop is then the only thing that wakes the lead, so
 	// open() is false. Not part of the digest.
 	Pursuing bool `json:"-"`
@@ -97,8 +102,8 @@ func (h *Host) missionSince(profileID, conversationID string, was *missionFact) 
 	if err != nil {
 		return nil, false
 	}
-	rows, err := db.Query(`SELECT status, blocked, verified, COUNT(*) FROM tasks WHERE session_id = ? AND status <> 'archived' AND kind <> 'epic'
-		GROUP BY status, blocked, verified`, id)
+	rows, err := db.Query(missionpursuit.HeldByBlockedCTE+`SELECT status, blocked, verified, `+missionpursuit.HeldByBlockedCol+`, COUNT(*)
+		FROM tasks WHERE session_id = ? AND status <> 'archived' AND kind <> 'epic' GROUP BY 1, 2, 3, 4`, id, id)
 	if err != nil {
 		return nil, false
 	}
@@ -111,8 +116,8 @@ func (h *Host) missionSince(profileID, conversationID string, was *missionFact) 
 	}
 	for rows.Next() {
 		var st string
-		var blocked, verified, n int
-		if err := rows.Scan(&st, &blocked, &verified, &n); err != nil {
+		var blocked, verified, held, n int
+		if err := rows.Scan(&st, &blocked, &verified, &held, &n); err != nil {
 			return nil, false
 		}
 		f.Total += n
@@ -122,20 +127,31 @@ func (h *Host) missionSince(profileID, conversationID string, was *missionFact) 
 		if verified == 1 {
 			f.Verified += n
 		}
+		open := false
 		switch tasks.Status(st) {
 		case tasks.StatusDone:
 			f.Done += n
 		case tasks.StatusReview:
 			f.Review += n
-			if verified == 0 && blocked == 0 {
-				f.Open += n // handed back, nobody has passed it yet
-			}
+			open = verified == 0 && blocked == 0 // handed back, nobody has passed it yet
 		case tasks.StatusInbox, tasks.StatusReady, tasks.StatusInProgress:
+			open = blocked == 0
+		}
+		switch {
+		case open && held != 0:
+			f.Held += n // it waits on a blocked task: nothing the lead does starts it
+		case open:
 			f.Open += n
 		}
 	}
 	if rows.Err() != nil {
 		return nil, false
+	}
+	if f.Blocked > 0 {
+		if err := db.QueryRow(`SELECT COALESCE(MIN(id), 0) FROM tasks WHERE session_id = ? AND blocked = 1 AND status NOT IN ('done', 'archived') AND kind <> 'epic'`,
+			id).Scan(&f.FirstBlocked); err != nil {
+			return nil, false
+		}
 	}
 	cc, err := h.Store.ChildCounts(profileID, id)
 	if err != nil {
@@ -186,6 +202,9 @@ func waitingLine(m *missionFact) string {
 		return "Waiting: the mission is paused; only the operator resumes it.\n"
 	case m.State != string(tasks.SessionRunning) || m.Open > 0 || m.Total == 0:
 		return ""
+	case m.Blocked > 0 && m.FirstBlocked > 0:
+		return fmt.Sprintf("Waiting for the person: task #%d is blocked (%d blocked task(s) wait for the operator, %d task(s) wait on them). "+
+			"You may propose to drop or replace a blocked task (mission_task_drop_propose); only the person approves it.\n", m.FirstBlocked, m.Blocked, m.Held)
 	case m.Blocked > 0:
 		return fmt.Sprintf("Waiting: nothing is open for you; %d blocked task(s) wait for the operator.\n", m.Blocked)
 	}
@@ -231,7 +250,8 @@ func (h *Host) liveChildren(profileID, conversationID string) (int, error) {
 // checkinTargetStillValid is the one rule for who may be checked in on, used when a check-in is looked at,
 // when it is about to be queued and when it is about to run. It returns why not, or "". The session
 // must be unattended and not a child; with live children it must be a master; with none (a lead) its
-// conversation must be bound to a RUNNING task session with open work.
+// conversation must be bound to a RUNNING task session with open work. Either way its mission must have budget
+// left (wrapUpKept).
 func (h *Host) checkinTargetStillValid(x Session, liveChildren int) string {
 	switch {
 	case h.conversationPursuing(x.ProfileID, x.ConversationID):
@@ -247,5 +267,5 @@ func (h *Host) checkinTargetStillValid(x Session, liveChildren int) string {
 	case !h.leadWithOpenWork(x.ProfileID, x.ConversationID):
 		return "the session has no running mission with open work"
 	}
-	return ""
+	return h.wrapUpKept(x.ProfileID, x.ConversationID)
 }

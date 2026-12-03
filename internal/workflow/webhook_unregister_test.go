@@ -11,7 +11,8 @@ func cliEngineOver(t *testing.T, store *SQLiteWorkflowStore) *WorkflowEngine {
 	t.Helper()
 	eng := newTestEngine(t, store, NewNodeTypeRegistry())
 	eng.triggerMgr.SetAppWebhooks(store.RawDB(), func(_ context.Context, profile, id string) (map[string]interface{}, error) {
-		return map[string]interface{}{"access_token": "tok-" + id + "-" + profile}, nil
+		// The registrar's own connection: the workflows here are unapproved.
+		return map[string]interface{}{"access_token": "tok-" + id + "-" + profile, "credential_platform": "typeform-test"}, nil
 	})
 	return eng
 }
@@ -72,7 +73,7 @@ func TestCLIDeleteUnregistersStoredAppWebhook(t *testing.T) {
 	daemonRegistered(t, ctx, store, vendor)
 
 	eng := cliEngineOver(t, store)
-	if err := eng.DeleteWorkflow(ctx, "wf-tf"); err != nil {
+	if err := eng.DeleteWorkflow(WithApproval(ctx), "wf-tf"); err != nil {
 		t.Fatal(err)
 	}
 	if vendor.count("DELETE /forms/F1/webhooks/monoagent-tf") != 1 {

@@ -25,6 +25,10 @@ type TurnResult struct {
 	HasInputTokens  bool
 	HasOutputTokens bool
 	HasCostUSD      bool
+	// ModelUsage is the last result event's per-model counters, nil when it had none (or no result came).
+	ModelUsage map[string]ModelUsage
+	// CostWhole: nothing is to be subtracted from CostUSD (see CostFields).
+	CostWhole bool
 	// Sandbox is the start event's sandbox report, and SandboxStatus the
 	// verdict (SandboxStatus* constants); "" when the turn asked for none.
 	Sandbox       SandboxFields
@@ -63,6 +67,7 @@ type TurnResult struct {
 // it already imports monomind for TurnResult/Event, so monomind importing
 // chatevents back would cycle).
 func ApplyEventToResult(res *TurnResult, ev Event) {
+	res.CostWhole = res.CostWhole || ev.CostWhole
 	switch ev.Type {
 	case EventSession:
 		if ev.SessionID != "" {
@@ -112,6 +117,7 @@ func ApplyEventToResult(res *TurnResult, ev Event) {
 			res.StopReason = ev.StopReason
 		}
 		applyUsage(res, ev)
+		res.ModelUsage = ev.ModelUsage // this result's only: never an earlier one's beside its cost
 		// A result explicitly marked is_error is a failure even when the
 		// process later exits 0 and still sends done — e.g. the runtime
 		// reported the model's answer as an error result but terminated
@@ -140,10 +146,11 @@ func ApplyEventToResult(res *TurnResult, ev Event) {
 		// about non-fatal errors as they stream by still see them; only a
 		// fatal error (or a later done/process exit with no success
 		// signal) should surface as the turn's terminal res.Err.
+		msg := withStartupHint(ev.ErrMessage)
 		if ev.Fatal {
-			res.Err = &ProtocolError{Code: ev.Code, Message: ev.ErrMessage, Fatal: ev.Fatal}
+			res.Err = &ProtocolError{Code: ev.Code, Message: msg, Fatal: ev.Fatal}
 		} else {
-			res.warning = &ProtocolError{Code: ev.Code, Message: ev.ErrMessage}
+			res.warning = &ProtocolError{Code: ev.Code, Message: msg}
 		}
 	case EventDone:
 		res.SawDone = true

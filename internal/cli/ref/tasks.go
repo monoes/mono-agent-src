@@ -69,7 +69,7 @@ WHO MAY DO WHAT
   agents deny, session approve, session resume, session close, session retire-worker, session archive, session archive --cascade, session budget, session reservation resolve,
   session goal set, session goal confirm, session goal answer, session pursuit allow-unconfined-checks, session pursuit begin, session pursuit start, session pursuit pause, session pursuit resume,
   session person inbox, session person full, session person approve, session person deny, session person ask,
-  session person answer-ask,
+  session person answer-ask, session person drop, session person keep,
   undepend, os install and os uninstall are the operator's: they answer an agent
   with exit 3 and the code operator_only (board and approve unless delegated, see
   below). board shows the Inbox, so an agent uses "task list". os install and
@@ -148,7 +148,8 @@ WHO MAY DO WHAT
   declared files themselves come from the planner's notes and are self-asserted.
   MISSIONS. A coder chat's lead runs a session with the mission tools (a send confirmed with
   coder sessions send --mission, operator only; an open session of the conversation implies it): mission_plan, mission_add_tasks,
-  mission_split, mission_status, mission_replan, and once a session exists mission_next, mission_assign,
+  mission_split, mission_status, mission_replan, mission_task_drop_propose (asks the person to drop or replace a
+  blocked task: session person drop / keep answer it), and once a session exists mission_next, mission_assign,
   mission_report, mission_verify (another agent, read only, another model when ready, records its own
   verdict) and mission_finish (integration check, writer merges, final report; it PROPOSES the close
   only when every task is done or verified: the session stays running until the operator closes it). The lead reaches only the session of its own conversation.
@@ -276,9 +277,9 @@ JSON
     {"profile","created","task"}        add
     {"profile","task","events"}         show
     {"profile","session"}               session new, session approve, session pause, session resume, session stop, session close, session retire-worker, session archive, session budget, session reservation resolve
-    {"profile","sessions","over_committed"}  session list (over_committed: the sessions committed past their budget, [] when none)
+    {"profile","sessions","over_committed","wrap_ups"}  session list (over_committed: the sessions committed past their budget, [] when none; wrap_ups: the wrap-up allowance of each spent mission, [] when none)
     [session...]                        session tree (roots, each with "children"; a session also has parent_session_id, kind, depth, approval_basis)
-    {"profile","session","events","over_committed"}  session show (over_committed: {over, session_id, by_session_id, budget_usd, committed_usd, over_by_usd, ...}, always present)
+    {"profile","session","events","over_committed","wrap_up"}  session show (over_committed: {over, session_id, by_session_id, budget_usd, committed_usd, over_by_usd, ...}, always present; wrap_up: {session_id, allowance_usd, spent_usd, held_usd, left_usd, hand_back} of a spent mission, else null)
     {"profile","session","tasks"}       session plan
     {"profile","session","task"}        next --session
     {"profile","session_id","tasks"}    list --session

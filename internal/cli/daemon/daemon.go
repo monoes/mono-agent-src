@@ -21,6 +21,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/orgenv"
 	"github.com/monoes/mono-agent/internal/cli/orgsvc"
 	"github.com/monoes/mono-agent/internal/daemonhb"
+	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/httpapi"
 	"github.com/monoes/mono-agent/internal/scheduler"
 	"github.com/monoes/mono-agent/internal/shellpath"
@@ -247,6 +248,9 @@ func NewCommand(d Deps) *cobra.Command {
 // them (engine, db, scheduler), and the bridge fits that same pattern rather
 // than inventing a second shutdown path.
 func startDaemonBridge(ctx context.Context, d Deps) (addr string, closeFn func(), err error) {
+	if err := extension.PortRefusal(); err != nil {
+		return "", func() {}, err // the daemon warns and runs without a bridge
+	}
 	if st, base, ok := bridge.FindRunning(context.Background(), d.ProbeAddrs()); ok {
 		return bridge.Addr(st, base), func() {}, nil
 	}

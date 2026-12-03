@@ -31,8 +31,30 @@ const (
 // fillTimeout covers the bridge's own form.fill wait (three minutes).
 const fillTimeout = 4 * time.Minute
 
+// FillGuardExtension is the first extension that can fill without delivering
+// a line break or choosing a submit-like option.
+const FillGuardExtension = "1.14.0"
+
+// ErrFillNeedsUpdate is a fill on a gated page through an older extension.
+var ErrFillNeedsUpdate = fmt.Errorf("%w: filling a form on this site needs MonoAgent Bridge %s or newer, which keeps line breaks and submit-like dropdown choices out of the page: update the extension, or reload it from the browser's extensions page", ErrNotSent, FillGuardExtension)
+
+// fillGuarded reports whether a fill here must be the guarded one, and fails
+// when the browser's extension cannot do that.
+func (s *Session) fillGuarded() (bool, error) {
+	if !s.Gated() {
+		return false, nil
+	}
+	if extension.OlderThan(s.info.Version, FillGuardExtension) {
+		return true, ErrFillNeedsUpdate
+	}
+	return true, nil
+}
+
 // FillResult is what the extension did.
 type FillResult struct {
+	// Held counts the dropdowns left alone because the answer was an option a
+	// click would be held for.
+	Held      int      `json:"held,omitempty"`
 	Filled    int      `json:"filled"`
 	Attached  int      `json:"attached"`
 	Found     int      `json:"found"`
@@ -59,6 +81,13 @@ func (s *Session) Fill(what string, generate bool) (FillResult, error) {
 	if generate {
 		params["generate"] = true
 	}
+	guarded, err := s.fillGuarded()
+	if err != nil {
+		return FillResult{}, err
+	}
+	if guarded {
+		params["guarded"] = true
+	}
 	var out FillResult
 	if err := s.Call(extension.CmdFormRun, params, fillTimeout, &out); err != nil {
 		return FillResult{}, err
@@ -84,6 +113,10 @@ func fillSummary(what string, generate bool) FormSummary {
 // HoldFill records a fill that waits for approval as a Human-in-Loop item and
 // returns it as an *AwaitingApproval.
 func (s *Session) HoldFill(ctx context.Context, db *sql.DB, what string, generate bool) (*AwaitingApproval, error) {
+	// Not asked for when it could not be done.
+	if _, err := s.fillGuarded(); err != nil {
+		return nil, err
+	}
 	it, err := CreateSubmitItem(ctx, db, SubmitRequest{
 		Profile: s.profile, URL: s.url, Form: fillSummary(what, generate), Via: ViaFill, TabID: s.tabID,
 		Instance: s.info.Instance, Digest: FillDigest(s.profile, s.url, what, generate),

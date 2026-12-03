@@ -70,13 +70,16 @@ var turnEntryTable = map[string]map[string]string{
 		"internal/coderhost/ask_ancestor.go":        "an ask to a lead: a host channel, run only as the host launches it",
 		"internal/coderhost/ask_reply.go":           "the reply to an ask: a host channel",
 		"internal/coderhost/checkin.go":             "a check-in: a host channel",
+		"internal/coderhost/checkin_boss.go":        "the boss's wake: a check-in (checkin- turn id, no issuer), queued only for the boss of a running run and run only as the host launches it, after the run state and the run's budget are read again (bossWakeStillAllowed)",
 		"internal/coderhost/children_control.go":    "a master's send to its child: a host channel (a master's descendants only)",
 		"internal/coderhost/children.go":            "a master's first message to a new child: a host channel",
 		"internal/coderhost/concurrency.go":         "the host's per-chat concurrency",
 		"internal/coderhost/host.go":                "the host loop that launches the turns",
 		"internal/coderhost/missionconfirm.go":      "the mission confirmation: a send marker, not a producer",
+		"internal/coderhost/mission_continue.go":    "the lead's next turn after the operator's own approve or resume: refuses a boss's conversation (BossFrontDesk)",
 		"internal/coderhost/parked_deliver.go":      "an answer to a parked question: a host channel",
 		"internal/coderhost/person_plan.go":         "the person's words about a plan: a host channel (the user's CLI verbs)",
+		"internal/coderhost/person_blocked.go":      "the person's answer to a lead's proposal to drop a blocked task: a host channel (the user's CLI verbs drop and keep)",
 		"internal/coderhost/pursuit_check_wake.go":  "the accept wake: a host channel like the pursuit's wake-up (pursuit-accept- turn id, no issuer), queued only for the lead of a mission whose pursuit the person started, after the person's own answers accepted a check, and runs only as the host launches it, after its run state, away limits and the accepted check are read again",
 		"internal/coderhost/pursuit_wake.go":        "the pursuit loop's wake-up: a host channel like a check-in (pursuit- turn id, no issuer), queued only for the lead of a mission whose pursuit the person started and runs only as the host launches it, after its run state and away limits are read again",
 		"internal/coderhost/sessionspawn.go":        "a lead's first message to a spawned session: a host channel",
@@ -110,15 +113,16 @@ func TestEveryEntryThatCanStartATurnIsInTheTable(t *testing.T) {
 	}
 }
 
-// Who may call the bounded send: only enqueueBounded calls EnqueueSendBounded, and enqueueBounded is called only by the steer and
-// the first turn, each of which asks requireUser (the user's own gate) in the same function.
+// Who may call the bounded send: only enqueueBounded calls EnqueueSendBounded, only queueBossTurn calls enqueueBounded (it also writes
+// the operator's confirmation), and queueBossTurn is called only by the steer and the first turn, each of which asks requireUser (the
+// user's own gate) in the same function.
 func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 	files := treeFiles(t)
 	fset := token.NewFileSet()
-	callers := map[string]map[string]bool{"EnqueueSendBounded": {}, "enqueueBounded": {}}
+	callers := map[string]map[string]bool{"EnqueueSendBounded": {}, "enqueueBounded": {}, "queueBossTurn": {}}
 	asksUser := map[string]bool{}
 	for name, src := range files {
-		if !strings.Contains(src, "EnqueueSendBounded") && !strings.Contains(src, "enqueueBounded") {
+		if !strings.Contains(src, "EnqueueSendBounded") && !strings.Contains(src, "enqueueBounded") && !strings.Contains(src, "queueBossTurn") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, src, 0)
@@ -144,8 +148,8 @@ func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 				}
 				return true
 			})
-			for _, fnName := range []string{"EnqueueSendBounded", "enqueueBounded"} {
-				if has[fnName] && !(fd.Name.Name == "enqueueBounded" && fnName == "enqueueBounded") && name != "internal/coderhost/send_bounded.go" {
+			for _, fnName := range []string{"EnqueueSendBounded", "enqueueBounded", "queueBossTurn"} {
+				if has[fnName] && !(fd.Name.Name == fnName) && name != "internal/coderhost/send_bounded.go" {
 					callers[fnName][name+":"+fd.Name.Name] = true
 					if has["requireUser"] {
 						asksUser[name+":"+fd.Name.Name] = true
@@ -157,9 +161,12 @@ func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 	if got := keys(callers["EnqueueSendBounded"]); strings.Join(got, ",") != "internal/cli/chat/coder_boss_guard.go:enqueueBounded" {
 		t.Errorf("EnqueueSendBounded is called by %v", got)
 	}
+	if got := keys(callers["enqueueBounded"]); strings.Join(got, ",") != "internal/cli/chat/coder_boss_guard.go:queueBossTurn" {
+		t.Errorf("enqueueBounded is called by %v", got)
+	}
 	want := []string{"internal/cli/chat/coder_boss_first.go:QueueBossFirstTurn", "internal/cli/chat/coder_sessions_steer.go:newCoderSessionsSteerCmd"}
-	if got := keys(callers["enqueueBounded"]); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("enqueueBounded is called by %v, want %v", got, want)
+	if got := keys(callers["queueBossTurn"]); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("queueBossTurn is called by %v, want %v", got, want)
 	}
 	for _, c := range want {
 		if !asksUser[c] {

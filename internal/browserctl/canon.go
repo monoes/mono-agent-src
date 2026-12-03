@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/idna"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // Host canonical forms (plan C9 item 2). A site rule and a page are
@@ -25,7 +27,8 @@ import (
 // differently from us (a non-ASCII name IDNA rejects, a number that is no
 // IPv4 address): it matches no rule and an agent is refused it.
 func asciiHost(host string) (string, bool) {
-	h := strings.ToLower(strings.TrimSpace(host))
+	// ASCII case only: IDNA maps the rest as the browser does (U+0130 is not "i").
+	h := credhttp.LowerHost(strings.TrimSpace(host))
 	if h == "" {
 		return "", false
 	}
@@ -61,6 +64,11 @@ func canonHost(host string) (string, bool) {
 	h, ok := asciiHost(host)
 	return strings.TrimRight(h, "."), ok
 }
+
+// CanonicalHost is host in the form the browser resolves it and rules match
+// on (asciiHost, trailing dots trimmed); ok is false for a name the browser
+// could read differently.
+func CanonicalHost(host string) (string, bool) { return canonHost(host) }
 
 // canonOrigin is u's origin in matching form: scheme://canonHost[:port],
 // the scheme's default port dropped.

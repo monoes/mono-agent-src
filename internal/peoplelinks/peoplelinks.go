@@ -23,8 +23,8 @@ import (
 	"github.com/monoes/mono-agent/internal/storage"
 )
 
-// DefaultLimit caps the pairs one run considers (plan: 200 per run).
-const DefaultLimit = 200
+// DefaultLimit caps the pairs one run considers (50 per run: each pair is one paid Jev request).
+const DefaultLimit = 50
 
 // MaxBioChars caps the bio sent to Jev (runes).
 const MaxBioChars = 1000
@@ -54,7 +54,7 @@ type Person struct {
 	ContactDetails   string `json:"-"`
 	JobTitle         string `json:"job_title,omitempty"`
 	Category         string `json:"category,omitempty"`
-	Introduction     string `json:"-"`
+	Introduction     string `json:"-"` // the profile bio, loaded from people.about (not the DM draft)
 }
 
 // Pair is a candidate: two people of one profile on different platforms,
@@ -118,6 +118,9 @@ scan:
 		sort.Strings(keys)
 		for _, k := range keys {
 			g := groups[k]
+			if len(g) > MaxGroupSize {
+				continue
+			}
 			for x := 0; x < len(g); x++ {
 				for y := x + 1; y < len(g); y++ {
 					i, j := g[x], g[y] // people is sorted by id, so i < j ⇒ A.ID < B.ID
@@ -150,10 +153,15 @@ scan:
 	return out, nil
 }
 
+// MaxGroupSize is the largest group of people sharing one signal key that
+// Candidates pairs up. A name or website shared by more people than this is
+// not evidence of anything, and pairing it is quadratic.
+const MaxGroupSize = 50
+
 func loadPeople(ctx context.Context, db *sql.DB, profileID string) ([]Person, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, COALESCE(platform,''), COALESCE(platform_username,''),
 		COALESCE(full_name,''), COALESCE(website,''), COALESCE(contact_details,''),
-		COALESCE(job_title,''), COALESCE(category,''), COALESCE(introduction,'')
+		COALESCE(job_title,''), COALESCE(category,''), COALESCE(about,'')
 		FROM people WHERE profile_id = ? ORDER BY id`, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("loading people: %w", err)

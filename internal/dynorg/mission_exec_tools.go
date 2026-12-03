@@ -27,7 +27,7 @@ func intProp(desc string) map[string]any {
 func missionExecToolSpecs() []monomind.ToolSpec {
 	session := intProp("The task session's number; omit it for the mission of this chat.")
 	return []monomind.ToolSpec{
-		{Name: ToolMissionNext, Description: "Run the scheduler once over the mission's session: it gives back orphan claims, then starts every ready task (dependencies done, session running, budget left, files not shared with a running writer, workers and concurrency within the limits) on its executor and says what is waiting and why. Workers run in the background: org_wait for them, then call this again for the tasks they unlocked. A task for the lead comes back with its brief: do it, then finish it with the commands in the brief. With start=false it only reports.",
+		{Name: ToolMissionNext, Description: "Run the scheduler once over the mission's session: it gives back orphan claims, then starts every ready task (dependencies done, session running, budget left, files not shared with a running writer, workers and concurrency within the limits) on its executor and says what is waiting and why. Workers run in the background: org_wait for them, then call this again for the tasks they unlocked. A task for the lead comes back with its brief: do it, then finish it with mission_task_finish. With start=false it only reports.",
 			Schema: obj(map[string]any{"session": session, "start": map[string]any{"type": "boolean", "description": "Start the ready tasks (default true); false only reports what would start."}})},
 		{Name: ToolMissionAssign, Description: "Give one ready task to an executor you choose instead of the scheduler's choice: lead (you do it, small tasks; the brief comes back), worker (a staffed worker), or subagent (a read-only worker for research and checking). The task's brief is built from the task, so no brief is needed. The limits and the file rule still apply.",
 			Schema: obj(map[string]any{
@@ -128,6 +128,7 @@ func (c *Conductor) missionAssign(ctx context.Context, mc *MissionRun, named, ta
 // ReportView is mission_report's result.
 type ReportView struct {
 	Session    SessionView         `json:"session"`
+	WrapUp     *tasks.WrapUp       `json:"wrap_up,omitempty"` // the lead's allowance once the budget is spent
 	Counts     tasks.SessionCounts `json:"counts"`
 	Tasks      []ReportTask        `json:"tasks"`
 	Unfinished []int64             `json:"unfinished"`
@@ -163,6 +164,9 @@ func (c *Conductor) missionReport(ctx context.Context, mc *MissionRun, sid int64
 		return ReportView{}, err
 	}
 	rep := ReportView{Session: sessionView(plan.Session), Counts: plan.Session.Counts, Tasks: []ReportTask{}, Unfinished: []int64{}, Workers: c.runningTasks(sid)}
+	if rep.WrapUp, err = mc.Store.WrapUpOf(ctx, mc.ProfileID, sid, missionActor()); err != nil {
+		return ReportView{}, err
+	}
 	for i, t := range plan.Tasks {
 		if t.Kind == tasks.KindEpic {
 			continue

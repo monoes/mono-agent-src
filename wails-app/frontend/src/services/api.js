@@ -2,6 +2,8 @@
 import * as GoApp from '../wailsjs/go/main/App'
 import { EventsOn } from '../wailsjs/runtime/runtime'
 import { isInactiveRunError } from '../lib/runFailure.js'
+import { safeUrl } from '../lib/askModel.js'
+import i18nOr from '../lib/i18nOr.js'
 
 // Global error bus. Read methods degrade to safe defaults ([]/null/0) so pages
 // keep rendering, but every failure is also broadcast on `api:error` so a toast
@@ -14,18 +16,106 @@ export function onApiError(callback) {
   return () => errorBus.removeEventListener('api:error', handler)
 }
 
+// The names of the operations a toast reports as failed ("Failed: <name>").
+const OP_KEYS = {
+  'dashboard stats': 'ui6PagesOps.op_dashboard_stats',
+  'summary': 'ui6PagesOps.op_summary',
+  'org summary': 'ui6PagesOps.op_org_summary',
+  'list workflows': 'ui6PagesOps.op_list_workflows',
+  'recent executions': 'ui6PagesOps.op_recent_executions',
+  'workflow executions': 'ui6PagesOps.op_workflow_executions',
+  'execution detail': 'ui6PagesOps.op_execution_detail',
+  'cancel workflow': 'ui6PagesOps.op_cancel_workflow',
+  'run workflow': 'ui6PagesOps.op_run_workflow',
+  'get sessions': 'ui6PagesOps.op_get_sessions',
+  'social lists': 'ui6PagesOps.op_social_lists',
+  'templates': 'ui6PagesOps.op_templates',
+  'logs': 'ui6PagesOps.op_logs',
+  'db path': 'ui6PagesOps.op_db_path',
+  'person posts': 'ui6PagesOps.op_person_posts',
+  'person messages': 'ui6PagesOps.op_person_messages',
+  'all messages': 'ui6PagesOps.op_all_messages',
+  'mark messages read': 'ui6PagesOps.op_mark_messages_read',
+  'mark message unread': 'ui6PagesOps.op_mark_message_unread',
+  'draft messages': 'ui6PagesOps.op_draft_messages',
+  'pending people': 'ui6PagesOps.op_pending_people',
+  'latest status': 'ui6PagesOps.op_latest_status',
+  'add status': 'ui6PagesOps.op_add_status',
+  'status history': 'ui6PagesOps.op_status_history',
+  'post detail': 'ui6PagesOps.op_post_detail',
+  'post comments': 'ui6PagesOps.op_post_comments',
+  'tags': 'ui6PagesOps.op_tags',
+  'person tags': 'ui6PagesOps.op_person_tags',
+  'add tag': 'ui6PagesOps.op_add_tag',
+  'remove tag': 'ui6PagesOps.op_remove_tag',
+  'tags map': 'ui6PagesOps.op_tags_map',
+  'list connections': 'ui6PagesOps.op_list_connections',
+  'platform names': 'ui6PagesOps.op_platform_names',
+  'list platforms': 'ui6PagesOps.op_list_platforms',
+  'test connection': 'ui6PagesOps.op_test_connection',
+  'test session': 'ui6PagesOps.op_test_session',
+  'remove connection': 'ui6PagesOps.op_remove_connection',
+  'connections for platform': 'ui6PagesOps.op_connections_for_platform',
+  'save connection': 'ui6PagesOps.op_save_connection',
+  'show platform': 'ui6PagesOps.op_show_platform',
+  'oauth credentials': 'ui6PagesOps.op_oauth_credentials',
+  'scan agent runtimes': 'ui6PagesOps.op_scan_agent_runtimes',
+  'agent runtime models': 'ui6PagesOps.op_agent_runtime_models',
+  'list orgs': 'ui6PagesOps.op_list_orgs',
+  'org status': 'ui6PagesOps.op_org_status',
+  'org logs': 'ui6PagesOps.op_org_logs',
+  'org report': 'ui6PagesOps.op_org_report',
+  'org budget': 'ui6PagesOps.op_org_budget',
+  'org estimate': 'ui6PagesOps.op_org_estimate',
+  'org costs': 'ui6PagesOps.op_org_costs',
+  'org flow': 'ui6PagesOps.op_org_flow',
+  'org questions': 'ui6PagesOps.op_org_questions',
+  'org approvals': 'ui6PagesOps.op_org_approvals',
+  'org gates': 'ui6PagesOps.op_org_gates',
+  'org decisions': 'ui6PagesOps.op_org_decisions',
+  'org documents': 'ui6PagesOps.op_org_documents',
+  'org schedule audit': 'ui6PagesOps.op_org_schedule_audit',
+  'org schedule': 'ui6PagesOps.op_org_schedule',
+  'org memory stats': 'ui6PagesOps.op_org_memory_stats',
+  'stop org events': 'ui6PagesOps.op_stop_org_events',
+  'org design': 'ui6PagesOps.op_org_design',
+  'org designs': 'ui6PagesOps.op_org_designs',
+  'validate org design': 'ui6PagesOps.op_validate_org_design',
+  'org automations': 'ui6PagesOps.op_org_automations',
+  'unassigned automations': 'ui6PagesOps.op_unassigned_automations',
+  'org grants': 'ui6PagesOps.op_org_grants',
+  'effective tools': 'ui6PagesOps.op_effective_tools',
+  'org autonomy': 'ui6PagesOps.op_org_autonomy',
+  'jev providers': 'ui6PagesOps.op_jev_providers',
+  'decision log': 'ui6PagesOps.op_decision_log',
+  'needs you': 'ui6PagesOps.op_needs_you',
+  'org group status': 'ui6PagesOps.op_org_group_status',
+  'daemon status': 'ui6PagesOps.op_daemon_status',
+  'monomind init status': 'ui6PagesOps.op_monomind_init_status',
+  'get workflow': 'ui6PagesOps.op_get_workflow',
+  'get profile document': 'ui6PagesOps.op_get_profile_document',
+  'list profile documents': 'ui6PagesOps.op_list_profile_documents',
+  'choose workflow file': 'ui6PagesOps.op_choose_workflow_file',
+  'choose package': 'ui6PagesOps.op_choose_package',
+  'choose export path': 'ui6PagesOps.op_choose_export_path',
+  'get vault image': 'ui6PagesOps.op_get_vault_image',
+  'get vault images': 'ui6PagesOps.op_get_vault_images',
+}
+const opLabel = (op) => (Object.hasOwn(OP_KEYS, op) ? i18nOr(OP_KEYS[op]) : op)
+
 function reportError(op, e) {
   const message = e?.message || String(e)
   console.warn(`API error (${op}):`, e)
-  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op, message, code: e?.code || '' } }))
+  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op: opLabel(op), message, code: e?.code || '' } }))
 }
 
 // notify surfaces a message on the same toast bus for non-API failures, so UI
 // code can report errors without a blocking native alert(). code is the
 // CLI's error code, when it gave one (e.g. agent_not_setup, which the toast
-// answers with a link to the AI agents page).
-export function notify(op, message, code = '') {
-  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op, message: String(message), code: code || message?.code || '' } }))
+// answers with a link to the AI agents page). title, already translated,
+// replaces the "Failed: <op>" heading.
+export function notify(op, message, code = '', title = '') {
+  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op, message: String(message), code: code || message?.code || '', title } }))
 }
 
 // startedRun turns a run binding's promise into { ok } / { ok: false, error }.
@@ -38,9 +128,9 @@ const startedRun = (p) => Promise.resolve(p).then(
 // an "Activate & run" button: activating stays the user's click, never ours.
 export function reportRunFailure(error, { activateAndRun } = {}) {
   const action = activateAndRun && isInactiveRunError(error)
-    ? { label: 'Activate & run', run: activateAndRun }
+    ? { label: i18nOr('ui6PagesOps.activate_and_run'), run: activateAndRun }
     : null
-  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op: 'run workflow', message: String(error), code: '', action } }))
+  errorBus.dispatchEvent(new CustomEvent('api:error', { detail: { op: opLabel('run workflow'), message: String(error), code: '', action } }))
 }
 
 // Before the first profile exists every profile-scoped read answers "no profile
@@ -137,12 +227,24 @@ export const api = {
   exportData:       () => GoApp.ExportData(),
   isDBConnected:    () => GoApp.IsDBConnected().catch(() => false),
   isReady:          () => GoApp.IsReady().catch(() => false),
-  openURL:          (url) => GoApp.OpenURL(url).catch(console.warn),
+  // Only http(s) and mailto: reach the host; crawled or remote-supplied URLs
+  // must never open file: or custom-scheme handlers.
+  openURL:          (url) => {
+    const u = /^mailto:/i.test(String(url || '')) ? String(url) : safeUrl(url)
+    return u ? GoApp.OpenURL(u).catch(console.warn) : Promise.resolve()
+  },
   getPersonDetail:      (id) => GoApp.GetPersonDetail(id),
   getPersonInteractions:(id) => GoApp.GetPersonInteractions(id),
   getPersonPosts:   (personId) => GoApp.GetPersonPosts(personId).catch(guard('person posts', [])),
   getPersonMessages:(personId) => GoApp.GetPersonMessages(personId).catch(guard('person messages', [])),
-  getAllPersonMessages:(limit) => GoApp.GetAllPersonMessages(limit ?? 200).catch(guard('all messages', [])),
+  // filters {source, status, unread} are applied by the CLI, before the limit.
+  getAllPersonMessages:(limit, filters) => {
+    const { source = '', status = '', unread = false } = filters || {}
+    return (source || status || unread
+      ? GoApp.GetAllPersonMessagesFiltered(limit ?? 200, source, status, unread)
+      : GoApp.GetAllPersonMessages(limit ?? 200)
+    ).catch(guard('all messages', []))
+  },
   markPersonMessagesRead: (personId, ids = []) => GoApp.MarkPersonMessagesRead(personId || '', ids).catch(guard('mark messages read', null)),
   markPersonMessageUnread: (id) => GoApp.MarkPersonMessageUnread(id).catch(guard('mark message unread', null)),
   composePersonMessage:(personId, connectionId, subject, body, asDraft) => GoApp.ComposePersonMessage(personId, connectionId, subject, body, asDraft),
@@ -245,8 +347,17 @@ export const api = {
     GoApp.StopChatAgent(conversationID, turnID, agentID).then(parseStreamResult),
   listChatConversations: (cursor = '', limit = 50) =>
     GoApp.ListChatConversations(cursor, limit).then(parseStreamResult),
+  // A2UI surfaces: a pressed button's v1.0 envelope, and the HIL items that still need a card. Both run the CLI.
+  chatUIAction: (conversationID, envelope) =>
+    GoApp.ChatUIAction(conversationID, JSON.stringify(envelope)).then(parseStreamResult),
+  chatUISyncHIL: (conversationID) =>
+    GoApp.ChatUISyncHIL(conversationID).then(parseStreamResult),
   getChatTurns: (conversationID, cursor = '', limit = 50) =>
     GoApp.GetChatTurns(conversationID, cursor, limit).then(parseStreamResult),
+  // The turns that only carry cards, each with its events, in one read
+  // (getChatTurns leaves them out); seen: turn ids already shown.
+  getChatCardTurns: (conversationID, seen = []) =>
+    GoApp.GetChatCardTurns(conversationID, seen).then(parseStreamResult),
   getChatEvents: (conversationID, turnID, afterSeq = 0, limit = 200) =>
     GoApp.GetChatEvents(conversationID, turnID, afterSeq, limit).then(parseStreamResult),
   deleteChatConversation: (conversationID) =>
@@ -259,8 +370,8 @@ export const api = {
   coderDisable:       () => GoApp.CoderDisable().then(parseStreamResult),
   // budgetUsd 0 clears the per-turn budget; orgRouter is auto|jev|model, ''
   // leaves it alone. See coderSetArgs (app_coder.go).
-  coderSet:           ({ workspaceRoot = '', maxTurns = 0, timeout = '', budgetUsd = -1, orgRouter = '' }) =>
-    GoApp.CoderSet(workspaceRoot, maxTurns, timeout, budgetUsd, orgRouter).then(parseStreamResult),
+  coderSet:           ({ workspaceRoot = '', maxTurns = 0, timeout = '', budgetUsd = -1, orgRouter = '', startupTimeout = '' }) =>
+    GoApp.CoderSet(workspaceRoot, maxTurns, timeout, budgetUsd, orgRouter, startupTimeout).then(parseStreamResult),
   // {stopped, gone, refused} pids of a turn's leftover background processes.
   // Dynamic org (#226): 'solo' or 'dynamic', from the next turn on.
   // Answer a dynamic-org worker's question (#256).
@@ -313,6 +424,8 @@ export const api = {
   coderSetPeercredBinding: (on) => GoApp.CoderSetPeercredBinding(!!on).then(parseStreamResult),
   coderSetAppAccess:   (on) => GoApp.CoderSetAppAccess(!!on).then(parseStreamResult),
   coderWorkspaceRoot: (runtimeID = '') => GoApp.CoderWorkspaceRoot(runtimeID).then(parseStreamResult),
+  // What coder setups added to a folder of the user's own ({at: ''} when nothing).
+  coderFolderAdded: (cwd) => GoApp.CoderFolderAdded(cwd).then(parseStreamResult),
   coderWorkspaceList: () => GoApp.CoderWorkspaceList().then(parseStreamResult),
   // Sandbox fallback setting: `monoagentcli sandbox fallback`; a bad value rejects with the CLI's message.
   sandboxFallbackGet: () => GoApp.SandboxFallbackGet().then(parseStreamResult),
@@ -358,11 +471,14 @@ export const api = {
   getOrgDecisions:    (name, run = '') => GoApp.GetOrgDecisions(name, run).then(s => JSON.parse(s)).catch(guard('org decisions', null)),
   getOrgDocuments:    (name, run = '') => GoApp.GetOrgDocuments(name, run).then(s => JSON.parse(s)).catch(guard('org documents', null)),
   getOrgScheduleAudit: (name) => GoApp.GetOrgScheduleAudit(name).then(s => JSON.parse(s)).catch(guard('org schedule audit', null)),
-  setOrgSchedule:     (name, schedule) => GoApp.SetOrgSchedule(name, schedule).then(s => JSON.parse(s)).catch(guard('org schedule', { error: 'Could not save the schedule.' })),
+  setOrgSchedule:     (name, schedule) => GoApp.SetOrgSchedule(name, schedule).then(s => JSON.parse(s)).catch(guard('org schedule', { error: i18nOr('ui6PagesOps.schedule_failed') })),
   getOrgMemoryStats:  (name) => GoApp.GetOrgMemoryStats(name).then(s => JSON.parse(s)).catch(guard('org memory stats', null)),
   answerOrgQuestion:  (name, questionID, answer) => GoApp.AnswerOrgQuestion(name, questionID, answer).then(s => JSON.parse(s)),
-  approveOrgAction:   (name, role, action) => GoApp.ApproveOrgAction(name, role, action).then(s => JSON.parse(s)),
-  denyOrgAction:      (name, role, action) => GoApp.DenyOrgAction(name, role, action).then(s => JSON.parse(s)),
+  // Every org's questions, approvals and gates that wait for a person.
+  listOrgPending:     () => GoApp.ListOrgPending().then(s => JSON.parse(s)).catch(asError),
+  // One approval request, by its id: never every call of the role and action.
+  approveOrgAction:   (name, role, action, requestID) => GoApp.ApproveOrgAction(name, role, action, requestID).then(s => JSON.parse(s)),
+  denyOrgAction:      (name, role, action, requestID) => GoApp.DenyOrgAction(name, role, action, requestID).then(s => JSON.parse(s)),
   gateApproveOrgAction: (name, gateID, resolution = '') => GoApp.GateApproveOrgAction(name, gateID, resolution).then(s => JSON.parse(s)),
   gateRejectOrgAction:  (name, gateID, resolution = '') => GoApp.GateRejectOrgAction(name, gateID, resolution).then(s => JSON.parse(s)),
   // streamId (newOrgEventsStreamId) names one tail, so the stop that ends it
@@ -454,6 +570,7 @@ export const api = {
   setOrgAutonomy:            (org, spec) => GoApp.SetOrgAutonomy(org, JSON.stringify(spec)).then(s => JSON.parse(s)).catch(asError),
   pauseOrgAutonomy:          (org, duration = '') => GoApp.PauseOrgAutonomy(org, duration).then(s => JSON.parse(s)).catch(asError),
   resumeOrgAutonomy:         (org) => GoApp.ResumeOrgAutonomy(org).then(s => JSON.parse(s)).catch(asError),
+  jevProviders:              () => GoApp.JevProviders().catch(guard('jev providers', null)),
   listOrgDecisionLog:        (org, run = '') => GoApp.ListOrgDecisionLog(org, run).then(s => JSON.parse(s)).catch(guard('decision log', null)),
   listNeedsYou:              (org) => GoApp.ListNeedsYou(org).then(s => JSON.parse(s)).catch(guard('needs you', null)),
   // C-35: messages queued for the org's next start (read-only `org queued`).
@@ -593,7 +710,7 @@ export function onChatEvent(callback) {
 // parseRosterJSON parses a roster binding's reply; unparseable text becomes
 // an {error} object.
 function parseRosterJSON(s) {
-  try { return JSON.parse(s) } catch { return { error: String(s || 'empty reply') } }
+  try { return JSON.parse(s) } catch { return { error: String(s || i18nOr('ui6PagesOps.empty_reply')) } }
 }
 
 // onAgentValidate streams `agent validate --json` progress lines.

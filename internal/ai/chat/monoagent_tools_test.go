@@ -39,6 +39,9 @@ func newMonoagentTestDB(t *testing.T) *storage.Database {
 
 func mustJSON(t *testing.T, s string, v interface{}) {
 	t.Helper()
+	if i := strings.Index(s, untrustedOpen); i == 0 {
+		s = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(s, untrustedOpen)), untrustedClose)
+	}
 	if err := json.Unmarshal([]byte(s), v); err != nil {
 		t.Fatalf("unmarshal %q failed: %v", s, err)
 	}
@@ -207,6 +210,17 @@ func TestMonoagentTools_SecretsNeverExposeValues(t *testing.T) {
 	}
 }
 
+// runDetachedReal is the process boundary as built, whatever a test stubs.
+var runDetachedReal = runDetached
+
+// stubRunDetached swaps the workflow run's process boundary for fn.
+func stubRunDetached(t *testing.T, fn func(ctx context.Context, window time.Duration, bin string, args ...string) ([]byte, bool, error)) {
+	t.Helper()
+	old := runDetached
+	runDetached = fn
+	t.Cleanup(func() { runDetached = old })
+}
+
 // redirectBackupDir points the fail-closed backup sidecar at a temp dir
 // and restores the package var on cleanup.
 func redirectBackupDir(t *testing.T) string {
@@ -360,9 +374,9 @@ func TestMonoagentTools_RunWorkflowExecutesWhenAllowed(t *testing.T) {
 	mt.SetAllowRuns(true)
 
 	var gotArgs []string
-	stubRunSelfExec(t, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+	stubRunDetached(t, func(_ context.Context, _ time.Duration, _ string, args ...string) ([]byte, bool, error) {
 		gotArgs = args
-		return []byte("ran fine"), nil
+		return []byte("ran fine"), true, nil
 	})
 
 	out, err := mt.Execute("run_workflow", `{"workflow_id":"wf-ok","confirm":true}`)
@@ -669,67 +683,43 @@ func TestMonoagentTools_RunExecDerivesFromCallerContext(t *testing.T) {
 	mt := NewMonoagentTools(db.DB, "fake-bin", "default")
 	mt.SetAllowRuns(true)
 
-	// Short parent deadline: the derived ctx must adopt min(2min,
-	// remaining) — i.e. the parent's ~200ms, and its cancellation must
-	// reach the stub (no Background-derived orphan).
+	// The turn's cancellation reaches the run, and the wait ends inside the
+	// call's own deadline.
 	parent, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	type stubRecord struct {
-		deadline time.Time
-		done     time.Time
-	}
-	rec := make(chan stubRecord, 1)
-	stubRunSelfExec(t, func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
-		start := time.Now()
-		<-ctx.Done()
-		deadline, _ := ctx.Deadline()
-		rec <- stubRecord{deadline: deadline, done: time.Now()}
-		_ = start
-		return nil, ctx.Err()
+	stubRunDetached(t, func(ctx context.Context, window time.Duration, _ string, _ ...string) ([]byte, bool, error) {
+		if window >= 200*time.Millisecond {
+			t.Errorf("window %v is not inside the call's deadline", window)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+			t.Error("the run never saw the context end — it was not derived from the caller ctx")
+		}
+		return nil, false, ctx.Err()
 	})
-	_, err := mt.ExecuteContext(parent, "run_workflow", `{"workflow_id":"wf-ctx","confirm":true}`)
-	if err == nil {
+	if _, err := mt.ExecuteContext(parent, "run_workflow", `{"workflow_id":"wf-ctx","confirm":true}`); err == nil {
 		t.Fatal("run_workflow unexpectedly succeeded while its context was expiring")
 	}
-	select {
-	case r := <-rec:
-		if r.deadline.After(time.Now().Add(2 * time.Second)) {
-			t.Errorf("derived deadline %v not capped by the short parent deadline", r.deadline)
-		}
-		if time.Since(r.done) > 2*time.Second {
-			t.Errorf("stub unblocked %v after start — cancellation did not propagate promptly", time.Since(r.done))
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("stub never saw context cancellation — exec was not derived from the caller ctx")
-	}
 
-	// Long parent deadline: the inner 2-minute cap applies.
+	// Long parent deadline: the wait window applies.
 	parent2, cancel2 := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel2()
-	stubRunSelfExec(t, func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
-		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > maxRunExecTimeout+5*time.Second {
-			t.Errorf("derived deadline = %v (ok=%v), want the 2-minute cap", deadline, ok)
+	stubRunDetached(t, func(_ context.Context, window time.Duration, _ string, _ ...string) ([]byte, bool, error) {
+		if window != runWaitWindow {
+			t.Errorf("window = %v, want %v", window, runWaitWindow)
 		}
-		cancel2() // unblock promptly
-		return []byte("ok"), nil
+		return []byte("ok"), true, nil
 	})
 	if _, err := mt.ExecuteContext(parent2, "run_workflow", `{"workflow_id":"wf-ctx","confirm":true}`); err != nil {
 		t.Fatalf("run_workflow failed: %v", err)
 	}
 
 	// Already-expired context: refuse without spawning anything.
-	spawned := false
-	stubRunSelfExec(t, func(context.Context, string, ...string) ([]byte, error) {
-		spawned = true
-		return nil, nil
-	})
 	expired, cancelExp := context.WithCancel(context.Background())
 	cancelExp()
-	if _, err := mt.ExecuteContext(expired, "run_workflow", `{"workflow_id":"wf-ctx","confirm":true}`); err == nil {
-		t.Error("run_workflow with expired ctx succeeded")
-	}
-	if spawned {
-		t.Error("run_workflow spawned a subprocess under an expired context")
+	if _, _, err := runDetachedReal(expired, time.Second, "/nonexistent-binary"); !errors.Is(err, context.Canceled) {
+		t.Errorf("run under an expired context: %v, want context.Canceled and nothing started", err)
 	}
 }
 
@@ -742,8 +732,8 @@ func TestMonoagentTools_RunErrorOutputTruncated(t *testing.T) {
 	mt.SetAllowRuns(true)
 
 	huge := strings.Repeat("x", 64*1024)
-	stubRunSelfExec(t, func(context.Context, string, ...string) ([]byte, error) {
-		return []byte(huge), errors.New("exit 1")
+	stubRunDetached(t, func(context.Context, time.Duration, string, ...string) ([]byte, bool, error) {
+		return []byte(huge), true, errors.New("exit 1")
 	})
 	_, err := mt.Execute("run_workflow", `{"workflow_id":"wf-err","confirm":true}`)
 	if err == nil {

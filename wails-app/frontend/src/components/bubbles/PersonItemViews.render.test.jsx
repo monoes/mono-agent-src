@@ -71,6 +71,13 @@ describe('the inbox entry', () => {
     fireEvent.click(open[1])
     expect(v.openAgent).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'conv-q' }))
   })
+  it('words a stalled mission and a blocked task, not as a bare kind', () => {
+    renderIn(wrap([{ id: 4, kind: 'stalled_mission', refId: 12, leadConversationId: 'conv-m' }, { id: 5, kind: 'blocked_task', refId: 7, taskId: 7, taskTitle: 'build', leadConversationId: 'conv-m' }]), <PersonItemsInbox />)
+    const sec = screen.getByTestId('person-inbox')
+    expect(sec).toHaveTextContent('Mission session #12 is not moving')
+    expect(sec).toHaveTextContent('Task #7 is blocked (build)')
+    expect(sec).not.toHaveTextContent('stalled_mission')
+  })
   it('is absent with nothing waiting', () => {
     expect(renderIn(wrap([]), <PersonItemsInbox />).container).toBeEmptyDOMElement()
   })

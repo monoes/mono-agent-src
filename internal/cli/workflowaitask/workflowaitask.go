@@ -272,7 +272,9 @@ func (d Deps) applyFix() *cobra.Command {
 				return refuse(workflowfix.CodeWorkflowActive, "workflow %q is active: confirm to apply the edit to it", plan.WorkflowName)
 			}
 			// The claim commits with the write, inside its transaction: nothing to clean up on failure.
-			applyCtx := workflow.WithTxHook(ctx, d.claimHook(t, plan.WorkflowID, len(plan.Edits)))
+			// The user's own apply carries their approval, which lets it change an active workflow; the
+			// apply still removes every stored approval.
+			applyCtx := workflow.WithTxHook(operator.ApprovingContext(ctx), d.claimHook(t, plan.WorkflowID, len(plan.Edits)))
 			n, err := workflowfix.Apply(applyCtx, d.ProfileID(), t.Result, workflowfix.Options{AllowActive: allowActive, Since: since, ExpectHash: expectHash})
 			if err != nil {
 				var fe *workflowfix.Error

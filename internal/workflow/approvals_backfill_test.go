@@ -213,7 +213,7 @@ func TestApprovalsGoWithTheirWorkflow(t *testing.T) {
 			t.Fatalf("%s: %d approvals", id, count(id))
 		}
 	}
-	if err := NewHybridWorkflowStore(nil, sqlStore).DeleteWorkflow(ctx, "wf-store"); err != nil {
+	if err := NewHybridWorkflowStore(nil, sqlStore).DeleteWorkflow(WithApproval(ctx), "wf-store"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.DB.Exec(`DELETE FROM workflows WHERE id = 'wf-raw'`); err != nil {

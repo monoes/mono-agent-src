@@ -31,6 +31,11 @@ import (
 // stdout it got, for commands whose report is their output even then (org
 // validate).
 func (a *App) jsonCLI(args ...string) (string, error) {
+	return a.jsonCLIStdin("", args...)
+}
+
+// jsonCLIStdin is jsonCLI with stdin fed to the command (none when empty).
+func (a *App) jsonCLIStdin(stdin string, args ...string) (string, error) {
 	if a.chatSup == nil {
 		return "", fmt.Errorf("chat supervisor not initialized")
 	}
@@ -46,16 +51,24 @@ func (a *App) jsonCLI(args ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, full...)
 	suppressConsole(cmd)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	return cliAnswer(args, out, stderr.Bytes(), err)
+}
+
+// cliAnswer reads what a --json command run for args printed and how it ended.
+func cliAnswer(args []string, out, stderr []byte, err error) (string, error) {
 	trimmed := strings.TrimSpace(string(out))
 	if err != nil {
 		var refusal chatRefusal
 		_ = json.Unmarshal([]byte(lastLine(string(out))), &refusal)
 		msg := refusal.Error
 		if msg == "" {
-			msg = lastLine(stderr.String())
+			msg = lastLine(string(stderr))
 		}
 		if msg == "" {
 			msg = err.Error()
@@ -106,11 +119,12 @@ func (a *App) CoderDisable() string {
 }
 
 // coderSetArgs builds `coder set`. An empty workspace root, maxTurns <= 0,
-// an empty timeout or an empty orgRouter leave that setting unchanged;
-// budgetUsd 0 clears the budget and a negative one leaves it unchanged.
+// an empty timeout, orgRouter or startupTimeout leave that setting unchanged;
+// budgetUsd 0 clears the budget and a negative one leaves it unchanged, and a
+// startupTimeout of "0" returns claude's start-up limit to the default.
 // orgRouter is the dynamic org's router: auto, jev or model (the CLI checks).
 // App access has its own binding, CoderSetAppAccess.
-func coderSetArgs(workspaceRoot string, maxTurns int, timeout string, budgetUsd float64, orgRouter string) []string {
+func coderSetArgs(workspaceRoot string, maxTurns int, timeout string, budgetUsd float64, orgRouter, startupTimeout string) []string {
 	args := []string{"coder", "set"}
 	if workspaceRoot != "" {
 		args = append(args, "--workspace-root", workspaceRoot)
@@ -127,14 +141,17 @@ func coderSetArgs(workspaceRoot string, maxTurns int, timeout string, budgetUsd 
 	if orgRouter != "" {
 		args = append(args, "--org-router", orgRouter)
 	}
+	if startupTimeout != "" {
+		args = append(args, "--startup-timeout", startupTimeout)
+	}
 	return args
 }
 
-func (a *App) CoderSet(workspaceRoot string, maxTurns int, timeout string, budgetUsd float64, orgRouter string) string {
+func (a *App) CoderSet(workspaceRoot string, maxTurns int, timeout string, budgetUsd float64, orgRouter, startupTimeout string) string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	return a.jsonResult(coderSetArgs(workspaceRoot, maxTurns, timeout, budgetUsd, orgRouter)...)
+	return a.jsonResult(coderSetArgs(workspaceRoot, maxTurns, timeout, budgetUsd, orgRouter, startupTimeout)...)
 }
 
 // CoderSetAppAccess is `coder set --app-access on|off` (coder.appAccess,
@@ -182,6 +199,16 @@ func (a *App) CoderWorkspaceDefault(runtimeID string) string {
 		args = append(args, "--runtime", runtimeID)
 	}
 	return a.jsonResult(args...)
+}
+
+// CoderFolderAdded returns what coder setups added to cwd, a folder of the
+// user's own: {folder, at, target, added, inside, git, hidden, exclude,
+// shared, gitignore}; at is "" when nothing was added.
+func (a *App) CoderFolderAdded(cwd string) string {
+	if err := a.signedOut(); err != nil {
+		return loginRequiredJSON(err)
+	}
+	return a.jsonResult("coder", "workspace", "added", "--cwd="+cwd)
 }
 
 // CoderWorkspaceList returns the folders coder conversations used, newest

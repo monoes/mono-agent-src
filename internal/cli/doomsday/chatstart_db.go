@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/daemonhb"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -38,14 +39,39 @@ func (s DBChatStart) MakeBoss(ctx context.Context, chat, goal string) (BossRef, 
 	return makeBoss(ctx, db, s.Profile(), strings.TrimSpace(chat), goal)
 }
 
-// SetBossBudget sets the exact budget, 0 included: a reused boss must not keep the ceiling of an earlier attempt.
-func (s DBChatStart) SetBossBudget(ctx context.Context, session int64, usd float64) error {
+// SetBossBudget sets the exact budget, 0 included: a reused boss must not keep the ceiling of an earlier attempt. The run's
+// budget is the boss session's (tasks.RunBudget: it counts the boss, its sessions and the judge), and the same amount is the
+// cap of the boss's coder session, so its turns run under what is left of it. Both are written in one transaction, and
+// restore puts back what both held before (for a start whose run was not entered).
+func (s DBChatStart) SetBossBudget(ctx context.Context, session int64, usd float64) (restore func(context.Context) error, err error) {
+	var taskBefore, coderBefore float64
+	if err := s.setBossBudgets(ctx, session, usd, usd, &taskBefore, &coderBefore); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		return s.setBossBudgets(ctx, session, taskBefore, coderBefore, nil, nil)
+	}, nil
+}
+
+// setBossBudgets sets the boss session's budget to task and its coder session's cap to coder in one transaction, and
+// reports what they were before when asked.
+func (s DBChatStart) setBossBudgets(ctx context.Context, session int64, task, coder float64, taskBefore, coderBefore *float64) error {
 	db, closeDB, err := s.Open()
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	_, err = tasks.NewStore(db).UpdateSession(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &usd}, bossActor)
+	_, err = tasks.NewStore(db).UpdateSessionWith(ctx, s.Profile(), session, tasks.SessionUpdate{BudgetUSD: &task}, bossActor,
+		func(ctx context.Context, x tasks.Queryer, before tasks.Session) error {
+			if before.ConversationID == "" {
+				return errors.New("the boss session has no conversation, so its turns cannot be capped")
+			}
+			prev, err := coderhost.NewStore(db).SetBudgetTx(ctx, x, s.Profile(), before.ConversationID, coder)
+			if err == nil && taskBefore != nil {
+				*taskBefore, *coderBefore = before.BudgetUSD, prev
+			}
+			return err
+		})
 	return err
 }
 
@@ -78,4 +104,21 @@ func (s DBChatStart) QueueFirstTurn(ctx context.Context, bossConversation string
 		return errors.New("this install cannot queue the boss's first turn")
 	}
 	return s.Queue(ctx, bossConversation, in)
+}
+
+// BossConversation is the conversation of a boss session, for `start --boss-session`.
+func (s DBChatStart) BossConversation(ctx context.Context, session int64) (string, error) {
+	db, closeDB, err := s.Open()
+	if err != nil {
+		return "", err
+	}
+	defer closeDB()
+	se, err := tasks.NewStore(db).GetSession(ctx, s.Profile(), session, bossActor)
+	if err != nil {
+		return "", err
+	}
+	if se.ConversationID == "" {
+		return "", errors.New("the boss session has no conversation")
+	}
+	return se.ConversationID, nil
 }

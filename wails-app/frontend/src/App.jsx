@@ -10,6 +10,7 @@ import ConfirmHost from './components/ConfirmDialog.jsx'
 import CoderBubbles from './components/bubbles/CoderBubbles.jsx'
 import { PersonItemsProvider, usePersonItemsValue } from './components/bubbles/PersonItemsContext.jsx'
 import { useCoderBubbles } from './components/bubbles/useCoderBubbles.js'
+import { PAGE_IDS, isNavigablePage } from './lib/pageIds.js'
 import { CoderBubbleContext } from './components/bubbles/CoderBubbleContext.jsx'
 import HistoryPanel from './components/history/HistoryPanel.jsx'
 import { useOrgBubbleWatch } from './components/bubbles/useOrgBubbleWatch.js'
@@ -31,6 +32,7 @@ import Vault from './pages/Vault.jsx'
 import Applications from './pages/Applications.jsx'
 import Documents from './pages/Documents.jsx'
 import Info from './pages/Info.jsx'
+import Help from './pages/Help/Help.jsx'
 import Tasks from './pages/Tasks.jsx'
 import ControlRoom from './pages/ControlRoom/ControlRoom.jsx'
 import { useControlRoomProbe } from './lib/useControlRoomProbe.js'
@@ -38,18 +40,16 @@ import FileViewerModal, { fileViewerKind } from './components/FileViewerModal.js
 import * as WailsApp from './wailsjs/go/main/App'
 import { api, notify, onLogEntry, onOrgDesignUpdated, subscribeEvent } from './services/api.js'
 import { isAgentNotSetup } from './lib/agentSetup.js'
+import i18n from './i18n.js'
 
 // Mirrors Documents.jsx's own cap (the backend GetProfileDocumentData limit)
 // — kept as a local literal there too, so duplicating it here rather than
 // exporting a shared constant for one other call site.
 const maxInlinePreviewBytes = 25 * 1024 * 1024
 
-// The pages navigate() can open: the keys of persistentPages below, in order
-// (the onboarding's catalogue links to them; App.initialNav.render.test.jsx
-// checks each one shows).
-export const PAGE_IDS = ['dashboard', 'noderunner', 'people', 'communications', 'publication', 'connections', 'vault', 'secretsVault', 'applications', 'documents', 'info', 'tasks', 'controlroom', 'ai', 'orgs', 'logs', 'settings']
-
 // banners: the account notices AccountApp hands the app to wear (components/account).
+export { PAGE_IDS }
+
 // initialNav: { page, opts } the onboarding's last step asked for, or null;
 // applied once on mount (onboarding/OnboardingGate.jsx).
 // navRequest: the same, for an onboarding that finished over the running app
@@ -114,9 +114,11 @@ export default function App({ banners = null, initialNav = null, navRequest = nu
   }, [])
 
   const navigate = useCallback((page, data) => {
+    if (!isNavigablePage(page)) { console.warn(`navigate: unknown page "${String(page)}"`); return }
     if (page !== 'postDetail') setPostId(null)
     if (page !== 'profile' && page !== 'postDetail') setProfileId(null)
-    setNavData(data || null)
+    // A fresh object each time, so navigating twice with identical data still re-fires pages keyed on navData.
+    setNavData(data ? { ...data } : null)
     // A link to a person (an ask's recipient) opens their profile.
     if (page === 'people' && data?.person) { setProfileId(data.person); setActivePage('profile'); return }
     if (page === 'orgs' && data?.org) setPendingOrgSelect({ name: data.org, tab: data.tab || 'overview', run: data.run })
@@ -213,11 +215,12 @@ export default function App({ banners = null, initialNav = null, navRequest = nu
         setViewingArtifactDoc({ id: artifact.id, filename: artifact.filename, path: artifact.path, size_bytes: artifact.sizeBytes })
         return
       }
+      const ext = artifact.filename.split('.').pop()?.toUpperCase()
       const reason = artifact.sizeBytes > maxInlinePreviewBytes
-        ? `"${artifact.filename}" is too large to preview in-app`
-        : `No built-in viewer for ${artifact.filename.split('.').pop()?.toUpperCase() || 'this'} files`
-      notify('open', `${reason} — opening "${artifact.filename}" with your system's default application.`)
-      WailsApp.OpenPathWithOS(artifact.path).catch(e => notify('open', `Could not open "${artifact.filename}": ${e}`))
+        ? i18n.t('ui6Set.open_too_large', { file: artifact.filename })
+        : ext ? i18n.t('ui6Set.open_no_viewer', { ext }) : i18n.t('ui6Set.open_no_viewer_this')
+      notify(i18n.t('ui6Set.op_open'), i18n.t('ui6Set.open_with_system', { reason, file: artifact.filename }))
+      WailsApp.OpenPathWithOS(artifact.path).catch(e => notify(i18n.t('ui6Set.op_open'), i18n.t('ui6Set.open_failed', { file: artifact.filename, error: String(e) })))
     } else if (artifact.type === 'workflow') {
       navigate('noderunner', { workflowId: artifact.id })
     } else if (artifact.type === 'image') {
@@ -268,7 +271,7 @@ export default function App({ banners = null, initialNav = null, navRequest = nu
     const off = subscribeEvent('workflow:complete', async (data) => {
       // A run that failed because the AI agent is not set up says so, with
       // the link to the AI agents page (Toasts).
-      if (data?.success === false && isAgentNotSetup(data?.code)) notify('run workflow', data.error || '', data.code)
+      if (data?.success === false && isAgentNotSetup(data?.code)) notify(i18n.t('ui6Set.op_run_workflow'), data.error || '', data.code)
       const s = await api.getDashboardStats()
       if (s) setStats(s)
       setPeopleRefreshKey(k => k + 1)
@@ -301,6 +304,7 @@ export default function App({ banners = null, initialNav = null, navRequest = nu
     applications: <Applications isActive={activePage === 'applications'} navData={activePage === 'applications' ? navData : null} onNavigate={navigate} onOpenCoderChat={openCoderChat} />,
     documents: <Documents isActive={activePage === 'documents'} />,
     info: <Info isActive={activePage === 'info'} />,
+    help: <Help onNavigate={navigate} />,
     tasks: <Tasks isActive={activePage === 'tasks'} navData={activePage === 'tasks' ? navData : null} />,
     ...(controlRoom.show || activePage === 'controlroom' ? { controlroom: <ControlRoom isActive={activePage === 'controlroom'} /> } : {}),
     ai: <Agents isActive={activePage === 'ai'} />,

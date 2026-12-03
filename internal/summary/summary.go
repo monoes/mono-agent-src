@@ -33,10 +33,12 @@ type Options struct {
 	DaemonSchedules func() map[string]time.Time
 	Daemon          func() *DaemonStatus
 	Bridge          func() (*BridgeStatus, error)
-	OrgServe        func() (running bool, orgs []string)
-	Automations     AutomationSource
-	Recordings      func() ([]recording.Summary, error)
-	Captures        func() ([]capture.Entry, error)
+	// BridgeSkipped, when set and non-empty, is why no bridge was asked.
+	BridgeSkipped func() string
+	OrgServe      func() (running bool, orgs []string)
+	Automations   AutomationSource
+	Recordings    func() ([]recording.Summary, error)
+	Captures      func() ([]capture.Entry, error)
 	// SummaryState reports a capture directory's AI-summary state
 	// (capturesummary.StateOf); nil leaves the summary counts at zero.
 	SummaryState func(captureDir string) string

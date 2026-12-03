@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { Minimize2, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { api, notify } from '../../services/api.js'
 import { CoderHeader, CoderBadge } from '../chat/CoderHeader.jsx'
+import { FolderSetupNotice } from '../chat/FolderSetupNotice.jsx'
 import { ChatModeChip } from '../chat/ChatModeSelector.jsx'
 import { useChatMode } from '../chat/useChatMode.js'
 import { OpenStartForm } from '../chat/OpenStartForm.jsx'
+import { FetchedAccessWarning } from '../chat/ChatWarnings.jsx'
 import { folderName } from '../chat/useCoderMode.js'
 import { runtimeLabel } from '../../lib/runtimeLabels.js'
 import { CoderChatView } from './CoderChatView.jsx'
@@ -32,6 +34,7 @@ import { OrgStage } from '../stage/OrgStage.jsx'
 import { StageDrawer } from '../stage/StageDrawer.jsx'
 import './bubbles.css'
 import { isModalOpenAbove } from './modalAbove.js'
+import i18nOr from '../../lib/i18nOr.js'
 
 const mono = 'var(--font-mono)'
 const chip = { fontFamily: mono, fontSize: 9.5, color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 999, padding: '1px 7px', whiteSpace: 'nowrap' }
@@ -119,7 +122,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
   // A conversation's level counts once the backend has said it; a cached one is a hint only.
   const verify = useVerifiedAccess(bubble, store)
   const access = bubble.conversationId ? (bubble.verified ? bubble.access : '') : (setup.access || '')
-  const chatMode = useChatMode(bubble.conversationId, isCoderAccess(access), access)
+  const chatMode = useChatMode(bubble.conversationId, isCoderAccess(access), access, () => store.patchBubble(bubble.key, { orgMode: 'dynamic' }))
   chatModeRef.current = chatMode
   // What is typed here is steering, never a plain turn: in the chat of a run that is going (mode open, its boss open) it goes to
   // the boss behind the chat; in a boss's own conversation (opened from the orbit) it goes to the chat that boss stands behind.
@@ -159,7 +162,8 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
     })
   }, [store, bubble.key, setup])
   // Stop of an open-ended run: shown for an open-ended chat or while the profile has a run; a Stop leaves its message in the transcript.
-  const runExists = useRunExists(!!bubble.conversationId && isCoderAccess(access))
+  // A new open-ended chat asks too: with no run yet there is nothing to stop.
+  const runExists = useRunExists(isCoderAccess(access) && (!!bubble.conversationId || chatMode.state?.mode === 'open'))
   const unbound = useRunUnbound(runExists)
   const addSystemNotice = conv.addSystemNotice
   const onRunStopped = useCallback(message => { if (message) addSystemNotice(message); setOpenRun(null); Promise.resolve().then(chatMode.refresh).catch(() => {}) }, [addSystemNotice, chatMode.refresh, setOpenRun])
@@ -198,7 +202,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
     compactPending.current = false
     const summary = compactSummary(lastMsg.state)
     if (summary && startFresh()) setSeed(summary)
-    else notify('chat', 'Could not compact: no summary came back')
+    else notify('chat', i18nOr('ui7Chat.compact_empty'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv.streaming, lastMsg])
   useEffect(() => {
@@ -410,6 +414,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
         </div>
         )}
         {!lite && (bubble.cwd || chatMode.state || chatMode.error) && <CoderHeader cwd={bubble.cwd} chatMode={chatMode} openEnded={{ runExists, unboundWarning: unbound.warning, unboundUnknown: unbound.unknown, conversationId: bubble.conversationId, onStopped: onRunStopped, onShowBoss: { navigate: onNavigate, before: collapse, show: !!activeBoss(orbitSessions) || !!openRun } }} />}
+        {!lite && bubble.cwd && <FolderSetupNotice cwd={bubble.cwd} conversationId={bubble.conversationId || ''} />}
         {openRun?.firstTurnFailed && <OpenRunNotice reason={openRun.reason} onDismiss={() => setOpenRun(null)} navigate={onNavigate} beforeShowBoss={collapse} />}
         {!lite && view.task && <TaskHeaderCard key={view.task.taskId} task={view.task} onNavigate={onNavigate} />}
         {!lite && <ChatResetBar onClear={startFresh} onCompact={compact}
@@ -437,7 +442,10 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
             <RoleChat key={openRole.conversationId} role={openRole} frontDesk={bubble.conversationId} access={access} setup={setup} runtime={runtime}
               onBack={() => setRoleId(null)} onNavigate={onNavigate} onOpenArtifact={onOpenArtifact} />
           ) : (chatMode.state?.mode === 'open' || openEntry) && !hasMessages && !openStarted && !steerChat ? (
+            <>
+            <FetchedAccessWarning access={bubble.conversationId ? access : getOpenChat().spec.access} />
             <OpenStartForm getChat={getOpenChat} onChat={onOpenChat} onStarted={r => { const failed = firstTurnFailedIn(r); setOpenStarted(true); setOpenRun({ firstTurnFailed: failed, watch: !failed }) }} />
+            </>
           ) : (
           <CoderChatView
             conv={conv}

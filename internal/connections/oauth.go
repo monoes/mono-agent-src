@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -46,7 +45,8 @@ func copyTokenFields(data map[string]interface{}, fields []string, extra map[str
 // RunOAuthFlow opens the browser to the provider's auth URL, starts a local
 // callback server, waits for the redirect, exchanges the code for a token.
 // Timeout defaults to 5 minutes if zero.
-// progress, if non-nil, is called with (msg, kind) at key steps; kind is "info", "success", or "error".
+// progress, if non-nil, is called with (msg, kind) at key steps; kind is "info", "success", "error",
+// or "url" (msg is the authorization URL).
 func RunOAuthFlow(ctx context.Context, cfg OAuthConfig, timeout time.Duration, progress func(msg, kind string)) (*OAuthResult, error) {
 	if err := refuseBrowserOpen(); err != nil {
 		return nil, err
@@ -142,15 +142,7 @@ func RunOAuthFlow(ctx context.Context, cfg OAuthConfig, timeout time.Duration, p
 		}
 	}()
 
-	fmt.Printf("→ Opening browser: %s\n", authURL)
-	fmt.Printf("→ Waiting for authorization on http://localhost:%d/callback\n", port)
-
-	if err := openBrowser(authURL); err != nil {
-		fmt.Printf("→ Could not open browser automatically. Please open this URL manually:\n  %s\n", authURL)
-	}
-	if progress != nil {
-		progress("Waiting for you to authorize in the browser…", "info")
-	}
+	authorize(authURL, openBrowser, progress)
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -396,9 +388,4 @@ func generateCodeVerifier() (string, error) {
 func computeCodeChallenge(verifier string) string {
 	h := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(h[:])
-}
-
-// openBrowser opens the URL in the default browser using `open` (macOS).
-func openBrowser(u string) error {
-	return exec.Command("open", u).Start()
 }

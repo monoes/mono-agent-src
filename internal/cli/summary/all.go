@@ -37,8 +37,9 @@ func (d Deps) summaryOptions(db *storage.Database, profileID string, want map[st
 			}
 			return out
 		},
-		Daemon: summaryDaemon,
-		Bridge: d.summaryBridge,
+		Daemon:        summaryDaemon,
+		Bridge:        d.summaryBridge,
+		BridgeSkipped: bridgeSkipped,
 		OrgServe: func() (bool, []string) {
 			hb, live := monomind.ReadServeHeartbeat(root)
 			if hb == nil || !live {

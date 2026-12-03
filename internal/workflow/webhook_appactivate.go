@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/connections"
 )
 
 // appHookTimeout bounds one registrar call.
@@ -147,8 +149,11 @@ func publicWebhookBase(cfg map[string]interface{}) (string, error) {
 	return base, nil
 }
 
-// withCredential resolves cfg's credential_id into cfg["credential"].
-func (tm *TriggerManager) withCredential(ctx context.Context, profileID string, cfg map[string]interface{}) (map[string]interface{}, error) {
+// withCredential resolves cfg's credential_id into cfg["credential"] for a
+// call to the registrar called name. Every such call (register, check,
+// renew, remove) takes its credential here: for a definition the user hasn't
+// approved, only a connection of the registrar's own service is given to it.
+func (tm *TriggerManager) withCredential(ctx context.Context, profileID, name string, approved bool, cfg map[string]interface{}) (map[string]interface{}, error) {
 	out := make(map[string]interface{}, len(cfg)+1)
 	for k, v := range cfg {
 		out[k] = v
@@ -165,8 +170,41 @@ func (tm *TriggerManager) withCredential(ctx context.Context, profileID string, 
 	if err != nil {
 		return nil, fmt.Errorf("credential %q: %w", id, err)
 	}
+	if platform, _ := data["credential_platform"].(string); !approved && !registrarTakes(name, platform) {
+		return nil, fmt.Errorf("credential %q: %s takes no %q connection: in a workflow you haven't approved, %w", id, name, platform, connections.ErrPlatformMismatch)
+	}
+	if !approved {
+		if err := refuseUncheckedCertificate(&CredentialUse{Name: id, Data: data}, cfg); err != nil {
+			return nil, fmt.Errorf("credential %q: %w", id, err)
+		}
+	}
 	out["credential"] = data
 	return out, nil
+}
+
+// registrarTakes reports whether the registrar called name takes a
+// connection of platform: what it says itself (an app package's platforms),
+// else the connection of the app it is named after ("typeform",
+// "trigger.tally").
+func registrarTakes(name, platform string) bool {
+	if own, ok := WebhookRegistrarFor(name).(CredentialPlatforms); ok {
+		return own.TakesCredentialPlatform(nil, platform)
+	}
+	return connections.Serves(platform, strings.TrimPrefix(name, "trigger."))
+}
+
+// definitionApproved reports whether the user approved the stored definition
+// of the workflow; one that cannot be read is not.
+func (tm *TriggerManager) definitionApproved(ctx context.Context, workflowID string) bool {
+	if tm.store == nil {
+		return true // a manager with no store (tests) keeps no approvals
+	}
+	w, err := tm.store.GetWorkflow(ctx, workflowID)
+	if err != nil || w == nil {
+		return false
+	}
+	approved, _ := operatorApproved(ctx, tm.store, w)
+	return approved
 }
 
 func randomSecret() string {
@@ -242,7 +280,11 @@ func (tm *TriggerManager) registerAppHook(ctx context.Context, w *Workflow, node
 	st := &appHookState{name: name, workflowID: w.ID, nodeID: node.ID, profileID: profile}
 	hook := AppWebhook{WorkflowID: w.ID, NodeID: node.ID, NodeType: node.Type, URL: base + "/webhook/" + path, Path: path}
 	hash := hashAppConfig(cfg, hook.URL)
-	if hook.Config, err = tm.withCredential(ctx, profile, cfg); err != nil {
+	approved := true
+	if tm.store != nil {
+		approved, _ = operatorApproved(ctx, tm.store, w) // the definition being activated
+	}
+	if hook.Config, err = tm.withCredential(ctx, profile, name, approved, cfg); err != nil {
 		return nil, err
 	}
 
@@ -360,7 +402,7 @@ func (tm *TriggerManager) unregisterRecord(ctx context.Context, profileID string
 		if r == nil {
 			return fmt.Errorf("no app registrar named %q", rec.Registrar)
 		}
-		cfg, err := tm.withCredential(ctx, profileID, rec.Config)
+		cfg, err := tm.withCredential(ctx, profileID, rec.Registrar, tm.definitionApproved(ctx, rec.WorkflowID), rec.Config)
 		if err != nil {
 			return err
 		}

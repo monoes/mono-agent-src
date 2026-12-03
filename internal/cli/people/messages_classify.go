@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -93,7 +94,7 @@ func selectInboxCandidates(db *sql.DB, profileID, personID string, since time.Du
 		       COALESCE(pm.metadata,''), pm.sent_at, pm.created_at, COALESCE(p.full_name,'')
 		FROM person_messages pm
 		JOIN people p ON p.id = pm.person_id
-		WHERE p.profile_id = ? AND pm.direction = 'inbound'`
+		WHERE pm.profile_id = ? AND p.profile_id = pm.profile_id AND pm.direction = 'inbound'`
 	args := []interface{}{profileID}
 	if personID != "" {
 		query += " AND pm.person_id = ?"
@@ -177,18 +178,15 @@ func classifyInboxMessage(ctx context.Context, c *jev.Client, m inboxCandidate, 
 	if err != nil {
 		return nil, err
 	}
-	intent, p := jev.Top(resp.Answers["intent"])
-	unsure := p < threshold
+	answer := resp.Answers["intent"]
+	intent, p := jev.GateValue(resp, answer) // no probability gates as 0: unsure (plan D7)
+	unsure := p < jevconf.GateThreshold(jevconf.Inbox, resp, answer, threshold)
 	if unsure {
 		intent = ""
 	}
-	model := resp.Model
-	if model == "" {
-		model = c.Model
-	}
 	return &messageClassification{
 		Intent: intent, Unsure: unsure, IntentP: p, ShouldReplyP: resp.Answers["should_reply"].Noul,
-		Model: model, At: time.Now().UTC().Format(time.RFC3339),
+		Model: jev.ResponseLabel(resp, c.Model), At: time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
 
@@ -235,8 +233,8 @@ func parseAge(s string) (time.Duration, error) {
 		return 0, nil
 	}
 	if strings.HasSuffix(s, "d") {
-		var days float64
-		if _, err := fmt.Sscanf(strings.TrimSuffix(s, "d"), "%g", &days); err == nil && days > 0 {
+		days, err := strconv.ParseFloat(strings.TrimSuffix(s, "d"), 64)
+		if err == nil && days > 0 && days <= 3650 {
 			return time.Duration(days * float64(24*time.Hour)), nil
 		}
 	}
@@ -270,7 +268,8 @@ func (d Deps) newPeopleMessagesClassifyCmd() *cobra.Command {
 			"stores the answer in the message's metadata under _classification. When the top\n" +
 			"intent's probability is below the inbox threshold (default 0.7, `jev enable inbox\n" +
 			"--threshold`), the message is stored as unsure (no intent) and not asked again\n" +
-			"unless --reclassify.\n" +
+			"unless --reclassify. A provider that samples (5 answers) cannot read a threshold\n" +
+			"above what 5 agreeing answers read; such a threshold is lowered to that.\n" +
 			"\n" +
 			"Messages that already have a classification are skipped unless --reclassify.\n" +
 			"Sent to TypeSafe: sender name, subject and the first 6,000 characters of the body.\n" +

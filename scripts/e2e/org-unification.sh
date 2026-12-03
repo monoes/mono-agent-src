@@ -10,13 +10,14 @@
 #   MONOMIND_WORKTREE=~/src/monomind scripts/e2e/org-unification.sh
 set -u
 # The daemon starts the extension bridge: from a marked shell the port override below would be
-# ignored and it would reach the real bridge. Cleared markers + a private network namespace.
+# refused and no bridge would start. Cleared markers + a private network namespace.
 . "$(cd "$(dirname "$0")/../.." && pwd)/scripts/lib/mono.sh"
 mono_private_operator_env bash "$0" "$@"
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" GOPATH="$(go env GOPATH)"
 E2E="${E2E_DIR:-$(mktemp -d)}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 MM="${MONOMIND_WORKTREE:?set MONOMIND_WORKTREE to a built monomind checkout}"
+case "$E2E" in *..*) echo "refusing E2E_DIR=$E2E" >&2; exit 97 ;; "$HOME"/scratch/?*|/tmp/?*|/dev/shm/?*) ;; *) echo "refusing E2E_DIR=$E2E" >&2; exit 97 ;; esac
 rm -rf "$E2E/home" && mkdir -p "$E2E/home"
 export HOME="$E2E/home"
 export MONOMIND_BIN="$E2E/monomind"

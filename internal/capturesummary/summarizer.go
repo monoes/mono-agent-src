@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/capture"
+	"github.com/monoes/mono-agent/internal/monomind"
 )
 
 // Answer is what a runtime turn produced.
@@ -157,6 +158,10 @@ func (s *Summarizer) Enqueue(dir string, meta capture.Meta, kind string) error {
 	if req.Runtime != "" {
 		st.Runtime = req.Runtime
 	}
+	if why := refusal(meta); why != "" {
+		st.Status, st.Runtime, st.Model, st.Error, st.FinishedAt = StateError, "", "", why, st.RequestedAt
+		return errors.Join(errors.New(why), writeStatus(dir, st))
+	}
 	if IsDisabled(s.Runtime) {
 		st.Status, st.Runtime, st.Model = StateError, "", ""
 		st.Error = "summaries are turned off on this bridge (MONOAGENT_SUMMARY_RUNTIME / --summary-runtime)"
@@ -221,6 +226,9 @@ func (s *Summarizer) Summarize(ctx context.Context, dir string, meta capture.Met
 		return st
 	}
 
+	if why := refusal(meta); why != "" {
+		return fail(errors.New(why))
+	}
 	target, err := s.resolve(ctx, req)
 	if err != nil {
 		return fail(err)
@@ -242,8 +250,9 @@ func (s *Summarizer) Summarize(ctx context.Context, dir string, meta capture.Met
 	}
 	turnCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	answer, err := s.Run(turnCtx, target, Prompt(in))
-	st.CostUSD = answer.CostUSD
+	watched, sandbox := monomind.WatchSandbox(turnCtx)
+	answer, err := s.Run(watched, target, Prompt(in))
+	st.CostUSD, st.Sandbox = answer.CostUSD, sandbox.Missing()
 	if err != nil {
 		if errors.Is(turnCtx.Err(), context.DeadlineExceeded) {
 			return fail(fmt.Errorf("%s did not answer within %s", target, timeout))

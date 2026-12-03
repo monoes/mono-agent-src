@@ -114,7 +114,7 @@ func RunExecution(
 		// The webhook chain trace and the AI-caller mark stay internal (the
 		// run's context has them): a workflow that echoes $json must not hand
 		// them on.
-		triggerItems:   buildTriggerItems(withoutTrace(withoutTrace(withoutTrace(exec.TriggerData, WebhookTraceKey), AICallerKey), SecretNamesKey)),
+		triggerItems:   buildTriggerItems(withoutTrace(withoutTrace(withoutTrace(withoutTrace(exec.TriggerData, WebhookTraceKey), AICallerKey), SecretNamesKey), DetachedKey)),
 		nodeOutputs:    make(map[string][]Item),
 		pendingInputs:  make(map[string][]Item),
 		pendingFrom:    make(map[string]string),

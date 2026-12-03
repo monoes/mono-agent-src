@@ -263,19 +263,13 @@ func runRaw(t *testing.T, c callerContext, nodeType string, mk func(port int) ma
 // ---------------------------------------------------------------------------------------------------------
 
 // noReferenceCase: registry types that read @secret references and cannot be run to the point of resolving one
-// here, with the reason. A stale entry (a type that is gone, or one the table now reaches) fails.
-var noReferenceCase = map[string]string{
-	"db.mysql":       "resolves its per-item fields only after a successful ping; needs a live MySQL server (db.postgres covers the shared resolveForItem path)",
-	"db.mssql":       "resolves its per-item fields only after a successful ping; needs a live SQL Server (db.postgres covers the shared resolveForItem path)",
-	"db.oracle":      "resolves its per-item fields only after a successful ping; needs a live Oracle server (db.postgres covers the shared resolveForItem path)",
-	"db.snowflake":   "talks HTTPS to <account>.snowflakecomputing.com; there is no loopback seam",
-	"queue.kafka":    "resolves its per-item fields only after connecting to a live broker",
-	"queue.amqp":     "resolves its per-item fields only after connecting to a live broker",
-	"queue.rabbitmq": "resolves its per-item fields only after connecting to a live broker",
-	"queue.mqtt":     "resolves its per-item fields only after connecting to a live broker",
-}
+// here, with the reason. A stale entry (a type that is gone, or one the table now reaches) fails. Empty since a
+// step's references resolve before the node runs, as in a workflow: no node has to reach its server first.
+var noReferenceCase = map[string]string{}
 
 // browserPackages: executors of these packages read {{secret:}} in an action through the browser bridge.
+//
+//lint:ignore U1000 a record of why these packages have no case; secretReadingFiles and its failure message name it
 var browserPackages = map[string]string{
 	"github.com/monoes/mono-agent/internal/nodes":            "browser nodes: need the browser bridge; a non-builtin package is refused before it (TestNodeRunInATurnRunsNoRecordedBrowserAction)",
 	"github.com/monoes/mono-agent/internal/nodes/browserjev": "goal-driven browser node: needs the user's browser",

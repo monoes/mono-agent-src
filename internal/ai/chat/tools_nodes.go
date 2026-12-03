@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -66,7 +65,7 @@ func (ct *CanvasTools) getWorkflowState(args string) (string, error) {
 			if err := json.Unmarshal([]byte(configStr), &cfg); err == nil {
 				n.Config = redactConfigSecrets(cfg)
 			} else {
-				n.Config = configStr
+				n.Config = unreadableConfig // it may hold a credential no key names
 			}
 		} else {
 			n.Config = map[string]interface{}{}
@@ -110,6 +109,9 @@ type createWorkflowArgs struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
+
+// unreadableConfig stands for a stored node config that is not JSON.
+const unreadableConfig = "[config could not be read, hidden]"
 
 // redactConfigSecrets masks credential values in a parsed node config
 // (api_key/token/secret/password/authorization/cookie/…) before the state
@@ -218,41 +220,22 @@ func (ct *CanvasTools) createNodes(args string) (string, error) {
 		resolvedNames[i] = name
 	}
 
-	now := time.Now().UTC()
-	createdIDs := make([]string, 0, len(a.Nodes))
-
-	tx, err := ct.db.Begin()
-	if err != nil {
-		return "", fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(
-		`INSERT INTO workflow_nodes (id, workflow_id, node_type, name, config, position_x, position_y, disabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`)
-	if err != nil {
-		return "", fmt.Errorf("prepare: %w", err)
-	}
-	defer stmt.Close()
-
+	createdIDs := make([]string, len(a.Nodes))
+	added := make([]workflow.WorkflowNode, len(a.Nodes))
 	for i, n := range a.Nodes {
-		id := uuid.New().String()
-		configJSON := "{}"
-		if n.Config != nil {
-			b, err := json.Marshal(n.Config)
-			if err != nil {
-				return "", fmt.Errorf("marshal config: %w", err)
-			}
-			configJSON = string(b)
+		createdIDs[i] = uuid.New().String()
+		config := n.Config
+		if config == nil {
+			config = map[string]interface{}{}
 		}
-		if _, err := stmt.Exec(id, a.WorkflowID, resolvedTypes[i], resolvedNames[i], configJSON, n.PositionX, n.PositionY, now, now); err != nil {
-			return "", fmt.Errorf("insert node: %w", err)
-		}
-		createdIDs = append(createdIDs, id)
+		added[i] = workflow.WorkflowNode{ID: createdIDs[i], Type: resolvedTypes[i], Name: resolvedNames[i], Config: config,
+			PositionX: n.PositionX, PositionY: n.PositionY}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit: %w", err)
+	if err := ct.edit(a.WorkflowID, func(wf *workflow.Workflow) error {
+		wf.Nodes = append(wf.Nodes, added...)
+		return nil
+	}); err != nil {
+		return "", fmt.Errorf("create nodes: %w", err)
 	}
 
 	result := map[string]interface{}{
@@ -279,40 +262,23 @@ func (ct *CanvasTools) updateNodeConfig(args string) (string, error) {
 		return "", err
 	}
 
-	// Read existing config
-	var existingConfig string
-	err := ct.db.QueryRow(
-		`SELECT config FROM workflow_nodes WHERE id = ? AND workflow_id = ?`,
-		a.NodeID, a.WorkflowID).Scan(&existingConfig)
-	if err == sql.ErrNoRows {
-		return "", fmt.Errorf("node %s not found in workflow %s", a.NodeID, a.WorkflowID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("query node: %w", err)
-	}
-
-	// Parse existing config
-	existing := make(map[string]interface{})
-	if existingConfig != "" {
-		if err := json.Unmarshal([]byte(existingConfig), &existing); err != nil {
-			return "", fmt.Errorf("parse existing config: %w", err)
+	var existing map[string]interface{}
+	if err := ct.edit(a.WorkflowID, func(wf *workflow.Workflow) error {
+		node := findNode(wf, a.NodeID)
+		if node == nil {
+			return fmt.Errorf("node %s not found in workflow %s", a.NodeID, a.WorkflowID)
 		}
-	}
-
-	// Merge new keys into existing
-	for k, v := range a.Config {
-		existing[k] = v
-	}
-
-	merged, err := json.Marshal(existing)
-	if err != nil {
-		return "", fmt.Errorf("marshal merged config: %w", err)
-	}
-
-	now := time.Now().UTC()
-	if _, err := ct.db.Exec(
-		`UPDATE workflow_nodes SET config = ?, updated_at = ? WHERE id = ? AND workflow_id = ?`,
-		string(merged), now, a.NodeID, a.WorkflowID); err != nil {
+		// Merge new keys into existing
+		existing = make(map[string]interface{}, len(node.Config)+len(a.Config))
+		for k, v := range node.Config {
+			existing[k] = v
+		}
+		for k, v := range a.Config {
+			existing[k] = v
+		}
+		node.Config = existing
+		return nil
+	}); err != nil {
 		return "", fmt.Errorf("update node: %w", err)
 	}
 

@@ -5,14 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/monoes/mono-agent/internal/captureindex"
 	"github.com/monoes/mono-agent/internal/docscan"
 	"github.com/monoes/mono-agent/internal/imagescan"
-	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -87,7 +89,10 @@ func (mt *MonoagentTools) getVaultItemPath(args string) (string, error) {
 
 func (mt *MonoagentTools) searchProfileDocuments(args string) (string, error) {
 	var params struct {
-		Query string `json:"query"`
+		Query  string   `json:"query"`
+		Limit  int      `json:"limit"`
+		Tags   []string `json:"tags"`
+		Source string   `json:"source"`
 	}
 	if err := json.Unmarshal([]byte(args), &params); err != nil {
 		return "", fmt.Errorf("parsing args: %w", err)
@@ -95,11 +100,33 @@ func (mt *MonoagentTools) searchProfileDocuments(args string) (string, error) {
 	if params.Query == "" {
 		return "", fmt.Errorf("query is required")
 	}
-	results, err := monomind.SearchKnowledge(context.Background(), mt.db, mt.ProfileID(), params.Query)
+	limit := params.Limit
+	if limit <= 0 || limit > maxSearchPassages {
+		limit = maxSearchPassages
+	}
+	results, err := captureindex.Search(context.Background(), mt.db, mt.ProfileID(), params.Query,
+		captureindex.SearchOptions{Limit: limit, Tags: params.Tags, Source: params.Source})
 	if err != nil {
 		return "", fmt.Errorf("searching profile documents: %w", err)
 	}
-	return marshalJSON(results)
+	if len(results) > 0 {
+		mt.markUntrusted("profile documents")
+	}
+	return marshalFenced(results)
+}
+
+// maxSearchPassages is the most passages one document search returns.
+const maxSearchPassages = 20
+
+// ProfileSearchParams are search_profile_documents' arguments, shared by the
+// chat's tool definition and the MCP schema.
+func ProfileSearchParams() map[string]interface{} {
+	return map[string]interface{}{
+		"query":  strParam("Search query"),
+		"limit":  intParam("Max passages (default and most: 20)"),
+		"tags":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Only documents carrying every one of these tags"},
+		"source": strParam("Only \"documents\" (uploads and files) or \"captures\" (saved web pages)"),
+	}
 }
 
 // maxSaveDocumentBytes bounds save_document's content size — generous for a
@@ -200,8 +227,34 @@ func (mt *MonoagentTools) saveDocument(args string) (string, error) {
 	// worth failing the whole tool call over — just omit the id.
 	if docID, _, err := vault.RegisterDiscoveredDocument(context.Background(), mt.db, mt.ProfileID(), dest, name, int64(len(a.Content))); err == nil {
 		resp["vault_document_id"] = docID
+		mt.indexSaved(resp, docID, dest)
 	}
 	return marshalJSON(resp)
+}
+
+// saveIndexTimeout bounds indexing a saved document, inside the chat's own
+// two-minute limit on a tool call.
+const saveIndexTimeout = 60 * time.Second
+
+// indexSaved indexes a just-saved document, so that a search finds it, and
+// says in resp how that went. The document is saved either way.
+func (mt *MonoagentTools) indexSaved(resp map[string]interface{}, id, path string) {
+	ctx, cancel := context.WithTimeout(context.Background(), saveIndexTimeout)
+	defer cancel()
+	indexed, indexErr, setErr := (&captureindex.Indexer{}).IndexDocument(ctx, mt.db, mt.ProfileID(), id, path)
+	resp["indexed"] = indexed && setErr == nil
+	if indexErr != "" {
+		resp["index_error"] = clipBytes(indexErr, 300)
+		resp["index_retry"] = "monoagentcli profile documents index " + id
+	}
+}
+
+// clipBytes cuts s to at most n bytes, on a rune boundary.
+func clipBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
 }
 
 type saveImageArgs struct {
@@ -229,29 +282,25 @@ func (mt *MonoagentTools) saveImage(args string) (string, error) {
 		return "", fmt.Errorf("%q has an unsupported image extension — supported: png, jpg, jpeg, gif, webp, svg, bmp, ico", name)
 	}
 
+	// content is base64 (or a data: URL), or SVG text. It is never a local
+	// path: a path would let a model read any file the process can read.
 	var rawBytes []byte
-	// Check if content is a path to an existing regular file
-	if fi, err := os.Stat(a.Content); err == nil && !fi.IsDir() {
-		b, err := os.ReadFile(a.Content)
-		if err != nil {
-			return "", fmt.Errorf("read image file %s: %w", a.Content, err)
+	trimmed := strings.TrimSpace(a.Content)
+	if strings.HasPrefix(trimmed, "data:") {
+		if idx := strings.Index(trimmed, ","); idx != -1 {
+			trimmed = trimmed[idx+1:]
 		}
-		rawBytes = b
+	}
+	decoded, err := base64.StdEncoding.DecodeString(trimmed)
+	if err == nil && len(decoded) > 0 {
+		rawBytes = decoded
+	} else if strings.HasSuffix(strings.ToLower(name), ".svg") {
+		rawBytes = []byte(a.Content)
 	} else {
-		trimmed := strings.TrimSpace(a.Content)
-		if strings.HasPrefix(trimmed, "data:") {
-			if idx := strings.Index(trimmed, ","); idx != -1 {
-				trimmed = trimmed[idx+1:]
-			}
-		}
-		decoded, err := base64.StdEncoding.DecodeString(trimmed)
-		if err == nil && len(decoded) > 0 {
-			rawBytes = decoded
-		} else if strings.HasSuffix(strings.ToLower(name), ".svg") {
-			rawBytes = []byte(a.Content)
-		} else {
-			return "", fmt.Errorf("invalid image content: must be base64-encoded bytes or valid file path")
-		}
+		return "", fmt.Errorf("invalid image content: give the image itself as base64-encoded bytes (or SVG markup for a .svg name); a file path is not read")
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".svg") && !strings.HasPrefix(http.DetectContentType(rawBytes), "image/") {
+		return "", fmt.Errorf("content is not an image")
 	}
 
 	root := mt.profileRoot()
@@ -264,8 +313,22 @@ func (mt *MonoagentTools) saveImage(args string) (string, error) {
 	}
 	dest := filepath.Join(imagesDir, name)
 
-	if err := os.WriteFile(dest, rawBytes, 0600); err != nil {
-		return "", fmt.Errorf("write image %q: %w", name, err)
+	// O_EXCL with O_CREATE refuses an existing path, a symlink included, and
+	// works on every platform (syscall.O_NOFOLLOW does not exist on Windows).
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		if os.IsExist(err) {
+			return "", fmt.Errorf("an image named %q already exists in images/ — choose a different filename", name)
+		}
+		return "", fmt.Errorf("create image %q: %w", name, err)
+	}
+	_, werr := f.Write(rawBytes)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(dest)
+		return "", fmt.Errorf("write image %q: %w", name, werr)
 	}
 
 	resp := map[string]interface{}{
@@ -343,6 +406,9 @@ type updateSecretArgs struct {
 	URL      *string           `json:"url"`
 	Notes    *string           `json:"notes"`
 	Fields   map[string]string `json:"fields"`
+	// ReplaceFields says a Fields that leaves out a field of the entry
+	// means to drop it.
+	ReplaceFields bool `json:"replace_fields"`
 }
 
 func (mt *MonoagentTools) updateSecret(args string) (string, error) {
@@ -363,6 +429,11 @@ func (mt *MonoagentTools) updateSecret(args string) (string, error) {
 		if len(rows) == 0 {
 			return "", fmt.Errorf("secret %s not found", a.ID)
 		}
+		if !a.ReplaceFields {
+			if err := mt.checkNoFieldDropped(a.ID, a.Fields); err != nil {
+				return "", err
+			}
+		}
 		backupPath, err = saveMonoToolBackup("secret", a.ID, "update", map[string][]map[string]interface{}{"vault_secrets": rows})
 		if err != nil {
 			return "", fmt.Errorf("snapshot before update: %w", err)
@@ -376,6 +447,23 @@ func (mt *MonoagentTools) updateSecret(args string) (string, error) {
 		result["backup_path"] = backupPath
 	}
 	return marshalJSON(result)
+}
+
+// checkNoFieldDropped refuses a write of given over entry id that would
+// drop one of its fields: the given set replaces the whole one, and a model
+// rotating one value cannot read the others back. It names no field.
+func (mt *MonoagentTools) checkNoFieldDropped(id string, given map[string]string) error {
+	current, _, err := secrets.DecryptFields(context.Background(), mt.db, mt.ProfileID(), id)
+	if err != nil {
+		return fmt.Errorf("secret %s: its fields could not be read, so nothing was changed (pass replace_fields:true to replace them all): %w", id, err)
+	}
+	for k := range current {
+		if _, kept := given[k]; !kept {
+			return fmt.Errorf("secret %s has %d field(s) and fields replaces the whole set: this call leaves one or more out, so nothing was changed. "+
+				"Give every field, or pass replace_fields:true to drop the ones left out", id, len(current))
+		}
+	}
+	return nil
 }
 
 type secretIDArgs struct {

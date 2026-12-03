@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/aitask"
+	"github.com/monoes/mono-agent/internal/coderspend"
 )
 
 // unenforceable are the runtimes that can't take a spend cap (chat's
@@ -112,8 +113,14 @@ func (l *Ledger) fitWhere(in Admission, total float64) ([]string, []any, error) 
 	var args []any
 	for _, c := range conds {
 		if c.role != "" {
-			where = append(where, `(SELECT COALESCE(SUM(spent_usd), 0) FROM ai_budget_spend WHERE role = ? AND task_id != ?) + ? <= ?`)
-			args = append(args, c.role, in.TaskID, total, c.cap+epsilon)
+			// What other tasks of the role spent, plus what they still hold unspent (a reservation has no role of its own:
+			// the role is the conversation's, through its org workers), so concurrent tasks cannot all fit at admit time.
+			where = append(where, `((SELECT COALESCE(SUM(spent_usd), 0) FROM ai_budget_spend WHERE role = ? AND task_id != ?)
+				+ (SELECT COALESCE(SUM(MAX(r.reserved_usd - `+taskSpent+`, 0)), 0) FROM ai_budget_reservations r
+					WHERE r.task_id != ? AND r.released = 0
+					AND EXISTS (SELECT 1 FROM ai_chat_org_workers w WHERE w.conversation_id = r.conversation_id AND w.role = ?))
+				+ ?) <= ?`)
+			args = append(args, c.role, in.TaskID, in.TaskID, c.role, total, c.cap+epsilon)
 			continue
 		}
 		where = append(where, fmt.Sprintf(`(SELECT COALESCE(SUM(%s), 0) FROM ai_budget_reservations r WHERE r.task_id != ? %s) + ? <= ?`, taskUsage, c.sql))
@@ -198,22 +205,29 @@ type usagePayload struct {
 	CostUSD *float64 `json:"costUsd"`
 }
 
-// Sync records what task id's conversation has spent, per agent, from the
-// cost its turns journaled. A usage.updated snapshot is the agent's running
-// total within its turn, so the turn's figure is the largest it reported,
-// and the agent's spend is the sum over its turns. A worker counts as part of
-// the task however it was spawned. Missing cost is not zero: an agent that
-// never reported one has no row.
-func (l *Ledger) Sync(ctx context.Context, taskID, conversationID string) error {
-	rows, err := l.DB.QueryContext(ctx, `SELECT turn_id, payload FROM ai_chat_events WHERE conversation_id = ? AND type = 'usage.updated'`, conversationID)
+// spending is what task id's conversation has spent, per agent, from the
+// cost its turns journaled: what Sync records. A usage.updated snapshot is the
+// agent's running total within its turn, so a worker's figure for a turn is the
+// largest it reported; the lead's is what coderspend counts for the turn, since
+// claude reports a resumed session's total (#1744). The agent's spend is the sum
+// over its turns. A worker counts as part of the task however it was spawned.
+// Missing cost is not zero: an agent that never reported one has no entry. It
+// writes nothing.
+func (l *Ledger) spending(ctx context.Context, taskID, conversationID string) (map[string]float64, error) {
+	rows, err := l.DB.QueryContext(ctx, `SELECT profile_id, turn_id, payload FROM ai_chat_events WHERE conversation_id = ? AND type = 'usage.updated'`, conversationID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	perTurn := map[[2]string]float64{}
+	leads := map[string]bool{} // the profiles with a lead's cost to read
 	for rows.Next() {
-		var turn, raw string
+		var profile, turn, raw string
 		var p usagePayload
-		if rows.Scan(&turn, &raw) != nil || json.Unmarshal([]byte(raw), &p) != nil || p.CostUSD == nil || *p.CostUSD < 0 {
+		if rows.Scan(&profile, &turn, &raw) != nil || json.Unmarshal([]byte(raw), &p) != nil || p.CostUSD == nil || *p.CostUSD < 0 {
+			continue
+		}
+		if p.AgentID == "" {
+			leads[profile] = true
 			continue
 		}
 		k := [2]string{turn, p.AgentID}
@@ -221,7 +235,20 @@ func (l *Ledger) Sync(ctx context.Context, taskID, conversationID string) error 
 			perTurn[k] = *p.CostUSD
 		}
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	for profile := range leads {
+		lead, err := coderspend.LeadTurns(l.DB, profile, conversationID)
+		if err != nil {
+			return nil, err
+		}
+		for turn, usd := range lead {
+			perTurn[[2]string{turn, ""}] = usd
+		}
+	}
 	perAgent := map[string]float64{}
 	for k, v := range perTurn {
 		perAgent[k[1]] += v
@@ -240,6 +267,44 @@ func (l *Ledger) Sync(ctx context.Context, taskID, conversationID string) error 
 	var first string
 	if l.DB.QueryRowContext(ctx, `SELECT task_id FROM ai_budget_reservations WHERE conversation_id = ? ORDER BY created_at, rowid LIMIT 1`, conversationID).Scan(&first) == nil && first != taskID {
 		perAgent = map[string]float64{"": 0}
+	}
+	return perAgent, nil
+}
+
+// spent is the task's spend as Sync would leave it: the recorded rows, with
+// what the journal says now in place of theirs. It writes nothing.
+func (l *Ledger) spent(ctx context.Context, taskID, conversationID string) (float64, error) {
+	perAgent, err := l.spending(ctx, taskID, conversationID)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := l.DB.QueryContext(ctx, `SELECT agent_id, spent_usd FROM ai_budget_spend WHERE task_id = ?`, taskID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	total := 0.0
+	for rows.Next() {
+		var agent string
+		var usd float64
+		if err := rows.Scan(&agent, &usd); err != nil {
+			return 0, err
+		}
+		if _, journaled := perAgent[agent]; !journaled {
+			total += usd
+		}
+	}
+	for _, usd := range perAgent {
+		total += usd
+	}
+	return total, rows.Err()
+}
+
+// Sync records what spending says of task id's conversation.
+func (l *Ledger) Sync(ctx context.Context, taskID, conversationID string) error {
+	perAgent, err := l.spending(ctx, taskID, conversationID)
+	if err != nil {
+		return err
 	}
 	roles := map[string]string{}
 	wr, err := l.DB.QueryContext(ctx, `SELECT agent_id, role FROM ai_chat_org_workers WHERE conversation_id = ?`, conversationID)
@@ -268,6 +333,14 @@ func (l *Ledger) Sync(ctx context.Context, taskID, conversationID string) error 
 func (l *Ledger) Release(ctx context.Context, taskID string) error {
 	_, err := l.DB.ExecContext(ctx, `UPDATE ai_budget_reservations SET released = 1
 		WHERE task_id = ? AND EXISTS (SELECT 1 FROM ai_budget_spend s WHERE s.task_id = ?)`, taskID, taskID)
+	return err
+}
+
+// ReleaseUnspent ends task id's hold when its start failed: the turn never ran,
+// so unlike Release it frees the reservation even though no spend was recorded.
+func (l *Ledger) ReleaseUnspent(ctx context.Context, taskID string) error {
+	_, err := l.DB.ExecContext(ctx, `UPDATE ai_budget_reservations SET released = 1
+		WHERE task_id = ? AND NOT EXISTS (SELECT 1 FROM ai_budget_spend s WHERE s.task_id = ?)`, taskID, taskID)
 	return err
 }
 

@@ -50,7 +50,7 @@ func (e *WorkflowEngine) StartSubWorkflow(ctx context.Context, req SubWorkflowSt
 	}
 	// The child inherits the parent's workdir confinement and chain trace,
 	// so a call cannot step outside what the parent run was allowed.
-	for _, k := range []string{"org", "trace"} {
+	for _, k := range []string{"org", "trace", DetachedKey} {
 		if v, ok := parentData[k]; ok {
 			data[k] = v
 		}

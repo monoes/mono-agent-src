@@ -4,65 +4,14 @@ import { wouldCycle } from './orgGraph.js'
 import { iconUrl } from './roleIcons.js'
 import { KVBlock } from '../KVBlock.jsx'
 import StringListField from '../StringListField.jsx'
-import { api } from '../../services/api.js'
 import RoleAutomationsSection, { EffectiveTools } from './RoleAutomationsSection.jsx'
 import RoleFullAccessSection from './RoleFullAccessSection.jsx'
 import { declaresFull } from './fullAccess.jsx'
 import RuntimeSelect from './RuntimeSelect.jsx'
+import { RUNTIME_OPTIONS, MODELED_REST_FIELDS, MODELED_POLICY_FIELDS, omit, cleanObj, numOrUndefined } from './roleInspectorModel.js'
+import { ModelBudgetsSection, ProviderOverrideSection, ToolPolicySection, InstructionsFileSection } from './RoleInspectorSections.jsx'
+import { useTranslation } from 'react-i18next'
 
-const RUNTIME_OPTIONS = [
-  'claude', 'kimicode', 'opencode', 'vercel', 'codex', 'antigravity',
-  'grok', 'qwen', 'crush', 'copilot', 'pi', 'pi-rpc', 'qwen-rpc',
-  'cline', 'aider', 'dsh',
-]
-const PROVIDER_KIND_OPTIONS = [
-  'subscription', 'api-key', 'base-url', 'bedrock', 'vertex', 'vercel-api-key', 'codex', 'antigravity',
-]
-const PROVIDER_VENDOR_OPTIONS = [
-  'openai', 'anthropic', 'google', 'xai', 'deepseek', 'glm', 'mistral', 'groq',
-  'together', 'fireworks', 'cohere', 'perplexity', 'alibaba', 'openrouter', 'ollama', 'openai-compatible',
-]
-const GIT_LEVEL_OPTIONS = ['none', 'read', 'commit', 'push']
-// Fields this component surfaces via dedicated controls even though
-// orgGraph.js's hydrate() does not (yet) hoist them to top-level canvas
-// node properties — they currently live in `node.rest`. Read from there,
-// patched by wire field name, and excluded from the read-only Advanced
-// KVBlock below so they aren't shown twice. `adapter_config` (not `model`)
-// is the real wire key — the role's model/provider-name/max_tokens live
-// nested under it, never as a flat top-level field.
-// The automation keys are shown by RoleAutomationsSection instead; `endpoint`
-// holds a capability URL, so it is never dumped into the Advanced block.
-const MODELED_REST_FIELDS = [
-  'runtime', 'adapter_config', 'max_turns_per_message', 'budget_tokens', 'budget_usd',
-  'policy', 'provider', 'instructions_file',
-  'kind', 'endpoint', 'automation', 'automations',
-]
-// The `policy` keys this panel has controls for. Everything else in a saved
-// policy is preserved verbatim by commitPolicy, since a role patch replaces
-// `policy` wholesale.
-const MODELED_POLICY_FIELDS = [
-  'git', 'maxTokens', 'maxUsd',
-  'allowTools', 'denyTools', 'fileWrite', 'fileRead', 'webAllow', 'autoApproveTools',
-]
-
-function omit(obj, keys) {
-  if (!obj) return obj
-  const out = {}
-  Object.keys(obj).forEach(k => { if (!keys.includes(k)) out[k] = obj[k] })
-  return out
-}
-
-// Drop keys whose value is '' or nullish — used before sending a merged
-// object-patch (provider/policy) so unset fields don't get written as
-// empty strings, while still allowing arrays (including empty ones, which
-// are a meaningful "explicitly none" distinct from "unset") through as-is.
-function cleanObj(obj) {
-  const out = {}
-  Object.entries(obj).forEach(([k, v]) => {
-    if (Array.isArray(v) || (v !== '' && v != null)) out[k] = v
-  })
-  return out
-}
 
 /**
  * RoleInspector — the detail/edit panel for whichever role is currently
@@ -102,6 +51,7 @@ export default function RoleInspector({
   // runs on.
   fullAccess = null, onAccessChanged, orgRuntime = '', sectionsOrg = false,
 }) {
+  const { t } = useTranslation()
   const [title, setTitle] = useState(node?.title || '')
   const [label, setLabel] = useState('')
   const [responsibilities, setResponsibilities] = useState(node?.responsibilities || [])
@@ -226,7 +176,7 @@ export default function RoleInspector({
         padding: 24, textAlign: 'center',
       }}>
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--text-muted, #8492a6)' }}>
-          Select a role on the canvas to edit its details.
+          {t('ui6OrgsMore.select_role')}
         </span>
       </div>
     )
@@ -253,7 +203,6 @@ export default function RoleInspector({
     setRenaming(false)
   }
 
-  const numOrUndefined = (v) => (v === '' || v === null || v === undefined ? undefined : Number(v))
 
   // Provider override — always sends the whole merged object (Go's patch
   // replaces `provider` wholesale, no deep-patching); `overrides` carries
@@ -317,7 +266,7 @@ export default function RoleInspector({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
           <button
             onClick={onOpenIconPicker}
-            title="Change icon"
+            title={t('ui6OrgsMore.change_icon')}
             style={{ padding: 0, border: '2px solid rgba(0,180,216,0.3)', borderRadius: '50%', cursor: 'pointer', background: 'transparent', flexShrink: 0 }}
           >
             <img src={iconUrl(node.icon || 'coder')} alt="" style={{ width: 44, height: 44, borderRadius: '50%', display: 'block' }} />
@@ -329,7 +278,7 @@ export default function RoleInspector({
               onChange={e => setTitle(e.target.value)}
               onBlur={commitTitle}
               onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
-              placeholder="Role title"
+              placeholder={t('ui6OrgsMore.role_title')}
               style={{ fontSize: 13, padding: '6px 8px' }}
             />
           </div>
@@ -339,13 +288,13 @@ export default function RoleInspector({
           {!renaming ? (
             <>
               <span style={{ fontSize: 10.5, color: 'var(--text-muted, #8492a6)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                id: {node.id}
+                {t('ui6OrgsMore.role_id', { id: node.id })}
               </span>
               <button
                 onClick={() => setRenaming(true)}
                 style={{ background: 'none', border: 'none', color: '#00b4d8', cursor: 'pointer', fontSize: 10, fontFamily: 'var(--font-mono)', padding: 0 }}
               >
-                Rename id...
+                {t('ui6OrgsMore.rename_id')}
               </button>
             </>
           ) : (
@@ -358,8 +307,8 @@ export default function RoleInspector({
                 onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(false) }}
                 style={{ fontSize: 11, padding: '4px 6px', flex: 1 }}
               />
-              <button className="btn btn-sm btn-primary" onClick={commitRename}>OK</button>
-              <button className="btn btn-sm btn-ghost" onClick={() => setRenaming(false)}>Cancel</button>
+              <button className="btn btn-sm btn-primary" onClick={commitRename}>{t('ui6OrgsMore.ok')}</button>
+              <button className="btn btn-sm btn-ghost" onClick={() => setRenaming(false)}>{t('ui6OrgsMore.cancel')}</button>
             </div>
           )}
         </div>
@@ -375,12 +324,12 @@ export default function RoleInspector({
             fontSize: 10.5, color: 'var(--yellow)',
           }}>
             <Crown size={12} color="var(--yellow)" fill="var(--yellow)" />
-            Org boss (entry point)
+            {t('ui6OrgsMore.boss_entry')}
           </div>
         ) : (
           <button
             onClick={onPromoteToRoot}
-            title="Make this role the org's entry point — the current boss becomes its direct report"
+            title={t('ui6OrgsMore.make_boss_title')}
             style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', width: '100%',
               borderRadius: 6, background: 'transparent', border: '1px solid var(--border, rgba(255,255,255,0.12))',
@@ -388,7 +337,7 @@ export default function RoleInspector({
             }}
           >
             <Crown size={12} />
-            Set as org boss
+            {t('ui6OrgsMore.set_boss')}
           </button>
         )}
       </section>
@@ -399,14 +348,14 @@ export default function RoleInspector({
           handled structurally above, not here. */}
       {!isRoot && (
         <section>
-          <div className="form-label">Label</div>
+          <div className="form-label">{t('ui6OrgsMore.label')}</div>
           <input
             className="form-input"
             value={label}
             onChange={e => setLabel(e.target.value)}
             onBlur={commitLabel}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
-            placeholder="specialist, researcher, reviewer, or anything descriptive"
+            placeholder={t('ui6OrgsMore.label_placeholder')}
             style={{ fontSize: 11 }}
           />
         </section>
@@ -414,12 +363,12 @@ export default function RoleInspector({
 
       {/* Responsibilities */}
       <StringListField
-        label="Responsibilities"
+        label={t('ui6OrgsMore.responsibilities')}
         values={responsibilities}
         onChange={commitResponsibilities}
         resetKey={syncedId}
-        placeholder='e.g. "Review pull requests for security issues"'
-        addLabel="+ Add responsibility"
+        placeholder={t('ui6OrgsMore.responsibility_placeholder')}
+        addLabel={t('ui6OrgsMore.add_responsibility')}
       />
 
       {showAutomations && (
@@ -451,7 +400,7 @@ export default function RoleInspector({
 
       {/* Runtime */}
       <section>
-        <div className="form-label">Runtime</div>
+        <div className="form-label">{t('ui6OrgsMore.runtime')}</div>
         <RuntimeSelect
           value={node.rest?.runtime ?? ''}
           options={RUNTIME_OPTIONS}
@@ -461,192 +410,30 @@ export default function RoleInspector({
       </section>
 
       {/* Model / provider name / budgets */}
-      <section>
-        <div className="form-label">Model / budgets</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <input
-            className="form-input"
-            value={model}
-            onChange={e => setModel(e.target.value)}
-            onBlur={() => onPatch({ model: model === '' ? undefined : model })}
-            placeholder="claude-sonnet-4-5"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            value={providerName}
-            onChange={e => setProviderName(e.target.value)}
-            onBlur={() => onPatch({ adapter_config_provider: providerName === '' ? undefined : providerName })}
-            placeholder="provider name (from `monomind providers configure`)"
-            title="References a provider already configured with `monomind providers configure`. Distinct from the Provider override section below, which defines one inline — an inline override wins if both are set."
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            type="number"
-            value={maxTurns}
-            onChange={e => setMaxTurns(e.target.value)}
-            onBlur={() => onPatch({ max_turns_per_message: numOrUndefined(maxTurns) })}
-            placeholder="max turns per message"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            type="number"
-            value={budgetTokens}
-            onChange={e => setBudgetTokens(e.target.value)}
-            onBlur={() => onPatch({ budget_tokens: numOrUndefined(budgetTokens) })}
-            placeholder="budget (tokens)"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            type="number"
-            value={budgetUsd}
-            onChange={e => setBudgetUsd(e.target.value)}
-            onBlur={() => onPatch({ budget_usd: numOrUndefined(budgetUsd) })}
-            placeholder="budget (USD)"
-            style={{ fontSize: 11 }}
-          />
-        </div>
-      </section>
+      <ModelBudgetsSection model={model} setModel={setModel} providerName={providerName} setProviderName={setProviderName} maxTurns={maxTurns} setMaxTurns={setMaxTurns} budgetTokens={budgetTokens} setBudgetTokens={setBudgetTokens} budgetUsd={budgetUsd} setBudgetUsd={setBudgetUsd} onPatch={onPatch} />
 
       {/* Provider override — the inline block, distinct from "provider name"
           above; wins over it when both are set. */}
-      <section>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div className="form-label" style={{ marginBottom: 0 }}>Provider override</div>
-          {(pKind || pVendor || pApiKeyEnv || pBaseUrl || pAuthTokenEnv) && (
-            <button
-              onClick={clearProvider}
-              style={{ background: 'none', border: 'none', color: 'var(--text-muted, #8492a6)', cursor: 'pointer', fontSize: 9.5, fontFamily: 'var(--font-mono)', padding: 0 }}
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
-          <select className="form-select" value={pKind} onChange={e => { setPKind(e.target.value); commitProvider({ kind: e.target.value || undefined }) }}>
-            <option value="">(none)</option>
-            {PROVIDER_KIND_OPTIONS.map(k => <option key={k} value={k}>{k}</option>)}
-          </select>
-          <select className="form-select" value={pVendor} onChange={e => { setPVendor(e.target.value); commitProvider({ vendor: e.target.value || undefined }) }}>
-            <option value="">(vendor)</option>
-            {PROVIDER_VENDOR_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
-          </select>
-          <input
-            className="form-input"
-            value={pApiKeyEnv}
-            onChange={e => setPApiKeyEnv(e.target.value)}
-            onBlur={() => commitProvider({ apiKeyEnv: pApiKeyEnv || undefined })}
-            placeholder="API key env var name"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            value={pBaseUrl}
-            onChange={e => setPBaseUrl(e.target.value)}
-            onBlur={() => commitProvider({ baseUrl: pBaseUrl || undefined })}
-            placeholder="base URL (for base-url kind)"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            value={pAuthTokenEnv}
-            onChange={e => setPAuthTokenEnv(e.target.value)}
-            onBlur={() => commitProvider({ authTokenEnv: pAuthTokenEnv || undefined })}
-            placeholder="auth token env var name"
-            style={{ fontSize: 11 }}
-          />
-        </div>
-      </section>
+      <ProviderOverrideSection pKind={pKind} setPKind={setPKind} pVendor={pVendor} setPVendor={setPVendor} pApiKeyEnv={pApiKeyEnv} setPApiKeyEnv={setPApiKeyEnv} pBaseUrl={pBaseUrl} setPBaseUrl={setPBaseUrl} pAuthTokenEnv={pAuthTokenEnv} setPAuthTokenEnv={setPAuthTokenEnv} clearProvider={clearProvider} commitProvider={commitProvider} />
 
       {/* Tool policy */}
-      <section>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div className="form-label" style={{ marginBottom: 0 }}>Tool policy</div>
-          <button
-            onClick={clearPolicy}
-            style={{ background: 'none', border: 'none', color: 'var(--text-muted, #8492a6)', cursor: 'pointer', fontSize: 9.5, fontFamily: 'var(--font-mono)', padding: 0 }}
-          >
-            Clear
-          </button>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
-          <select className="form-select" value={policyGit} onChange={e => { setPolicyGit(e.target.value); commitPolicy({ git: e.target.value }) }}>
-            {GIT_LEVEL_OPTIONS.map(g => <option key={g} value={g}>git: {g}</option>)}
-          </select>
-          <input
-            className="form-input"
-            type="number"
-            value={policyMaxTokens}
-            onChange={e => setPolicyMaxTokens(e.target.value)}
-            onBlur={() => commitPolicy({ maxTokens: numOrUndefined(policyMaxTokens) })}
-            placeholder="max tokens (this role's own cap)"
-            style={{ fontSize: 11 }}
-          />
-          <input
-            className="form-input"
-            type="number"
-            value={policyMaxUsd}
-            onChange={e => setPolicyMaxUsd(e.target.value)}
-            onBlur={() => commitPolicy({ maxUsd: numOrUndefined(policyMaxUsd) })}
-            placeholder="max USD (this role's own cap)"
-            style={{ fontSize: 11 }}
-          />
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
-          <StringListField label="Allow tools" values={allowTools} onChange={v => { setAllowTools(v); commitPolicy({ allowTools: v }) }} resetKey={policyListKey} addLabel="+ Add tool" />
-          <StringListField label="Deny tools" values={denyTools} onChange={v => { setDenyTools(v); commitPolicy({ denyTools: v }) }} resetKey={policyListKey} addLabel="+ Add tool" />
-          <StringListField label="File write globs" values={fileWrite} onChange={v => { setFileWrite(v); commitPolicy({ fileWrite: v }) }} resetKey={policyListKey} placeholder="default: **" addLabel="+ Add glob" />
-          <StringListField label="File read globs" values={fileRead} onChange={v => { setFileRead(v); commitPolicy({ fileRead: v }) }} resetKey={policyListKey} placeholder="default: **" addLabel="+ Add glob" />
-          <StringListField label="Web allow (hosts)" values={webAllow} onChange={v => { setWebAllow(v); commitPolicy({ webAllow: v }) }} resetKey={policyListKey} placeholder="unset: default web access" addLabel="+ Add host" />
-          <StringListField label="Auto-approve tools" values={autoApproveTools} onChange={v => { setAutoApproveTools(v); commitPolicy({ autoApproveTools: v }) }} resetKey={policyListKey} placeholder="skips the human-approval pause" addLabel="+ Add tool" />
-        </div>
-      </section>
+      <ToolPolicySection policyGit={policyGit} setPolicyGit={setPolicyGit} policyMaxTokens={policyMaxTokens} setPolicyMaxTokens={setPolicyMaxTokens} policyMaxUsd={policyMaxUsd} setPolicyMaxUsd={setPolicyMaxUsd} allowTools={allowTools} setAllowTools={setAllowTools} denyTools={denyTools} setDenyTools={setDenyTools} fileWrite={fileWrite} setFileWrite={setFileWrite} fileRead={fileRead} setFileRead={setFileRead} webAllow={webAllow} setWebAllow={setWebAllow} autoApproveTools={autoApproveTools} setAutoApproveTools={setAutoApproveTools} policyListKey={policyListKey} clearPolicy={clearPolicy} commitPolicy={commitPolicy} />
 
       {showAutomations && <EffectiveTools orgName={orgName} roleId={node.id} refreshKey={`${grantsVersion ?? 0}:${policyKey}`} />}
 
       {/* Instructions file */}
-      <section>
-        <div className="form-label">Instructions file</div>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <input
-            className="form-input"
-            value={instructionsFile}
-            onChange={e => setInstructionsFile(e.target.value)}
-            onBlur={() => onPatch({ instructions_file: instructionsFile })}
-            placeholder="path to a .md/.txt file"
-            style={{ fontSize: 11, flex: 1 }}
-          />
-          <button
-            className="btn btn-sm btn-secondary"
-            onClick={async () => {
-              const path = await api.chooseInstructionsFile()
-              if (path) {
-                setInstructionsFile(path)
-                onPatch({ instructions_file: path })
-              }
-            }}
-          >
-            Browse…
-          </button>
-        </div>
-        <div style={{ fontSize: 9.5, color: 'var(--text-dim, #6c7b90)', marginTop: 4 }}>
-          Saved with the role, but not yet read by the org runtime — reserved for a future release.
-        </div>
-      </section>
+      <InstructionsFileSection instructionsFile={instructionsFile} setInstructionsFile={setInstructionsFile} onPatch={onPatch} />
       </>)}
 
       {/* Reports to */}
       <section>
-        <div className="form-label">Reports to</div>
+        <div className="form-label">{t('ui6OrgsMore.reports_to')}</div>
         <select
           className="form-select"
           value={node.parentId ?? ''}
           onChange={e => onSetReportsTo(e.target.value === '' ? null : e.target.value)}
         >
-          <option value="">— make this the root —</option>
+          <option value="">{t('ui6OrgsMore.make_root')}</option>
           {otherRoles.map(n => <option key={n.id} value={n.id}>{n.title || n.id}</option>)}
         </select>
       </section>
@@ -654,13 +441,13 @@ export default function RoleInspector({
       {/* Everything else */}
       {advancedRest && Object.keys(advancedRest).length > 0 && (
         <section>
-          <div className="form-label">Advanced (read-only)</div>
+          <div className="form-label">{t('ui6OrgsMore.advanced')}</div>
           <KVBlock obj={advancedRest} />
         </section>
       )}
 
       <button className="btn btn-danger" onClick={onDelete} style={{ marginTop: 4 }}>
-        Delete role
+        {t('ui6OrgsMore.delete_role')}
       </button>
     </div>
   )

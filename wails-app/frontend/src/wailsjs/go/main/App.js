@@ -118,10 +118,6 @@ export function AddDocumentTag(arg1, arg2) {
   return window['go']['main']['App']['AddDocumentTag'](arg1, arg2);
 }
 
-export function AddPersonMessage(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
-  return window['go']['main']['App']['AddPersonMessage'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
-}
-
 export function AddPersonStatus(arg1, arg2) {
   return window['go']['main']['App']['AddPersonStatus'](arg1, arg2);
 }
@@ -202,8 +198,8 @@ export function ApproveHIL(arg1, arg2) {
   return window['go']['main']['App']['ApproveHIL'](arg1, arg2);
 }
 
-export function ApproveOrgAction(arg1, arg2, arg3) {
-  return window['go']['main']['App']['ApproveOrgAction'](arg1, arg2, arg3);
+export function ApproveOrgAction(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ApproveOrgAction'](arg1, arg2, arg3, arg4);
 }
 
 export function ApprovePendingPerson(arg1, arg2, arg3) {
@@ -216,10 +212,6 @@ export function AssignBrowser(arg1, arg2) {
 
 export function AssignOrgRole(arg1, arg2, arg3) {
   return window['go']['main']['App']['AssignOrgRole'](arg1, arg2, arg3);
-}
-
-export function BindBrowser(arg1, arg2) {
-  return window['go']['main']['App']['BindBrowser'](arg1, arg2);
 }
 
 export function BrowserPermissions() {
@@ -240,6 +232,10 @@ export function CancelAITask(arg1) {
 
 export function CancelWorkflow(arg1) {
   return window['go']['main']['App']['CancelWorkflow'](arg1);
+}
+
+export function ChatSpendCap(arg1) {
+  return window['go']['main']['App']['ChatSpendCap'](arg1);
 }
 
 export function CheckForUpdate() {
@@ -290,8 +286,8 @@ export function CoderEnable() {
   return window['go']['main']['App']['CoderEnable']();
 }
 
-export function CoderSet(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['CoderSet'](arg1, arg2, arg3, arg4, arg5);
+export function CoderSet(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['CoderSet'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function CoderSetAppAccess(arg1) {
@@ -324,6 +320,10 @@ export function CoderStopBackground(arg1, arg2) {
 
 export function CoderConfirmMission(arg1, arg2, arg3) {
   return window['go']['main']['App']['CoderConfirmMission'](arg1, arg2, arg3);
+}
+
+export function CoderFolderAdded(arg1) {
+  return window['go']['main']['App']['CoderFolderAdded'](arg1);
 }
 
 export function CoderWorkspaceDefault(arg1) {
@@ -450,8 +450,8 @@ export function DeleteWorkflow(arg1) {
   return window['go']['main']['App']['DeleteWorkflow'](arg1);
 }
 
-export function DenyOrgAction(arg1, arg2, arg3) {
-  return window['go']['main']['App']['DenyOrgAction'](arg1, arg2, arg3);
+export function DenyOrgAction(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DenyOrgAction'](arg1, arg2, arg3, arg4);
 }
 
 export function DetectChromiumBrowsers() {
@@ -510,10 +510,6 @@ export function EvaluateApplication(arg1, arg2) {
   return window['go']['main']['App']['EvaluateApplication'](arg1, arg2);
 }
 
-export function EvaluatePendingApplications(arg1, arg2) {
-  return window['go']['main']['App']['EvaluatePendingApplications'](arg1, arg2);
-}
-
 export function ExportAction(arg1, arg2) {
   return window['go']['main']['App']['ExportAction'](arg1, arg2);
 }
@@ -528,10 +524,6 @@ export function ExportData() {
 
 export function ExportVaultAll() {
   return window['go']['main']['App']['ExportVaultAll']();
-}
-
-export function ExportWorkflow(arg1) {
-  return window['go']['main']['App']['ExportWorkflow'](arg1);
 }
 
 export function GateApproveOrgAction(arg1, arg2, arg3) {
@@ -560,6 +552,10 @@ export function GetAgentRuntimeModels(arg1, arg2) {
 
 export function GetAllPersonMessages(arg1) {
   return window['go']['main']['App']['GetAllPersonMessages'](arg1);
+}
+
+export function GetAllPersonMessagesFiltered(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetAllPersonMessagesFiltered'](arg1, arg2, arg3, arg4);
 }
 
 export function GetAllProfilesRecentExecutions(arg1) {
@@ -598,12 +594,24 @@ export function GetChatEvents(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['GetChatEvents'](arg1, arg2, arg3, arg4);
 }
 
+export function ChatUIAction(arg1, arg2) {
+  return window['go']['main']['App']['ChatUIAction'](arg1, arg2);
+}
+
+export function ChatUISyncHIL(arg1) {
+  return window['go']['main']['App']['ChatUISyncHIL'](arg1);
+}
+
 export function GetChatMissionToggle(arg1) {
   return window['go']['main']['App']['GetChatMissionToggle'](arg1);
 }
 
 export function GetChatModeOptions(arg1) {
   return window['go']['main']['App']['GetChatModeOptions'](arg1);
+}
+
+export function GetChatCardTurns(arg1, arg2) {
+  return window['go']['main']['App']['GetChatCardTurns'](arg1, arg2);
 }
 
 export function GetChatTurns(arg1, arg2, arg3) {
@@ -918,6 +926,14 @@ export function HILList() {
   return window['go']['main']['App']['HILList']();
 }
 
+export function HILOrgPendingAll() {
+  return window['go']['main']['App']['HILOrgPendingAll']();
+}
+
+export function HILPendingAll() {
+  return window['go']['main']['App']['HILPendingAll']();
+}
+
 export function HILResolve(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['HILResolve'](arg1, arg2, arg3, arg4);
 }
@@ -974,10 +990,6 @@ export function ImportVaultAll(arg1, arg2) {
   return window['go']['main']['App']['ImportVaultAll'](arg1, arg2);
 }
 
-export function ImportWorkflow(arg1) {
-  return window['go']['main']['App']['ImportWorkflow'](arg1);
-}
-
 export function ImportWorkflowFull(arg1, arg2) {
   return window['go']['main']['App']['ImportWorkflowFull'](arg1, arg2);
 }
@@ -1014,8 +1026,24 @@ export function IsReady() {
   return window['go']['main']['App']['IsReady']();
 }
 
+export function JevAddProvider(arg1) {
+  return window['go']['main']['App']['JevAddProvider'](arg1);
+}
+
+export function JevProbeProvider(arg1) {
+  return window['go']['main']['App']['JevProbeProvider'](arg1);
+}
+
+export function JevProviders() {
+  return window['go']['main']['App']['JevProviders']();
+}
+
 export function JevRemoveKey() {
   return window['go']['main']['App']['JevRemoveKey']();
+}
+
+export function JevRemoveProvider(arg1) {
+  return window['go']['main']['App']['JevRemoveProvider'](arg1);
 }
 
 export function JevSetKey(arg1) {
@@ -1036,6 +1064,10 @@ export function JevTestKey() {
 
 export function JevUsage(arg1) {
   return window['go']['main']['App']['JevUsage'](arg1);
+}
+
+export function JevUseProvider(arg1, arg2) {
+  return window['go']['main']['App']['JevUseProvider'](arg1, arg2);
 }
 
 export function KeyringClearPassphrase() {
@@ -1114,10 +1146,6 @@ export function ListConnections(arg1) {
   return window['go']['main']['App']['ListConnections'](arg1);
 }
 
-export function ListCredentialsForNode(arg1) {
-  return window['go']['main']['App']['ListCredentialsForNode'](arg1);
-}
-
 export function ListExcludedDocuments() {
   return window['go']['main']['App']['ListExcludedDocuments']();
 }
@@ -1148,6 +1176,10 @@ export function ListOrgDesigns() {
 
 export function ListOrgGrants(arg1) {
   return window['go']['main']['App']['ListOrgGrants'](arg1);
+}
+
+export function ListOrgPending() {
+  return window['go']['main']['App']['ListOrgPending']();
 }
 
 export function ListOrgQueuedMessages(arg1) {
@@ -1546,10 +1578,6 @@ export function SearchProfileKnowledge(arg1) {
   return window['go']['main']['App']['SearchProfileKnowledge'](arg1);
 }
 
-export function SearchVaultImages(arg1) {
-  return window['go']['main']['App']['SearchVaultImages'](arg1);
-}
-
 export function SendApplication(arg1, arg2) {
   return window['go']['main']['App']['SendApplication'](arg1, arg2);
 }
@@ -1720,10 +1748,6 @@ export function StreamOrgEvents(arg1, arg2) {
 
 export function SwitchProfile(arg1) {
   return window['go']['main']['App']['SwitchProfile'](arg1);
-}
-
-export function TagApplication(arg1, arg2, arg3) {
-  return window['go']['main']['App']['TagApplication'](arg1, arg2, arg3);
 }
 
 export function TaskAdd(arg1) {

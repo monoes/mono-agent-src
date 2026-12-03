@@ -97,7 +97,10 @@ func newExtensionPairCmd(cfg *Deps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read extension token: %w", err)
 			}
-			fmt.Println(token)
+			if cfg.JSONOutput() {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"token": token})
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), token)
 			return nil
 		},
 	}
@@ -113,6 +116,9 @@ func openPairingPage(out io.Writer) error {
 	if !ok {
 		fmt.Fprintln(out, "No bridge is running, so there is no pairing page to open. Start one with `monoagentcli extension serve` and run this again, or paste this token into the extension side panel (Connection settings → Pairing token):")
 		return printPairingToken(out)
+	}
+	if hint := customPortHint(base); hint != "" {
+		fmt.Fprintf(out, "Note: %s.\n", hint)
 	}
 	url, err := extension.RequestPairingURL(base)
 	switch {
@@ -172,12 +178,16 @@ func pairingPageReport() pairReport {
 	default:
 		return pairReport{Fallback: "token", Error: fmt.Sprintf("could not get a pairing page from the bridge: %v", err), Hint: pasteTokenHint}
 	}
+	port := customPortHint(base)
+	if port != "" {
+		port = " Note: " + port + "."
+	}
 	if err := openInBrowser(url); err != nil {
 		return pairReport{URL: url, Error: fmt.Sprintf("could not open a browser: %v", err),
-			Hint: "Open this page in the browser with the extension (it works once, for two minutes)."}
+			Hint: "Open this page in the browser with the extension (it works once, for two minutes)." + port}
 	}
 	return pairReport{Opened: true, URL: url,
-		Hint: "The extension pairs itself; the page says when it is done. If it opened in a browser without the extension, open the page there instead (it works once, for two minutes)."}
+		Hint: "The extension pairs itself; the page says when it is done. If it opened in a browser without the extension, open the page there instead (it works once, for two minutes)." + port}
 }
 
 func writePairJSON(out io.Writer, r pairReport) error {
@@ -223,7 +233,10 @@ func newExtensionResetCmd(cfg *Deps) *cobra.Command {
 			if err := extension.ResetToken(); err != nil {
 				return fmt.Errorf("reset extension token: %w", err)
 			}
-			fmt.Println("Extension token revoked. Run `monoagentcli extension pair` to generate a new one.")
+			if cfg.JSONOutput() {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]bool{"reset": true})
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "Extension token revoked. Run `monoagentcli extension pair` to generate a new one.")
 			return nil
 		},
 	}

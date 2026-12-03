@@ -130,7 +130,11 @@ func TestActivationRollbackCarriesNeitherApprovalNorGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	var changedHash string
-	cs.after = func() { // an agent's save, after the activation committed and before its rollback
+	cs.after = func() { // an agent switches it off and saves, after the activation committed and before its rollback
+		if err := h.SetWorkflowActive(context.Background(), "wf-r", false); err != nil {
+			t.Error(err)
+			return
+		}
 		w, _ := h.GetWorkflow(context.Background(), "wf-r")
 		w.Name = "changed by someone else"
 		if err := h.SaveWorkflow(context.Background(), w); err != nil {

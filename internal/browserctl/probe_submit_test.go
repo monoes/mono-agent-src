@@ -47,6 +47,8 @@ class El {
     Object.assign(this, props || {});
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  get textContent() { return [this.innerText, ...this.kids.map((k) => k.textContent)].join(""); }
+  get childNodes() { return [...(this.innerText ? [{ nodeType: 3, nodeValue: this.innerText }] : []), ...this.kids]; }
   add(child) { child.parentElement = this; this.kids.push(child); return child; }
   get previousElementSibling() {
     const sibs = this.parentElement ? this.parentElement.kids : [];
@@ -123,6 +125,7 @@ const document = {
     const id = s.slice(1); const all = []; const walk = (n) => { if (n.id === id) all.push(n); n.kids.forEach(walk); }; walk(html); return all;
   },
   elementFromPoint: () => hit,
+  getElementById: (id) => document.querySelectorAll("#" + id)[0] || null,
 };
 const field = (form, tag, attrs, props) => { const f = form.add(new El(tag, attrs, props)); f.form = form; f.labels = []; return f; };
 
@@ -344,7 +347,7 @@ func TestTriggerReadiesATrustedClickAndChecksTheDigestInTheClickEvents(t *testin
 	arm := func(expect string) {
 		t.Helper()
 		out = answer{}
-		run(t, vm, pageScript(triggerJS, "#login", "#send", expect), &out)
+		run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, expect), &out)
 		if !out.OK || !out.Click || out.X != 60 || out.Y != 40 {
 			t.Fatalf("trigger: %+v", out)
 		}
@@ -457,29 +460,29 @@ func TestTriggerReadiesATrustedClickAndChecksTheDigestInTheClickEvents(t *testin
 	// control and a missing one never ready a click.
 	js(`form.querySelectorAll("input")[1].value = "changed again";`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", h.Digest), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, h.Digest), &out)
 	if out.OK || !out.Changed {
 		t.Fatalf("trigger after a change: %+v", out)
 	}
 	js(`bySel["#send"].disabled = true;`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, ""), &out)
 	if out.OK || !out.Disabled {
 		t.Fatalf("a disabled control: %+v", out)
 	}
 	js(`bySel["#send"].disabled = false; hit = bySel["#menu"];`)
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#send", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#send"}, ""), &out)
 	if out.OK || !out.Covered {
 		t.Fatalf("a covered control: %+v", out)
 	}
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "", ""), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: ""}, ""), &out)
 	if !out.OK || out.Click || vm.Get("submits").String() != "login" {
 		t.Fatalf("requestSubmit with no check: %+v, submits %v", out, vm.Get("submits"))
 	}
 	out = answer{}
-	run(t, vm, pageScript(triggerJS, "#login", "#gone", h.Digest), &out)
+	run(t, vm, triggerScript(FormSummary{Selector: "#login", Submitter: "#gone"}, h.Digest), &out)
 	if out.Missing == "" {
 		t.Fatalf("a missing control: %+v", out)
 	}
@@ -534,5 +537,20 @@ func TestHeldDigestOfAComposerAroundAToolbar(t *testing.T) {
 	}
 	if got := holdDigest(t, `bySel["#notify"].checked = false;`, "", "#post2"); got == base {
 		t.Error("the checkbox's state is not bound")
+	}
+}
+
+// An approval names a control: relabelled, it is not the one approved.
+func TestHeldDigestCoversTheControlsLabel(t *testing.T) {
+	for form, sub := range map[string]string{"": "#post", "#login": "#send"} {
+		base := holdDigest(t, "", form, sub)
+		for _, setup := range []string{
+			`bySel["` + sub + `"].innerText = "Delete everything";`,
+			`bySel["` + sub + `"].attrs["aria-label"] = "Delete everything";`,
+		} {
+			if got := holdDigest(t, setup, form, sub); got == base {
+				t.Errorf("form %q control %s: %s kept the digest", form, sub, setup)
+			}
+		}
 	}
 }

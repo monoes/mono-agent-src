@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { UnsandboxedWarning } from '../components/chat/ChatWarnings.jsx'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, ChevronDown, ChevronRight, Lock, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import * as WailsApp from '../wailsjs/go/main/App'
@@ -7,6 +8,7 @@ import InfoField from '../components/info/InfoField.jsx'
 import SendToCoderButton from '../components/SendToCoderButton.jsx'
 import { groupCatalog, entryMap, hasValue, leftEmpty, errorText, profileType, TYPE_KEY } from '../components/info/infoModel.js'
 import '../components/info/info.css'
+import i18nOr from '../lib/i18nOr.js'
 
 export default function Info({ isActive = true }) {
   const { t } = useTranslation()
@@ -69,10 +71,17 @@ export default function Info({ isActive = true }) {
     setAiBusy(true); setAiResult(null)
     try {
       const res = await WailsApp.AIFillProfileInfo('', '')
-      const fresh = await loadEntries()
-      const empty = leftEmpty(catalog, fresh, profileType(fresh))
       const n = res?.filled?.length || 0
-      setAiResult({ ok: true, text: n > 0 ? t('info.aiDone', { count: n, empty }) : t('info.aiNothing', { empty }) })
+      let fresh
+      try {
+        fresh = await loadEntries()
+      } catch {
+        // The fill itself worked: do not tell the user to run it again.
+        setAiResult({ ok: true, unsandboxed: !!res?.sandbox_status, text: t('infoPage.filledReloadFailed', { count: n }) })
+        return
+      }
+      const empty = leftEmpty(catalog, fresh, profileType(fresh))
+      setAiResult({ ok: true, unsandboxed: !!res?.sandbox_status, text: n > 0 ? t('info.aiDone', { count: n, empty }) : t('info.aiNothing', { empty }) })
     } catch (e) {
       setAiResult({ ok: false, text: t('info.aiFailed', { message: errorText(e) }) })
     } finally {
@@ -93,8 +102,8 @@ export default function Info({ isActive = true }) {
         <div className="page-header-left"><h2 className="page-title" style={{ margin: 0 }}>{t('info.title')}</h2></div>
         <div className="page-header-right">
           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t('info.aiFillHint')}</span>
-          <SendToCoderButton label="Fill with coder" goal="Fill in my profile information (the Info page) from what you can find about me in my documents and profile. Ask me about anything you are unsure of."
-            origin={{ page: 'info', label: 'Info' }} />
+          <SendToCoderButton label={i18nOr('ui6PagesMisc.fill_with_coder')} goal="Fill in my profile information (the Info page) from what you can find about me in my documents and profile. Ask me about anything you are unsure of."
+            origin={{ page: 'info', label: i18nOr('ui6PagesMisc.info_origin') }} />
           <button type="button" className="btn btn-primary" onClick={runAIFill} disabled={aiBusy || !catalog} aria-busy={aiBusy}>
             {aiBusy ? <div className="spinner" style={{ width: 13, height: 13, borderColor: 'rgba(4,6,10,0.25)', borderTopColor: 'var(--void)' }} /> : <Sparkles size={14} />}
             {aiBusy ? t('info.aiFilling') : t('info.aiFill')}
@@ -126,7 +135,8 @@ export default function Info({ isActive = true }) {
             </div>
           )}
         </div>
-        {loadError && <div className="info-banner is-error" role="alert"><AlertTriangle size={14} color="var(--red)" /><span>{loadError}</span></div>}
+        {aiResult?.unsandboxed && <UnsandboxedWarning />}
+        {loadError && <div className="info-banner is-error" role="alert"><AlertTriangle size={14} color="var(--red)" /><span>{loadError}</span><button type="button" className="btn btn-ghost btn-sm" onClick={load}>{t('nodeRunner.modals.retry')}</button></div>}
         {!catalog && !loadError && <div className="info-lead">{t('info.loading')}</div>}
         {catalog && groups.length === 0 && <div className="info-lead">{t('info.empty')}</div>}
         {groups.map(g => {

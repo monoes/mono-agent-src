@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../services/api.js', () => ({ api }))
 
+import '../i18n.js'
 import ConfirmHost from '../components/ConfirmDialog.jsx'
 import { onAutomationsChanged } from '../lib/appEvents.js'
 import WorkflowImportDialog, { copyOfExisting, copyReasonOf, splitBundle } from './WorkflowImportDialog.jsx'
@@ -26,6 +27,16 @@ async function importFile(res, props = {}) {
 }
 
 describe('WorkflowImportDialog', () => {
+  it('shows a rejected import and ignores Enter while one is running', async () => {
+    api.importWorkflowFull.mockRejectedValueOnce(new Error('cli exploded'))
+    render(<WorkflowImportDialog onClose={() => {}} onOpen={() => {}} />)
+    const inp = screen.getByLabelText('Workflow file path')
+    fireEvent.change(inp, { target: { value: '/w/a.json' } })
+    fireEvent.keyDown(inp, { key: 'Enter' })
+    fireEvent.keyDown(inp, { key: 'Enter' })
+    expect(await screen.findByText(/cli exploded/)).toBeInTheDocument()
+    expect(api.importWorkflowFull).toHaveBeenCalledTimes(1)
+  })
   it('shows created, updated and unchanged the way the CLI reports them', async () => {
     await importFile({ id: 'w1', name: 'Daily digest', status: 'created' })
     expect(await screen.findByText('Imported “Daily digest”.')).toBeInTheDocument()

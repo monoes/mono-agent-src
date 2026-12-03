@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -111,7 +112,10 @@ func newExtensionServeCmd(cfg *Deps) *cobra.Command {
 			"Binds 127.0.0.1:" + extension.DefaultExtensionPort + ", falling back to " +
 			extension.FallbackExtensionPort + " when another program (usually a Chrome\n" +
 			"started with --remote-debugging-port) already holds it; override with " +
-			extension.ExtensionPortEnv + ".\n" +
+			extension.ExtensionPortEnv + " (your own terminal only: an agent or a run that\n" +
+			"names another port is refused).\n" +
+			"The extension looks only at those two ports by itself; for another one, set its\n" +
+			"side panel's Connection settings → Bridge address.\n" +
 			"\n" +
 			"The extension's service worker is suspended by Chrome whenever it goes idle\n" +
 			"and respawns on the next event, so the socket dropping and coming back is\n" +
@@ -139,6 +143,9 @@ func newExtensionServeCmd(cfg *Deps) *cobra.Command {
 // lifecycle can be tested without a signal handler or a process to send a
 // signal to.
 func runExtensionServe(ctx context.Context, out io.Writer, version string) error {
+	if err := portRefused(); err != nil {
+		return err
+	}
 	// Probe before binding, exactly as setupExtensionBridge does. Without
 	// this a second `extension serve` would lose the race for the default
 	// port, quietly take the 9323 fallback, and leave two bridges
@@ -177,6 +184,9 @@ func runExtensionServe(ctx context.Context, out io.Writer, version string) error
 	fmt.Fprintf(out, "MonoAgent bridge listening on %s\n", addr)
 	fmt.Fprintf(out, "  Extension socket: ws://%s/monoagent\n", addr)
 	fmt.Fprintf(out, "  Pair a browser:   monoagentcli extension pair --open (or paste the token from `extension pair`)\n")
+	if hint := customPortHint(addr); hint != "" {
+		fmt.Fprintf(out, "  Note:             %s\n", hint)
+	}
 	fmt.Fprintf(out, "  Status:           monoagentcli extension status\n")
 	fmt.Fprintf(out, "  Summaries:        %s (--summary-runtime / %s)\n", configuredSummaryRuntime(), summaryRuntimeEnv)
 	fmt.Fprintln(out, "Waiting for the extension. Press Ctrl+C to stop.")
@@ -185,6 +195,26 @@ func runExtensionServe(ctx context.Context, out io.Writer, version string) error
 	<-ctx.Done()
 	fmt.Fprintln(out, "Shutting down the bridge.")
 	return nil
+}
+
+// portRefused is extension.PortRefusal as the command's own error.
+func portRefused() error {
+	if err := extension.PortRefusal(); err != nil {
+		return clicore.InvalidInput("%v", err)
+	}
+	return nil
+}
+
+// customPortHint is what the user must do before the extension can use a bridge
+// on a port it does not look at by itself; "" for the default ports. addr is
+// host:port or a base URL.
+func customPortHint(addr string) string {
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(addr, "http://"))
+	if err != nil || port == extension.DefaultExtensionPort || port == extension.FallbackExtensionPort {
+		return ""
+	}
+	return "the extension looks only at ports " + extension.DefaultExtensionPort + " and " + extension.FallbackExtensionPort +
+		" by itself. Before pairing, set its side panel's Connection settings → Bridge address to ws://127.0.0.1:" + port + "/monoagent"
 }
 
 // waitForBridgeBind blocks until the server reports the address it bound
@@ -330,6 +360,9 @@ func newExtensionStatusCmd(cfg *Deps) *cobra.Command {
 // either way: "no bridge is running" is an answer to the question asked,
 // not a failure to answer it.
 func runExtensionStatus(out io.Writer, asJSON bool) error {
+	if err := portRefused(); err != nil {
+		return err // "no bridge is running" would be an answer to nothing
+	}
 	st, base, ok := findRunningBridge()
 	if !ok {
 		report := bridgeStatusReport{

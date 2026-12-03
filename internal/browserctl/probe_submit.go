@@ -66,9 +66,39 @@ const formLibJS = `
     for (const e of elementsOf(form)) if (!out.includes(e)) out.push(e);
     return out;
   };
+  // A digest reads the document, never what is rendered (innerText): a style
+  // for :hover, :focus or :active, text-transform, generated content and
+  // animations change what shows, not what is approved.
+  const spaced = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+  // domText is what an editor holds: its text, its images and its line and
+  // block breaks, hidden parts too. An editor's own furniture is none of it,
+  // since it comes and goes with the focus: zero-width characters, images
+  // with neither a source nor a text, empty elements (a caret widget) and the
+  // break kept at a block's end.
+  const ZERO_WIDTH = /[\u200b\u2060\ufeff]/g;
+  const domText = (root) => {
+    const inside = (n) => {
+      const parts = Array.from(n.childNodes, walk).filter(Boolean);
+      while (parts.length && parts[parts.length - 1] === "<BR>") parts.pop();
+      return parts.join("");
+    };
+    const walk = (n) => {
+      if (n.nodeType === 3) return String(n.nodeValue).replace(ZERO_WIDTH, "");
+      if (n.nodeType !== 1 || n.tagName === "STYLE" || n.tagName === "SCRIPT") return "";
+      if (n.tagName === "BR") return "<BR>";
+      if (n.tagName === "IMG") {
+        const src = n.getAttribute("src") || n.getAttribute("srcset") || "", alt = n.getAttribute("alt") || "";
+        return src || alt ? "<IMG " + src + " " + alt + ">" : "";
+      }
+      const body = inside(n);
+      if (!body) return "";
+      return /^(P|DIV|LI|UL|OL|H[1-6]|PRE|BLOCKQUOTE|TABLE|TR|HR)$/.test(n.tagName) ? "<" + n.tagName + ">" + body : body;
+    };
+    return inside(root);
+  };
   // stateOf is what a field holds, for the digest.
   const stateOf = (e) => [e.tagName, String(e.type || ""), e.name || "", e.id || "",
-    editable(e) ? String(e.innerText || "") : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
+    editable(e) ? domText(e) : e.tagName === "SELECT" ? "" : String(e.value == null ? "" : e.value),
     !!e.checked, e.tagName === "SELECT" ? Array.from(e.selectedOptions || []).map((o) => o.value) : null];
   const summarize = (form) => {
     if (!form) return { action: "", method: "", fields: [] };
@@ -144,6 +174,18 @@ const formLibJS = `
     (e.tagName === "INPUT" && /^(text|search|email|url|tel|number|password|)$/i.test(e.type || ""));
   const digestOf = (form, ctl) => {
     const attr = (el, a) => (el && el.getAttribute(a)) || "";
+    // What names the control: relabelled, it is another one. Its text (hidden
+    // parts too), aria-label and aria-labelledby, image names, and the title
+    // of one that says nothing else (tooltip scripts move a title aside).
+    const labelOf = (el) => {
+      const text = spaced(el.textContent), aria = attr(el, "aria-label");
+      const by = attr(el, "aria-labelledby").split(/\s+/).map((id) => (id ? document.getElementById(id) : null))
+        .filter(Boolean).map((n) => spaced(n.textContent));
+      const alts = Array.from(el.querySelectorAll("img[alt]"), (i) => i.getAttribute("alt"));
+      const said = text || aria || by.length || alts.length || el.value;
+      const title = said ? "" : attr(el, "title") || attr(el, "data-original-title") || attr(el, "data-bs-original-title");
+      return [text, aria, attr(el, "alt"), by, alts, title];
+    };
     if (form) {
       const sub = ctl && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") ? ctl : null;
       let fd;
@@ -154,7 +196,7 @@ const formLibJS = `
         action: new URL(attr(sub, "formaction") || attr(form, "action") || "", location.href).href,
         method: (attr(sub, "formmethod") || attr(form, "method") || "get").toLowerCase(),
         enctype: (attr(sub, "formenctype") || attr(form, "enctype") || "").toLowerCase(),
-        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+        submitter: ctl ? [attr(ctl, "formaction"), ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
         entries,
         // Also the fields FormData leaves out: nameless inputs a script
         // reads (React), rich-text editors, unchecked boxes.
@@ -167,28 +209,45 @@ const formLibJS = `
     const holds = (b) => Array.from(b.querySelectorAll(FIELDS)).some((e) => texty(e) && (e.compareDocumentPosition(ctl) & 4));
     while (box && box !== document.body && !holds(box)) box = box.parentElement;
     return sha256(JSON.stringify({
-      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : ""] : null,
+      control: ctl ? [ctl.tagName, ctl.name || "", typeof ctl.value === "string" ? ctl.value : "", labelOf(ctl)] : null,
       fields: box ? Array.from(box.querySelectorAll(FIELDS)).map(stateOf) : [],
     }));
   };
 `
 
 // probeSubmitJS answers ProbeSubmit for the control at __MONO_SUB__.
-const probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + `
+var probeSubmitJS = `/*mono:probe*/(() => {` + formLibJS + holdWordsJS + `
   const el = document.querySelector(__MONO_SUB__);
   if (!el) return { found: false, submit: false, form: summarize(null) };
   const ctl = ctlOf(el);
   const form = ctl.form || ctl.closest("form");
   const tag = ctl.tagName;
   const type = (ctl.getAttribute("type") || "").toLowerCase();
+  const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
+  // Each name the control has is judged on its own too: its text, value,
+  // title (all an icon button may say), aria names and alt; those of the icons
+  // and images inside it; and those of the wrappers around a bare icon.
+  const names = [label, ctl.innerText, typeof ctl.value === "string" ? ctl.value : ""];
+  const named = (e) => {
+    names.push(e.getAttribute("title"), e.getAttribute("aria-label"), e.getAttribute("alt"));
+    for (const id of (e.getAttribute("aria-labelledby") || "").split(/\s+/)) {
+      const by = id ? document.getElementById(id) : null;
+      if (by) names.push(by.textContent);
+    }
+  };
+  named(ctl);
+  if (ctl.matches("button,a,input,[role=button]") || !spaced(ctl.textContent)) {
+    for (const e of ctl.querySelectorAll("img,svg,[title],[aria-label]")) named(e);
+    for (const t of ctl.querySelectorAll("svg title")) names.push(t.textContent);
+  }
+  for (let n = ctl.parentElement, i = 0; n && i < 3 && !spaced(n.textContent); n = n.parentElement, i++) named(n);
+  const says = names.some((v) => { const t = spaced(v); return !!t && t.length <= 80 && holdsWord(t); });
   let why = "";
   if ((tag === "INPUT" || tag === "BUTTON") && (type === "submit" || type === "image")) why = "type=submit";
   else if (tag === "BUTTON" && form) why = "a button inside a form";
-  else {
-    const label = [ctl.innerText || "", typeof ctl.value === "string" ? ctl.value : "", ctl.getAttribute("aria-label") || ""].join(" ").trim();
-    if (label.length <= 80 && /\b(submit|send|post|publish|pay|buy|confirm|order|sign\s*up|apply)\b/i.test(label)) why = "its text";
-  }
-  return { found: true, submit: !!why, why, form: summarize(form) };
+  else if (says) why = "its text";
+  const field = texty(ctl);
+  return { found: true, submit: !!why, why, says, field, form: summarize(form) };
 })()`
 
 // holdJS reads what a held submit is bound to: the form at __MONO_FORM__ (none
@@ -216,50 +275,89 @@ const reactionLibJS = `
       add(e.checked ? "1" : "0");
     }
     return h;
-  };`
+  };
+  // readOf is how a replay went; prevented is whether the page cancelled the
+  // form's submit event (null when none was seen).
+  const readOf = (t) => ({ fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected,
+    violated: t.state.violated, prevented: t.state.submit ? !!t.state.submit.defaultPrevented : null,
+    changed: fpOf() !== t.fingerprint });`
 
-// triggerJS prepares a held submit only if what it would send still has the
-// digest __MONO_EXPECT__ ("" checks nothing). A form with no submit control
-// is requestSubmit()ed here. For a control it scrolls the control into view
-// (at once, never animated), checks nothing covers it, and answers where to
-// click: the click itself is a trusted mouse event the caller sends (a page's
-// handlers can ignore a script's el.click()).
+// triggerJS repeats or readies a held submit only if what it would send
+// still has the digest __MONO_EXPECT__ ("" checks nothing). A submit a
+// script made (__MONO_HOW__) is made again here the same way: form.submit(),
+// with no validation and no events, or requestSubmit(); a form with no submit
+// control is requestSubmit()ed. A form the browser would not send (gone, a
+// dialog's, invalid) is answered instead. For a control it scrolls the
+// control into view (at once, never animated), checks nothing covers it, and
+// answers where to click: the click itself is a trusted mouse event the
+// caller sends (a page's handlers can ignore a script's el.click()).
 //
 // Capture listeners on window watch that mouse sequence. A trusted event for
 // any other element is cancelled (the click is misdirected, nothing it does
 // may count as the approved submit). A trusted pointer, mouse or click event
 // on the control is cancelled when the digest differs, so the check is made
 // in the very events that act, not only before them. verify() repeats the
-// digest and the hit test on demand.
+// digest and the hit test on demand. The form's submit event (to see whether
+// the page cancelled it) and a form-action policy violation are noted.
 const triggerJS = `/*mono:trigger*/(() => {` + formLibJS + reactionLibJS + `
   const EXPECT = __MONO_EXPECT__;
+  const HOW = __MONO_HOW__;
   const form = __MONO_FORM__ ? document.querySelector(__MONO_FORM__) : null;
   const el = __MONO_SUB__ ? document.querySelector(__MONO_SUB__) : null;
   if (__MONO_FORM__ && !(form instanceof HTMLFormElement)) return { missing: "the form" };
   if (__MONO_SUB__ && !el) return { missing: "the submit control" };
   const ctl = ctlOf(el);
   if (EXPECT && digestOf(form, ctl) !== EXPECT) return { changed: true };
-  if (!el) { form.requestSubmit(); return { ok: true }; }
+  const has = (e, a) => !!e && e.getAttribute(a) != null;
+  const refused = (by) => !has(form, "novalidate") && !has(by, "formnovalidate") &&
+    elementsOf(form).some((e) => e.willValidate && e.validity && !e.validity.valid);
+  const state = { fired: false, blocked: false, misdirected: false, violated: false, submit: null };
+  const onSubmit = (e) => { if (e.target === form) state.submit = e; };
+  const onPolicy = (e) => { if (/^form-action/.test(e.effectiveDirective || e.violatedDirective || "")) state.violated = true; };
+  const watch = [["submit", onSubmit], ["securitypolicyviolation", onPolicy]];
+  const listen = () => { for (const [t, f] of watch) window.addEventListener(t, f, true); };
+  const unlisten = () => { for (const [t, f] of watch) window.removeEventListener(t, f, true); };
+  if (HOW === "submit" || HOW === "requestSubmit" || !el) {
+    if (!form || form.isConnected === false) return { missing: "the form" };
+    const method = (ctl && ctl.getAttribute("formmethod")) || form.getAttribute("method") || "";
+    if (method.toLowerCase() === "dialog") return { dialog: true };
+    if (HOW !== "submit" && refused(ctl)) return { invalid: true };
+    listen();
+    window.__monoTrigger = { state, drop: unlisten, fingerprint: fpOf() };
+    // Through the prototype: a field named "submit" shadows the form's own.
+    const proto = HTMLFormElement.prototype;
+    if (HOW === "submit") proto.submit.call(form);
+    else if (ctl) proto.requestSubmit.call(form, ctl);
+    else proto.requestSubmit.call(form);
+    return { ok: true };
+  }
   if (ctl.disabled || (ctl.matches && ctl.matches(":disabled")) || ctl.getAttribute("aria-disabled") === "true") return { disabled: true };
+  if (form && ctl.form === form && /^(submit|image)$/i.test(ctl.type || "") && refused(ctl)) return { invalid: true };
+  // Nothing here takes the focus: that happens with the press, and whatever
+  // the page does then has had the approval. A scroll is the page's to see
+  // too, so a refusal after one is answered as touched.
+  const was = ctl.getBoundingClientRect();
   ctl.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = ctl.getBoundingClientRect();
   const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
   const covered = () => { const top = document.elementFromPoint(x, y); return !top || !(ctl === top || ctl.contains(top)); };
-  if (covered()) return { covered: true };
-  const state = { fired: false, blocked: false, misdirected: false };
+  if (covered()) return { covered: true, touched: r.left !== was.left || r.top !== was.top };
   const types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   // The watch ends by itself, so a run that dies leaves no page that
   // swallows its user's clicks: when the click arrives, when the page is
   // left, or after a few seconds.
-  const drop = () => { clearTimeout(timer); for (const t of types) window.removeEventListener(t, on, true); window.removeEventListener("pagehide", drop, true); };
+  const release = () => { for (const t of types) window.removeEventListener(t, on, true); };
+  const drop = () => { clearTimeout(timer); release(); unlisten(); window.removeEventListener("pagehide", drop, true); };
   const on = (e) => {
     if (!e.isTrusted) return;
     if (!(ctl === e.target || ctl.contains(e.target))) { state.misdirected = true; stop(e); return; }
     if (EXPECT && digestOf(form, ctl) !== EXPECT) { state.blocked = true; stop(e); return; }
-    if (e.type === "click") { state.fired = true; drop(); }
+    // The submit event follows the click: its listener stays.
+    if (e.type === "click") { state.fired = true; release(); }
   };
   for (const t of types) window.addEventListener(t, on, true);
+  listen();
   window.addEventListener("pagehide", drop, true);
   const timer = setTimeout(drop, 5000);
   const verify = () => {
@@ -289,7 +387,7 @@ const recheckJS = `/*mono:recheck*/(() => {` + reactionLibJS + `
 const peekJS = `/*mono:peek*/(() => {` + reactionLibJS + `
   const t = window.__monoTrigger;
   if (!t) return { gone: true };
-  return { fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected, changed: fpOf() !== t.fingerprint };
+  return readOf(t);
 })()`
 
 // collectJS ends the watch (removes the listeners) and reads the same.
@@ -298,8 +396,14 @@ const collectJS = `/*mono:collect*/(() => {` + reactionLibJS + `
   if (!t) return { gone: true };
   t.drop();
   delete window.__monoTrigger;
-  return { fired: t.state.fired, blocked: t.state.blocked, misdirected: t.state.misdirected, changed: fpOf() !== t.fingerprint };
+  return readOf(t);
 })()`
+
+// triggerScript is triggerJS for the held submit f.
+func triggerScript(f FormSummary, expect string) string {
+	how, _ := json.Marshal(f.How)
+	return pageScript(strings.Replace(triggerJS, "__MONO_HOW__", string(how), 1), f.Selector, f.Submitter, expect)
+}
 
 // pageScript fills a script's __MONO_FORM__, __MONO_SUB__ and
 // __MONO_EXPECT__ with JSON strings, in one pass (a value is never scanned

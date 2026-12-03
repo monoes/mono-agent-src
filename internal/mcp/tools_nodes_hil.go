@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/commsync"
+	"github.com/monoes/mono-agent/internal/hilsend"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -77,9 +78,23 @@ func nodeTitle(t string) string {
 	return strings.Join(words, " ")
 }
 
+// nodeMatches reports whether every word of search is in the node's type or
+// title, in any case and with "_" and "." read as spaces.
+func nodeMatches(t, search string) bool {
+	plain := strings.NewReplacer("_", " ", ".", " ")
+	hay := strings.ToLower(t + " " + plain.Replace(t) + " " + nodeTitle(t))
+	for _, word := range strings.Fields(strings.ToLower(search)) {
+		if !strings.Contains(hay, word) && !strings.Contains(hay, plain.Replace(word)) {
+			return false
+		}
+	}
+	return true
+}
+
 func toolNodeList(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
 	var a struct {
 		Category string `json:"category"`
+		Search   string `json:"search"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -102,6 +117,9 @@ func toolNodeList(ctx context.Context, s *Server, args json.RawMessage) (interfa
 	for _, t := range types {
 		cat := nodeCategory(t)
 		if a.Category != "" && cat != a.Category {
+			continue
+		}
+		if !nodeMatches(t, a.Search) {
 			continue
 		}
 		out = append(out, map[string]interface{}{
@@ -163,6 +181,10 @@ type hilItem struct {
 	ReadonlyData map[string]interface{} `json:"readonly_data"`
 	EditableData map[string]interface{} `json:"editable_data"`
 	CreatedAt    string                 `json:"created_at"`
+	// Kind is "send" for an outbound send an agent prepared, and Send then
+	// who it goes to; hil_get has the whole card.
+	Kind string                 `json:"kind,omitempty"`
+	Send map[string]interface{} `json:"send,omitempty"`
 }
 
 func toolHilList(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
@@ -173,7 +195,7 @@ func toolHilList(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	hilscrub.Ensure(ctx, rt.db.DB, profileOf(ctx))
 	rows, err := rt.db.DB.QueryContext(ctx,
 		`SELECT h.id, h.execution_id, h.workflow_id, h.node_id, h.node_name, h.status,
-		        h.readonly_data, h.editable_data, h.created_at, COALESCE(w.name,'')
+		        h.readonly_data, h.editable_data, h.node_config, h.created_at, COALESCE(w.name,'')
 		 FROM hil_pending h
 		 LEFT JOIN workflows w ON w.id = h.workflow_id
 		 WHERE h.status = 'pending' AND h.profile_id = ?
@@ -186,16 +208,20 @@ func toolHilList(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	defer rows.Close()
 
 	items := []hilItem{}
+	sends := map[string]*hilsend.Payload{}
 	for rows.Next() {
 		var it hilItem
-		var roRaw, edRaw string
+		var roRaw, edRaw, cfgRaw string
 		if err := rows.Scan(&it.ID, &it.ExecutionID, &it.WorkflowID, &it.NodeID, &it.NodeName,
-			&it.Status, &roRaw, &edRaw, &it.CreatedAt, &it.WorkflowName); err != nil {
+			&it.Status, &roRaw, &edRaw, &cfgRaw, &it.CreatedAt, &it.WorkflowName); err != nil {
 			return nil, fmt.Errorf("scan HIL item: %w", err)
 		}
 		roRaw, edRaw = hilscrub.Mask(rt.db.DB, profileOf(ctx), it.ID, roRaw), hilscrub.Mask(rt.db.DB, profileOf(ctx), it.ID, edRaw)
 		_ = json.Unmarshal([]byte(roRaw), &it.ReadonlyData)
 		_ = json.Unmarshal([]byte(edRaw), &it.EditableData)
+		if send := hilsend.FromRow(it.ID, it.Status, roRaw, edRaw, hilscrub.Mask(rt.db.DB, profileOf(ctx), it.ID, cfgRaw)); send != nil {
+			sends[it.ID] = send
+		}
 		items = append(items, it)
 	}
 	if err := rows.Err(); err != nil {
@@ -210,6 +236,18 @@ func toolHilList(ctx context.Context, s *Server, args json.RawMessage) (interfac
 	rr := workflow.NewReplyRedactor(ctx, rt.db.DB, ids...)
 	for i := range items {
 		items[i].ReadonlyData, items[i].EditableData = rr.Map(items[i].ReadonlyData), rr.Map(items[i].EditableData)
+		if p := sends[items[i].ID]; p != nil {
+			summary, err := agentHilView(rr, map[string]interface{}{"action": p.Action, "channel": p.Channel,
+				"recipient": p.Recipient, "preparedBy": p.PreparedBy}, hilListTextRunes)
+			if err != nil {
+				return nil, err
+			}
+			items[i].Kind, items[i].Send = "send", summary
+		}
+	}
+	if len(items) > 0 {
+		// What the items hold came from mail, pages and agents.
+		rt.sawUntrustedKnowledge(profileOf(ctx), hilUntrustedSource)
 	}
 	return items, nil
 }
@@ -241,6 +279,10 @@ func toolHilApprove(ctx context.Context, s *Server, args json.RawMessage) (inter
 	}
 	if err := operator.ItemRefusal(ctx, rt.db.DB, profileOf(ctx), a.ID); err != nil {
 		return nil, err
+	}
+	var execID string
+	if err := rt.db.DB.QueryRowContext(ctx, `SELECT execution_id FROM hil_pending WHERE id = ? AND profile_id = ?`, a.ID, profileOf(ctx)).Scan(&execID); err == nil && s.startedRun(execID) {
+		return nil, fmt.Errorf("HIL item %s belongs to a run this session started with workflow_run: the user approves it in their own terminal (`monoagentcli hil approve %s`) or on the Human in Loop page", a.ID, a.ID)
 	}
 	res, err := rt.db.DB.ExecContext(ctx,
 		`UPDATE hil_pending SET status='approved', edited_data=?, updated_at=CURRENT_TIMESTAMP

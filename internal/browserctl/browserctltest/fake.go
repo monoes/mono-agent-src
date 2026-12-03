@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/browserctl"
+	"github.com/monoes/mono-agent/internal/capture"
 	"github.com/monoes/mono-agent/internal/extension"
 )
 
@@ -22,10 +23,15 @@ type Fake struct {
 	mu       sync.Mutex
 	Instance string
 	Label    string
-	tabs     map[int]*browserctl.Tab
-	nextTab  int
-	handlers map[string]Handler
-	calls    []extension.Command
+	// Version is the extension's ("": a current one).
+	Version string
+	// OnCapture answers CapturePage; nil: a capture of the tab as it is.
+	OnCapture func(req extension.CaptureRequest) (*capture.Result, error)
+	captures  []extension.CaptureRequest
+	tabs      map[int]*browserctl.Tab
+	nextTab   int
+	handlers  map[string]Handler
+	calls     []extension.Command
 }
 
 var _ browserctl.Sender = (*Fake)(nil)
@@ -91,7 +97,11 @@ func (f *Fake) ResolveTarget(t extension.Target) (extension.ConnInfo, error) {
 	if t.Instance != "" && t.Instance != f.Instance {
 		return extension.ConnInfo{}, extension.ErrBrowserGone
 	}
-	return extension.ConnInfo{Instance: f.Instance, Label: f.Label, ConnectedAt: time.Unix(0, 0)}, nil
+	version := f.Version
+	if version == "" {
+		version = browserctl.MaskedCaptureExtension
+	}
+	return extension.ConnInfo{Instance: f.Instance, Label: f.Label, Version: version, ConnectedAt: time.Unix(0, 0)}, nil
 }
 
 func (f *Fake) Browsers() ([]extension.ConnInfo, error) {
@@ -159,7 +169,8 @@ func (f *Fake) builtin(cmd *extension.Command) (any, error) {
 			t.Active = false
 		}
 		f.tabs[f.nextTab] = &browserctl.Tab{TabID: f.nextTab, WindowID: 1, URL: str("url"), Title: str("url"), Active: true}
-		return map[string]any{"tabId": f.nextTab, "url": str("url")}, nil
+		watched, _ := cmd.Params["watch"].(bool)
+		return map[string]any{"tabId": f.nextTab, "url": str("url"), "watched": watched}, nil
 	case extension.CmdNavigate:
 		if err := needTab(); err != nil {
 			return nil, err
@@ -222,4 +233,29 @@ func (f *Fake) cdp(eval Handler) Handler {
 		}
 		return map[string]any{"result": map[string]any{}}, nil
 	}
+}
+
+var _ extension.Capturer = (*Fake)(nil)
+
+// Captures returns the capture requests made so far.
+func (f *Fake) Captures() []extension.CaptureRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]extension.CaptureRequest(nil), f.captures...)
+}
+
+// CapturePage records the request and answers it (OnCapture).
+func (f *Fake) CapturePage(req extension.CaptureRequest) (*capture.Result, error) {
+	f.mu.Lock()
+	f.captures = append(f.captures, req)
+	answer := f.OnCapture
+	url := ""
+	if t := f.tabs[req.TabID]; t != nil {
+		url = t.URL
+	}
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(req)
+	}
+	return &capture.Result{Path: "/inbox/fake", Meta: capture.Meta{URL: url}}, nil
 }

@@ -24,6 +24,11 @@ go test ./...
 go vet ./...
 ```
 
+A new database migration must also be listed, as the last line, in
+`data/migrations.txt` in the same change; `internal/storage`'s
+`TestMigrationManifestListsEveryMigration` fails when the file and
+`data/migrations` disagree.
+
 ### Social-platform nodes (built by default; `nosocial` opts out)
 
 Social-platform browser bots and their action templates are compiled into
@@ -82,6 +87,9 @@ should build with the tag and set a date that never comes.
 - Describe what changed and why; link any related issues.
 - Verify before opening: `gofmt` clean, `go build ./...`,
   `go test ./...`, and the same with `-tags nosocial`.
+- **Required checks.** Require the aggregate jobs "Build & test (default)" and
+  "Build & test (nosocial)", which fail when any `Test shard` cell fails; do not
+  list the individual shard cells (their set changes with the test weights).
 
 ## Contribution terms
 

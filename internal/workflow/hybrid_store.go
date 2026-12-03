@@ -409,6 +409,7 @@ func (h *HybridWorkflowStore) setActivePublication(ctx context.Context, id strin
 		// Switching on arms triggers: only for a definition the operator approved (or approves with
 		// this very change). Switching off is never refused for want of one.
 		RequireApproved: active,
+		activeSwitch:    true,
 		Build: func(cur *Workflow) (*Workflow, error) {
 			var next Workflow
 			switch fw := h.lockedFileCopy(ctx, id); {
@@ -462,27 +463,6 @@ func (h *HybridWorkflowStore) editBase(ctx context.Context, cur *Workflow) Workf
 		next.Name, next.Description, next.Settings = fw.Name, fw.Description, fw.Settings
 	}
 	return next
-}
-
-// fileCopy returns the file store's workflow for id, or nil when there is no
-// file store, no such workflow, or the read failed.
-func (h *HybridWorkflowStore) fileCopy(ctx context.Context, id string) *Workflow {
-	if h.files == nil {
-		return nil
-	}
-	var wf *Workflow
-	err := h.stableFileRead(ctx, func(open map[string]bool) (err error) {
-		wf = nil
-		if gated(open, id) {
-			return nil
-		}
-		wf, err = h.reconciledFile(ctx, id)
-		return err
-	})
-	if err != nil {
-		return nil
-	}
-	return wf
 }
 
 // ---------------------------------------------------------------------------

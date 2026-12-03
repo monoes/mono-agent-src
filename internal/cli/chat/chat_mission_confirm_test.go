@@ -28,7 +28,9 @@ func confirmStore(t *testing.T, dbPath string) (*coderhost.Store, func()) {
 func sendCoderDeps(t *testing.T) (string, string, *Deps) {
 	t.Helper()
 	dbPath := newChatCLITestDB(t)
-	conv, _ := openTestChatStore(t, dbPath).CreateConversationMode("default", "agent", "general", "claude", "", "", ai.ModeCoder, t.TempDir())
+	st := openTestChatStore(t, dbPath)
+	conv, _ := st.CreateConversationMode("default", "agent", "general", "claude", "", "", ai.ModeCoder, t.TempDir())
+	// solo on purpose: a mission send switches Dynamic org on itself
 	return dbPath, conv.ID, testDeps(&testConfig{DBPath: dbPath, ProfileID: "default", JSONOutput: true})
 }
 

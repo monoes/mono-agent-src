@@ -21,6 +21,11 @@ var globalWhenFlag = map[string]string{
 	"api key list":            "all-profiles",
 	"capture list":            "all-profiles",
 	"profile documents index": "all-profiles",
+	// The user's cross-profile list of pending approvals; the command refuses
+	// whatever is not the operator.
+	"hil pending": "all",
+	// The same for what the organizations of every profile wait on.
+	"org pending": "all",
 }
 
 // Mode is what the gate does with a scoped command that names no profile.

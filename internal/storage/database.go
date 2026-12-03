@@ -28,7 +28,14 @@ type Database struct {
 	DB     *sql.DB
 	dbPath string
 	kg     kgSyncs
+	// migrationsApplied is how many migrations the last ApplyMigrations run applied itself, counted
+	// under the migration lock (see MigrationsApplied).
+	migrationsApplied int
 }
+
+// MigrationsApplied is how many schema migrations the last ApplyMigrations call on d applied: the
+// count of that run alone, so another process migrating at the same time is not counted in.
+func (d *Database) MigrationsApplied() int { return d.migrationsApplied }
 
 // kgSyncs tracks the knowledge-graph syncs a Database's upserts start in the
 // background. They read the database before their monomind process starts,
@@ -158,7 +165,10 @@ func (d *Database) ApplyMigrations() error {
 	// once) would each see the same pending set and race to apply it. A
 	// cross-process lock serialises them; the applied set is read after the
 	// lock is held, so the losers find everything already recorded.
-	if d.dbPath != "" && !strings.Contains(d.dbPath, ":memory:") {
+	// Nothing pending (a plain read, so a write-locked database still answers "busy" below): nothing
+	// to serialise, and a state directory that cannot be written does not fail the open.
+	pending, pendingErr := d.PendingMigrations(context.Background())
+	if d.dbPath != "" && !strings.Contains(d.dbPath, ":memory:") && (pendingErr != nil || len(pending) > 0) {
 		lf, err := os.OpenFile(d.dbPath+".migrate.lock", os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			return fmt.Errorf("opening migration lock: %w", err)
@@ -317,14 +327,10 @@ func (d *Database) applyMigrationsOnConn(ctx context.Context) error {
 		}
 	}
 
+	ranAny := false
+	d.migrationsApplied = 0
 	for _, m := range migrations {
-		// Check if this version has already been applied.
-		var exists int
-		err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", m.version).Scan(&exists)
-		if err != nil {
-			return fmt.Errorf("checking migration version %d: %w", m.version, err)
-		}
-		if exists > 0 {
+		if applied[m.version] {
 			continue
 		}
 
@@ -348,6 +354,12 @@ func (d *Database) applyMigrationsOnConn(ctx context.Context) error {
 			tx.Rollback()
 			return fmt.Errorf("migration %d (%s): %w", m.version, m.filename, err)
 		}
+		if pre := preMigrationSteps[m.version]; pre != nil {
+			if err := pre(ctx, tx); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("preparing migration %d (%s): %w", m.version, m.filename, err)
+			}
+		}
 		for _, stmt := range statements {
 			stmt = strings.TrimSpace(stmt)
 			if stmt == "" {
@@ -370,6 +382,11 @@ func (d *Database) applyMigrationsOnConn(ctx context.Context) error {
 		}
 
 		log.Printf("applied migration %03d (%s)", m.version, m.filename)
+		ranAny = true
+		d.migrationsApplied++
+	}
+	if ranAny {
+		logForeignKeyViolations(ctx, conn)
 	}
 	return nil
 }
@@ -401,6 +418,41 @@ func (d *Database) afterSchemaMigrations(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// preMigrationSteps run inside a migration's transaction just before its
+// statements, for a database shape a plain .sql file cannot adapt to (SQLite
+// has no ADD COLUMN IF NOT EXISTS) or rows that need per-row choices before
+// them. Keyed by migration version.
+var preMigrationSteps = map[int]func(ctx context.Context, tx *sql.Tx) error{
+	95:  prepareConnectionsForAdhocTables,
+	173: dedupeOrgGrants,
+}
+
+// prepareConnectionsForAdhocTables lets migration 095 run on a database whose
+// connections table was created at runtime by v0.7.0 or older, before it had
+// profile_id: 095 indexes that column, and CREATE TABLE IF NOT EXISTS leaves
+// the old table as it is. The column is added with the same definition 095
+// gives it, and, when the table holds rows, the default profile they now
+// belong to is created if it does not exist.
+func prepareConnectionsForAdhocTables(ctx context.Context, tx *sql.Tx) error {
+	var tables int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'connections'`).Scan(&tables); err != nil {
+		return err
+	}
+	if tables == 0 {
+		return nil
+	}
+	has, err := columnExistsOn(ctx, tx, "connections", "profile_id")
+	if err != nil || has {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE connections ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'`); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO profiles (id, name) SELECT 'default', 'Default' WHERE EXISTS (SELECT 1 FROM connections)`)
+	return err
 }
 
 // afterMigrations are data steps packages this one cannot import need once

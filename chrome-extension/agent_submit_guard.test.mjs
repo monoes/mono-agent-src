@@ -127,7 +127,17 @@ test("a blocked submit is recorded with the reporting frame's URL; status reads 
   assert.equal(b.frameId, 3);
   assert.equal(b.seq, 1);
   assert.equal(b.url, "https://shop.test/frame3", "the browser's word for the frame, not the page's");
-  assert.deepEqual(b.form, { action: "https://shop.test/pay", method: "POST", fields: [{ name: "card", type: "text", label: "Card", value: "•••" }], submitter: "#pay", selector: "#checkout" });
+  assert.deepEqual(b.form, { action: "https://shop.test/pay", method: "POST", fields: [{ name: "card", type: "text", label: "Card", value: "•••" }], submitter: "#pay", selector: "#checkout", how: "", state: "" });
+});
+
+test("how the page tried to submit is kept only when it is one the guard knows", async () => {
+  const t = setup();
+  await t.guard.handle({ tabId: 7, action: "arm" });
+  const tried = (how) => JSON.stringify({ url: "u", form: { action: "a", method: "POST", fields: [], submitter: "", selector: "#f", how } });
+  for (const how of ["submit", "requestSubmit", "event", "click", 7]) t.report(7, 0, tried(how));
+  await settle();
+  const st = await t.guard.handle({ tabId: 7, action: "status" });
+  assert.deepEqual(st.blocked.map((b) => b.form.how), ["submit", "requestSubmit", "event", "", ""]);
 });
 
 test("allow_once goes to the frame the last blocked submit came from", async () => {

@@ -47,6 +47,11 @@ func resolveNestedCredential(ctx context.Context, cfg map[string]interface{}) er
 	if err := workflow.CheckDestinationKeys(embedDestinations, use, !workflow.AIAuthoredFrom(ctx), cfg, cfg); err != nil {
 		return fmt.Errorf("embedding.credential_id %q: %w", credID, err)
 	}
+	if workflow.AIAuthoredFrom(ctx) {
+		if err := workflow.CheckCredentialPlatform(&EmbedNode{}, use, cfg); err != nil {
+			return fmt.Errorf("embedding.credential_id %q: %w", credID, err)
+		}
+	}
 	for k, v := range conn.Data {
 		if _, set := cfg[k]; !set || cfg[k] == "" {
 			cfg[k] = v

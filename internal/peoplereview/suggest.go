@@ -103,14 +103,16 @@ func SuggestPerson(ctx context.Context, c *jev.Client, p Person) (Suggestion, er
 	if err != nil {
 		return Suggestion{}, err
 	}
-	s := Suggestion{Model: resp.Model, At: time.Now().UTC(), Basis: basis(p)}
-	if s.Model == "" {
-		s.Model = c.Model
-	}
-	s.Suggest, s.P = jev.Top(resp.Answers[QSuggest])
-	s.IntroFit, s.IntroFitP = jev.Top(resp.Answers[QIntroFit])
+	s := Suggestion{Model: jev.ResponseLabel(resp, c.Model), At: time.Now().UTC(), Basis: basis(p)}
+	// A provider with no probability gates as 0 (plan D7).
+	s.Suggest, s.P = jev.GateValue(resp, resp.Answers[QSuggest])
+	s.IntroFit, s.IntroFitP = jev.GateValue(resp, resp.Answers[QIntroFit])
 	return s, nil
 }
+
+// MaxSuggestionsPerRun caps the fresh (paid) suggestion requests of one
+// WithSuggestions call; the rest wait for the next run.
+const MaxSuggestionsPerRun = 50
 
 // WithSuggestions returns people with their suggestions when the profile
 // enabled surface people_review: the cached one (jevconf suggestion cache,
@@ -147,6 +149,11 @@ func WithSuggestions(ctx context.Context, db *sql.DB, profileID string, people [
 	}
 	if len(todo) == 0 {
 		return out, warns
+	}
+	if len(todo) > MaxSuggestionsPerRun {
+		warns = append(warns, fmt.Sprintf("asked for %d suggestions; %d more left for the next run (at most %d paid requests per run)",
+			MaxSuggestionsPerRun, len(todo)-MaxSuggestionsPerRun, MaxSuggestionsPerRun))
+		todo = todo[:MaxSuggestionsPerRun]
 	}
 	client, err := jevconf.NewClient(ctx, db, profileID, "", "", jevconf.PeopleReview)
 	if err != nil {

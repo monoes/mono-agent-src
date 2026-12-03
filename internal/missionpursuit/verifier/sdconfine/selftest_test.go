@@ -166,3 +166,18 @@ func TestSelfTestHasADeadlineLongerForTheHeavyCanaries(t *testing.T) {
 		t.Fatalf("deadlines %v", dl)
 	}
 }
+
+// The self test runs the light canaries first, so a layout that fails one is not also given a fork bomb and a memory hog
+// at every retry.
+func TestSelfTestAsksForTheLightCanariesFirst(t *testing.T) {
+	c := newConfiner(t, newFakeSys(), Config{})
+	var light []bool
+	c.canaries = func(_ context.Context, _ verifier.Confiner, _ string, o verifier.CanaryOptions) []verifier.CanaryResult {
+		light = append(light, o.LightFirst)
+		return []verifier.CanaryResult{{ID: "C0", Verdict: verifier.CanaryHeld}}
+	}
+	c.SelfTest(context.Background())
+	if len(light) != 1 || !light[0] {
+		t.Fatalf("LightFirst %v", light)
+	}
+}

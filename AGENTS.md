@@ -99,8 +99,10 @@ read-only, never installs packages; with none installed it points at
 `library install`), `services` (daemon, start at login; the daemon row warns when
 the running daemon's version differs from the binary's, manual fix
 `services.daemon.restart`: `daemon restart`) and `integrations`
-(Claude Code skills, MCP registration, TypeSafe Jev key; `jev.api` runs
-on demand with `--deep`), `accounts` (third-party platform login expiry, not the monoes.me sign-in;
+(Claude Code skills, MCP registration, TypeSafe Jev key as `jev.key`,
+skipped when another decision provider is the default and no TypeSafe key
+is set; `jev.api` checks the default decision provider, on demand with
+`--deep`), `accounts` (third-party platform login expiry, not the monoes.me sign-in;
 with `--deep` also live tests of saved connections — a failing OAuth
 connection with a refresh token gets a silent refresh fix when the service refused its credentials (401/403) or the token
 has expired, and a refresh that asks first for other failures). With a monomind that has `doctor-json`, the `monomind` group also lists
@@ -268,7 +270,11 @@ The desktop app does everything through these commands; they are equally usable 
 - **Workflows:**
   - `workflow save` creates or replaces a workflow from the editor's document on stdin.
   - `workflow execution <id>` shows run detail with redacted items; a WAITING run
-    lists its resume or reply URLs (`waiting_for` in --json).
+    lists its resume or reply URLs (`waiting_for` in --json). `--node`,
+    `--failed`, `--no-items` narrow it; an item over 4KB shows its keys and head
+    (agents' MCP and HTTP views: keys only),
+    and `--node <node> --item <n> [--offset --limit --field]` reads it whole
+    (MCP `workflow_output`), masked the same way.
   - `workflow cancel <execution-id>` stops the recorded process (never the daemon), marks the run cancelled and rejects its pending HIL items. It leaves a finished run alone.
   - `workflow retry <execution-id> [--json] [--timeout]` runs a finished execution again with its trigger data (a new execution, current workflow version) and waits like `workflow run`. A queued, running or waiting execution, or one an org started, is refused (exit 3).
   - `workflow evaluate <id> [--dataset <table>] [--timeout] [--json]` runs an n8n-style evaluation: one execution per row of the dataset its `trigger.evaluation` node names (a data table or a Google Sheet), where `core.evaluation` nodes record each case's inputs, outputs (written back into the row) and metrics; the run keeps each metric's mean. A run that cannot start (no evaluation trigger, no setMetrics node, no rows) is stored with its error code and exits 1. `workflow evaluations <id> [--run <run-id>]` lists past runs or shows one with its cases. A manual run never fires `trigger.evaluation`.
@@ -285,7 +291,9 @@ The desktop app does everything through these commands; they are equally usable 
   - `profile list|get|create [--root-dir] [--icon]`
   - `profile folder <id>`, `profile move [--check] <id> <dir>` (moves images and documents) and `profile projects`
   - `profile documents list|get|capture|index|rm`, and `profile documents sync`, which scans the profile folder and reconciles documents
-  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
+  - `profile search-knowledge "<query>" [--limit N] [--tag T] [--source documents|captures]` ranks passages, each with its document id; `profile search-memory "<query>"` searches the knowledge graph (people, messages, media, run outcomes)
+  - `profile documents capture <id> --part readable|summary|transcript|meta|screenshot [--offset N] [--limit N]` reads one section of a capture (characters; `next_offset` says where the rest starts), without the inlined screenshot
+  - Browser captures saved into a profile are indexed automatically by the extension bridge (the daemon's or `extension serve`) within seconds, into that profile's own monomind store (scope `profile:<id>`), and the row records Indexed or the error. `profile documents index --all [--all-profiles]` is the backfill: every capture that is not indexed, has changed, or failed before; `--documents` adds the other documents (uploads, saved and discovered files). The `save_document` tool indexes what it saves. "Ask your brain" in the extension and chat knowledge search read the same store, so a capture is searchable only from its own profile.
 - **Chat:**
   - `chat history list|show|create|turns|turn|events|delete|finish|refused|reconcile`, scoped to the profile named by `--profile` (`reconcile` sweeps every profile).
   - `chat history create --runtime R [--model M] [--workflow W] [--mode coder --cwd DIR|--coder-root|--new-workspace]` makes a conversation (coder mode: see "Coder mode" below), `chat history turns <conv> [--cursor] [--limit]` pages its turns, and `chat history events <conv> <turn> [--after-seq N] [--limit N]` returns the events with the turn's status.
@@ -298,7 +306,8 @@ The desktop app does everything through these commands; they are equally usable 
 - **Org bubbles (chat with a running org's boss):**
   - `org chat send <org> -- <text>` messages the boss as `human:operator` (live, or queued for the org's next start).
   - `org chat history <org> [--run R] [--limit N]` is the boss thread, built from the bus log and the org's questions, approvals and gates. It holds your messages, the boss's replies (its `chat` events), questions, approvals and gates (each `pending` or with its `resolution`), role-to-role messages as `team` rows, and the org starting and stopping. It also returns the roles (for the stage) and the org's status. A part that can't be read is listed in `warnings`.
-  - `org chat answer <org> <questionId> -- <answer>` and `org chat approve|deny <org> <gate-id|request-id|role:action> [-- note]` are idempotent. An item already resolved returns `"already": true` with how it ended, and nothing is sent. While the org is not running they refuse with exit 3 and send nothing, so the item stays pending.
+  - `org pending` lists what every org of the folder still waits on a person for (`items` with `org`, `kind`, `ref`, `role`, `text`; approvals add `request_id`, `input`, and for a shell call `command`, `command_truncated`, `cwd`; unreadable lists are in `errors`). The app's Human in Loop page renders it. `org pending --all` (operator only, like `hil pending --all`; refused with `--profile` or `--project`) lists the same of every profile, each org read in its profile's own folder, items and errors carrying `profile_id` and `profile_name` (a profile that cannot be read is an error with an empty `org`); it reads 4 orgs at once, 15 s per org and 45 s in all. The page's read-only All profiles view shows it beside `hil pending --all`.
+  - `org chat answer <org> <questionId> -- <answer>` and `org chat approve|deny <org> <gate-id|request-id|role:action> [-- note]` are idempotent. An item already resolved returns `"already": true` with how it ended, and nothing is sent. While the org is not running they refuse with exit 3 and send nothing, so the item stays pending. An approval is approved only by its request id (the `ref` and `request_id` of `org chat history`): by `role:action`, which `deny` still takes, or when monomind recorded no request id, `approve` refuses (exit 3) and sends nothing, since it would release calls nobody was shown. `org chat history` approvals carry `request_id`, `input` (every argument, as monomind recorded it) and for a shell call `command`, `command_truncated` and `cwd`.
   - `org chat dismiss <org> <questionId> [--reason <text>]` closes a question without answering it (monomind 2.22+; a blocking question stops holding the org back). Same idempotency as `answer`, but it also works on a stopped org: monomind records the dismissal and queues a note for the asking role, so a question left over from the last run can be cleared without starting the org. `org chat history` marks questions `blocking` and, for a `crashed` run (monomind 2.21+: a dead `running` record), returns the cause in `status_error`.
   - `org stop|pause|resume <org>` are the bubble's controls.
 - **OpenAI-compatible API:** `api status`, `api models [--for loopback|network] [--confinement C] [--context-confinement C] [--auto-confinement C]` and `api key list|create --name N [--context]|update <id> --context|--no-context|update <id> --name=N|revoke <id> --yes`, for Settings › "OpenAI-compatible API" (`wails-app/app_api.go`), and `api config show|set|unset` (with `--dry-run` and `--yes`) and `daemon restart` for its Server settings (`wails-app/app_api_config.go`). The app shows every listener `api status` lists that serves `/v1`, and asks `api models` for the policy that `api status` reports for the first one that answers `/v1` (the first listed when none does). `api key create --json` is the one call that returns a key (`"key"`): the app shows it once and drops it when the dialog closes. The settings calls pass the keys of the ten settings, a text for each attached to its flag, and the paths of the two TLS files, never their contents. A failed call keeps its exit class in the text the app receives (`not_found: …` for exit 2, `invalid_input: …` for exit 3).
@@ -698,17 +707,31 @@ dangerous calls.
 **Read-only, always exposed:**
 
 - `workflow_list`, `workflow_get`, `workflow_validate` (the report of
-  `workflow validate --json`, with `issues[]`), `workflow_status`
+  `workflow validate --json`, with `issues[]`), `workflow_status` (`node`,
+  `failed_only`, `no_items`, `wait_seconds`), `workflow_output` (one item
+  whole, a page at a time; it arms the injection gate)
 - `workflow_search` (templates and saved workflows by id, name, description or
   node type), `workflow_inputs` (the trigger fields a workflow reads, with an
   input skeleton for `workflow_run`), `workflow_executions` (recent runs of one
   workflow or all), `workflow_template_list`, `workflow_template_show` (bundled
   workflow templates; `template_list` below is message templates)
+- `connection_list`, `connection_for_node` (the profile's connections, no
+  credentials; `connection_test` and `connection_resources` use one at its
+  service and need mutations allowed)
 - `doctor` (this binary's `doctor --json`; never applies a fix)
 - `node_list` (optional `category` filter — see the tool's own
-  description for values), `node_schema`
-- `hil_list`
-- `vault_item_list`, `vault_item_get_path`, `profile_document_search`
+  description for values — and `search`, words found in the type or title),
+  `node_schema`
+- `hil_list` (pending items; a send's item adds `kind` and who it goes to),
+  `hil_get` (one item in any state), `hil_sends` (send items by `state` or
+  `prepared_by`, newest first): what became of a send, without deciding it.
+  Reading items (and a session task's artifacts in `task_get`) counts as
+  untrusted content for the session
+- `vault_item_list`, `vault_item_get_path`, `profile_document_search` (`limit`,
+  `tags`, `source`; each passage names its document id), `document_list`,
+  `document_get` (text in sections; a capture's parts), `memory_search` (the
+  knowledge graph). Reading documents or the graph counts as untrusted content
+  for the session; reply tokens and secrets are hidden
 - `secret_list` (metadata only — no tool returns a secret; `api_key_create`,
   `api_key_update` and `api_key_revoke` change no key, below).
   Printing a decrypted secret is the operator's only
@@ -717,13 +740,13 @@ dangerous calls.
   `profile info get --reveal`, `node run vault.secret_get` and `workflow run
   --full-outputs`. So are `api key create|update|revoke` and `org
   teardown-profile` (`--dry-run` stays open), which mint, widen or revoke a
-  key, and `api config set|unset` (not `--dry-run`), `jev enable` and `jev
-  key set|remove|adopt`, which widen what the API server reaches or where
+  key, and `api config set|unset` (not `--dry-run`), `jev enable`, `jev
+  key set|remove|adopt` and `jev provider add|remove|use`, which widen what the API server reaches or where
   the profile's data goes. The decrypted-secret commands except `secret reveal` and
   `node run vault.secret_get`, `secret agent-access`, `secret rebind`, `api key
   create|update|revoke`, `api config set|unset`, `agent purposes set|reset`,
   `agent-mode env|token create|token revoke`, `extension assign|bind|unbind|autopair|approve|deny|reset|
-  browsers allow|browsers revoke|pair --open|install --zip`, `jev enable|key set|adopt|remove`,
+  browsers allow|browsers revoke|pair --open|install --zip`, `jev enable|key set|adopt|remove|provider add|provider remove|provider use`,
   `automation trust` with a flag, `automation rerecord`, `automation doctor accept-repair`,
   `record verify|replay|save` (`replay --dry-run` stays open), `browser allow add|remove`,
   `browser permissions set|site`, `coder queue add|start`, `coder projects map|unmap`,
@@ -786,6 +809,14 @@ dangerous calls.
   or a saved session implements `workflow.LiteralConfigResolver`; one whose
   config fields decide where a saved connection's secret goes (a relay, an
   instance, a base URL, brokers) implements `workflow.CredentialDestinations`.
+  A step nobody approved also takes only a connection of its node's service
+  (`workflow.CheckCredentialPlatform`; a node that decides it from its config
+  implements `workflow.CredentialPlatforms`), and `connect resources`, a
+  Sheets dataset, an app webhook and `people messages compose` refuse another
+  platform's connection whoever asks (`Connection.CheckPlatform`). A new
+  function that takes hold of a saved credential fails
+  `internal/connections/credential_use_lint_test.go` until it is listed with
+  its guard.
   Such a field comes from the connection when the connection names it.
   Otherwise it must be written in an approved workflow
   (`internal/noderegistry/credential_hosts_test.go` fails for a host-like
@@ -799,12 +830,13 @@ dangerous calls.
     its `--json` output;
   - the HTTP API's `X-Full-Outputs: 1` gives whoever holds an API key
     unredacted outputs;
-  - by the user's decision, a step that picks its own URL (`http.request`)
-    may use a saved connection's credential in any run, so a run can send
-    that token to any address. With this release, `http.request` and
-    `http.graphql` are the only steps that can send a saved connection's
-    token to an address the connection doesn't name (`openByDecision` in
-    `internal/noderegistry/credential_hosts_test.go` pins it);
+  - `http.request` and `http.graphql` resolve their address per item, so in
+    a run nobody approved every request keeps a saved connection to the
+    connection's own hosts over a verified certificate
+    (`workflow.CredentialSendGuard`; a new node with
+    a per-item destination fails
+    `internal/noderegistry/credential_hosts_test.go` without it). An
+    approved workflow's address is checked as written;
   - a workflow the user approved may name a host for a connection that
     names none, and the secret goes there whoever runs it.
 
@@ -872,16 +904,37 @@ existing MCP client config that relies on them.
   `wait_through_subworkflows: true` it waits through that pause, as the server
   runs the children and resumes the run (`timed_out` if it is still paused
   for them at the limit); a pause for a person still returns at once.
+  `workflow_cancel` (stops no process; refused while the run holds a review
+  only the user decides; `workflow cancel` from an agent is refused the same
+  way) and `workflow_retry` (active workflows only, an agent's run) control a
+  run.
+  `dry_run: true` runs nothing and returns `{valid, errors, issues, plan}`,
+  inactive drafts included. `detach: true` leaves the run QUEUED for the daemon
+  (`daemon_running` in the result), so it outlives the server; such a run uses
+  no browser (a browser step is refused, its sub-workflows and error workflow
+  included). `notifications/cancelled` ends a call's wait, not the run, and
+  does not stop any other call that changes something.
 - authoring, each the same steps as its command: `workflow_connect` /
   `workflow_disconnect` (`workflow connect|disconnect`), `workflow_node_update`
   (config replace, or `merge: true`) / `workflow_node_delete` (`workflow node
   set|remove`), `workflow_save` (create or replace a whole workflow document,
   `workflow save`), `workflow_template_instantiate` (a new inactive workflow
   from a template, `workflow templates use`)
+  Each authoring tool answers with `issues[]` for what it wrote.
+  An agent changes or deletes no active workflow, here or on the command line:
+  the workflow store refuses a change without the user's approval
+  (`workflow.ErrActiveWorkflow`, `internal/workflow/active_guard.go`), and a
+  delete or version prune of any workflow the user approved
+  (`workflow.ErrApprovedWorkflow`, `approved_delete.go`). A file edit outside
+  the store that changes what an active workflow runs switches it off
+  (`file_switch_off.go`; `notice` in `workflow list` and `get`).
 - `node_run` (one node with config and input, as `node run`; an AI wrote its
   config, so it runs as in a workflow the user hasn't approved: an outbound
   send is always queued for approval, and it runs no program and touches
-  no hidden file of the home)
+  no hidden file of the home). Both resolve the config as a workflow step
+  does (`workflow.ResolveStep`): expressions (`$json` is the first input
+  item; `$node[...]` is empty), `execute_once[_per_item]`, `@img-` and
+  `@secret:` references under the rules above
 - `workflow_generate`, the MCP side of `monoagentcli workflow generate
   "<description>" [--runtime auto|claude|codex|...] [--model M] [--name N]
   [--max-attempts N] [--no-save]`: a local AI agent (monomind) writes the
@@ -897,7 +950,8 @@ existing MCP client config that relies on them.
   be combined with `--api-only`, `--tasks-only` or `--grant`
 - `hil_approve`, `hil_reject`
 - `secret_add`, `secret_update`, `secret_delete`
-- `person_upsert`, `person_delete`
+- `person_upsert` (changes only the fields passed), `person_delete`
+- `document_save` (a new text file in the profile's `docs/`, indexed for search)
 - `org_create`, `org_role_add`, `org_role_update`,
   `org_role_set_reports_to`, `org_role_remove`, `org_reload`
 - `org_automation_add`, `org_grant_set`, `org_autonomy_set` (the last two only
@@ -978,10 +1032,12 @@ existing MCP client config that relies on them.
   off for the call's profile, as `jev enable|disable api_auto` does, and
   answers that command's `--json` document plus `auto`, what `api_status` says of
   the auto model after the change (`available`, or what it is `missing`: the
-  surface, a Jev key). Switching on needs two things, because the
+  surface, a Jev key, or a usable decision provider and its key when the
+  surface's provider is not TypeSafe). Switching on needs two things, because the
   first 4,000 characters of the last user message of a request for `auto` (of an
   image request, its prompt) and the names, descriptions and validated cost and
-  latency of the models the API serves then go to TypeSafe: the operator must have
+  latency of the models the API serves then go to the surface's decision
+  provider (TypeSafe by default): the operator must have
   started the MCP server with `--allow-api-exposure` (what leaves the machine is
   the operator's decision, made when the server starts, and no argument can make
   it: the owner's decision of 2026-10-05, after the security review of phase 6
@@ -992,7 +1048,7 @@ existing MCP client config that relies on them.
   that list and nothing changes, and the result of switching on carries it
   as `egress`. Switching off needs neither. It never creates, stores, uses or shows the Jev key (it only asks
   where one is: `TYPESAFE_API_KEY`, or the vault entry the user stored with `jev
-  key set`, whose value it does not decrypt), so with no key the surface is on
+  key set`, or another provider's vault entry, whose value it does not decrypt), so with no key the surface is on
   and `auto` stays unavailable, which `auto` says.
 - **`--api-only`** (or `MONOAGENT_MCP_API_ONLY=1`) serves the OpenAI-compatible
   API's tools (the ten `api_*` tools, `apiToolNames`) and no other: no workflow,
@@ -1183,17 +1239,20 @@ a key. It lives in `internal/openaiapi/`; the spec is
   content parts that are not text (images, audio, files) and a
   `response_format` other than `text` or `json_object`. Image input is not
   available.
-- **The `auto` model.** `"model": "auto"` lets [TypeSafe Jev](#typesafe-jev-decisions-only)
+- **The `auto` model.** `"model": "auto"` lets [Jev](#decision-models-jev)
   pick, per request, among the models the listener serves (a `--context` key:
   among those its own cap allows). It is the `api_auto` Jev surface: off until
   `monoagentcli --profile <id> jev enable api_auto` on the key's profile, which also needs
-  the machine-wide Jev key (`jev key set`, or `TYPESAFE_API_KEY` in the server's
-  environment, which the gateway blanks in its agent turns). Without them
+  a decision provider for that surface that can be used: for TypeSafe (the
+  default) the machine-wide Jev key (`jev key set`, or `TYPESAFE_API_KEY` in the server's
+  environment, which the gateway blanks in its agent turns); for another
+  provider its own vault key, or none for a keyless one (a server on this
+  computer). Without them
   `auto` is not listed and answers 404 `model_not_found` naming what is
   missing (`api models` and `api status` say it too, and that a key from the
   environment is that shell's). It is listed after the concrete models, so a
-  client that takes the first model is not moved to it. What is sent to
-  TypeSafe: the first 4,000 characters of the last user message (of an image
+  client that takes the first model is not moved to it. What is sent to the
+  `api_auto` surface's decision provider (TypeSafe by default): the first 4,000 characters of the last user message (of an image
   request, its prompt) and each
   candidate's name, description and validated cost and latency, never the
   system prompt, earlier turns, the profile's knowledge or a key. Jev only
@@ -1204,9 +1263,12 @@ a key. It lives in `internal/openaiapi/`; the spec is
   listener's policy or a context key's cap, and a model the client names itself
   is not affected; `api models` shows what auto may pick (`auto_allowed` per
   model, `auto.candidates`, `auto.held_back`). A failure, a timeout
-  (8 seconds, key lookup included), an answer that is not an option or a
+  (8 seconds, key lookup included), an answer that is not an option, an
+  answer with no probability (`none`: Jev did not decide, which does not
+  count toward the pause below) or a
   probability under the surface's threshold (default 0, set it with `jev
-  enable api_auto --threshold`) uses a rule instead: of the validated models
+  enable api_auto --threshold`; for a sampled answer lowered to what a
+  unanimous one reads) uses a rule instead: of the validated models
   the most confined, then the cheapest, then the fastest, and with none
   validated a runtime's default model, claude first. Three questions in a row
   with no answer stop a profile's questions for 30 seconds (then one question
@@ -1363,8 +1425,9 @@ a key. It lives in `internal/openaiapi/`; the spec is
   at its default `chat-only` there are none and it answers 404 `model_not_found`
   saying what to raise (`--auto-confinement`, or the confinement flags when the
   key could not use an image model at all); raised to `sandboxed` at least, it
-  picks among them (`X-Monoagent-Auto` as for chat), and sends TypeSafe the first
-  4,000 characters of the image prompt. The `auto` model object lists `image` among its
+  picks among them (`X-Monoagent-Auto` as for chat), and sends the `api_auto`
+  surface's decision provider (TypeSafe by default) the first 4,000
+  characters of the image prompt. The `auto` model object lists `image` among its
   capabilities only when it has image candidates.
 - **Tool calling.** `tools`, `tool_choice`, `tool_calls` and `tool` messages
   work on `POST /v1/chat/completions`, streaming and not, so a client that runs
@@ -1756,7 +1819,7 @@ a key. It lives in `internal/openaiapi/`; the spec is
   (with one model the rule uses it and Jev is not asked) and how many served
   models `--auto-confinement` holds back, or what it is missing, with a link to
   the Jev settings when that is where it is switched on (the `api_auto` surface,
-  a Jev key). A key is renamed in the keys table (`api key update --name`: the
+  a Jev key or the surface's decision provider). A key is renamed in the keys table (`api key update --name`: the
   name and nothing else, never the context switch; Enter saves, Escape
   cancels).
   The folded "Server settings" block below the status (`wails-app/app_api_config.go`
@@ -2031,6 +2094,19 @@ registers nothing and runs on the cap as before. A run's cost is what THAT run r
 worker's cumulative counter; a final cost below what the run streamed keeps the higher charge (a charge is never
 lowered) and the cap path's baseline is re-based to the counter, so the next run is charged in full. Cost the cap path has not
 recorded when a run enters reserve mode is recorded first (never inside the grant), and the run is refused until it is.
+`monomind.Exec` marks a resumed claude run `CostWhole` (journaled as `costWhole` on `usage.updated`), so that nothing is
+subtracted from it or compared with it, unless a handshake of its own (never the cached one) before the run and another
+at its result both name the same monomind without `agent-exec-turn-cost`: a monomind with it (protocol rev 35) reports
+the run's own cost, and a failed handshake or an upgrade in between proves nothing. On an older monomind, a claude run that resumes its session may report the session's running total (#1744): claude restores that total only if
+the session was the last to exit in the project directory, else the new process counts from zero. One rule
+(`coderspend.Added`, the test of monomind's own runner) covers the conversation's spend, the lead's turns on a mission's
+meter (compaction included) and in the AI-task budget ledger, workers in the mission's meter and an AI task's workers' pool: the previous total of that
+session is subtracted only when the cost AND all four session counters of the result's `model_usage` (input, output,
+cache read, cache creation, summed over models) are at least the previous ones; else, and when either side has no
+counters (an older monomind or journal, a run stopped before its result, a worker kept before migration 174), or the
+previous turn or run of the session recorded no cost, the whole figure is charged. `input_tokens`/`output_tokens` are the run's own and are not compared. Still under-charged, by at most
+the previous total: a process that started from zero and passed it in the cost and every counter. Other runtimes' figures
+are taken as reported.
 What a run costs when it fails, by how far it got: a start failure (no start or usage event, Exec returned an error and
 no result) is $0, so a broken start retried N times costs nothing; a run that started (a start or usage event) and reported
 no cost is charged its whole grant, one that reported a cost is charged that cost (its peak); an ambiguous start (a result
@@ -2324,7 +2400,11 @@ event.
 
 - On the CLI, tools are **off unless `--tools` is passed** — plain `chat`
   answers without touching workflows, secrets, or data, and `runs` is a
-  second gate on top of `monoagent`. The desktop app's assistant is
+  second gate on top of `monoagent`. Without `runs` the turn's shell reads, stops and builds
+  but starts, arms and wakes nothing (the CLI refuses it every command not in
+  `operator`'s two chat maps; a new command goes into one of them or into
+  `cmd/monoagentcli/testdata/chat_runs_refused.txt`),
+  and `set_workflow_active` only switches off. The desktop app's assistant is
   different: Settings › "Assistant tool access" has both toggles (tools,
   and run execution) **on by default**; turning tools off also turns runs
   off.
@@ -2398,6 +2478,7 @@ monoagentcli coder enable --yes-i-understand              # off until enabled; t
 monoagentcli coder set --workspace-root ~/monoagent-coder --max-turns 200 --timeout 60m --budget-usd 5
 monoagentcli --profile work coder workspace root --json                  # the coder root itself, set up as a shared working folder
 monoagentcli --profile work coder workspace new --json                   # or a fresh random test folder inside it
+monoagentcli --profile work coder workspace added --cwd ~/code/app --json  # what setups added to a folder of your own: {folder, at, target, added, inside, git, hidden, exclude, shared, gitignore}; the app shows it in the chat
 monoagentcli --profile work chat history create --runtime codex --mode coder --effort high --coder-root   # or --cwd <any folder>, --new-workspace; runtime defaults to claude
 monoagentcli --profile work chat --conversation <conv> --turn <id> -- "make the tests pass"
 monoagentcli --profile work chat --mode coder --cwd ~/code/app -- "…"   # one unjournaled turn
@@ -2411,6 +2492,24 @@ monoagentcli --profile work chat --mode coder --cwd ~/code/app -- "…"   # one 
   it only prints the settings. `TestEveryCoderSetFlagIsTheOperators` fails
   for a new flag until it is classified. `coder disable` is anyone's: it
   only turns coder mode off.
+- `coder set --timeout 60m` is the wall-clock cap of a message (default
+  60m): a duration with its unit, at least 1s; more than 576h is cut to 576h
+  (monomind's timer overflows above that). Bare numbers (`90`), `3mins`,
+  `1d` and the like are refused. A stored value that cannot be read counts as
+  none: turns run under 60m and `coder status` says so (`--json` keeps the
+  stored value in `timeout`).
+- `coder set --startup-timeout 3m` is how long claude may take to initialize
+  (its SessionStart hooks and MCP servers) in a coder turn, the lead's and
+  its workers' (default 2m; `0` = the default again). The environment
+  variable `MONOAGENT_STARTUP_TIMEOUT` overrides it, and applies to every
+  other claude turn too. Both take a duration with its unit (`3m`, `180s`;
+  at least 1s for the flag), and more than 1h is cut to 1h; an unreadable
+  variable is ignored with a warning. In the app it is Settings, Coder mode,
+  "Start-up limit" (empty = the default). A turn that fails with "claude did
+  not initialize" names both in its error. `coder status --json` shows
+  `startupTimeout` (the stored value), `startupTimeoutEffective` and
+  `startupTimeoutSource` (`default`, `set` or `env`). A monomind too old for
+  the flag ignores it.
 - **Access levels.** A conversation has an `access` level, and the turn is
   chosen by it, not by the mode: `scoped` is the sandboxed assistant
   (mono-agent's own tools, canvas, page read), `coding`, `workspace` and
@@ -2633,8 +2732,9 @@ How the conductor staffs a worker:
   back to a built-in role: coder, reviewer, tester, researcher or planner.
 - **Skills:** `monomind pick --skills`, up to three, only when pick is
   confident. Their text comes from `monomind org skills show`.
-- **Model and effort:** Jev chooses when a TypeSafe key is set; otherwise
-  rules decide. Research goes to the cheapest, fastest ready model, and
+- **Model and effort:** Jev chooses whenever a client of the `dynorg`
+  surface's decision provider can be built (TypeSafe: a key is set; a
+  keyless provider: always); otherwise rules decide. Research goes to the cheapest, fastest ready model, and
   writing work to the lead's own model. `coder set --org-model-picker lead`
   makes the lead name every model itself.
 - **Track record (#230):** every worker result and every `org_rate`
@@ -2685,7 +2785,7 @@ budget.
 |---|---|
 | `coding` | Full access; checks its work in the user's browser with `monoagentcli browser` (no browser lease: it passes `--tab`). |
 | `qa`, `automation` | Full access, plus `monoagentcli` for the browser (`browser`, the browser lease), workflows and automations. |
-| `workspace` | Coding plus every monoagent surface through `monoagentcli` (apps, tasks, documents, people, vault, workflows); outbound sends wait for approval. `coder set --app-access off` (`appAccess`, operator only, default on) changes what agents are told and offered, not what they can do: workers are not offered this profile (a lead's explicit ask is refused, a picked one runs as `coding`), the lead's and workers' prompts, `org_roster` and `org_spawn`'s description leave it and its surface rules out, and no coder prompt carries the profile summary. The coder lead keeps full access, a worker with a shell can still run `monoagentcli` itself, and operator-only commands, the send rule in every prompt and the send gate (`--send-approval`) apply either way. With a Jev key set, a worker's brief goes to Jev (TypeSafe) whatever app access and the router say: `auto` and `jev` route with it, and Jev picks the model and effort the lead leaves open, with `--org-router model` too. Only removing the Jev key keeps briefs on this machine. |
+| `workspace` | Coding plus every monoagent surface through `monoagentcli` (apps, tasks, documents, people, vault, workflows); outbound sends wait for approval. `coder set --app-access off` (`appAccess`, operator only, default on) changes what agents are told and offered, not what they can do: workers are not offered this profile (a lead's explicit ask is refused, a picked one runs as `coding`), the lead's and workers' prompts, `org_roster` and `org_spawn`'s description leave it and its surface rules out, and no coder prompt carries the profile summary. The coder lead keeps full access, a worker with a shell can still run `monoagentcli` itself, and operator-only commands, the send rule in every prompt and the send gate (`--send-approval`) apply either way. Whenever a client of the `dynorg` surface's decision provider can be built (for TypeSafe, the default: a Jev key is set; for a keyless provider: always), a worker's brief goes to that provider whatever app access and the router say: `auto` and `jev` route with it, and Jev picks the model and effort the lead leaves open, with `--org-router model` too. Briefs stay on this machine only when no client can be built (the active provider's key is missing); a provider whose `base_url` is loopback receives them on this computer, but that server may forward them further. |
 | `research` | Read-only, confined as described below. |
 
 How workers run:
@@ -2844,19 +2944,25 @@ with `veteran: true`, then `agent.status` `idle`. Code:
 - The stage greys out idle veterans until they run.
 
 **Questions for the user** (#256): a worker whose exec can take caller
-tools gets `ask_user`.
+tools gets `ask_user`. It takes `questions`, a list: all of a worker's
+questions go in one call, show on one card and are answered together (#1803).
 - **Asking:** a question is journaled as `agent.status` `waiting_user` with
   the question id as its detail, then `agent.message` with `direction:
   "question"`, a `questionId` and `to: "user"`. Question ids (`q1`, `q2`,
   …) never repeat within a turn, not even across follow-up runs. A worker
-  may ask at most 3 questions per run.
+  may ask at most 3 questions per run, counting each one in a call.
 - **Waiting:** the worker lets go of its leases and its concurrency slot,
   and takes them back in the usual order (leases, then a slot). `org_wait`
   shows the open question.
 - **Answering:** `monoagentcli --profile <id> chat turn answer <conversation> <turn>
   --agent w1 --question q1 --text "…"` records the answer; the app's worker
-  row has an answer box that calls it. The running turn passes the answer
-  to the worker within a second.
+  row has an answer box that calls it, except while the question holds
+  several questions or others wait with it, which are answered in their cards
+  and sent together. The running turn passes the answer to the worker within a
+  second. The command itself answers the one question it names, and refuses it
+  while other cards wait with it in the turn unless `--alone` is passed. A
+  refused set is journaled `stale` only for cards that are gone and `rejected`
+  for those still waiting; nothing is journaled for any other.
 - **How a question closes:** always as `agent.message` `direction:
   "followup"` with the same `questionId`, from `"user"` (the answer) or from
   `"system"` (no answer within 10 minutes, or the worker was stopped). After
@@ -3002,8 +3108,8 @@ a session the caller leads or sits in, a peer's or another mission's session, an
 approved by an agent** (`tasks.GiantMaxTasks` 25 tasks or `max_tasks`, access above the parent's, a level beyond the working depth,
 a budget over `tasks.GiantBudgetShare` 40% of the parent's or above the ceiling, or no budget and no ceiling): the agent is told only
 that the person decides, and a person item `plan_approval` is raised (no timeout, no default, no model or matrix answer). The
-operator's verbs are `task session person inbox|full|approve|deny|ask|answer-ask`: `full ID` shows the whole plan of one item and changes
-nothing; `approve ID --rev N [--digest HASH]` records `approval_basis = person` and is refused with `plan_changed` when the plan moved
+operator's verbs are `task session person inbox|full|approve|deny|ask|answer-ask|drop|keep`: `full ID` shows the whole plan of one item and changes
+nothing; `drop ID` and `keep ID` answer a lead's proposal to drop a blocked task (`blocked_task`); `approve ID --rev N [--digest HASH]` records `approval_basis = person` and is refused with `plan_changed` when the plan moved
 after it was read (the same `--rev` guard on a plain `session approve` records `operator`).
 
 **The ask channel** (`internal/coderhost/ask_ancestor.go`, `ask_reply.go`; MCP `internal/mcp/ask_ancestor_tool.go`,
@@ -3091,7 +3197,7 @@ budget (`coderhost/autonomy_noapproval_test.go`, `autonomy_guard_test.go`).
 Operator-only coder settings (`coderhost.OperatorOnly`): `checkin_limit`, `autonomy_preset`, `autonomy_classes`, `max_children`,
 `max_concurrent`, `max_depth`, `mesh_accept`, `agent_approval`, `approval_ceiling_usd`, `mission`, `chat_mode`, `mission_directions`, `mission_worker_reservations`, and `owed_stop_notice`. Agent-adjustable on descendants (`coderhost.AgentAdjustable`): `checkin_minutes`, `skip_if_unchanged`, `checkin_triggers`,
 `silent_minutes`, `active_hours`, `mesh_visible`, `mesh_alias`. A test fails for a setting in neither list.
-Operator-only verbs that are not settings: `task session person inbox|full|approve|deny|ask|answer-ask`, `task session retire-worker`, `coder host pursuit on|off|judge set|clear`, `task session goal set|confirm|answer` and `task session pursuit allow-unconfined-checks` (see "Goal checks" below; an agent only proposes, with `task session goal propose`: the criteria of a mission's ultimate goal, at least one a rubric; a confirmed goal is final, a changed goal means a new mission), `task session pursuit begin|start|pause|resume` (`begin` confirms the goal and starts the pursuit in one transaction for exactly what the read-only `pursuit preview` showed: the goal hash, the consent digest over the host-side facts, the chat; see "Mission pursuit: what turns on and what it costs"; the person starts the pursuit of a mission whose goal is confirmed, which locks the goal with it and sets the away limits (parked questions 1-20, default 3; budget share 1-100 percent, default 20; wake-ups of the lead 1-50, default 6, a count that does not depend on the meter); the 20 percent rule counts the metered spend of the mission session PLUS the judge's calls (a host-written ledger, mission_pursuit_spend, written before each call at the $0.50 per-call cap and settled once with the cost the runtime reported; a call that reports nothing stays at the cap, never free) PLUS the turn journals of the lead and its helpers since you last acted (a helper that already ended may be counted twice, which stops earlier, never later); the counts bound the pursuit too: the host caps pursuit wake-ups at 12 per hour and judge calls at 12 per hour across all missions, and 3 judge rounds in a row that fail (invalid or oversized answer, model failure) stop it with "waiting for you: judge-failing" until you act; a lead with no spend cap of its own makes it wait too ("lead-uncapped"); a ledger or journal that cannot be read makes it wait ("meter-unreadable") instead of stalling silently; a reported judge cost is clamped at $1000 per call; the judge prompt carries counts, enums and ids plus the TEXT of the goal criteria (proposed by the lead, confirmed by you, frozen), never task titles, notes or agent messages; the last judge call can take the spend past the limit by up to $0.50 plus the lead turn it earns (the check is made before the call); pause does not cancel a judge call already running (it is paid for and its answer dropped); a direction session is paired with the oldest unclaimed proposed direction by the host, so an older unclaimed session can take a newer proposal (scoring only); a pursuit starts only for a goal with at least one rubric criterion (enforced at `pursuit start` and by a database trigger); the question policy (who answers, defaults after the park timeout) is unchanged by a pursuit (Decide is the same as for any mission), so the 20 percent, wake-up and bad-round limits carry the brake; pause does not hand the lead back to check-ins, only your resume starts it again, and closing the mission stays yours; `pursuit status` reads it, shows how far each limit has come, the hourly cap (used and when it frees) and why the pursuit waits for you in plain words, and is open to agents; the loop that acts on it runs only on a host started with `MONOAGENT_PURSUIT_JUDGE` set to the judge model (off by default; see "Mission pursuit: what turns on and what it costs" below; with it off a started pursuit changes nothing about check-ins); helper money the lead has carved out and the helpers have not spent counts in the 20 percent rule; the judge's model must differ from the lead's (read per conversation at each gate and call) or the pursuit waits ("judge-pin")),
+Operator-only verbs that are not settings: `task session person inbox|full|approve|deny|ask|answer-ask|drop|keep`, `task session retire-worker`, `coder host pursuit on|off|judge set|clear`, `task session goal set|confirm|answer` and `task session pursuit allow-unconfined-checks` (see "Goal checks" below; an agent only proposes, with `task session goal propose`: the criteria of a mission's ultimate goal, at least one a rubric; a confirmed goal is final, a changed goal means a new mission), `task session pursuit begin|start|pause|resume` (`begin` confirms the goal and starts the pursuit in one transaction for exactly what the read-only `pursuit preview` showed: the goal hash, the consent digest over the host-side facts, the chat; see "Mission pursuit: what turns on and what it costs"; the person starts the pursuit of a mission whose goal is confirmed, which locks the goal with it and sets the away limits (parked questions 1-20, default 3; budget share 1-100 percent, default 20; wake-ups of the lead 1-50, default 6, a count that does not depend on the meter); the 20 percent rule counts the metered spend of the mission session PLUS the judge's calls (a host-written ledger, mission_pursuit_spend, written before each call at the $0.50 per-call cap and settled once with the cost the runtime reported; a call that reports nothing stays at the cap, never free) PLUS the turn journals of the lead and its helpers since you last acted (a helper that already ended may be counted twice, which stops earlier, never later); the counts bound the pursuit too: the host caps pursuit wake-ups at 12 per hour and judge calls at 12 per hour across all missions, and 3 judge rounds in a row that fail (invalid or oversized answer, model failure) stop it with "waiting for you: judge-failing" until you act; a lead with no spend cap of its own makes it wait too ("lead-uncapped"); a ledger or journal that cannot be read makes it wait ("meter-unreadable") instead of stalling silently; a reported judge cost is clamped at $1000 per call; the judge prompt carries counts, enums and ids plus the TEXT of the goal criteria (proposed by the lead, confirmed by you, frozen), never task titles, notes or agent messages; the last judge call can take the spend past the limit by up to $0.50 plus the lead turn it earns (the check is made before the call); pause does not cancel a judge call already running (it is paid for and its answer dropped); a direction session is paired with the oldest unclaimed proposed direction by the host, so an older unclaimed session can take a newer proposal (scoring only); a pursuit starts only for a goal with at least one rubric criterion (enforced at `pursuit start` and by a database trigger); the question policy (who answers, defaults after the park timeout) is unchanged by a pursuit (Decide is the same as for any mission), so the 20 percent, wake-up and bad-round limits carry the brake; pause does not hand the lead back to check-ins, only your resume starts it again, and closing the mission stays yours; `pursuit status` reads it, shows how far each limit has come, the hourly cap (used and when it frees) and why the pursuit waits for you in plain words, and is open to agents; the loop that acts on it runs only on a host started with `MONOAGENT_PURSUIT_JUDGE` set to the judge model (off by default; see "Mission pursuit: what turns on and what it costs" below; with it off a started pursuit changes nothing about check-ins); helper money the lead has carved out and the helpers have not spent counts in the 20 percent rule; the judge's model must differ from the lead's (read per conversation at each gate and call) or the pursuit waits ("judge-pin")),
 `coder sessions spawn-intents list|resolve`, `coder sessions mission-children enable|disable|set|list|resolve-charge`,
 `coder sessions budget list|grant|decline` and `agent purposes set|reset`.
 What separates "operator" from "agent" in the CLI is the process environment and ancestry (SECURITY.md, "Missions: summary of the
@@ -3156,7 +3262,7 @@ A pursuit's goal is checked by the host, never by the lead: the host runs the ma
 
 Project commands run by a check are not confined on this version beyond a process group, no network and resource limits. By default the host therefore refuses to run them (`no-confinement`). `task session pursuit allow-unconfined-checks ID --on` (yours alone, default off, never an environment default, per mission) lets a check of that mission run them anyway; every such check is marked UNCONFINED in `goal check` and the notice names what the commands could do: read and write any file you can, connect to local sockets (the session bus, ssh-agent), read the environment of your other processes through /proc, use your keyring, and leave processes behind that outlive the check. A real confinement of the host removes the notice. File criteria run no program and need no switch.
 
-The confiner (`internal/missionpursuit/verifier/sdconfine`, used by the host step below only when `MONOAGENT_PURSUIT_VERIFIER` is set): a Linux confiner that runs each criterion as one transient `systemd-run --user` service (no network, read-only root, empty /run, /dev/shm and /dev/pts, private /tmp, no /home, private pid, ipc and user namespaces, no capabilities, a system-call filter, memory, task and CPU caps, `env -i` so the user manager's environment never reaches the program, a cgroup kill). It needs systemd 256 or later (for PrivatePIDs; Ubuntu 24.04 has 255 and Debian 12 has 252, where it refuses and says so), a user manager with the cpu, memory and pids controllers, and refuses with a typed error naming the missing piece everywhere else (macOS, Windows, no user session), which keeps `no-confinement`. A program that needs a pseudo-terminal does not run in it. Its canaries (C0 to C14, `verifier.RunCanaries`) must all hold before a command runs; units carry their host's pid and start time, so a sweep ends only a dead host's; a unit that fails to start or is killed from outside ends the criterion in error, never in a verdict.
+The confiner (`internal/missionpursuit/verifier/sdconfine`, used for a mission's acceptance commands on Linux, and by the host step below only when `MONOAGENT_PURSUIT_VERIFIER` is set): a Linux confiner that runs each criterion as one transient `systemd-run --user` service (no network, read-only root, empty /run, /dev/shm and /dev/pts, private /tmp, no /home, private pid, ipc and user namespaces, no capabilities, a system-call filter, memory, task and CPU caps, `env -i` so the user manager's environment never reaches the program, a cgroup kill). It needs systemd 256 or later (for PrivatePIDs; Ubuntu 24.04 has 255 and Debian 12 has 252, where it refuses and says so), a user manager with the cpu, memory and pids controllers, and refuses with a typed error naming the missing piece everywhere else (macOS, Windows, no user session), which keeps `no-confinement`. A program that needs a pseudo-terminal does not run in it. A mission's acceptance commands look their program up on the fixed system path, then on the PATH the app uses; the unit then also sees, read-only, what an allowlist of toolchain folders under your home (and `/home` itself) grants that one program, by its real path (links and a linked home followed): a mise install's version folder (`~/.local/share/mise/installs/<tool>/<version>`), a Go root (a folder with `bin/go` and `pkg/tool`) at `~/sdk/go<version>` or `~/go/pkg/mod/golang.org/toolchain@<version>`, or the one program file of `~/go/bin/<program>` or `~/.cargo/bin/<program>`. Anything else under a home folder is refused, naming the rule: `~/.local/bin`, the rest of `~/.local/share`, `~/tools`, links into a repository, a mise shim (put the tool's version bin folder on the app's PATH instead), and a link from outside the folder shown to a file of another name, such as rustup's `cargo` (the unit starts the real file, and rustup acts by the name it is started as). A link inside the folder shown (mise's `python` to `python3.12`, `npm` to `npm-cli.js`) is started as itself, with its own folder on PATH. For go it also sees the module cache (`GOMODCACHE` as `go env` reports it, default `~/go/pkg/mod`; a public cache is readable by the project's test code by design), with `GOPROXY=off`, `GOTOOLCHAIN=local` and `GOCACHE`/`GOTMPDIR` in the criterion's scratch folder; where `GOPRIVATE`, `GONOSUMDB` or `GONOPROXY` is set (or named in `GOFLAGS`) in the app's environment or go's settings file, the cache is not shown, go runs offline without it, and the criterion's detail says why. Behind the allowlist it never binds the home itself, `/` or a top-level folder, any folder that is, holds or lies inside `~/.ssh`, `~/.config`, `~/.monoagent`, `~/.gnupg`, `~/.aws`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.local/share/keyrings`, `~/.claude`, `~/.codex`, `~/.kube`, `~/.password-store`, `~/.mozilla`, `~/.npmrc`, `~/.pypirc` or `~/.terraform.d`, the app's database folder or the project folder, nor a program, or a folder from it (or from the module cache) up to the home, that others can write or that neither you nor root own; each bound path is checked again, same device and inode and no link, right before it goes to systemd-run. A program outside the home and the system's folders (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/opt`, `/nix/store`) is not bound but passes the same owner checks, up to `/` (a sticky folder such as `/tmp` counts as safe); with the home unknown, only a program in the system's folders runs. Such a command is not run and its result says why (`sdconfine/programs.go`, up to 600 bytes). Its canaries (C0 to C14, `verifier.RunCanaries`) must all hold before a command runs; C4 probes every one of the secret folders and files above that exists, as named and resolved, the targets of links inside them, and a folder that holds the scratch area by its other entries. The coder host runs the same self test as its probe, and tries a failed probe again every 10 minutes; units carry their host's pid and start time, so a sweep ends only a dead host's; a unit that fails to start or is killed from outside ends the criterion in error, never in a verdict.
 
 The host step (S7c1b, `internal/coderhost/pursuit_check*.go`) is OFF unless the coder host starts with `MONOAGENT_PURSUIT_VERIFIER=runtime/model` (the checker; read once at start; works only with `MONOAGENT_PURSUIT_JUDGE`; no live off; with it unset nothing of it is built). It runs in a goroutine of its own, never inside a pass, started after the wake-up step once: the verifier is ready and the judge, checker and lead are pairwise different (`verifier-pin`), the goal is locked and its hash recomputed, no task is workable or blocked, one at least is not an epic and no writer branch is unmerged, no check runs and none waits for your answer (`goal-check`, `goal-answer`), the lead and every chat of the mission are idle with nothing queued, nothing in the project folder has changed for two minutes, the same project is not checked twice unless you acted, the caps hold (2 an away window, 6 since an accept or reject, 4 an hour on the host, one at a time, 10 minutes a check, 3 reviewer failures in a row: `verifier-failing`), and the project folder (the lead's chat folder as the host's row has it, resolved through links) is not `/`, your home or the host's state folder. A check costs at most $0.50 (the reviewer call), counted from the moment its row starts: a running, abandoned or cost-unknown check counts at $0.50, a check that never reached the reviewer counts $0, and the checks count toward the 20 percent rule. Command output text goes to the reviewer only for confined runs (never for unconfined runs). A restart ends the checks an earlier host left running (abandoned, at the cap; only those started before this host started). A confiner that fails to build or to prove itself on a Linux user manager is a refusal that names the missing piece, never a fall back to unconfined.
 
@@ -3318,6 +3424,10 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
   the host mints one and signs the row (HMAC under the profile's vault key); it also names the turn's process, and
   a call counts only from that process or a descendant of it (Linux and macOS; elsewhere the signature and the turn only). This process check is a courtesy layer: on Linux it reads `/proc` in the caller's own mount namespace (on macOS the kernel's process table through sysctl), which a same-user process in its own user and mount namespace can present differently (see SECURITY.md, "Persistent coder sessions"); the real boundary against a same-user sibling is the OS user or a sandbox, and a turn that runs with peer-credential binding (on by default where the machine can run it; see SECURITY.md, "Peer-credential binding is on by default") additionally presents its token through the binding service, which learns the caller from the kernel instead of from `/proc`. A tool that daemonises (`nohup`, `setsid`, a double fork) or runs in a container/another pid namespace is outside the tree and is refused with a distinct reason ("not inside the session's turn process tree"); nothing is loosened for it. A host started from inside a session's turn binds no tokens (it logs a warning).
   The turn keeps it in its environment so its shell and MCP server can call the master tools.
+  **The token does not choose the profile:** inside a turn these commands still need `--profile <the session's
+  profile>` (neither the token nor the environment supplies one, and another profile's token check fails). The
+  mono-agent section of a workspace or full turn's instructions and a master's check-in digest give the command
+  with it; the profile refusal inside a turn says so.
   With a token, `sessions send|stop|pause|resume` and `sessions settings set --patch` act **only on descendants**
   of that session (the parent links are walked up in the database from the target; a peer, an ancestor, the
   session itself or an unrelated one is refused), `sessions spawn [--message M] [--access coding|workspace]
@@ -3333,7 +3443,16 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
   (an operator raises that), and its `--budget-usd` is carved out of the master's cap (`settings set
   --budget-usd`, operator only; a capped master must give its child a positive amount that fits). Each turn of a capped session runs under what it has left (budget, less what its turns cost, less what it carved for its children) as `--budget-usd`, which is a ceiling for **that turn**; the total holds because the next turn starts with what is left. A turn's cost is the largest total it journaled; a usage event that is present with cost 0 is a reported 0 (a runtime that always reports 0 is trusted at 0; kilo cannot be capped and is refused for capped sessions). Only a turn that started and journaled no usage event at all counts as having spent its whole cap, or its workers' cost if that is more (never both); a cap row of a turn that never started charges nothing. A carve is limited by budget - spent - carved: the running turn's own cap (fixed when it started) is not reserved, so a capped master's turn can spend its cap AND carve up to budget - spent - carved to children during the same turn: exposure per master turn can reach about 2x the budget (chains do not compound); the next turn starts from the true remainder. A send with nothing left (under $0.000001) fails with the reason. Cost comes from the runtimes' own reports (a runtime that reports none counts as $0, and kilo cannot enforce a cap at all). The issuer, not the turn id, is what marks a send as a master's: an issuer-tagged send can never be a mission, counts toward the host-made streak, and a `master-` turn id without an issuer is refused. Everything a master queues for a child except a stop (sends, pause, resume) shares 5 pending slots per child; its stops are counted apart (at most 2 wait per child, and a repeated stop is a no-op). A command a master queues records the master as its issuer and runs only while the target is still that master's child; a master's queued sends (not its pause or resume) expire after 15 minutes. With a token `list`, `settings get` and `command` show only the caller's own tree; without one they need the operator (an agent that lost or dropped the variable reads nothing). A master's message is **not a person's send**: its turn
   id starts with `master-`, it can carry no mission confirmation, and, like `checkin-`, it counts toward the
-  host-made turns in a row (`checkin_limit`) after which the child waits for a person.
+  host-made turns in a row (`checkin_limit`) after which the child waits for a person. A session below the boss of an
+  open-ended run (its coder-tree root is the boss's conversation, read from the host's rows each time) gets host-made
+  turns (a master's messages, answer notes, check-ins, pursuit wake-ups) only while the run is live (the run and the
+  boss's session running, the run not committed past its budget, and for a session without a cap of its own the run's
+  budget not used up, the boss not paused for want of progress); once the run is not
+  live it gets none. While it is live, a run with a budget lifts `checkin_limit` to 500 in a row
+  (`coderhost.RunCheckinBackstop`) for a session that, like every session between it and the boss, holds a cap of its
+  own (so its spend is counted in the run's total); a run with no budget, or a session without such a cap, keeps
+  `checkin_limit`. A session in no run keeps `checkin_limit`. `settings get` shows the limit the host applies now
+  (`Store.EffectiveCheckinLimit`) for a master and for a lead with an open mission, a child lead included.
 - **Mission directions.** The operator's `mission_directions` (0 to 6, 0 or unset is 3) is how many direction sessions an agent
   may have open below one session: the next is refused (`ErrLimit`) by `CreateSession` inside the insert transaction, so racing
   spawns cannot pass it; a child session inherits the setting only when its own row has none. Operator-only, never agent-adjustable.
@@ -3425,8 +3544,8 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
   with a master's session token, so the steps that spawn are done by asking the master, in its chat, to run the
   command in its turn; the rest is the operator's own terminal:
   1. *Budget caps:* `monoagentcli --profile P coder sessions settings set <master-conv> --budget-usd 2`; ask
-     the master to run `coder sessions spawn --message TEXT --budget-usd 1.5`, then the same with
-     `--budget-usd 1` (refused: it does not fit); `coder sessions status <master-conv>` shows carved and left; a
+     the master to run `monoagentcli --profile P coder sessions spawn --message TEXT --budget-usd 1.5`, then the same with
+     `--budget-usd 1` (refused: it does not fit); `monoagentcli --profile P coder sessions status <master-conv>` shows carved and left; a
      capped turn runs with `--budget-usd` equal to what is left; a runtime that reports no cost counts as 0
      (kilo is refused for a capped session).
   2. *Spawn limits:* a child at the working depth that tries `spawn` is refused (it has no room for children; at the default depth 3 that is a level-3 child, while a level-2 child gets `max_children` 4 and may spawn); a master past
@@ -3440,7 +3559,7 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
      app mid-run: workers and the board survive and the next turn resumes from `mission_status`; a check-in of a
      master with children shows the mission line; a mission lead without children is checked in on while its task session
      is running with open work and never while it is a draft or paused; a draft session starts no worker for a check-in turn.
-  5. *Autonomy producer (ask the master, in its chat, to run these in its turn; none of it is verified live):*
+  5. *Autonomy producer (ask the master, in its chat, to run these in its turn, each as `monoagentcli --profile P ...`; none of it is verified live):*
      `coder sessions park --class risky_action --question "delete the build dir?"` parks on the caller's own
      session (the session goes to `waiting_user`; `questions list <conv>` shows it, answerer `user` for a master
      with no master, `master` for a child; `summary --section hil` counts it in `coder_items`); a park of
@@ -3454,7 +3573,8 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
      <child-conv> <id> TEXT` from its turn (turn id `answer-m-`, `answeredBy` `master:<conv>`). A master can read the parked questions of its whole subtree but answers only those of its direct children (a grandchild's goes to the grandchild's own master).
 - **Good to know:** the host and the turns it starts keep the environment of the terminal that started the host.
   `host stop` leaves turns running: `sessions stop <conv>` first if you want them ended. Queued sends only
-  expire while a host runs. `send` prints `hostStarted: true` unless you pass `--no-host`.
+  expire while a host runs. `send` and `questions answer` print `hostStarted: true` only when that call started a
+  host (a host that was already running gives `false`).
 - **Files:** `<db dir>/coder-host/` holds `host.lock`, `host.json`, `host.log` and `turns/<turn>.log`; the
   logs hold turn output and are never pruned.
 - **Not run by agents:** like `wails dev` and the real coder run, starting the host is the user's own act from
@@ -3710,9 +3830,13 @@ login (and its bill) is what the turn uses.
   `service.huggingface` only generates images (`generate_text` fails fast
   with an `agent.ask` hint). `ai.read_page` uses no AI: it fetches and
   cleans a page.
-- **Exceptions.** [TypeSafe Jev](#typesafe-jev-decisions-only) makes typed
-  decisions (classification, suggestions, the element picker) and never
-  generates text; it uses its own `typesafe` key. Images have two paths:
+- **Exceptions.** [Jev](#decision-models-jev) makes typed decisions
+  (classification, suggestions, the element picker) and never generates
+  text. Its provider is TypeSafe (its own `typesafe` key) unless the operator
+  adds another decision provider (an OpenAI-compatible server such as Ollama
+  on this computer, Anthropic, or a Hugging Face zero-shot classifier), each
+  with its own key (only a server on this computer may have none); that is
+  not a text-AI provider. Images have two paths:
   `gemini.generate_image` drives gemini.google.com in your own logged-in
   browser session (no key, like the other `gemini.*` nodes), and
   `service.huggingface` `generate_image` calls the Hugging Face API with a
@@ -3751,7 +3875,7 @@ monoagentcli --profile work org automation-role add growth --alias publish_post 
   node type counts except the reviewed `readOnlyNodes`: the engine's four
   triggers (`trigger.manual|org|schedule|webhook`), control flow, data and
   image transforms, `*_read`-style reads, mono-agent's own stores (people,
-  applications, documents), `ai.choose` and the deprecated `ai.*` stubs.
+  applications, documents), `ai.choose`, `ai.decide` and the deprecated `ai.*` stubs.
   `http.request` counts only for methods other than GET/HEAD, and
   `data.spreadsheet` only for writes. So `comm.*`/`service.*` sends,
   `db.*`, `org.*`, every social write (DMs, posts, comments, likes,
@@ -3762,7 +3886,8 @@ monoagentcli --profile work org automation-role add growth --alias publish_post 
   need a person at `mid`.
 - "Not outbound" is not "harmless". A GET can still act (some APIs change
   state on GET) and its URL and query string can carry workflow data
-  out, and `ai.choose` sends its input to TypeSafe's API. These stay in
+  out, and `ai.choose` and `ai.decide` send their input to the decision
+  provider (TypeSafe's API by default). These stay in
   the `consequential` tier, which the decider may approve at `mid`.
 - An item whose approval lets a message to a person go out is the user's
   at every level and tier: a HIL item in front of a send
@@ -3775,6 +3900,14 @@ monoagentcli --profile work org automation-role add growth --alias publish_post 
   or gate
   (exit 3 with the operator refusal otherwise; deny stays open), and
   the chat's Bash allowlist leaves out `monomind org approve|gate-approve|answer`.
+  `org approve|deny <org> <role> <action> --request <id>` resolves that one request and
+  is refused when it is no longer pending or monomind lacks `org-decision-attribution`
+  (a request id is never dropped). Without `--request` every pending request of the role
+  and action is resolved, also one queued after you looked; the app always passes the id.
+  That operator-only command is the one way to approve a call monomind gave no request id:
+  `org chat approve`, the app's cards, rules, deciders and `decision_resolve` never approve
+  one (`monomind.NoRequestIDError`; a rule or decider approval goes to a person instead).
+  Denying it stays open to them, and denies every pending call of the role and action.
   A called workflow is found with the engine's own lookup
   (`workflow.ResolveSubWorkflow`: by id, else the one workflow of the
   profile with that exact name, files first); anything else counts as
@@ -3864,6 +3997,7 @@ and HIL items inside runs the org started:
 
 ```bash
 monoagentcli --profile work org autonomy set growth --level mid --decider model --policy "Never approve spend over \$50."
+monoagentcli --profile work org autonomy set growth --decider jev --decider-provider local   # a decision provider you added
 monoagentcli --profile work org autonomy pause growth --for 30m     # drop to manual now
 monoagentcli --profile work org autonomy needs-you growth           # items waiting for a person
 monoagentcli --profile work org autonomy decisions growth           # resolver, tier, verdict, rationale, cost (+ jev summary)
@@ -3871,10 +4005,21 @@ monoagentcli --profile work org autonomy decisions growth           # resolver, 
 
 The decider is `model` (a one-shot `monomind agent exec`), `boss` (the org's
 root role through `decision_list`/`decision_resolve` tools), `parent`
-(a holding org's Initiator), or `jev` (TypeSafe Jev picks the verdict when
+(a holding org's Initiator), or `jev` (Jev picks the verdict when
 its top probability reaches `--decider-threshold`, default 0.8; questions,
 lower answers and Jev failures go to the model decider, so runtime/model
-still matter). Decision rows asked of Jev carry `confidence`,
+still matter; a `sampled` provider reaches at most 0.75 on mid's three
+verdicts and 6/7 on full's two, so at level mid with 0.8 it never decides).
+`--decider-provider <name>` names its decision provider
+(default: the machine default, `jev provider use <name>`, else TypeSafe; a
+provider that does not answer `choice` questions is refused;
+`--decider-provider ""` clears it, and a name is refused with any other
+decider). It is stored in the org's autonomy row only: an org file's
+`autonomy.decider.provider` is validated but never applied. There is no
+per-org Jev model: Jev asks the provider record's model (for TypeSafe, the
+configured Jev model), and `--decider-model` is the fallback model
+decider's. A decision answered by another provider shows the resolver
+`jev:<provider>/<model>`. Decision rows asked of Jev carry `confidence`,
 `probabilities` and a derived `jev: {decided, verdict, p, threshold}`. A decider never resolves its own request, and
 items it cannot take go to the `model` fallback. Orgs that predate
 autonomy stay `manual`; new orgs start at `mid`. Only CLI, GUI, and chat
@@ -3916,7 +4061,14 @@ warn when the installed monomind lacks them. Offline copy:
 extension, in any profile that has it attached: tabs, clicks and typing,
 screenshots, console and network reads, the accessibility tree, an
 element's styles, design tokens and source file, pixel diffs, responsive
-sweeps, and `browser pick` to have the user point at an element.
+sweeps, and `browser pick` to have the user point at an element. Pages are
+read with `text|html|attr|count` and `observe` (numbered elements, then
+`--ref`): visible content only, secrets masked, untrusted data. `press`
+(Enter, Space) and `dialog accept` wait for approval where a submit would,
+and on a real site every agent Enter, a typed line break and a "Publish"-like
+dropdown choice wait for approval; `capture page` and `crawl <url>` follow the
+agent site rules, and mask secrets as the reads do (`capture page` leaves out
+`page.mhtml` and `page.pdf`; its screenshot is not masked).
 `monoagentcli ref browser` lists every command with its JSON. Pass
 `--profile <id>` on every one: they act on a profile, and the CLI refuses a
 profile-scoped command without it (the machine-wide `browser permissions`,
@@ -3978,7 +4130,14 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   counts (`hil approve` or the Human in Loop page, which refuse an agent).
   Then `monoagentcli --profile <id> browser submit --hil <hil_id>` sends
   exactly that submit, once, from the same tab, only while it still shows
-  the same page and form contents.
+  the same page and form contents, made as the page made it (a click,
+  `form.submit()` or `requestSubmit()`). One approval reaches the page at
+  most once: it is kept only when refused before anything touched the page
+  (scroll, pointer, focus, click or submit); otherwise an unclear outcome exits **3** with code
+  `submit_may_have_been_sent` and `new_hil_ids` for the page's new attempts
+  (check the page before going on). Identical attempts share one item,
+  different ones are listed in `hil_ids`, and values the form no longer holds
+  are named in `dropped` with no item.
 - **File uploads.** `browser upload <selector> <file>...` puts files into a
   file input; `--chooser` takes the button or label that opens the file
   chooser instead and fills the input behind it, so no native dialog shows
@@ -4043,7 +4202,10 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   else status `blocked`) and the goal goes on; rejected, status
   `blocked`; still pending at the node's timeout, status `awaiting_approval`
   with `hil_id` and `tab_id`, and the tab stays open for `browser submit
-  --hil`. A run that can't arm the guard fails. Runs the user starts behave
+  --hil`. On such a page a click on any control whose label says submit,
+  send, post, publish and the like (outside a form too) waits the same way
+  before it is made, and an approved one is clicked once.
+  A run that can't arm the guard fails. Runs the user starts behave
   as before. The run also follows its kind's level, on its start URL and on
   every page it reaches: an agent's shell is `coder`, `org` or `other` (a
   daemon reads the kind from `_ai_caller`; an unknown mark is `other`), a
@@ -4334,6 +4496,14 @@ either way (`"outbound"` in its node config); one queued before that was
 recorded counts as one that sends, whatever comes after it, so it is the
 user's until decided.
 
+An agent's `people messages compose|reply` is queued the same way. With
+`--json` it exits 0 with `{"queued":true,"sent":false,"hil_id":...,
+"state":"pending"}`; without `--json`, and in a process a workflow step
+started, it exits non-zero and names the item. Either way nothing was sent. `send-draft` still fails when held. When the user rejects a send they
+may say why (`hil reject <id> --note "..."` or `hil resolve <id> --reject
+--note "..."`, at most 2000 characters, send items only); the note is on the
+item (`hil show`, MCP `hil_get`).
+
 The same goes for a reply link a waiting node is answered through (a
 `sendAndWait` message's Approve/Disapprove or form link, `core.wait`'s resume
 URL or form) when what runs after that node may send a message to a person,
@@ -4400,6 +4570,45 @@ the decider settles consequential and irreversible ones. So an org settles an
 item that sends a message only at `full`, or at `mid` with a tier the user
 lowered for that class; the chat, an agent or a workflow can't lower a tier or
 set level `full`.
+
+### Chat cards (A2UI)
+
+Chats can show interactive cards (A2UI v1.0). An agent in an Org mode chat
+draws its own with the `ui_render` tool; its buttons only send a message back
+and decide nothing. MonoAgent builds the cards for pending approvals,
+team-member questions and missions from the real records, and only those can
+decide something. Ids starting `hil-`, `send-`, `ask-` and `mission-` are
+reserved for them.
+
+```bash
+monoagentcli chat ui show <conversation> --profile work       # a chat's open cards as text (read only)
+monoagentcli chat ui sync-hil <conversation> --profile work   # draw or close the approval cards of a chat
+```
+
+Cards that wait together are answered together (#1803). When the running
+turn has two or more open questions, or one turn made two or more agent cards
+with a button (or one of each), `chat ui action` rejects a press of one alone.
+They go as one set, `{"version":"1.0","actions":[<action>,...],"skipped":
+[<surfaceId>,...]}`: every waiting card is in `actions` or, for an agent's
+card only, in `skipped`; the set is delivered whole or not at all (the workers'
+answers in one transaction, the agent cards' presses as one next-turn
+message); approvals and mission buttons are never part of it. An agent
+card's action names the `revision` it answers (`<turn>:<seq>` of the card's
+last `ui.surface` event; required in a set, optional alone) and is refused once
+the card has changed; the app and the side panel also drop a pick, and a typed
+value whose field changed meaning. A press that would make a next-turn message
+over 16 KB (`a2ui.MaxNextTurnBytes`, with the set's `appendBytes`) is refused
+before anything is stored or settled. The app and the
+side panel hold each answer until their **Send all**, also for choices and
+forms in a message (those never reach this command).
+
+`chat ui action <conversation> --action -` (a button press, the envelope on
+stdin) is the user's alone, like every approval from a chat: it refuses an
+agent, the chat's runs and a workflow's processes. `hil approve|reject
+--if-digest <d>` decides only while the item is still as `hil list --json`
+showed it (its `digest`). A chat offers no Approve for an item it cannot show
+whole, for a send with attachments, or for a browser-submit, site or pairing
+item.
 
 People staged for outreach (saved with category `pending_approval` and a
 drafted introduction) have their own queue, the one the app shows on Human
@@ -4491,26 +4700,237 @@ desktop app's Settings › Vault keyring (shown only when the backend is
 `file`) calls these. Lookup order: `MONOAGENT_FILE_KEYRING_PASSPHRASE_FILE`
 → `~/.monoagent/keyring-passphrase` → stdin → `/dev/tty` → error.
 
-## TypeSafe Jev (decisions only)
+## Decision models (Jev)
 
-[TypeSafe Jev](https://docs.typesafe.ai/api) answers typed questions about a
-JSON state — pick one of N options, yes/no, or a level on a rubric — with
-probabilities, in one ~100–300 ms request. It **never generates text**.
+Jev is mono-agent's decision feature: typed questions about a JSON state —
+pick one of N options (`choice`), yes/no (`noul`), or a level on a rubric
+(`score`) — answered with a probability per option. It **never generates
+text**. A **decision provider** answers the questions. The built-in default is
+[TypeSafe Jev](https://docs.typesafe.ai/api) (many questions in one ~100–300 ms
+request); the operator may add others. The names stay `jev` whatever the
+provider: the CLI group, `jev_usage`, the `jev.…` settings, `browser.jev`, the
+resolver prefix `jev:`.
 
+- **Provider kinds.** `typesafe` (built in, the default); `openai` (any
+  OpenAI-compatible chat-completions server: OpenAI, Ollama `/v1`,
+  llama.cpp, vLLM, OpenRouter, Together, Fireworks, LM Studio, Groq): one
+  request per question asking for one token, its probabilities read from
+  that token's log-probabilities, or from 5 answers at temperature 1 when the
+  server returns none or fewer than two alternatives (only the chosen token's
+  is no distribution); a choice with more options than one request carries
+  is answered in two steps (which group, then which option); `anthropic`
+  (the Messages API): each question asked 5 times at temperature 1 as a
+  forced call of a tool whose only input is an enum of the question's
+  labels; `hf-zeroshot` (a Hugging Face zero-shot classifier; its
+  `base_url` is the model's full endpoint URL): `choice` with up to 50
+  options and `noul` only, a `score` question fails as unsupported;
+  `openai-decisions` (OpenAI's Decisions API, `POST /v1/decisions`, model
+  `gpt-6-luna`) and `gemini-decisions` (Google's, `POST /v1beta/decisions`,
+  model `gemini-decision-1`): the vendor's own calibrated probabilities
+  (`native`), `choice`, `noul` and `score`, every question of a request in
+  one call; `base_url` is the host (a trailing `/v1` or `/v1beta` is not
+  doubled) and `jev provider add` fills the vendor's when `--base-url` is
+  left out; a key is required, on this computer too. Gemini wants question
+  keys of `[A-Za-z0-9_-]` and at most 64 characters, so the adapter sends
+  cleaned keys and maps the answers back.
+  With no provider configured every surface uses TypeSafe and behaves as before.
+- **Requests in flight and retries.** A request's questions go out at most 8
+  at a time, and a sampled question's 5 samples together (Anthropic: one,
+  then the other four), so a server on this computer may get up to 8 × 5
+  requests at once. A Hugging Face endpoint that is still loading (503) is
+  waited for: up to 4 attempts, each waiting what the reply says, at most
+  20 s. OpenAI's reasoning models are handled: a 400 that refuses
+  `max_tokens` or `temperature` is sent again with `max_completion_tokens`
+  (16, then 256 once a model spent all 16 reasoning) and no `temperature`,
+  and a 400 on log-probabilities is asked once more with 5 alternatives
+  before the adapter samples. What a server refused for a model (those two
+  parameters, more than 5 alternatives) is remembered by the process for an
+  hour, for every client of it. A model whose one token is no option label,
+  with almost no mass on any, fails with "the model did not answer with a
+  single option label; a reasoning/thinking model needs a larger budget or a
+  non-thinking variant". The client's retry budget holds
+  for every adapter: the `api_auto` surface and the `retry` surface's triage retry nothing,
+  the org decider once. For a provider that samples or takes one question
+  per request, the org decider waits 30 s instead of 10 s and the HIL node's
+  `auto_decide` gives each item its own 30 s, one item's failure leaving only
+  that item for a person.
 - **Doctrine exception.** Text generation goes to local agent runtimes
   through monomind (see "How AI works in mono-agent"); the only other AI
-  services monoagent calls over HTTP are Jev and Hugging Face image
-  generation, each with its own key. Jev is admitted only as a
-  non-generative decision provider: it may pick among options the code
-  enumerates, never write field values, rationales or answers. Gates compare
-  the top option's probability with a per-surface threshold; below it the
-  surface does exactly what it did without Jev.
+  services monoagent calls over HTTP are the decision provider and Hugging
+  Face image generation, each with its own key. A decision provider is
+  admitted only as non-generative: it may pick among options the code
+  enumerates, never write field values, rationales or answers. An adapter
+  may only return an option the question lists (`Client.Ask` validates every
+  answer, for every provider); the `openai` adapter requests one token
+  (`max_tokens: 1`) and the `anthropic` one an enum-only tool input, and
+  both discard anything that is not an allowed label; no provider's text
+  ever reaches a caller. Gates compare the top option's
+  probability with a per-surface threshold; below it the surface does exactly
+  what it did without Jev. Five surfaces lower a threshold a sampling
+  provider cannot read (below, "Sampled thresholds").
+- **Which provider answers.** The first that applies: the call's own
+  (`provider` in a node's config, `jev@<provider>` in `applications.evaluate`'s
+  `runtime`, the org decider's `--decider-provider`, `jev ask --provider`) →
+  the profile's choice for that surface (`jev provider use <name> --surface
+  S`, `jev enable S --provider <name>`; only the `jev enable` surfaces) →
+  the machine default (`jev provider use <name>`) → `typesafe`. A choice that cannot be read, or that names a
+  provider that does not exist, fails the call; it never falls back to
+  another host.
+- **Probabilities.** Every call records how its probabilities were obtained
+  (`probability_kind` in `jev_usage`; `jev status` and `jev usage` show it):
+  `native` (TypeSafe), `logprob` (a chat model's token log-probabilities
+  over the allowed labels), `softmax` (`hf-zeroshot`: a forced softmax over
+  the candidate labels; not calibrated), `sampled` (5 repeated answers, for
+  a provider or model that returns no log-probabilities, such as Anthropic;
+  a response is `sampled` when any of its questions was), or `none` (gated
+  as 0, so it never passes a threshold above 0). Confidence and score values
+  are computed in Go with Jev's formulas for every provider.
+  **`logprob`, `softmax` and `sampled` numbers are not calibrated like
+  Jev's**: chat models are overconfident and position-biased, and a
+  threshold tuned on one model is a different bar on another. Set a
+  surface's threshold again (`jev enable S --threshold`) after you change
+  its provider.
+- **A provider may understate its confidence, never overstate it**
+  (`jev.Conservative` and `jev.SampledProbs` in `internal/jev/probmath.go`).
+  Mass a model put on tokens that are no option is not renormalised away:
+  the answer keeps only the raw mass it got, at both steps of a split
+  choice, and the rest goes to the other options (an answer with less than
+  half of the mass on the labels is refused). Fewer than two log-probability
+  alternatives is not evidence: the adapter samples instead. Samples are
+  add-one smoothed over the samples asked, p = (count + 1) / (asked +
+  options), a sample that named no option counting toward the samples asked
+  and toward no option (fewer than 3 valid of 5 is an error). So five
+  agreeing answers read 6/7 ≈ 0.857 on two options and 0.75 on three, and
+  outside the five surfaces below a `sampled` provider never reaches HIL's
+  0.9, `asks`' 0.9 or the org decider's 0.8 at level mid (three verdicts:
+  approve, deny, escalate): there it only suggests, and the org decider hands
+  every such item to its model decider. Score answers from a sampled
+  provider are pulled toward the middle level. `people_links` records a
+  permanent "not the same" only from a `native` or `logprob` answer; a
+  `sampled` or `softmax` one leaves the pair to be asked again.
+- **Sampled thresholds** (`jevconf.GateThreshold`,
+  `internal/jev/jevconf/sampled.go`). On the low-risk surfaces, and only
+  there, a sampled answer is compared with min(the configured threshold, what
+  a unanimous result reads on that question: (n+1)/(n+k) for n = 5 samples
+  and k options; for a choice split over several requests, the product over
+  the requests on the way to the answer). Five agreeing answers therefore
+  pass any threshold there, and anything less passes only a threshold it
+  reaches on its own. The bar falls as options grow: 0.3 on 15. A threshold a
+  sample can reach is unchanged, as is every `native`, `logprob`, `softmax`
+  and `none` answer, and a split choice with any request read from
+  log-probabilities.
+
+  | Lowered | What it can do |
+  |---|---|
+  | `inbox` | stores an intent label on a message |
+  | `capture` | suggests where to file a captured page; nothing is routed by itself |
+  | `people_links` | stores a suggested link (a permanent dismissal stays `native`/`logprob` only) |
+  | `retry` | stops or delays a retry of a failed node |
+  | `api_auto` | takes the picked model, among those the server serves |
+
+  Everything else compares with the configured threshold: HIL `auto_decide`
+  (`approve_above` and `reject_above`), the org decider at every level,
+  `asks`, `action_fallback` (the browser actions' fallback, record replay and
+  the social bots' element pick), `people_review`, the `ai.choose`,
+  `ai.decide`, `browser.jev` (plain and vault values) and
+  `applications.evaluate` nodes, and any surface added later. `ai.choose` and
+  `ai.decide` stay as configured because a routed branch may lead to a send,
+  which a node cannot tell. A surface gets the lowering only by being added
+  to the list in `sampled.go`; the tests beside it pin the list and every
+  caller.
+- **Cost shape.** TypeSafe answers many questions in one request; an
+  `openai` provider makes one request per question (two or more for a large
+  choice, five times as many when it samples) and
+  an `anthropic` one 5 per question. `browser.jev` is the
+  heavy case (several questions per step). `jev usage` shows calls, tokens
+  and estimated USD by surface and provider; `--usd-per-mtok-in` /
+  `--usd-per-mtok-out` on `jev provider add` price a provider that reports no
+  cost.
+- **Nodes and the decider.** `ai.choose`, `ai.decide`, `browser.jev` and the HIL node's
+  `auto_decide` take an optional `provider` config field (default: the
+  resolution above). With a provider other than TypeSafe a node's `api_key`
+  is ignored (never sent: it goes only to TypeSafe), and its `model` is
+  passed to that provider only when the node also names the provider itself
+  (`provider`, or `jev@<provider>:<model>`), and a `jev-…` model never is;
+  a provider the node inherits (the surface's, the default) answers with its
+  record's model, so a model field an agent wrote cannot pick the vendor
+  behind a router. `applications.evaluate` takes `runtime: "jev@<provider>"`
+  or `"jev@<provider>:<model>"` (`"jev"` / `"jev:<model>"` keep working).
+  `ai.decide` asks one typed question per item. Config: `kind` (`noul`,
+  `score` or `choice`), `question` (required), `input` and `fields` (what
+  of the item is sent), `criteria_true` / `criteria_false` (noul),
+  `levels` (score: 2 to 10, lowest first), `options` (choice: 2 to 255, `{id:
+  description}` or a list), `min_confidence` (default 0.6), `provider`,
+  `model`; no `api_key`. Handles: noul `yes` / `no`, score `level_<i>`,
+  choice the option ids, and `low_confidence` for an answer below
+  `min_confidence`. Each item gets `decision: {kind, provider, model,
+  probability_kind, answer, probabilities, confidence (choice, score), score
+  (score), handle, probability, low_confidence}`. It is a read-only node, but
+  it sends its input to the active provider. Its configuration is refused
+  before any item is asked when that provider does not answer its `kind`, or
+  takes fewer choice options than the node has (`max_choice_options`; 0 is
+  no limit). The org decider: `org autonomy set --decider jev
+  --decider-provider <name>` (see "Orgs, automations, and autonomy").
+- **No provider on another host from a run an AI started or wrote.**
+  `ai.choose`, `ai.decide` and the HIL node's `auto_decide` are read-only in
+  an org grant (`internal/orggrant`, which cannot see which provider a node
+  resolves to), so at run time they refuse a decision provider on another
+  host (`decisionclient.ErrRemoteFromAIRun`: `a decision provider on another
+  host is not used from a run an AI started or wrote`) when an org started
+  the run (its granted tool call, message, event or node), the workflow is
+  one you have not approved, an AI wrote the step (its secret reads are
+  refused), or the step runs under agent access. TypeSafe and a provider on
+  this computer are not refused; run the workflow yourself to use another.
+- **Provider errors.** An adapter's error carries the HTTP status and, when
+  the body holds one, a short error code (`openaicompat: HTTP 401
+  (invalid_api_key)`), never other text of the response. Where it is stored
+  for agents and people to read (an org decision's rationale, a
+  Human-in-Loop item's `auto_decide_skipped`), the error of a provider other
+  than TypeSafe keeps only its class: `timeout`, `canceled`, `refused`, `no
+  key`, `unsupported`, `invalid answer`, `HTTP <status>` or `error` (`jev:
+  decision provider "local" did not answer (timeout)`). TypeSafe's text is
+  as before.
+- **Stored labels.** What a provider other than TypeSafe answered is
+  labelled `jev:<provider>/<model>` (an org decision's resolver,
+  `person_links.source`, a HIL item's `decided_by`), `<provider>/<model>` (the
+  `model` of a stored suggestion) and `jev@<provider>:<model>`
+  (`application_evaluations.runtime`), each with the model the provider
+  actually used; with no model known the label is the provider's name alone
+  (`jev:<provider>`). TypeSafe's keep `jev:<model>`, `<model>` and
+  `jev:<model>`.
+- **`jev key test`, and `jev models` without `--provider`,** always mean
+  TypeSafe, whichever provider is the default; `jev models --provider
+  <name>` lists another provider's models (exit 3 with "cannot list its
+  models" for one that cannot).
 - **Opt-in per surface, per profile.** Every implicit surface
   (`action_fallback`, `hil`, `people_review`, `capture`, `inbox`,
   `people_links`, `asks`, `retry`, `api_auto`) is off until enabled. `enable` prints what
-  that surface sends to TypeSafe and asks (or needs `--yes` when stdin is not
-  a terminal). Workflow nodes that use Jev (e.g. `browser.jev`) opt in by
+  that surface sends and to which host, and asks (or needs `--yes` when stdin
+  is not a terminal; `enable --json` prints the same document as before, the
+  provider and host go to stderr). Making a provider that is not on this
+  machine the default (`typesafe` included) always prints what follows the
+  default and asks, even when nothing is listed: every enabled surface that
+  follows it, in every profile, with what it sends; every org decider of
+  kind jev with no provider of its own (`org decider of <profile>/<org>`);
+  and one line each for every workflow node that uses a decision model
+  without naming a provider and for dynamic-org coder chats (surface
+  `dynorg`). Choosing a provider for an enabled surface asks for that
+  surface. `jev provider add` over an existing name asks when the host
+  changes ("its host changes from A to B"), or when a provider in use (the
+  default, a surface's choice, an org decider's) changes kind, base URL or
+  key entry. `--yes` answers the question; with `--json`, or with no
+  terminal on stdin, it is not asked and the command exits 3 without
+  `--yes`. Workflow
+  nodes that use Jev (`ai.choose`, `ai.decide`, `browser.jev`) opt in by
   being used; the org decider opts in through its own autonomy config.
+- **Capability checks.** `jev provider use <name> --surface S` and `jev
+  enable S --provider <name>` refuse a provider whose probed question kinds
+  lack one S asks (`provider "x" does not answer score questions, which
+  surface hil asks`); a provider not probed yet passes. `hil` asks choice
+  and score, `inbox` choice and noul, `people_links` noul, and
+  `action_fallback`, `people_review`, `capture`, `asks`, `retry`,
+  `api_auto`, `decider` and `dynorg` choice (`jevconf.SurfaceKinds`). The
+  org decider refuses a provider that does not answer choice.
 - **Deliberate exceptions to "off means unchanged"** (bug fixes that ship
   with this work and apply with Jev off too): workflow retries no longer
   re-run a paused Human-in-Loop node, invalid configuration, a cancelled run
@@ -4518,14 +4938,62 @@ probabilities, in one ~100–300 ms request. It **never generates text**.
   LinkedIn like with a named reaction that is missing from the menu fails
   instead of silently clicking plain Like (an unknown reaction name is an
   error).
-- **Key**: the machine-wide vault entry `typesafe`, shared by every profile (a
+- **TypeSafe key** (`jev key …` manages it, whatever the default provider):
+  the machine-wide vault entry `typesafe`, shared by every profile (a
   key still held in a profile's vault works as a fallback; `jev key adopt`
   copies it to the machine vault), else `TYPESAFE_API_KEY`
   (`TYPESAFE_DEFAULT_MODEL` overrides the model). `doctor` reports it as
-  `jev.key`.
-- **The key goes where `jevconf` says, nowhere else.** Every user of the key
-  builds its client with `jevconf.NewClient` / `jevconf.ResolveClient` (which
-  derive the key's source themselves); never `jev.NewClient`, a `jev.Client`
+  `jev.key`, skipped when another provider is the default and no TypeSafe
+  key is set; `jev.api` (`--deep`) checks the default provider, whichever it
+  is.
+- **Providers are the operator's.** Only the operator's own terminal may add,
+  remove or choose a provider (`jev provider add|remove|use`, `jev enable
+  --provider`); an agent, the chat, a
+  workflow run or an unapproved step is refused (`ErrOperatorOnly` in
+  `internal/jev/jevconf/provider.go`). A record binds a name
+  (`[a-z0-9-]{1,32}`; `typesafe` is reserved and cannot be redefined or
+  removed), a kind, a `base_url` and a `secret_name`. `base_url` must be
+  https, or http only to localhost, 127.0.0.1 or [::1] (http to a LAN host is
+  refused), with no credentials, query or fragment. The record is checked
+  when it is saved and again whenever its client is built (the settings
+  table is plaintext). `remove` is refused while the provider is the machine
+  default, any profile's choice for a surface, or an org's jev decider
+  provider: choose another there first. It deletes the provider's
+  `decision-<name>` vault entry too, unless another provider uses it; an
+  entry named with `--secret-name` is kept.
+- **Keyless only on this computer.** A provider with no `secret_name` must
+  have a `base_url` on localhost, 127.0.0.1 or [::1]: `add` refuses a
+  keyless provider on another host, and so does building its client (`a
+  provider on another host needs a key`).
+- **A provider's key goes only to its own host.** It is read only from the
+  machine-vault entry its record names (`secret_name`: `decision-<name>`
+  when `add --key-stdin` stores it, or an existing entry named with
+  `--secret-name`; empty = keyless), never from a profile's
+  vault, the environment or a step. A
+  node's own `api_key` is ignored with a provider other than TypeSafe, and
+  `jevconf` refuses an explicit key for one (`a step's api_key goes only to
+  TypeSafe`). `secret_name` may not name the
+  TypeSafe key, and one vault entry cannot be the key of providers on two
+  different hosts. The read is gated like the TypeSafe key's (below). A
+  missing key is `jev.ErrNoAPIKey` for every provider, so a surface that
+  treats a missing key as off does so whatever the provider. Adapters send
+  through `jev.KeyedHTTPClient`: no proxy, no credentials on a redirect to
+  another host (a test pins every adapter to it).
+- **A key is bound to the host it was added for.** `add --key-stdin`
+  records the origin (scheme, host and port) in the encrypted vault entry
+  next to the key. Each time a client is built the key is refused when
+  another record names the same vault entry at a different origin, or when
+  the entry records an origin other than its record's (a record's own host
+  edited in place in the settings table after the key was added with
+  `--key-stdin`). Replacing a provider's host with `add` moves the binding
+  after the consent above. Not covered: an entry named with `--secret-name`
+  (it records no origin), the TypeSafe entry, and a process that can write
+  the SQLite file itself, which can rewrite the vault rows too. These
+  checks are defence in depth, not a guarantee.
+- **The key goes where `jevconf` says, nowhere else.** Every user of a
+  decision client builds it with `jevconf.NewClient`, `NewClientFor`,
+  `ResolveClient` or `ResolveProviderClient` (which derive the key's source
+  themselves); never `jev.NewClient`, `jev.NewBackendClient`, a `jev.Client`
   literal, `jevconf.ResolveKey` for a send, or `TYPESAFE_BASE_URL` directly
   (`source_pin_test.go` in `internal/jev/jevconf` reads the syntax, import
   aliases included, and fails for a caller that does). The lookup of the stored
@@ -4543,17 +5011,34 @@ probabilities, in one ~100–300 ms request. It **never generates text**.
 
 ```bash
 printf '%s' "$KEY" | monoagentcli jev key set          # or: Settings › TypeSafe Jev in the app
-monoagentcli --profile work --json jev status               # key source (never the key), model, surfaces + thresholds
+monoagentcli --profile work --json jev status               # provider, key source (never the key), model, surfaces + thresholds; provider_key_source/provider_error for another default, provider_pinned per surface
 monoagentcli --profile work jev enable hil [--threshold 0.9] [--yes]
 monoagentcli --profile work jev disable hil                 # today's behaviour returns immediately
-monoagentcli --profile work --json jev usage --since 7d     # calls, failures, input tokens, est. USD by surface
+monoagentcli --profile work --json jev usage --since 7d     # calls, failures, tokens, est. USD by surface and provider
 monoagentcli --profile work jev ask --request req.json      # raw {state, questions, model?}; recorded as surface "cli"
 monoagentcli --profile work jev models
+
+# Decision providers (machine-wide: add, use, remove; per profile: list, probe, --surface)
+monoagentcli jev provider add local --kind openai --base-url http://localhost:11434/v1 --model <model>   # keyless; probes unless --no-probe
+printf '%s' "$KEY" | monoagentcli jev provider add router --kind openai --base-url https://openrouter.ai/api/v1 \
+  --model <model> --key-stdin [--usd-per-mtok-in X --usd-per-mtok-out Y] [--yes]   # key in vault entry decision-router, bound to its host; --yes replaces a saved one without asking
+monoagentcli --profile work --json jev provider list        # default, each provider's kind, host, model, key_set, caps
+monoagentcli --profile work jev provider probe local        # kinds it answers, probability kind, latency
+monoagentcli jev provider use router [--yes]                # machine default; a host not on this machine first lists what follows the default and asks; `use typesafe` restores
+monoagentcli --profile work jev provider use router --surface hil [--yes]   # one surface of this profile (`jev enable` surfaces only; --profile is required)
+monoagentcli --profile work jev provider use --surface hil --clear [--yes]   # the surface follows the machine default again
+monoagentcli --profile work jev enable inbox --provider local       # same, then enables it (egress names the host)
+monoagentcli --profile work jev ask --provider local --request req.json   # without --provider: the machine default
+monoagentcli --profile work jev models --provider local     # without --provider: TypeSafe's, as `jev key test`
+monoagentcli jev provider remove local                      # refused while it is a default, a surface's or an org decider's choice
 ```
 
-Every call is recorded in `jev_usage` (counts only, no content). **Tests
-never reach the network**: use `internal/jev/jevtest` (scripted fake
-server); real-API tests are opt-in via env like `browserjev/e2e_test.go`.
+Every call is recorded in `jev_usage` (counts only, no content; with the
+provider, the probability kind, output tokens and cost when known). **Tests
+never reach the network**: use `internal/jev/jevtest` (scripted fake server,
+and `NewFakeBackend` for a provider); adapters are tested against `httptest`
+fakes of each wire format; real-API tests are opt-in via env like
+`browserjev/e2e_test.go`.
 
 ## Profiles
 
@@ -4732,7 +5217,7 @@ keys and the clock, and panic outside a test binary.
 | `MONOAGENT_FILE_KEYRING_PASSPHRASE_FILE` | Path to a chmod-600 file whose first line is the file-keyring passphrase — the non-interactive source for the desktop app and services (a path, never the passphrase itself). Default: unset — use `~/.monoagent/keyring-passphrase` when `secret keyring set-passphrase` wrote one, else prompt on stdin, or on `/dev/tty` when stdin carries the command's input. |
 | `MONOAGENT_ALLOW_ENV_TEMPLATES` | Set to `1` to let `{{ $env.* }}` template expressions read OS environment variables (see `ref expressions`). Default: unset — `$env` references resolve to empty. |
 | `MONOAGENT_CRASH_REPORT` | Set to `1` to allow crash reports to be filed to GitHub (also requires the `monomind` CLI on `PATH`). Default: unset — crash reports stay in local files under `~/.monoagent/crashes/`. |
-| `MONOAGENT_EXTENSION_PORT` | Bind-port override for the browser-extension bridge server; the extension probes this port and falls back to 9323. Default: unset — 9323 only. Honoured only for the operator's own terminal (ignored with a warning in a marked or in-turn process); the client sends the relay token only to a bridge that proves it holds it, and refuses an older bridge that cannot (restart it; SECURITY.md). |
+| `MONOAGENT_EXTENSION_PORT` | Bind-port override for the browser-extension bridge server, which commands then use instead of the default ports. Default: unset — 9222, then 9323. Honoured only for the operator's own terminal. In a marked or in-turn process (an agent's, a run's) a value of `9222` or `9323` is ignored with a warning; any other value is refused, and the process then neither binds nor dials any bridge, so it can never reach the user's bridge in place of the one it named: `extension serve`, `status`, `browsers` and the binding commands exit 3; commands that drive the browser (`browser`, `capture page`, `login`, `node run`, browser steps of a workflow) fail with the refusal; the daemon warns and runs without a bridge; `doctor` skips the bridge checks and says why; `summary` (`services.bridge_skipped`), `profile context` (extension status `not_checked`) and `update` report that the bridge was not checked. The client sends the relay token only to a bridge that proves it holds it, and refuses an older bridge that cannot (restart it; SECURITY.md). |
 | `MONOAGENT_SUMMARY_RUNTIME` | Agent runtime the extension bridge uses to write `summary.md` for captures saved with "Save page summary" / "Save video summary" (`extension serve --summary-runtime` wins over it). This is the default: a capture can name its own installed runtime and model (the side panel's "AI for summaries" picker, or `capture page --summary-runtime/--summary-model`), and `summary.json` records the pair used. `off` disables summaries; each capture that asked then records why in `summary.json`. Default: unset — `claude`. |
 | `MONOES_BASE_URL` | monoes.me host for the `library` commands. Default: unset — `https://monoes.me`. Plain `http` is accepted only for a loopback host (a local dev server). A default build refuses to sign in to any other host; that needs `-tags devaccount`. A default build's sign-in, refresh and first-run adoption always go to `https://monoes.me` (spec D24). |
 | `MONOAGENT_DEV_ENFORCE_FROM` | Forces the warn period (a future date such as `2999-01-01T00:00:00Z`) or enforcement (a past date) for a test: an RFC 3339 time. Read only by a `-tags devaccount` build; a default build does not read it, so it never relaxes anything. Default: unset — the date compiled into the binary (2026-10-11 UTC). |
@@ -4980,6 +5465,18 @@ The strategy layer NEVER begins a finish and holds no finish engine (`TestTheStr
 every criterion reads plausibly met, nothing is asked of anyone; one `strategy.finish.ready` audit row is written per judged epoch, `doomsday strategy status`
 shows `finish_ready` (and why not), and the boss reads the same reading through the read-only `session_boss_finish_ready` (top lead only), then decides and calls
 `session_boss_finish_begin` itself. A later bad judgment, a stale one, a reading that is not all met or a direction the judgment never saw clear the reading.
+**The boss's turns and tools.** The boss's first turn and each steer are the operator's own act: `queueBossTurn` (`internal/cli/chat/coder_boss_guard.go`) queues them marked as a mission
+send and writes the operator's single-use, command-bound, MAC-signed confirmation (as `coder sessions send --mission`), so the turn gets the mission tools; only the operator-gated start flow and
+`steer` reach it. A boss's turn also sets `MONOAGENT_MCP_BOSS_TOOLS=1` (`exposeBossTools`), which makes the monoagent MCP server list the `session_boss_*` tools (and no other mutating tool) although the user
+registered it without `--allow-mutations`; the tools still verify the lead's session token and a running run. `session_boss_set_model` (`coderhost.BossSetModel`) changes the model of a session below the boss:
+only to a working roster model of the session's own runtime, never the boss's own session, not once the session's budget is used up, at most 3 times per session, written to that session's decisions ledger;
+it touches no budget or charter line. `doomsday status` / `overview` show `model_spend` (boss, planners, doers): informational, not enforced, not authenticated, apart from the asks-and-grants meter.
+With `coder.box` on, a boss's turn (dynamic org, full access) is refused by the box rule, as every such turn is.
+**The boss's start.** Binding the boss to its run (`designateBoss`, `internal/cli/doomsday/bossbind.go`, reached only from the operator-gated `start`) also starts it, in the
+stamp's transaction and only while the run is `running`: `tasks.StartBossSession` (operator actor only) moves its draft session to `running` with approval basis `charter`
+(no tasks needed), and `coderhost.BossMasterTx` makes its coder session a `master`, so `mission_session_spawn` works from its first turn. Both have that one caller
+(`TestTheBossEntryPointsHaveOneCallerEach`). A `direction` session that `mission_session_spawn` makes gets a dynamic-org conversation in the same insert transaction
+(the host's act, not the operator's switch); research (scoped) and task sessions stay solo. Under `coder.box` such a direction's turn is refused by the box rule, like its parent's.
 **No run, no mode** (`internal/cli/doomsday/runactivity.go`): while the profile has no run that is not quiescent the wired engine is inert. The strategy
 loop's tick is one read-only count (`OpenRunPrecheck`): no host is built (so no pinned connection and no inotify watch), no key or keychain is read, nothing is
 logged or written; the governor and the dispatch gate list the runs and find none. A `doomsday_runs` table that cannot be listed (missing, busy, locked, closed,

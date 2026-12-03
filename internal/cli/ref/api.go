@@ -225,7 +225,7 @@ OPENAI-COMPATIBLE API (/v1)
   SECURITY.md. The log line adds tools=<n> leg=first|resume|replay.
 
   Images: POST /v1/images/generations {model, prompt, n, size, response_format}
-  answers {"created":..., "data":[{"b64_json":"..."}]}: base64 only (response_format
+  answers {"created":..., "data":[{"b64_json":"..."}], "usage":{...}}: base64 only (response_format
   "url" and stream true are 400 unsupported_parameter). n is 1 to 4, size is
   auto or WxH with each side 64 to 8192, quality, style, output_format,
   background and user are ignored, the body is capped at 64 KiB. Which runtimes
@@ -251,6 +251,14 @@ OPENAI-COMPATIBLE API (/v1)
   image, on the runtime's account. "auto" picks among the image models auto may
   pick: none while --auto-confinement is chat-only, then 404 model_not_found
   saying what to raise.
+  Image jobs: with the header "Prefer: respond-async" POST /v1/images/generations
+  is answered at once, 202 {"id":"imgjob_...","object":"image.job","status":
+  "in_progress"} and a Location header, and GET /v1/images/jobs/{id} says
+  in_progress, or holds the images (completed) or the error the plain request
+  would have answered (failed, with http_status). A refused request (400, 403,
+  404, 429) is answered at once, not as a job. A job holds a turn slot, belongs
+  to its key, is kept 30 minutes in memory after it finished (64 jobs at most)
+  and is lost when the daemon restarts.
 
   The "auto" model lets Jev pick, per request, among the models the listener
   serves (a --context key: among those its own cap allows). It is opt-in per
@@ -266,7 +274,8 @@ OPENAI-COMPATIBLE API (/v1)
   doubt falls back to a rule (of the validated models the most confined, then the
   cheapest, then the fastest; with none validated, a runtime's default model),
   never to a wider set; three questions in a row without an answer stop a
-  profile's questions for 30 s. The answer carries X-Monoagent-Model (the pick) and
+  profile's questions for 30 s. With a decision provider that samples, a
+  --threshold above what a unanimous pick reads is lowered to that. The answer carries X-Monoagent-Model (the pick) and
   X-Monoagent-Auto (jev or rule). "auto" is listed after the other models. While
   the surface or the key is missing it is not listed and answers 404
   model_not_found naming what is missing; api models and api status say it too.
@@ -451,7 +460,8 @@ OPENAI-COMPATIBLE API (/v1)
   api_auto_set switches the api_auto surface of the call's profile on (it needs
   --allow-api-exposure on the server, since what leaves the machine is the
   operator's decision, and acknowledge_egress: true, because prompts then go to
-  TypeSafe) or off (it needs neither), as jev enable|disable api_auto does, and
+  the surface's decision provider, TypeSafe by default) or off (it needs
+  neither), as jev enable|disable api_auto does, and
   adds auto, what api_status says of the auto model; it never creates or reads
   the Jev key. api_models_list reads the saved settings under its server's
   environment, as api models does.

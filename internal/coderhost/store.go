@@ -358,11 +358,23 @@ const expiredMarker = "expired before the host could run it"
 
 // ExpireSends fails the sends that have waited longer than MaxSendAge, so a
 // message queued while no host ran does not start a full-access turn days later.
-func (s *Store) ExpireSends() error {
+func (s *Store) ExpireSends() error { return s.ExpireSendsExcept(nil) }
+
+// ExpireSendsExcept is ExpireSends that spares a master's send (issuer set) to a chat of busy past MaxCheckinAge:
+// that chat's own turn is running, so the send is waiting for work that is legitimately going on, not abandoned. A turn may run for an hour; a send that waited behind it is still
+// held to MaxSendAge, and to every check it passes when it runs (the master alive and above the child, the
+// host-made turn limits, the caps). Each busy pair is (profile, conversation).
+func (s *Store) ExpireSendsExcept(busy [][2]string) error {
 	ids := s.pendingMissionIDs(tsLapsed("created_at", s.now().Add(-MaxSendAge)))
+	issued := `issuer != '' AND ` + tsLapsed("created_at", s.now().Add(-MaxCheckinAge))
+	args := []any{s.stamp()}
+	for _, p := range busy {
+		issued += ` AND NOT (profile_id = ? AND conversation_id = ?)`
+		args = append(args, p[0], p[1])
+	}
 	_, err := s.db.Exec(`UPDATE coder_session_commands SET status = 'failed', error = '`+expiredMarker+`', updated_at = ?
-		WHERE kind = 'send' AND status = 'pending' AND (`+tsLapsed("created_at", s.now().Add(-MaxSendAge))+` OR (substr(turn_id, 1, 8) IN ('checkin-', 'pursuit-') AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`) OR (issuer != '' AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`))`,
-		s.stamp())
+		WHERE kind = 'send' AND status = 'pending' AND (`+tsLapsed("created_at", s.now().Add(-MaxSendAge))+` OR (substr(turn_id, 1, 8) IN ('checkin-', 'pursuit-') AND `+tsLapsed("created_at", s.now().Add(-MaxCheckinAge))+`) OR (`+issued+`))`,
+		args...)
 	s.revokeCommands(ids)
 	return err
 }
@@ -440,8 +452,11 @@ func (s *Store) EnsureSession(profileID, conversationID string) (Session, error)
 	return x, err
 }
 
-// ensureSessionOn is EnsureSession's insert on a connection that is inside a transaction.
-func ensureSessionOn(ctx context.Context, conn *sql.Conn, profileID, conversationID, now string) error {
+// ensureSessionOn is EnsureSession's insert on a connection that is inside a transaction (a *sql.Conn, or the task store's
+// transaction that binds a run's boss).
+func ensureSessionOn(ctx context.Context, conn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, profileID, conversationID, now string) error {
 	_, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO coder_sessions (profile_id, conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
 		profileID, conversationID, now, now)
 	return err
@@ -659,7 +674,7 @@ func (s *Store) SetRole(profileID, conversationID, role, parent string) error {
 		if p.Role == "child" && ps.MaxChildren == 0 {
 			return errors.New("the master must be a running master session of this profile")
 		}
-		if lvl, ok := s.level(profileID, parent); !ok || lvl+1 > min(ps.MaxDepth, s.depthCeiling(profileID, parent)) {
+		if lvl, ok := s.level(profileID, parent); !ok || lvl+1 > min(s.effectiveMaxDepth(profileID, parent, ps.MaxDepth), s.depthCeiling(profileID, parent)) {
 			return errors.New("the master's max_depth does not allow children")
 		}
 		res, err := s.db.Exec(`UPDATE coder_sessions SET role = 'child', parent_conversation_id = ?, updated_at = ?

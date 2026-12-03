@@ -2,6 +2,7 @@ package stop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -116,7 +117,8 @@ func endSub(cg Cgroup, sub string, cfg EndConfig, out *UnitOutcome) (unknown []S
 				seen[pid] = true
 				fresh = true
 				stamp, comm, ierr := cg.ProcInfo(sub, pid)
-				if ierr != nil || (cfg.Known != nil && !cfg.Known(sub, pid, stamp)) {
+				gone := errors.Is(ierr, errSessGone) // it exited between the listing and this read: gone, not unknown
+				if !gone && (ierr != nil || (cfg.Known != nil && !cfg.Known(sub, pid, stamp))) {
 					why := "no registry row"
 					if ierr != nil {
 						why = "identity unreadable"
@@ -146,9 +148,14 @@ func endSub(cg Cgroup, sub string, cfg EndConfig, out *UnitOutcome) (unknown []S
 	if w, ok := cg.(interface{ SurvivorWhy() string }); ok {
 		why = w.SurvivorWhy()
 	}
+	whyFor, perPid := cg.(interface{ SurvivorWhyFor(pid int) string })
 	for _, pid := range pids {
 		stamp, comm, _ := cg.ProcInfo(sub, pid)
-		out.Survivors = append(out.Survivors, Survivor{PID: pid, Stamp: stamp, Comm: comm, Sub: sub, Why: why})
+		w := why
+		if perPid {
+			w = whyFor.SurvivorWhyFor(pid)
+		}
+		out.Survivors = append(out.Survivors, Survivor{PID: pid, Stamp: stamp, Comm: comm, Sub: sub, Why: w})
 	}
 	if len(pids) == 0 {
 		out.Survivors = append(out.Survivors, Survivor{Sub: sub, Why: "the sub-cgroup could not be removed"})
@@ -250,6 +257,9 @@ func (u UnitEnder) endOne(ctx context.Context, rec UnitRecord, cfg EndConfig, au
 	}
 	if p.BestEffort && out.Kind == UnitEnded {
 		out.Kind = UnitBestEffort
+	}
+	if p.BestEffort && out.Note == "" {
+		out.Note = p.Note // the limit the mechanism states for its own best-effort end, whatever the end's kind (empty for the older kinds)
 	}
 	return out
 }

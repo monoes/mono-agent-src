@@ -31,9 +31,29 @@ type Run struct {
 // fake.
 type Runner func(ctx context.Context, r Run) (json.RawMessage, error)
 
+// notMade is the error of a decision that moved nothing: none without a digest
+// (deciding again reports the item's state), else why the card's item could
+// not be decided.
+func (e Edit) notMade(p Payload) error {
+	switch {
+	case e.IfDigest == "":
+		return nil
+	case p.State == StatePending:
+		return fmt.Errorf("send item %s: %w", p.ID, ErrChanged)
+	}
+	return fmt.Errorf("send item %s: %w (it is %s)", p.ID, ErrDecided, p.State)
+}
+
 // Edit overrides the text and/or subject before approving (nil keeps it).
+// IfDigest, when set, is the Digest of the item as the person saw it: the
+// decision (and the edit, in the same write) is made only while the item is
+// pending and still has it, else ErrDecided or ErrChanged.
 type Edit struct {
 	Text, Subject *string
+	IfDigest      string
+	// Note is why the item is rejected, stored on it (rejection only; at
+	// most MaxNoteRunes).
+	Note string
 }
 
 // Resolve approves or rejects a send item.
@@ -46,8 +66,18 @@ type Edit struct {
 // Rejecting never runs anything. always (approve only) also remembers the
 // destination so later sends to it from an agent go out without a card.
 func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, always bool, run Runner) (Payload, error) {
+	if approve && edit.Note != "" {
+		return Payload{}, ErrNoteOnApproval
+	}
 	if !approve {
-		p, _, err := st.reject(ctx, id)
+		note, err := checkNote(edit.Note)
+		if err != nil {
+			return Payload{}, err
+		}
+		p, done, err := st.reject(ctx, id, edit.IfDigest, note)
+		if err == nil && !done {
+			err = edit.notMade(p)
+		}
 		return p, err
 	}
 	// Before the edit and the claim: the item stays pending, as it was. A
@@ -77,7 +107,7 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 			}
 		}
 	}
-	if edit.Text != nil || edit.Subject != nil {
+	if edit.IfDigest == "" && (edit.Text != nil || edit.Subject != nil) {
 		// A non-pending item can't be edited; claim below reports its state.
 		// A card with no text (or no subject) to edit is not approved with
 		// the edit dropped: nothing is sent, and the item stays pending.
@@ -87,7 +117,14 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 			return p, err
 		}
 	}
-	p, rp, proof, claimed, err := st.claim(ctx, id, always)
+	var atClaim Edit // with a digest, the claim itself checks it and writes the edit
+	if edit.IfDigest != "" {
+		atClaim = edit
+	}
+	p, rp, proof, claimed, err := st.claimWith(ctx, id, always, atClaim)
+	if err == nil && !claimed {
+		err = edit.notMade(p)
+	}
 	if err != nil || !claimed {
 		return p, err
 	}
@@ -116,7 +153,9 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 			runErr = errors.New(secrets.MaskValues(read, runErr.Error()))
 		}
 	}
-	out, err := st.finish(ctx, p.ID, result, runErr)
+	// The send already ran: its outcome is written even if ctx ended meanwhile,
+	// or the card stays "approved" with no way to learn what happened.
+	out, err := st.finish(context.WithoutCancel(ctx), p.ID, result, runErr)
 	if err != nil {
 		return out, err
 	}

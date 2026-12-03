@@ -190,15 +190,16 @@ func (m *missionChildren) Mark(ctx context.Context, sid, tid int64, size string,
 // maxChildReport bounds what a child's last words are taken as (a worker's report is bounded the same way).
 const maxChildReport = 12000
 
-// Report is the last stretch of assistant prose of the child's newest turn, from the journal. It is data: the
-// conductor attaches it to the task and fences it wherever it is shown.
-func (m *missionChildren) Report(_ context.Context, childConversation string) string {
+// Report is the last stretch of assistant prose of the child's newest turn, from the journal, with the status
+// the turn ended with. It is data: the conductor attaches it to the task and fences it wherever it is shown, and
+// takes it as the child's result only when the turn completed.
+func (m *missionChildren) Report(_ context.Context, childConversation string) dynorg.ChildReport {
 	if childConversation == "" {
-		return ""
+		return dynorg.ChildReport{}
 	}
 	store, err := ai.NewAIStore(m.db)
 	if err != nil {
-		return ""
+		return dynorg.ChildReport{}
 	}
 	all, _, err := store.ListTurns(childConversation, m.profileID, "", 10)
 	var turns []ai.Turn
@@ -208,8 +209,9 @@ func (m *missionChildren) Report(_ context.Context, childConversation string) st
 		}
 	}
 	if err != nil || len(turns) == 0 {
-		return ""
+		return dynorg.ChildReport{}
 	}
+	rep := dynorg.ChildReport{Status: turns[0].Status, Reason: turns[0].Reason}
 	var parts []string
 	var last string
 	var after int64
@@ -237,11 +239,12 @@ func (m *missionChildren) Report(_ context.Context, childConversation string) st
 		}
 	}
 	if len(parts) == 0 {
-		return ""
+		return rep
 	}
 	out := strings.TrimSpace(parts[0])
 	if len(out) > maxChildReport {
 		out = out[len(out)-maxChildReport:]
 	}
-	return out
+	rep.Text = out
+	return rep
 }

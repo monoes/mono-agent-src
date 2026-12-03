@@ -45,12 +45,42 @@ type ChatStarter interface {
 	Lock(ctx context.Context) (release func(), err error)
 	// MakeBoss makes the chat's boss session, or returns the unstamped one that already stands behind it.
 	MakeBoss(ctx context.Context, chat, goal string) (BossRef, error)
-	// SetBossBudget sets the boss's budget in dollars; 0 is "no ceiling of its own".
-	SetBossBudget(ctx context.Context, session int64, usd float64) error
+	// SetBossBudget sets the boss's budget in dollars; 0 is "no ceiling of its own". restore puts back what it replaced.
+	SetBossBudget(ctx context.Context, session int64, usd float64) (restore func(context.Context) error, err error)
 	// EndBoss ends the boss session by the guarded paths (stop, then archive); ending one that is ended is not an error.
 	EndBoss(ctx context.Context, session int64) error
 	// QueueFirstTurn queues the boss's first turn for the boss's conversation.
 	QueueFirstTurn(ctx context.Context, bossConversation string, in FirstTurn) error
+}
+
+// bossConversationer is a ChatStarter that can name the conversation of a boss session: `start --boss-session` needs it to queue
+// the first turn (the start from a chat gets the conversation from MakeBoss).
+type bossConversationer interface {
+	BossConversation(ctx context.Context, session int64) (string, error)
+}
+
+// queueBossFirstTurn queues the first turn of the boss `start --boss-session` recorded (#1745). nil: this install cannot queue
+// one (no starter, or a starter that cannot name the boss's conversation), so the start answers as it always did. A failure is
+// not an error: the run started, and the answer says the boss has no first turn.
+func (d Deps) queueBossFirstTurn(ctx context.Context, session int64, entry Entry, ch Charter, hash string) *ChatEntry {
+	if session == 0 || d.ChatStart == nil {
+		return nil
+	}
+	cs := d.ChatStart()
+	bc, ok := cs.(bossConversationer)
+	if !ok {
+		return nil
+	}
+	res := &ChatEntry{Entry: entry, BossSession: session, FirstTurn: "queued"}
+	conv, err := bc.BossConversation(ctx, session)
+	if err == nil {
+		res.BossConversation = conv
+		err = cs.QueueFirstTurn(ctx, conv, FirstTurn{RunID: entry.RunID, CharterHash: hash, Goal: ch.Goal, Terms: CharterTerms(ch)})
+	}
+	if err != nil {
+		res.FirstTurn, res.FirstTurnError = "failed", cleanLine(err.Error())
+	}
+	return res
 }
 
 // ChatEntry is the answer of a start from a chat: the entry, the boss, and the state of the boss's first turn.
@@ -123,7 +153,7 @@ func (d Deps) startFromChat(cmd *cobra.Command, e Engine, ch Charter, canon Cano
 		}
 		return cause
 	}
-	if err := cs.SetBossBudget(ctx, ref.SessionID, float64(ch.Limits.BudgetMicro)/1e6); err != nil {
+	if _, err := cs.SetBossBudget(ctx, ref.SessionID, float64(ch.Limits.BudgetMicro)/1e6); err != nil { // a failed start ends this boss: nothing to restore
 		return undo(fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err))
 	}
 	if err := bc.CheckBoss(ctx, ref.SessionID); err != nil {
@@ -177,4 +207,30 @@ func (d Deps) printChatEntry(w io.Writer, r ChatEntry) error {
 		fmt.Fprintf(w, "the boss has no first turn: %s (steer it from the chat, or press Stop)\n", r.FirstTurnError)
 	}
 	return nil
+}
+
+// setBossBudget gives the boss `start --boss-session` names the charter's budget (0 for a charter with no ceiling), before the
+// run exists, and returns how to put back what the session had if the run is not entered.
+func (d Deps) setBossBudget(ctx context.Context, session int64, ch Charter) (restore func(context.Context) error, err error) {
+	if d.ChatStart == nil {
+		return nil, clicore.InvalidInput("this install cannot set the boss's budget, so nothing was started")
+	}
+	restore, err = d.ChatStart().SetBossBudget(ctx, session, float64(ch.Limits.BudgetMicro)/1e6)
+	if err != nil {
+		return nil, fmt.Errorf("the boss's budget could not be set, so nothing was started: %w", err)
+	}
+	return restore, nil
+}
+
+// withRestored is a failed Enter's error after the boss's budget was put back as it was; a restore that fails is added to it.
+func withRestored(ctx context.Context, enterErr error, restore func(context.Context) error) error {
+	if restore == nil {
+		return enterErr
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := restore(cctx); err != nil {
+		return fmt.Errorf("%w (the boss session's budget could not be put back as it was: %v)", enterErr, err)
+	}
+	return enterErr
 }

@@ -179,8 +179,11 @@
     // (zero-width, soft hyphen, bidi marks), combining marks and case do not hide a word. The word
     // lists are folded the same way, so "löschen" is matched as "loschen".
     const fold = (t) => String(t == null ? "" : t).normalize("NFKD").replace(/[\p{Cf}\p{M}]/gu, "").toLowerCase();
+    // The forms of the sending verbs (internal/browserctl holdwords.go).
+    const FORMS =
+      "(?:re)?submit(?:s|ted|ting)?|(?:re)?send(?:s|ing)?|(?:re)?sent|(?:re)?post(?:s|ed|ing)?|(?:re|un)?publish(?:es|ed|ing)?|pays|paid|paying|buys|bought|buying|confirms|confirmed|confirming|(?:re)?order(?:s|ed|ing)?|applies|applied|applying|sign(?:s|ed|ing)? ?up|signups";
     const VERBS =
-      "submit|send|post|publish|pay|payments?|disconnect|unlink|buy|confirm|order|sign ?up|apply|delete|remove|archive|unsubscribe|subscribe|transfer|withdraw|authori[sz]e|allow|grant|donate|check ?out|add to (?:cart|bag|basket)|log ?out|log ?off|sign ?out|install|reset|revoke|erase|destroy|wipe|discard|deactivate|terminate|accept|agree|approve|continue|proceed|" +
+      FORMS + "|submit|send|post|publish|pay|payments?|disconnect|unlink|buy|confirm|order|sign ?up|apply|delete|remove|archive|unsubscribe|subscribe|transfer|withdraw|authori[sz]e|allow|grant|donate|check ?out|add to (?:cart|bag|basket)|log ?out|log ?off|sign ?out|install|reset|revoke|erase|destroy|wipe|discard|deactivate|terminate|accept|agree|approve|continue|proceed|" +
       "senden|absenden|bezahlen|kaufen|löschen|bestellen|entfernen|envoyer|payer|acheter|supprimer|enviar|pagar|comprar|eliminar|borrar|verwijderen|betalen|kopen|удалить|оплатить|купить|" +
       "cancel\\s+(?:my\\s+)?subscription|close\\s+(?:my\\s+)?account";
     // Chinese, Japanese and Korean have no spaces between words: these are tested as substrings.
@@ -193,14 +196,19 @@
     const sayings = (el) => {
       const by = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => (el.ownerDocument.getElementById(id) || {}).textContent || "");
       const alts = Array.from(el.querySelectorAll("img[alt]")).map((i) => i.getAttribute("alt"));
-      return [el.getAttribute("aria-label"), ...by, el.textContent, el.value, el.getAttribute("title"), el.getAttribute("alt"), ...alts].filter(Boolean).map(fold);
+      const raw = [el.getAttribute("aria-label"), ...by, el.textContent, el.value, el.getAttribute("title"), el.getAttribute("alt"), ...alts].filter(Boolean).map(String);
+      // A name written in camel case says its words too (sendNow). Not the text of
+      // an element with children, where their words run together.
+      const own = el.children.length ? raw.filter((t) => t !== el.textContent) : raw;
+      const apart = own.map((t) => t.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")).filter((t, i) => t !== own[i]);
+      return [...raw, ...apart].map(fold);
     };
     const said = (el) => sayings(el).join(" ");
     if (action === "consent") {
       // A box or a drop-down: not a click, but ticking or choosing may grant, accept or delete.
       // `extra` is the words around it. Only the verbs that grant or destroy, not "send" or "post".
       const ASK =
-        "delete|remove|erase|destroy|wipe|discard|revoke|deactivate|terminate|reset|authori[sz]e|allow|grant|accept|agree|approve|proceed|consent|confirm|pay|buy|purchase|order|subscribe|unsubscribe|donate|publish|install|" +
+        "publishes|published|publishing|unpublish|confirms|confirmed|confirming|paid|paying|bought|ordered|delete|remove|erase|destroy|wipe|discard|revoke|deactivate|terminate|reset|authori[sz]e|allow|grant|accept|agree|approve|proceed|consent|confirm|pay|buy|purchase|order|subscribe|unsubscribe|donate|publish|install|" +
         "löschen|bezahlen|kaufen|bestellen|akzeptieren|zustimmen|supprimer|payer|acheter|accepter|eliminar|pagar|comprar|aceptar";
       const ASKED = new RegExp("(?<![\\p{L}\\p{N}])(?:" + fold(ASK) + ")(?![\\p{L}\\p{N}])", "iu");
       return ASKED.test(said(this) + " " + fold(extra)) ? "submit_blocked" : "";

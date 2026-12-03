@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 )
 
@@ -54,14 +55,31 @@ func (a *App) GetPersonMessages(personID string) []*PersonMessage {
 
 // GetAllPersonMessages is the cross-person feed (`people messages all`).
 func (a *App) GetAllPersonMessages(limit int) []*PersonMessageWithPerson {
+	return a.GetAllPersonMessagesFiltered(limit, "", "", false)
+}
+
+// GetAllPersonMessagesFiltered is the feed narrowed by the CLI itself:
+// source, one exact status, and unread inbound only (`--source --status
+// --unread`), so the limit applies to the matching messages.
+func (a *App) GetAllPersonMessagesFiltered(limit int, source, status string, unread bool) []*PersonMessageWithPerson {
 	if a.signedOut() != nil {
 		return nil
 	}
 	if limit <= 0 {
 		limit = 100
 	}
+	args := []string{"people", "messages", "all", "--limit", strconv.Itoa(limit)}
+	if source != "" {
+		args = append(args, "--source", source)
+	}
+	if status != "" {
+		args = append(args, "--status", status)
+	}
+	if unread {
+		args = append(args, "--unread")
+	}
 	out := []*PersonMessageWithPerson{}
-	if err := a.runMonoCLI("", &out, "people", "messages", "all", "--limit", strconv.Itoa(limit)); err != nil {
+	if err := a.runMonoCLI("", &out, args...); err != nil {
 		return nil
 	}
 	return out
@@ -88,27 +106,10 @@ func (a *App) MarkPersonMessageUnread(id string) error {
 	return a.runMonoCLI("", nil, "people", "messages", "unread", id)
 }
 
-// AddPersonMessage records a message/interaction for a person —
-// `people messages add`.
-func (a *App) AddPersonMessage(personID, source, externalID, direction, sender, subject, body string) error {
-	if err := a.signedOut(); err != nil {
-		return err
-	}
-	args := []string{"people", "messages", "add", "--source=" + source}
-	for _, f := range []struct{ flag, value string }{
-		{"external-id", externalID}, {"direction", direction}, {"sender", sender},
-		{"subject", subject}, {"body", body},
-	} {
-		if f.value != "" {
-			args = append(args, "--"+f.flag+"="+f.value)
-		}
-	}
-	return a.runMonoCLI("", nil, append(args, "--", personID)...)
-}
-
 // ComposePersonMessage sends (or drafts, when asDraft is true) an email to a
 // person via the given Outlook connection and records it on their message
-// history — `people messages compose`.
+// history — `people messages compose`. A send that was queued for approval
+// instead is an error: nothing was sent.
 func (a *App) ComposePersonMessage(personID, connectionID, subject, body string, asDraft bool) (*PersonMessage, error) {
 	if err := a.signedOut(); err != nil {
 		return nil, err
@@ -118,11 +119,18 @@ func (a *App) ComposePersonMessage(personID, connectionID, subject, body string,
 	if asDraft {
 		args = append(args, "--draft")
 	}
-	var msg PersonMessage
-	if err := a.runMonoCLI("", &msg, append(args, "--", personID)...); err != nil {
+	var res struct {
+		PersonMessage
+		Queued bool   `json:"queued"`
+		HilID  string `json:"hil_id"`
+	}
+	if err := a.runMonoCLI("", &res, append(args, "--", personID)...); err != nil {
 		return nil, err
 	}
-	return &msg, nil
+	if res.Queued {
+		return nil, fmt.Errorf("not sent: the message waits for approval in Human in Loop (item %s)", res.HilID)
+	}
+	return &res.PersonMessage, nil
 }
 
 // GetDraftPersonMessages returns all draft (unsent) outbound messages for the

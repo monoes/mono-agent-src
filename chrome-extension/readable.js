@@ -482,7 +482,9 @@
    * consumes, recording the two things only a rendered page knows: what is
    * invisible, and what floats above the content.
    */
-  function snapshot(el, win) {
+  // With a mask (capture_mask.js, an agent's capture) the copy leaves secrets
+  // out: a secret element, and a root inside one, keeps only the mask.
+  function snapshot(el, win, mask) {
     const view = win || (typeof window !== "undefined" ? window : null);
     const ELEMENT_NODE = 1;
     const TEXT_NODE = 3;
@@ -494,7 +496,12 @@
       if (node.nodeType !== ELEMENT_NODE) return null;
       const tag = node.tagName.toLowerCase();
       const out = { tag, attrs: {}, children: [] };
-      for (const a of node.attributes || []) out.attrs[a.name.toLowerCase()] = a.value;
+      for (const a of node.attributes || []) out.attrs[a.name.toLowerCase()] = mask ? mask.text(a.value) : a.value;
+      if (mask && (depth === 0 ? mask.insideSecret(node) : mask.secretElement(node))) {
+        delete out.attrs.value;
+        out.children.push({ tag: "#text", text: mask.MASK });
+        return out;
+      }
       // JSON-LD is the best source of byline and publication date, so it is
       // carried through the snapshot even though DROP_TAGS removes scripts
       // before any content scoring happens.

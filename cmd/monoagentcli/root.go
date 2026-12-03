@@ -173,6 +173,7 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 	}
 
 	rejectUnknownSubcommands(cmd)
+	installChatRunsGate(cmd)
 	installProfileGate(cmd, cfg)
 
 	// A flag the parser refuses is invalid input (exit 3, code invalid_input) in every group:
@@ -293,7 +294,9 @@ func initDB(cfg *globalConfig) (*storage.Database, error) {
 			db.Close()
 			return nil, err
 		}
-		cfg.ProfileID = resolved
+		if resolved != cfg.ProfileID { // written only when it changes: commands of one process may open the database concurrently
+			cfg.ProfileID = resolved
+		}
 	}
 	return db, nil
 }

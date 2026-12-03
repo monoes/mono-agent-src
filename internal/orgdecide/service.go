@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/monoes/mono-agent/internal/jev/jevconf"
+	"github.com/monoes/mono-agent/internal/daemonhb"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/orgdesign"
 	"github.com/monoes/mono-agent/internal/orggrant"
@@ -118,28 +118,6 @@ func NewService(db *sql.DB, roots func(ctx context.Context) ([]ProfileRoot, erro
 	}
 	s.NewDecider = s.defaultDecider
 	return s
-}
-
-// defaultDecider builds the model decider, wrapped in a JevDecider when the
-// org chose kind jev (that choice is the opt-in, plan D2) and a TypeSafe key
-// resolves for its profile. Without a key the model decides alone, and the
-// daemon log says so once per org.
-func (s *Service) defaultDecider(a *Autonomy) DeciderImpl {
-	model := &ModelDecider{Runtime: a.Decider.Runtime, Model: a.Decider.Model, Timeout: time.Duration(a.Decider.TimeoutSeconds) * time.Second}
-	if a.Decider.Kind != orgdesign.DeciderJev {
-		return model
-	}
-	client, err := jevconf.NewClient(context.Background(), s.DB, a.ProfileID, "", "", jevconf.Decider)
-	if err != nil {
-		if _, seen := s.jevWarned.LoadOrStore(a.ProfileID+"/"+a.OrgName, struct{}{}); !seen && s.Logf != nil {
-			s.Logf("orgdecide: %s/%s: decider jev has no key, the model decides instead: %v", a.ProfileID, a.OrgName, err)
-		}
-		return model
-	}
-	s.jevWarned.Delete(a.ProfileID + "/" + a.OrgName)
-	// One retry at most: the fallback model shares the decision's budget.
-	client.Retries = 1
-	return &JevDecider{Client: client, Fallback: model, Threshold: a.Decider.Threshold}
 }
 
 func (s *Service) clock() time.Time {
@@ -346,7 +324,20 @@ func (s *Service) currentGrantTier(ctx context.Context, g orggrant.Grant, load o
 // ProcessOrg routes and resolves every pending item of one org once. An
 // item is routed again only when the org's effective level changed since
 // its last routing (a pause, a resume, or an operator raising the level).
+//
+// Only one process processes an org at a time (the CLI's `org process` and
+// the daemon's tick can run together): another process's claim on the org
+// leaves this pass with nothing to decide, so a paid decision is not made
+// twice and monomind is not answered twice.
 func (s *Service) ProcessOrg(ctx context.Context, profileID, root, org string) ([]Decision, error) {
+	release, err := daemonhb.LockFile(processLockPath(root, org))
+	if errors.Is(err, daemonhb.ErrHeld) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("orgdecide: claim %s: %w", org, err)
+	}
+	defer release()
 	a, err := s.Store.Get(ctx, profileID, org)
 	if err != nil {
 		return nil, err
@@ -413,6 +404,9 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 		}
 		return s.toPerson(ctx, profileID, org, it)(record("human", VerdictEscalated, "", fmt.Sprintf("%s routes %s items to a person", level, it.Tier), nil, nil))
 	case RouteRule:
+		if err := noRequestID(org, it); err != nil {
+			return s.toPerson(ctx, profileID, org, it)(record("rule", VerdictEscalated, "", err.Error(), nil, nil))
+		}
 		reason := fmt.Sprintf("%s items are approved by rule at %s", it.Tier, level)
 		if err := s.apply(ctx, root, org, it, true, "", "rule", reason); err != nil {
 			return nil, err
@@ -475,6 +469,10 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 		return s.fail(ctx, root, org, level, a, it, record, resolver, derr.Error(), &cost, &lat)
 	}
 	v := outcome.Verdict
+	if err := noRequestID(org, it); err != nil && (v.Verdict == "approve" || v.Verdict == "answer") {
+		why := fmt.Sprintf("%s; the decider would approve it: %s", err, v.Rationale)
+		return s.toPerson(ctx, profileID, org, it)(record(resolver, VerdictEscalated, "", why, &cost, &lat))
+	}
 	switch v.Verdict {
 	case "escalate":
 		return s.toPerson(ctx, profileID, org, it)(record(resolver, VerdictEscalated, "", v.Rationale, &cost, &lat))

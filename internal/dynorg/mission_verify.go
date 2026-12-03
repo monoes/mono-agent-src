@@ -3,17 +3,21 @@ package dynorg
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
 	"github.com/monoes/mono-agent/internal/tasks"
+
+	"github.com/monoes/mono-agent/internal/monomind"
 )
 
 // Verification of a mission's tasks (plan 7.6, 8.5, D1). A task a worker finished waits in
 // Review. mission_verify starts a verifier on it: a different agent than the executor, on
 // another model when the Staffer has one ready, read only, bound to that one task. The
-// verifier records its verdict itself with `task verify`; the lead never writes a verdict,
+// verifier records its verdict itself with the mission_verdict tool (mission_verdict_tool.go),
+// after the app ran the acceptance commands for it (mission_verify_checks.go); the lead never writes a verdict,
 // so it cannot pass its own work. A pass marks the task verified (the operator closes it, or
 // the session's auto_close_verified does); a fail sends it back to Ready with the note, up
 // to max_retries, then it is blocked for the operator (store rules, Phase 1).
@@ -29,11 +33,27 @@ func missionVerifierName(session, task int64) string { return fmt.Sprintf("v%d-t
 // model set the operator may limit.
 const verifierPurpose = "review"
 
+// errNoVerdictModel: no model the verifier may run on can take the caller tool it records its
+// verdict with, so a verifier would only end without one.
+var errNoVerdictModel = errors.New("no ready model can record a verifier's verdict")
+
+// recordsVerdict says whether m, run as a read-only verifier, gets caller tools (the verdict
+// tool): at --access read when this monomind has it and m runs there, else at full access (a
+// read-only sandbox or the write lease), as runLeased runs it.
+func recordsVerdict(m Model, readAccess bool) bool {
+	if readAccess && m.Read {
+		return canTakeTools(m, monomind.AccessRead)
+	}
+	return canTakeTools(m, monomind.AccessFull)
+}
+
 // VerifierFor picks the model that verifies a task: a ready model other than the
 // executor's when the roster has one (a second opinion), else the executor's own, which
 // the result says, unless the operator's review set leaves that out too (an
 // error, never a model the set forbids). An unknown executor (a worker of an earlier turn) counts as the lead's.
-func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
+// Only a model that can take the verdict tool where the verifier runs (recordsVerdict, with
+// readAccess: this monomind has --access read) is picked; with none, the error is errNoVerdictModel.
+func VerifierFor(s *Staffer, executor Model, readAccess bool) (m Model, same bool, err error) {
 	if s == nil {
 		return Model{}, true, nil
 	}
@@ -45,7 +65,7 @@ func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
 		executor = s.Lead
 	}
 	for _, c := range s.Roster {
-		if c.Stale || (c.Runtime == executor.Runtime && c.Model == executor.Model) || !s.permits(all, verifierPurpose, c) {
+		if c.Stale || (c.Runtime == executor.Runtime && monomind.SameModel(c.Runtime, c.Model, executor.Model)) || !s.permits(all, verifierPurpose, c) || !recordsVerdict(c, readAccess) {
 			continue
 		}
 		if c.FullAccess || c.Read || c.ReadOnlySandbox {
@@ -54,6 +74,9 @@ func VerifierFor(s *Staffer, executor Model) (m Model, same bool, err error) {
 	}
 	if !s.permits(all, verifierPurpose, executor) {
 		return Model{}, true, fmt.Errorf("no model the operator allows for the %s purpose can verify this task (the executor's %s is not one either); the task stays in review: ask the operator to change the set with `agent purposes`", verifierPurpose, executor.Key())
+	}
+	if !recordsVerdict(executor, readAccess) {
+		return Model{}, true, fmt.Errorf("%w: a verifier records it with a caller tool, and neither another ready model nor the executor's %s takes caller tools as a read-only verifier", errNoVerdictModel, executor.Key())
 	}
 	return executor, true, nil
 }
@@ -205,16 +228,16 @@ func buildVerifierBrief(se tasks.Session, d tasks.SessionTaskDetail, name, execu
 	if files := TaskFiles(t.Notes); len(files) > 0 {
 		b.WriteString("\nFiles the task touches: " + boundText(oneLine(strings.Join(files, ", ")), 600) + ".\n")
 	}
-	b.WriteString("\n## How to check\n\nFor each acceptance criterion: if it is a command in backticks, run it and read the exit code and output; if it is a test name, run that test; " +
-		"if it is a file or an output, look at it; if it starts with \"rubric:\", judge the work against the rubric by reading it. Look at the diff or the commit named above. " +
-		"You are read only: run checks, change no file, and do not repair what you find wrong, report it. A criterion you could not check counts as not met.\n\n")
+	b.WriteString("\n## How to check\n\nYou are read only and you run no acceptance command yourself: the app ran each command of the acceptance in a sandboxed throwaway copy of the work " +
+		"(no network, a time limit, an output cap), and its results are at the end of this brief under \"What the app ran\". For each acceptance criterion: if it is a command, judge it by that result " +
+		"(a command with no result there, one marked not run, or one that ended in error or timeout, was not checked; the app runs commands without a shell, so a command that uses shell syntax such as a pipe, &&, a redirection or $ is not run, and its result says so); if it is a file or an output, look at it with your read tools; if it is a test name, find the test, read it, " +
+		"and say whether a command the app ran covers it; if it starts with \"rubric:\", judge the work against the rubric by reading it. Look at the diff or the commit named above with read tools " +
+		"(`git diff`, `git log`, `git show`, `cat`, `rg`). Change no file, and do not repair what you find wrong: report it. A criterion you could not check counts as not met.\n\n")
 	b.WriteString("## Record your verdict\n\n")
-	fmt.Fprintf(&b, "You act as %s on this one task: you may run `monoagentcli task comment %d --as %s TEXT`, `monoagentcli task artifact %d --kind test|log|file --ref REF --as %s` for what you ran, "+
-		"and exactly one of\n\n`monoagentcli task verify %d --pass --note TEXT --as %s`\n`monoagentcli task verify %d --fail --note TEXT --as %s`\n\n"+
-		"A fail needs a note that says exactly which criterion is not met and how you saw it: the next worker reads it. You must not claim, finish or release any task, or touch any other "+
-		"(your binding is a convention your environment carries, not a sandbox). "+
-		"Run the verify command last, then end with one line saying PASS or FAIL.\n",
-		name, t.ID, name, t.ID, name, t.ID, name, t.ID, name)
+	fmt.Fprintf(&b, "You act as %s on task #%d only. Call the tool %s exactly once, as your last call: pass true when every criterion is met; pass false with a note that says exactly "+
+		"which criterion is not met and how you saw it (a fail needs the note: the next worker reads it). You must not claim, finish or release any task, or touch any other. "+
+		"Then end with one line saying PASS or FAIL.\n",
+		name, t.ID, ToolMissionVerdict)
 	if e := strings.TrimSpace(extra); e != "" {
 		b.WriteString("\n## From the lead\n\n" + boundText(e, maxBriefNotes) + "\n")
 	}
@@ -281,8 +304,20 @@ func (c *Conductor) missionVerify(ctx context.Context, mc *MissionRun, sid, task
 	if note := c.missionBudget(ctx, se); note != "" {
 		return VerifyView{}, fmt.Errorf("%s", note)
 	}
+	if err := c.blockIfUncheckable(ctx, mc, sid, d); err != nil {
+		return VerifyView{}, err
+	}
 	executor, exModel, _ := c.executorOf(d)
-	pick, same, err := VerifierFor(c.cfg.Staffer, exModel)
+	pick, same, err := VerifierFor(c.cfg.Staffer, exModel, c.cfg.ReadAccess)
+	if errors.Is(err, errNoVerdictModel) {
+		// No verifier is started (none would record a verdict, and no attempt is spent): the person judges the task.
+		note := fmt.Sprintf("no verifier can judge this task here (%s): the person checks it", boundText(err.Error(), 300))
+		if _, berr := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, taskID, note, missionActor()); berr != nil {
+			return VerifyView{}, berr
+		}
+		c.notice("mission.verify", fmt.Sprintf("Task #%d waits for you: %s.", taskID, note), chatevents.SeverityWarning)
+		return VerifyView{}, fmt.Errorf("task #%d is blocked for the person: %s", taskID, note)
+	}
 	if err != nil {
 		return VerifyView{}, err
 	}

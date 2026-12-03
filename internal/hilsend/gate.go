@@ -74,6 +74,23 @@ func Detect() (PreparedBy, bool) {
 	}, true
 }
 
+// UnmarkedAgentID is PreparedBy.AgentID on a send whose process carries no agent marker but runs under
+// one (AncestorCheck): an agent that stripped its markers with `env -u`.
+const UnmarkedAgentID = "unmarked-agent"
+
+// AncestorCheck is the operator's own check for a process that no environment marker names: it
+// returns why a parent process marks this one as an agent's, or "" for the operator. internal/operator
+// imports this package, so the command line installs it (internal/cli/hil) instead of this package
+// importing the check; nil means markers alone.
+var AncestorCheck func() string
+
+func ancestorAgent() string {
+	if AncestorCheck == nil {
+		return ""
+	}
+	return AncestorCheck()
+}
+
 // Enabled reads the sendApproval setting; on unless the operator turned it off.
 func Enabled(db *sql.DB) bool {
 	var raw string
@@ -147,7 +164,11 @@ func Guard(ctx context.Context, nodeType string, in workflow.NodeInput, config m
 	who, agent := Detect()
 	if !agent {
 		if who, agent = unapprovedRun(ctx); !agent {
-			return nil, false, nil
+			why := ancestorAgent()
+			if why == "" {
+				return nil, false, nil
+			}
+			who, agent = PreparedBy{AgentID: UnmarkedAgentID, Role: why, System: true}, true
 		}
 	}
 	db := vault.DBFromContext(ctx)
@@ -187,15 +208,20 @@ func Guard(ctx context.Context, nodeType string, in workflow.NodeInput, config m
 	}
 	items := make([]workflow.Item, 0, len(prepared))
 	for _, p := range prepared {
-		q, err := st.createHeld(ctx, p.payload, p.replay)
+		q, merged, err := st.createHeld(ctx, p.payload, p.replay)
 		if err != nil {
 			return nil, true, err
 		}
-		items = append(items, workflow.NewItem(map[string]interface{}{
+		out := map[string]interface{}{
 			"success": false, "pending": true, "status": "queued for approval", "state": string(q.State),
 			"hil_id": q.ID, "action": q.Action, "channel": q.Channel, "recipient": q.Recipient.Name,
 			"message": "Prepared but NOT sent: it waits for the operator's approval in the Human in Loop queue. Do not retry or send it another way." + heldByRunToken(),
-		}))
+		}
+		if merged {
+			out["merged"] = true
+			out["message"] = out["message"].(string) + mergedNote
+		}
+		items = append(items, workflow.NewItem(out))
 	}
 	return []workflow.NodeOutput{{Handle: "main", Items: items}}, true, nil
 }

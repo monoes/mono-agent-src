@@ -132,7 +132,7 @@ func TestARecreatedFileForAGoneWorkflowIsNotServed(t *testing.T) {
 	if got, _ := h.GetWorkflow(ctx, "wf-gone"); got == nil {
 		t.Fatal("setup: the older version's file should be taken in")
 	}
-	if err := h.DeleteWorkflow(ctx, "wf-gone"); err != nil {
+	if err := h.DeleteWorkflow(WithApproval(ctx), "wf-gone"); err != nil {
 		t.Fatal(err)
 	}
 	dropFile(t, h, "wf-gone", true)

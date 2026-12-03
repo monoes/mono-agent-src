@@ -65,6 +65,9 @@ func writeDefinitionRows(ctx context.Context, tx *sql.Tx, w *Workflow, mirrorGra
 // transaction — the hybrid store writes the workflow file there — and its
 // error rolls everything back. On any error w.Version is left as it was.
 func (s *SQLiteWorkflowStore) saveDefinition(ctx context.Context, w *Workflow, mirrorGraph bool, storedVersion int, note string, beforeCommit func() error) error {
+	if err := RefuseActiveChange(ctx, s.db, w.ID); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning save-workflow transaction: %w", err)

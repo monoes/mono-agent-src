@@ -51,6 +51,9 @@ type StopOutcome struct {
 	// BestEffort: every run ended, but a unit's mechanism cannot prove that no process left its group (Windows, macOS):
 	// the command prints the limit with the word and never a bare "stopped".
 	BestEffort bool
+	// BestEffortLimit is the limit the unit's mechanism states for its best-effort end when it is not the process-group one (the session
+	// unit's); empty means stop.BestEffortNote.
+	BestEffortLimit string
 	// Incomplete holds the report lines of any run that is not fully stopped (a step not done, the run not
 	// quiescent). Non-empty means "stopped" is never printed.
 	Incomplete []string
@@ -91,6 +94,8 @@ type Status struct {
 	FirstTurnError string `json:"first_turn_error,omitempty"`
 	// Progress is the judge's reported count against the target of each counted criterion; only `status` fills it.
 	Progress []CriterionCountView `json:"progress,omitempty"`
+	// ModelSpend is the model-turn spend of the run's sessions, informational (see ModelSpend); only `status` fills it.
+	ModelSpend *ModelSpend `json:"model_spend,omitempty"`
 }
 
 // Engine is what the store and stop packages give the CLI. Enter must

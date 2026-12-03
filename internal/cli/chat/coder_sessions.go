@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/tasks"
@@ -91,7 +92,11 @@ func newCoderSessionsListCmd(cfg *Deps) *cobra.Command {
 				return printQueueJSON(cmd, map[string]any{"host": hostStatus(cfg), "sessions": rows})
 			}
 			for _, r := range rows {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %-12s access=%s mode=%s unattended=%v waiting=%d  %s\n", r.ConversationID, r.State, r.Access, r.ChatMode, r.Unattended, r.Waiting, r.Cwd)
+				boss := ""
+				if r.Boss { // the text list marks a run's boss as the JSON does (#1746)
+					boss = " boss=true"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s  %-12s access=%s mode=%s unattended=%v waiting=%d%s  %s\n", r.ConversationID, r.State, r.Access, r.ChatMode, r.Unattended, r.Waiting, boss, r.Cwd)
 			}
 			return nil
 		},
@@ -117,28 +122,77 @@ func coderConversation(cfg *Deps, id string) (string, error) {
 	return profileID, nil
 }
 
+// dynamicOrgNotice is said when a mission or an open-ended run switched Dynamic org on for a solo chat.
+const dynamicOrgNotice = "Dynamic org was switched on for this chat because a mission needs it"
+
+// ensureDynamicOrgForMission switches a solo chat to Dynamic org (the mission tools are wired only for a Dynamic org
+// turn, so a mission on a solo chat would plan in prose). It goes through setOrgMode, as `chat history set-org` does.
+// Callers are operator-gated: an agent never reaches it. It reports whether it switched.
+func ensureDynamicOrgForMission(cfg *Deps, id string) (bool, error) {
+	store, profileID, closeDB, err := openChatHistory(cfg)
+	if err != nil {
+		return false, err
+	}
+	conv, err := store.GetConversation(id, profileID)
+	closeDB()
+	if err != nil {
+		return false, chatStoreErr(err)
+	}
+	if conv.OrgMode == ai.OrgModeDynamic {
+		return false, nil
+	}
+	if err := clicore.RequireOperator(cfg.RequireOperator, "switch Dynamic org on for a mission"); err != nil {
+		return false, err
+	}
+	if _, err := setOrgMode(cfg, id, ai.OrgModeDynamic); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // enqueue queues one command for the host, starting the host first when asked.
 func enqueue(cfg *Deps, c coderhost.Command, startHost bool) (coderhost.Command, error) {
-	if startHost && c.Kind == coderhost.KindSend { // stop, pause and resume are not turn dispatches: they must reach a stale host that runs the turn
-		if err := ensureCurrentHost(cfg); err != nil {
-			return c, err
+	out, _, err := enqueueStarting(cfg, c, startHost)
+	return out, err
+}
+
+// enqueueStarting is enqueue that also says whether it started a host.
+func enqueueStarting(cfg *Deps, c coderhost.Command, startHost bool) (out coderhost.Command, hostStarted bool, err error) {
+	out = c
+	queue := func() (bool, error) {
+		db, err := cfg.OpenDB()
+		if err != nil {
+			return false, err
 		}
-	}
-	db, err := cfg.OpenDB()
-	if err != nil {
-		return c, err
-	}
-	defer db.Close()
-	out, err := coderhost.NewStore(db.DB).Enqueue(c)
-	if err != nil {
-		return c, clicore.InvalidInput("%v", err)
-	}
-	if startHost {
-		if err := ensureHost(cfg); err != nil {
-			return out, err
+		defer db.Close()
+		got, err := coderhost.NewStore(db.DB).Enqueue(c)
+		if err != nil {
+			return false, clicore.InvalidInput("%v", err)
 		}
+		out = got
+		return true, nil
 	}
-	return out, nil
+	if startHost && c.Kind == coderhost.KindSend { // stop, pause and resume are not turn dispatches: they must reach a stale host that runs the turn, and never start one
+		hostStarted, err = SendStartingHost(cfg, queue)
+		return out, hostStarted, err
+	}
+	_, err = queue()
+	return out, false, err
+}
+
+// SendStartingHost runs queue, which queues a send for the coder host, the way `coder sessions send` does: a stale host is
+// stopped first (ensureCurrentHost; when it cannot be, nothing is queued), and once queue says it queued the send a host is
+// started if none runs. It says whether it started one. The operator's approve and resume of a mission queue their lead's
+// next turn through it.
+func SendStartingHost(cfg *Deps, queue func() (queued bool, err error)) (hostStarted bool, err error) {
+	if err := ensureCurrentHost(cfg); err != nil {
+		return false, err
+	}
+	queued, err := queue()
+	if err != nil || !queued {
+		return false, err
+	}
+	return ensureHostStarted(cfg)
 }
 
 func newCoderSessionsSendCmd(cfg *Deps) *cobra.Command {
@@ -169,6 +223,12 @@ func newCoderSessionsSendCmd(cfg *Deps) *cobra.Command {
 			if err := refuseBossConversation(cmd.Context(), cfg, profileID, args[0]); err != nil {
 				return err
 			}
+			orgSwitched := false
+			if mission {
+				if orgSwitched, err = ensureDynamicOrgForMission(cfg, args[0]); err != nil {
+					return err
+				}
+			}
 			atts, err := attachmentSources(attach)
 			if err != nil {
 				return err
@@ -185,7 +245,7 @@ func newCoderSessionsSendCmd(cfg *Deps) *cobra.Command {
 					return fmt.Errorf("the mission state of this chat could not be read: %w", err)
 				}
 			}
-			c, qerr := enqueue(cfg, coderhost.Command{ProfileID: profileID, ConversationID: args[0], Kind: coderhost.KindSend, TurnID: turn, Message: args[1], Attachments: atts, WantsMission: mission}, !noHost)
+			c, hostStarted, qerr := enqueueStarting(cfg, coderhost.Command{ProfileID: profileID, ConversationID: args[0], Kind: coderhost.KindSend, TurnID: turn, Message: args[1], Attachments: atts, WantsMission: mission}, !noHost)
 			if mission && c.ID > 0 { // queued, even if starting the host failed afterwards
 				if err := confirmMission(cfg, c, session); err != nil {
 					failQueuedMission(cfg, c.ID, "mission confirmation could not be recorded: send again")
@@ -198,7 +258,12 @@ func newCoderSessionsSendCmd(cfg *Deps) *cobra.Command {
 				}
 				return qerr
 			}
-			return printQueueJSON(cmd, map[string]any{"commandId": c.ID, "conversationId": c.ConversationID, "turnId": c.TurnID, "hostStarted": !noHost})
+			out := map[string]any{"commandId": c.ID, "conversationId": c.ConversationID, "turnId": c.TurnID, "hostStarted": hostStarted}
+			if orgSwitched {
+				out["dynamicOrgSwitchedOn"] = true
+				out["notice"] = dynamicOrgNotice
+			}
+			return printQueueJSON(cmd, out)
 		},
 	}
 	cmd.Flags().StringVar(&turn, "turn", "", "Turn id (default: a new one)")
@@ -230,7 +295,11 @@ func newCoderSessionsControlCmd(cfg *Deps, kind coderhost.Kind, short string) *c
 			if err != nil {
 				return err
 			}
-			return printQueueJSON(cmd, map[string]any{"commandId": c.ID, "conversationId": c.ConversationID, "kind": kind})
+			running := hostRunning(cfg)
+			if !running {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: no coder host is running, so this %s waits in the queue until one starts; a turn that is still running is not affected until then\n", kind)
+			}
+			return printQueueJSON(cmd, map[string]any{"commandId": c.ID, "conversationId": c.ConversationID, "kind": kind, "hostRunning": running})
 		},
 	}
 	clicore.WithJSONErrors(cfg.JSONOutput, cmd)

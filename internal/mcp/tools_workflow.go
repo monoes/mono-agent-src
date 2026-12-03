@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/monoes/mono-agent/internal/noderegistry"
 	"github.com/monoes/mono-agent/internal/nodes/browserjev"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -191,7 +190,12 @@ func toolWorkflowValidate(ctx context.Context, s *Server, args json.RawMessage) 
 
 	// ValidateWorkflow runs ValidateForActivation (structure, DAG,
 	// triggers) plus the schema-aware checks, as `workflow validate` does.
-	rep := workflow.ValidateWorkflow(&wf, workflow.ValidateOptions{KnownNodeType: noderegistry.Build(nil).Has})
+	// credential_id is checked against the call's profile.
+	rt, err := s.runtime()
+	if err != nil {
+		return nil, err
+	}
+	rep := validateForProfile(ctx, rt.db.DB, profileOf(ctx), &wf)
 	return map[string]interface{}{
 		"valid":    rep.Valid,
 		"errors":   rep.Errors,
@@ -209,6 +213,9 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		// for its own sub-workflows (this server's engine runs them and
 		// resumes it); by default any WAITING ends the wait.
 		WaitThroughSubworkflows bool `json:"wait_through_subworkflows"`
+		// Detach hands the run to the daemon; DryRun runs nothing.
+		Detach bool `json:"detach"`
+		DryRun bool `json:"dry_run"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -225,6 +232,9 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if owned, gerr := rt.store.GetWorkflow(ctx, a.ID); gerr == nil && owned != nil && !workflowOwned(owned, profileOf(ctx)) {
 		return nil, fmt.Errorf("workflow %q not found", a.ID)
 	}
+	if a.DryRun {
+		return dryRunResult(ctx, rt, a.ID)
+	}
 	engine, err := rt.ensureEngine(ctx, profileOf(ctx))
 	if err != nil {
 		return nil, err
@@ -236,18 +246,29 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if a.Input == nil {
 		a.Input = map[string]interface{}{}
 	}
-	browserjev.MarkAICallerForServer(ctx, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), a.Input, "an MCP caller is not the user's terminal")
-	execID, err := engine.TriggerWorkflow(ctx, a.ID, a.Input)
-	if err != nil {
-		return nil, fmt.Errorf("trigger workflow: %w", err)
+	// A cancellation ends the wait, not the start: the run is marked and
+	// recorded whole.
+	start := context.WithoutCancel(ctx)
+	browserjev.MarkAICallerForServer(start, rt.db.DB, expandHome(orDefaultDB(s.opts.DBPath)), a.Input, "an MCP caller is not the user's terminal")
+	if a.Detach {
+		return runDetached(start, s, engine, a.ID, a.Input)
 	}
+	execID, err := engine.TriggerWorkflow(start, a.ID, a.Input)
+	if err != nil {
+		return nil, fmt.Errorf("trigger workflow: %w", inactiveHint(err, profileOf(ctx), a.ID))
+	}
+	s.noteStartedRun(execID)
+	return waitAndReport(ctx, s, rt, execID, a.ID, clampTimeoutSeconds(a.TimeoutSeconds), a.WaitThroughSubworkflows), nil
+}
 
-	timeout := clampTimeoutSeconds(a.TimeoutSeconds)
+// waitAndReport waits for a run this server started and returns what
+// workflow_run answers: the run's status and each node's redacted outputs.
+func waitAndReport(ctx context.Context, s *Server, rt *runtime, execID, workflowID string, timeout time.Duration, throughSubs bool) map[string]interface{} {
 	var exec *workflow.WorkflowExecution
 	if p := progressFrom(ctx); p != nil {
-		exec = waitWithProgress(ctx, rt, execID, a.ID, timeout, a.WaitThroughSubworkflows, p)
+		exec = waitWithProgress(ctx, rt, execID, workflowID, timeout, throughSubs, p)
 	} else {
-		exec = waitForExecution(ctx, rt, execID, timeout, a.WaitThroughSubworkflows)
+		exec = waitForExecution(ctx, rt, execID, timeout, throughSubs)
 	}
 	// An agent reaches this server: a reply's token in the run's data is
 	// hidden from it (workflow.ReplyRedactor), as in workflow_status.
@@ -286,7 +307,7 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 		result["error"] = exec.ErrorMessage
 	}
 	timedOut := exec.Status == "RUNNING" || exec.Status == "QUEUED"
-	if a.WaitThroughSubworkflows {
+	if throughSubs {
 		// Still paused for its sub-workflows when the wait ran out: not
 		// finished either.
 		timedOut, _ = workflow.RecordInFlight(ctx, rt.store, exec)
@@ -294,7 +315,7 @@ func toolWorkflowRun(ctx context.Context, s *Server, args json.RawMessage) (inte
 	if timedOut {
 		result["timed_out"] = true
 	}
-	return result, nil
+	return result
 }
 
 // waitForExecution polls the execution's STATUS only (a single-column
@@ -332,7 +353,11 @@ func waitForExecution(ctx context.Context, rt *runtime, executionID string, time
 
 func toolWorkflowStatus(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
 	var a struct {
-		ExecutionID string `json:"execution_id"`
+		ExecutionID string  `json:"execution_id"`
+		Node        string  `json:"node"`
+		FailedOnly  bool    `json:"failed_only"`
+		NoItems     bool    `json:"no_items"`
+		WaitSeconds float64 `json:"wait_seconds"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
@@ -351,11 +376,18 @@ func toolWorkflowStatus(ctx context.Context, s *Server, args json.RawMessage) (i
 	if exec == nil || crossProfile(exec.ProfileID, profileOf(ctx)) {
 		return nil, fmt.Errorf("execution %q not found", a.ExecutionID)
 	}
+	if a.WaitSeconds > 0 {
+		exec = waitForExecution(ctx, rt, a.ExecutionID, clampTimeoutSeconds(a.WaitSeconds), false)
+	}
+	if err := narrowNodes(exec, a.Node, a.FailedOnly, a.NoItems); err != nil {
+		return nil, err
+	}
 	// Same output pipeline as workflow_run: credential-key redaction (no
 	// opt-out over MCP) followed by the per-item size cap, and reply tokens
 	// hidden.
 	workflow.NewReplyRedactor(ctx, rt.db.DB, exec.ID).Execution(exec)
 	for i := range exec.Nodes {
+		exec.Nodes[i].InputItems = workflow.RedactAndTruncateItems(exec.Nodes[i].InputItems)
 		exec.Nodes[i].OutputItems = workflow.RedactAndTruncateItems(exec.Nodes[i].OutputItems)
 	}
 	if exec.Status != "WAITING" {

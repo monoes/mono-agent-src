@@ -12,6 +12,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/dynorg"
+	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/procbind"
 )
 
@@ -19,7 +20,7 @@ import (
 
 // operatorCoderFlags are the `coder set` flags only the operator changes:
 // where a full-access chat works and the caps on how far it goes.
-var operatorCoderFlags = []string{"workspace-root", "max-turns", "timeout", "budget-usd", "org-max-agents", "org-max-concurrent", "org-budget-usd", "default-access", "box", "peercred-binding"}
+var operatorCoderFlags = []string{"workspace-root", "max-turns", "timeout", "startup-timeout", "budget-usd", "org-max-agents", "org-max-concurrent", "org-budget-usd", "default-access", "box", "peercred-binding"}
 
 // operatorOrgFlags are the dynamic-org `coder set` flags only the operator
 // changes, and why: what Jev (TypeSafe) is asked about the workers' briefs,
@@ -37,6 +38,7 @@ func newCoderSetCmd(cfg *Deps) *cobra.Command {
 		root     string
 		maxTurns int
 		timeout  string
+		startup  string
 		budget   float64
 		orgMax   int
 		orgConc  int
@@ -84,11 +86,18 @@ func newCoderSetCmd(cfg *Deps) *cobra.Command {
 			s.MaxTurns = maxTurns
 		}
 		if f.Changed("timeout") {
-			d, err := parseDurationFlag(timeout)
-			if err != nil || d <= 0 {
-				return clicore.InvalidInput("--timeout must be a positive duration (e.g. 30m, 2h)")
+			d, ok := parseTurnTimeout(timeout)
+			if !ok {
+				return clicore.InvalidInput("--timeout must be a duration of at least 1s with its unit (e.g. 30m or 2h)")
 			}
 			s.Timeout = d.String()
+		}
+		if f.Changed("startup-timeout") {
+			v, err := parseStartupTimeout(startup)
+			if err != nil {
+				return err
+			}
+			s.StartupTimeout = v
 		}
 		if f.Changed("budget-usd") {
 			if budget < 0 {
@@ -207,17 +216,20 @@ func newCoderSetCmd(cfg *Deps) *cobra.Command {
 		" Without flags it only prints the settings, which anyone may, and `coder disable` is anyone's too: it only turns coder mode off.\n\n" +
 		"--app-access changes what agents are told and offered, not what they can do: off, coder prompts carry no profile summary " +
 		"and a dynamic org's workers are not offered MonoAgent's surfaces; the coder lead keeps full access, a worker with a shell " +
-		"can still run monoagentcli, and operator-only commands and the send gate apply either way. With a Jev key set, a worker's " +
-		"brief goes to Jev (TypeSafe) whatever app access and the router say: auto and jev route with it, and Jev picks the model " +
-		"and effort the lead leaves open, with --org-router model too. Only removing the Jev key keeps briefs on this machine."
+		"can still run monoagentcli, and operator-only commands and the send gate apply either way. Whenever a decision provider resolves " +
+		"(the dynorg surface's, else the machine default: TypeSafe with a Jev key set, or a provider you added), a worker's brief goes to it " +
+		"whatever app access and the router say: auto and jev route with it, and it picks the model and effort the lead leaves open, " +
+		"with --org-router model too. Briefs stay on this machine only when no Jev key or provider resolves, or when that provider's " +
+		"host is this computer (and even then the local server may forward them)."
 	c.Flags().BoolVar(&sendAppr, "send-approval", true, "An agent's sends (email, DM, comment, post, connect, publish) wait for your approval (operator only)")
-	c.Flags().StringVar(&appAcc, "app-access", "", "on (default) or off: what agents are told and offered, not what they can do. Off, coder prompts carry no profile summary and a dynamic org's workers are not offered the workspace profile (MonoAgent's tasks, documents, people, vault, workflows and apps) or told about those surfaces; the coder lead keeps full access, a worker with a shell can still run monoagentcli, operator-only commands and the send gate still apply, and with a Jev key set a worker's brief still goes to Jev, whatever the router (operator only)")
+	c.Flags().StringVar(&appAcc, "app-access", "", "on (default) or off: what agents are told and offered, not what they can do. Off, coder prompts carry no profile summary and a dynamic org's workers are not offered the workspace profile (MonoAgent's tasks, documents, people, vault, workflows and apps) or told about those surfaces; the coder lead keeps full access, a worker with a shell can still run monoagentcli, operator-only commands and the send gate still apply, and whenever a decision provider resolves (a Jev key set, or the dynorg surface's provider) a worker's brief still goes to it, whatever the router (operator only)")
 	c.Flags().StringVar(&defAcc, "default-access", "", "scoped, coding, workspace or full (default full): the level an operator-run chat creation without --access makes when coder mode is ready; an agent-run creation stays scoped (operator only)")
 	c.Flags().StringVar(&box, "box", "", "off (default), compat or strict: run a coding-access coder turn inside the agent sandbox (Linux, bubblewrap). Best-effort hardening, not isolation: the turn shares the host network and the host root is mounted read-only, so only the named locations are hidden. Workspace and full access turns need the user's database, which the sandbox hides, so they are refused while this is on (operator only)")
 	c.Flags().StringVar(&peercred, "peercred-binding", "", "on or off (default: on where this machine can run the binding service, off elsewhere; an explicit off is kept): bind a turn's tokens to the turn's process through the kernel-checked binding service. It can be switched on only where this machine can run the binding service and no coder turn is running; a setting that is on where it cannot run refuses every turn rather than run weaker. Switching it on leaves legacy tokens already issued valid until they expire. It cannot be switched off while an open-ended run is open: stop the run first (operator only)")
 	c.Flags().StringVar(&root, "workspace-root", "", "Folder new test workspaces are created in (operator only)")
 	c.Flags().IntVar(&maxTurns, "max-turns", 0, "Agent turn cap per message (operator only)")
-	c.Flags().StringVar(&timeout, "timeout", "", "Wall-clock cap per message (e.g. 60m; operator only)")
+	c.Flags().StringVar(&timeout, "timeout", "", "Wall-clock cap per message, a duration with its unit (e.g. 60m or 2h; at least 1s; more than 576h is cut to it; operator only)")
+	c.Flags().StringVar(&startup, "startup-timeout", "", "How long claude may take to initialize (its SessionStart hooks and MCP servers) in a coder turn, e.g. 3m (default 2m; at most 1h; 0 = the default again; "+monomind.StartupTimeoutEnv+" overrides it; operator only)")
 	c.Flags().Float64Var(&budget, "budget-usd", 0, "Spend cap per message in USD (0 = none; operator only)")
 	c.Flags().IntVar(&orgMax, "org-max-agents", 0, "Dynamic org: workers the lead may spawn per message (default 6; operator only)")
 	c.Flags().IntVar(&orgConc, "org-max-concurrent", 0, "Dynamic org: workers running at once (default 3; operator only)")

@@ -83,8 +83,9 @@ type Result struct {
 var now = time.Now
 
 // Classify asks Jev for the capture's kind. The kind is always recorded;
-// SuggestedRoute only when the top probability reaches the threshold and the
-// kind is one with a destination.
+// SuggestedRoute only when the top probability reaches the threshold (for a
+// sampled answer, jevconf.GateThreshold) and the kind is one with a
+// destination.
 func Classify(ctx context.Context, c *jev.Client, in Input) (Result, error) {
 	if c == nil {
 		return Result{}, errors.New("captureclassify: no Jev client")
@@ -101,16 +102,13 @@ func Classify(ctx context.Context, c *jev.Client, in Input) (Result, error) {
 		return Result{}, err
 	}
 	a := resp.Answers[QuestionID]
-	kind, p := jev.Top(a)
-	r := Result{Kind: kind, P: p, Probabilities: a.Probabilities, Model: resp.Model, At: now().UTC().Format(time.RFC3339)}
-	if r.Model == "" {
-		r.Model = c.Model
-	}
+	kind, p := jev.GateValue(resp, a) // no probability gates as 0 (plan D7): no route is suggested
+	r := Result{Kind: kind, P: p, Probabilities: a.Probabilities, Model: jev.ResponseLabel(resp, c.Model), At: now().UTC().Format(time.RFC3339)}
 	th := in.Threshold
 	if th <= 0 {
 		th = DefaultThreshold
 	}
-	if route, ok := routes[kind]; ok && p >= th {
+	if route, ok := routes[kind]; ok && p >= jevconf.GateThreshold(jevconf.Capture, resp, a, th) {
 		r.SuggestedRoute = route
 	}
 	return r, nil
@@ -178,7 +176,7 @@ func Write(dir string, r Result) error {
 
 // Read loads classification.json from dir; ok is false when there is none.
 func Read(dir string) (r Result, ok bool, err error) {
-	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	raw, err := capture.ReadCapped(filepath.Join(dir, FileName), capture.MaxMetaFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return Result{}, false, nil
 	}

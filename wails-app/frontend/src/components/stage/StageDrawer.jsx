@@ -6,6 +6,7 @@ import { ChatTimeline } from '../chat/ChatTimeline.jsx'
 import { LEAD_ID } from '../../lib/orgStage.js'
 import { ModelChip, formatCost, formatTokens, roleColor } from './StageNode.jsx'
 import { FullAccessBadge } from '../orgdesigner/fullAccess.jsx'
+import { UnconfinedWorkerWarning } from '../chat/ChatWarnings.jsx'
 
 // agentTimeline is an agent's own text and tool calls as chatReducer-shaped
 // state, so ChatTimeline (and NativeToolCard under it) renders them exactly
@@ -62,6 +63,7 @@ export function StageDrawer({ node, calls, leadInfo, turnId, isLive, onClose, on
         </button>
       </div>
       <div className="stage-drawer-body">
+        {node.confinement === 'write-lease' && <UnconfinedWorkerWarning />}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
           <ModelChip node={node} fallback={isLead ? leadInfo : null} now={0} />
           {node.access && <span className="stage-chip" style={{ color: 'var(--text-secondary)' }}>{t('stage.access', { access: node.access })}</span>}
@@ -69,7 +71,7 @@ export function StageDrawer({ node, calls, leadInfo, turnId, isLive, onClose, on
           {node.branch && <span className="stage-chip" data-testid="stage-branch" title={t('stage.branchHelp')} style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>{t('stage.branch', { branch: node.branch })}</span>}
         </div>
         {node.prevModel && (
-          <div style={{ color: '#fbbf24' }}>{t('stage.reassignedFrom', { model: `${node.prevModel.runtime}/${node.prevModel.model || 'default'}`, reason: node.prevModel.reason })}</div>
+          <div style={{ color: '#fbbf24' }}>{t('stage.reassignedFrom', { model: `${node.prevModel.runtime}/${node.prevModel.model || t('ui6OrgsStage.default_model')}`, reason: node.prevModel.reason })}</div>
         )}
         {node.brief && (
           <section><h4>{t('stage.brief')}</h4><ChatMarkdown content={node.brief} /></section>

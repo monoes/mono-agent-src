@@ -6,10 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sync"
-
-	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // CanonVersion versions the canonical argument encoding; it is inside every hash, so a rule change can never make
@@ -352,11 +349,7 @@ func (e *Enforcer) decideAnswer(ctx context.Context, r Request, act Active) (Dec
 	if sub.Class != r.Answer.Class {
 		return Decision{}, fmt.Errorf("%w: the ask's class is not the class named", ErrBadArguments)
 	}
-	var over []string
-	if !slices.Contains(c.Classes, sub.Class) {
-		over = append(over, LimitClass) // a class the charter did not lift: nobody answers, it stays parked
-	}
-	return e.finish(ctx, r, act, c.AskLimits, sub, hash, fmt.Sprintf("ask #%d", r.Answer.AskID), over)
+	return e.finish(ctx, r, act, c.AskLimits, sub, hash, fmt.Sprintf("ask #%d", r.Answer.AskID), classOver(c, sub))
 }
 
 func (e *Enforcer) finishAsk(ctx context.Context, r Request, act Active, l AskLimits, sub Subject, hash, label string) (Decision, error) {
@@ -368,22 +361,7 @@ func (e *Enforcer) finish(ctx context.Context, r Request, act Active, l AskLimit
 	if sub.SpendMicro < 0 || sub.Tasks < 0 || sub.Depth < 0 {
 		return Decision{}, fmt.Errorf("%w: negative facts", ErrBadArguments)
 	}
-	rank := slices.Index(tasks.AccessLevels, sub.Access)
-	switch {
-	case sub.NeverLiftable || sub.Access == "full" || rank < 0:
-		over = append(over, LimitNeverLiftable)
-	case rank > slices.Index(tasks.AccessLevels, l.Access):
-		over = append(over, LimitAskAccess)
-	}
-	if sub.SpendMicro > l.SpendMicro {
-		over = append(over, LimitAskSpend)
-	}
-	if sub.Tasks > l.Tasks {
-		over = append(over, LimitAskTasks)
-	}
-	if sub.Depth > l.Depth {
-		over = append(over, LimitAskDepth)
-	}
+	over = askOver(l, sub, over)
 	audit := AuditRow{Profile: r.Profile, CharterID: act.ID, Generation: act.Generation, Op: r.Op, ApprovalID: r.ApprovalID,
 		Limits: act.Constraints, Actual: sub, ArgsHash: hash}
 	if len(over) > 0 {
@@ -425,13 +403,7 @@ func (e *Enforcer) decideGrant(ctx context.Context, r Request, act Active) (Deci
 	}
 	audit := AuditRow{Profile: r.Profile, CharterID: act.ID, Generation: act.Generation, Op: r.Op, ApprovalID: r.ApprovalID,
 		Limits: act.Constraints, ActualGrant: facts, ArgsHash: hash}
-	var over []string
-	if !slices.Contains(c.Targets, g.Target) {
-		over = append(over, LimitGrantTarget)
-	}
-	if g.AmountMicro > c.MaxPerGrantMicro {
-		over = append(over, LimitGrantMax)
-	}
+	over := grantOver(c, g.Target, g.AmountMicro)
 	label := fmt.Sprintf("budget request #%d", g.RequestID)
 	if len(over) > 0 {
 		return e.park(ctx, r, audit, label, over)

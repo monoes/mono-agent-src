@@ -165,6 +165,9 @@ type Env struct {
 	// binary's newest embedded one, and whether the database is ahead.
 	SchemaAhead func(ctx context.Context) (dbVersion, binaryVersion int, ahead bool, err error)
 
+	// ProfileBackupsSize reports how many pre-delete-profile snapshots there are and their bytes.
+	ProfileBackupsSize func() (count int, bytes int64, err error)
+
 	// WorkflowPublications reads the unfinished workflow changes; RecoverWorkflowPublications
 	// resolves the abandoned ones (what any command that opens the workflows does anyway) and
 	// returns how many it looked at.
@@ -219,6 +222,9 @@ type Env struct {
 	ExtensionInstalled func() (found, checked bool)
 	ExtensionDir       func() string
 	Bridge             func(ctx context.Context) (BridgeInfo, bool)
+	// BridgeRefusal says why this process may not ask any bridge
+	// (extension.PortRefusal): the bridge checks are then skipped with it.
+	BridgeRefusal func() error
 	// ClientPairing asks the bridge at baseURL whether it accepts this app's
 	// pairing token: ClientPairingOK, ClientPairingMismatch, or "unknown"
 	// (an older bridge, or no answer). It only asks; it never pairs.
@@ -281,6 +287,9 @@ type Env struct {
 	// that proves the API accepts it (network).
 	JevKey    func(ctx context.Context) (source string, err error)
 	JevModels func(ctx context.Context) error
+	// JevProvider names the machine's default decision provider ("typesafe"
+	// unless `jev provider use` chose another); JevModels checks that one.
+	JevProvider func() string
 
 	// Automations reads installed packages and their selector health
 	// (local files and the database; never seeds or installs).
@@ -328,7 +337,14 @@ type DaemonInfo struct {
 	// Version is the version the daemon started with, from its heartbeat; ""
 	// for a daemon that predates the field (v0.46.0).
 	Version string
+	// SchedulerAgeMS is how long ago the scheduler loop last ran, from the
+	// heartbeat's scheduler_tick; 0 when the daemon never reported one.
+	SchedulerAgeMS int64
 }
+
+// SchedulerStaleAfter is how old the scheduler's last tick may be before
+// doctor says the daemon looks wedged (its heartbeat ticker runs on its own).
+const SchedulerStaleAfter = 2 * time.Minute
 
 // Report is the `doctor --json` payload.
 type Report struct {

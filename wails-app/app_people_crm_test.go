@@ -123,6 +123,20 @@ esac
 	}
 }
 
+// A send the CLI queued for approval is not a sent message: the binding fails
+// and says where it waits.
+func TestComposeQueuedSendIsAnError(t *testing.T) {
+	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, `echo '{"queued":true,"sent":false,"hil_id":"hil-7","state":"pending","status":"pending_approval","hil_ref":"hil-7"}'
+`))
+	a := newTestApp(t)
+	a.ctx = context.Background()
+	a.selectForTest("work")
+	m, err := a.ComposePersonMessage("p1", "outlook", "Hi", "b", false)
+	if m != nil || err == nil || !strings.Contains(err.Error(), "not sent") || !strings.Contains(err.Error(), "hil-7") {
+		t.Fatalf("ComposePersonMessage = %+v, %v", m, err)
+	}
+}
+
 // The compose and draft bindings go through `people messages …`.
 func TestPersonMessageWriteBindingsShellOut(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args.log")
@@ -139,12 +153,6 @@ esac
 	a.ctx = context.Background()
 	a.selectForTest("work")
 
-	if err := a.AddPersonMessage("p1", "manual", "", "", "", "Hi", "hello there"); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.AddPersonMessage("p1", "outlook", "x1", "outbound", "me", "", ""); err != nil {
-		t.Fatal(err)
-	}
 	m, err := a.ComposePersonMessage("p1", "outlook", "Hi", "<p>body</p>", true)
 	if err != nil || m.ID != "m1" || m.Status != "draft" {
 		t.Fatalf("ComposePersonMessage = %+v, %v", m, err)
@@ -166,8 +174,6 @@ esac
 	}
 
 	want := []string{
-		"--profile work --json people messages add --source=manual --subject=Hi --body=hello there -- p1",
-		"--profile work --json people messages add --source=outlook --external-id=x1 --direction=outbound --sender=me -- p1",
 		"--profile work --json people messages compose --connection=outlook --subject=Hi --body=<p>body</p> --draft -- p1",
 		"--profile work --json people messages compose --connection=c1 --subject= --body=b -- p1",
 		"--profile work --json people messages drafts",

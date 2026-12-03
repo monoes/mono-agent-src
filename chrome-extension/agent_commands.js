@@ -43,6 +43,7 @@
     "a11y_tree",
     "submit_guard",
     "submit_prompt",
+    "dialog",
   ];
 
   // How long a held or armed tab may go without a command before it is let go.
@@ -196,6 +197,8 @@
         return root.MonoAgentSubmitGuard.handle(p);
       case "submit_prompt":
         return root.MonoAgentSubmitPrompt.show(p);
+      case "dialog":
+        return root.MonoAgentWatch.dialog(p);
       default:
         throw new Error(`Unknown command type: ${type}`);
     }

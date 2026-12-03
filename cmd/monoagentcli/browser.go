@@ -214,7 +214,30 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	var ask *browserctl.SiteNeedsApprovalError
 	var rejected *browserctl.SiteRejectedError
 	var full *browserctl.SiteAsksFullError
+	var noMatch *browserctl.NoMatchError
+	var badSelector *browserctl.BadSelectorError
+	var unreadable *browserctl.UnreadableAttrError
+	var staleRef *browserctl.StaleRefError
+	var waited *browserctl.WaitTimeoutError
+	var noTarget *browserctl.EnterNeedsTargetError
+	var maybe *browserctl.MaybeSentError
 	switch {
+	case errors.As(err, &maybe):
+		return browserCLIError{error: errInvalidInput("%v", maybe), code: "submit_may_have_been_sent"}
+	case errors.As(err, &noMatch):
+		return errNotFound("%s", noMatch.Error())
+	case errors.As(err, &noTarget):
+		return browserCLIError{error: errInvalidInput("%s", noTarget.Error()), code: "enter_needs_target"}
+	case errors.Is(err, browserctl.ErrFillNeedsUpdate), errors.Is(err, browserctl.ErrCaptureNeedsUpdate):
+		return browserCLIError{error: errInvalidInput("%v", err), code: "extension_outdated"}
+	case errors.As(err, &waited):
+		return errNotFound("%v", err)
+	case errors.As(err, &staleRef):
+		return browserCLIError{error: errInvalidInput("%s", staleRef.Error()), code: "stale_ref"}
+	case errors.As(err, &badSelector):
+		return browserCLIError{error: errInvalidInput("%s", badSelector.Error()), code: "bad_selector"}
+	case errors.As(err, &unreadable):
+		return browserCLIError{error: errInvalidInput("%s", unreadable.Error()), code: "attribute_not_readable"}
 	case errors.As(err, &off):
 		extra := map[string]any{"kind": off.Kind}
 		if off.Declared != "" {
@@ -234,11 +257,18 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return browserCLIError{error: errInvalidInput("%s", full.Error()), code: "site_asks_full"}
 	case errors.As(err, &aw):
 		if cfg.JSONOutput {
-			_ = writeJSONTo(cmd.OutOrStdout(), map[string]any{
+			v := map[string]any{
 				"status": "awaiting_approval", "hil_id": aw.HILID, "origin": aw.Origin, "url": aw.URL, "via": aw.Via,
 				"hint": fmt.Sprintf("ask the user to approve it (monoagentcli %s hil approve %s, or the Human in Loop page), then run monoagentcli %s browser %s --hil %s",
 					browserctl.ProfileFlag(aw.Profile), aw.HILID, browserctl.ProfileFlag(aw.Profile), awaitingVerb(aw), aw.HILID),
-			})
+			}
+			if len(aw.Also) > 0 { // several held at once: every one of them
+				v["hil_ids"] = append([]string{aw.HILID}, aw.Also...)
+			}
+			if len(aw.Dropped) > 0 {
+				v["dropped"], v["untrusted"] = aw.Dropped, true
+			}
+			_ = writeJSONTo(cmd.OutOrStdout(), v)
 		}
 		return reportedError{Err: errInvalidInput("%s", aw.Error())}
 	case errors.As(err, &na):
@@ -247,6 +277,10 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 		return browserCLIError{error: errInvalidInput("%s", se.Error()), code: "submit_" + se.Status}
 	case errors.As(err, &changed):
 		return browserCLIError{error: errInvalidInput("%s", changed.Error()), code: "submit_changed"}
+	case errors.Is(err, browserctl.ErrNoHistory):
+		return errNotFound("%v", err)
+	case errors.Is(err, browserctl.ErrNoDialog):
+		return browserCLIError{error: errInvalidInput("%v", err), code: "no_dialog"}
 	case errors.Is(err, browserctl.ErrSubmitUnbound):
 		return browserCLIError{error: errInvalidInput("%v", err), code: "submit_unbound"}
 	case errors.As(err, &pinned):
@@ -254,7 +288,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	case errors.As(err, &blankTab):
 		return browserCLIError{error: errInvalidInput("%s", blankTab.Error()), code: "tab_blank"}
 	case errors.Is(err, browserctl.ErrNoBridge), errors.Is(err, extension.ErrNoExtension), errors.Is(err, extension.ErrBrowserGone),
-		errors.Is(err, extension.ErrRelayUnauthorized), errors.As(err, &nb):
+		errors.Is(err, extension.ErrRelayUnauthorized), errors.Is(err, extension.ErrPortRefused), errors.As(err, &nb):
 		return errAuthConnection("%v", err)
 	case errors.Is(err, browserctl.ErrNoTab), errors.As(err, &bnf), errors.Is(err, browserctl.ErrSubmitNotFound):
 		return errNotFound("%v", err)
@@ -271,6 +305,20 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 	if strings.Contains(msg, "Element not found") || strings.Contains(msg, "no element matched") || strings.Contains(msg, "Timed out waiting for element") {
 		return errNotFound("%s", strings.TrimPrefix(msg, "extension error: "))
 	}
+	for _, code := range []string{"tab_blank", "page_not_drivable", "dialog_open", "no_dialog", "dialog_changed"} {
+		if _, why, ok := strings.Cut(msg, code+": "); ok {
+			if code == "dialog_open" {
+				why += ": read it with `monoagentcli " + browserctl.ProfileFlag(cfg.ProfileID) + " browser dialog`, then accept or dismiss it"
+			}
+			return browserCLIError{error: errInvalidInput("%s", why), code: code}
+		}
+	}
+	// An older extension words the same refusal as a missing site grant,
+	// which no longer exists.
+	if strings.Contains(msg, "Site not authorized") {
+		return browserCLIError{error: errInvalidInput("the browser could not run this on the tab: it has no page yet (still loading), " +
+			"or is a page an extension may not drive. Wait for it to load, or navigate it (there is no site access to grant)"), code: "tab_blank"}
+	}
 	if strings.Contains(msg, "Unknown command type") {
 		return fmt.Errorf("%s: the MonoAgent extension in that browser is older than this command — update it, or reload it from the browser's extensions page", strings.TrimPrefix(msg, "extension error: "))
 	}
@@ -281,15 +329,7 @@ func browserErr(cmd *cobra.Command, cfg *globalConfig, err error) error {
 }
 
 // awaitingVerb is the command that carries out a held action once approved.
-func awaitingVerb(aw *browserctl.AwaitingApproval) string {
-	switch aw.Via {
-	case browserctl.ViaUpload:
-		return "upload"
-	case browserctl.ViaFill:
-		return "fill"
-	}
-	return "submit"
-}
+func awaitingVerb(aw *browserctl.AwaitingApproval) string { return aw.Command() }
 
 // browserCut shortens s to at most n runes for a table cell.
 func browserCut(s string, n int) string {

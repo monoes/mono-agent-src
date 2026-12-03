@@ -55,6 +55,9 @@ type hostInfo struct {
 	// Pursuit is the switch-on state of the pursuit loop (the host flag, the judge pin, the per-wake cap): pins and
 	// dollars only. `task session pursuit status` reads it from here.
 	Pursuit *coderhost.PursuitHostInfo `json:"pursuit,omitempty"`
+	// Acceptance is the host's probe of the sandbox for mission acceptance commands (chat_mission_checks.go): a hint for
+	// turns, never a confinement.
+	Acceptance *acceptanceSandbox `json:"acceptanceSandbox,omitempty"`
 }
 
 // lockHostProcessAtStart is the host's own access list at the start of `coder host run`. A variable only so a test can
@@ -164,19 +167,45 @@ func EnsureHost(cfg *Deps) error { return ensureHost(cfg) }
 
 // ensureHost starts the host when none is running and waits for it to take its lock.
 func ensureHost(cfg *Deps) error {
+	_, err := ensureHostStarted(cfg)
+	return err
+}
+
+// ensureHostStarted is ensureHost that also says whether it started a host.
+func ensureHostStarted(cfg *Deps) (bool, error) {
 	if hostRunning(cfg) {
-		return nil
+		return false, nil
+	}
+	if err := requireCoderEnabled(cfg); err != nil {
+		return false, err
 	}
 	if err := startHostProcess(cfg); err != nil {
-		return fmt.Errorf("starting the coder host: %w", err)
+		return false, fmt.Errorf("starting the coder host: %w", err)
 	}
 	for i := 0; i < 60; i++ {
 		if hostRunning(cfg) {
-			return nil
+			return true, nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("the coder host did not start; see %s", filepath.Join(hostDir(cfg), "host.log"))
+	return false, fmt.Errorf("the coder host did not start; see %s", filepath.Join(hostDir(cfg), "host.log"))
+}
+
+// requireCoderEnabled refuses with the coder-disabled error while coder mode is off: no host starts for it.
+func requireCoderEnabled(cfg *Deps) error {
+	db, err := cfg.OpenDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	s, err := loadCoderSettings(db.DB)
+	if err != nil {
+		return err
+	}
+	if !s.Enabled {
+		return errCoderDisabled()
+	}
+	return nil
 }
 
 func newCoderHostCmd(cfg *Deps) *cobra.Command {
@@ -336,14 +365,18 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 				Poll:                 poll,
 				Logf:                 logf,
 				RequireConversations: true,
-				TitleOf:              func(profileID, id string) (string, error) { return chatDisplayTitle(db.DB, profileID, id) },
+				TitleOf:              func(profileID, id string) (string, error) { return chatOwnTitle(db.DB, profileID, id) },
 			}
 			// The pursuit loop is on by default and idles until a judge pin exists, unless the operator turned it off (see coder_host_pursuit.go); read once, here.
 			pursuit, pursuitInfo := pursuitFromEnv(os.Getenv, db.DB)
 			// the goal checks are off too unless MONOAGENT_PURSUIT_VERIFIER is set (and the loop is on); nothing is built otherwise
 			attachVerifier(cmd.Context(), os.Getenv, pursuit, &pursuitInfo, filepath.Join(filepath.Dir(clicore.ExpandPath(cfg.DBPath())), "scratch", "checks"), verifierForbidden(cfg))
 			h.Pursuit = pursuit
+			self, _ := os.Executable() // "" when unknown; see monoagentInvocation
+			h.SteerCommand = func(profileID string) string { return monoagentInvocation(self, profileID, cfg.DBPath()) }
 			info.Pursuit = &pursuitInfo
+			sandbox := startAcceptanceProbe(cmd.Context(), acceptanceScratch(cfg), logf)
+			info.Acceptance = sandbox.status()
 			if pursuitInfo.Reason != "" {
 				logf("coder host: %s", pursuitInfo.Reason)
 			}
@@ -384,7 +417,7 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 			published := make(chan struct{})
 			go func() {
 				defer close(published)
-				publishBindingStatus(ctx, &info, infoPath, binding, h.Held)
+				publishBindingStatus(ctx, &info, infoPath, binding, h.Held, sandbox.status)
 			}()
 			logf("coder host %s started (pid %d)", info.Instance, info.PID)
 			err = h.Run(ctx)
@@ -442,9 +475,9 @@ func hostStatus(cfg *Deps) map[string]any {
 // bindingPublishEvery is how often the binding services' state is compared with what was last published.
 var bindingPublishEvery = 2 * time.Second
 
-// publishBindingStatus rewrites the host info file (atomically) whenever the binding services' state or the held sessions
-// (held, nil for none) change, until ctx is done.
-func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, binding *coderhost.BindingHost, held func() map[string]string) {
+// publishBindingStatus rewrites the host info file (atomically) whenever the binding services' state, the held sessions
+// (held, nil for none) or the acceptance sandbox probe (sandbox, nil for none) change, until ctx is done.
+func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, binding *coderhost.BindingHost, held func() map[string]string, sandbox func() *acceptanceSandbox) {
 	last := ""
 	t := time.NewTicker(bindingPublishEvery)
 	defer t.Stop()
@@ -459,12 +492,16 @@ func publishBindingStatus(ctx context.Context, info *hostInfo, infoPath string, 
 		if held != nil {
 			heldNow = held()
 		}
-		cur, _ := json.Marshal([]any{now, heldNow})
-		if string(cur) == last || (last == "" && len(now) == 0 && len(heldNow) == 0) {
+		var sb *acceptanceSandbox
+		if sandbox != nil {
+			sb = sandbox()
+		}
+		cur, _ := json.Marshal([]any{now, heldNow, sb})
+		if string(cur) == last || (last == "" && len(now) == 0 && len(heldNow) == 0 && sameSandbox(sb, info.Acceptance)) {
 			continue
 		}
 		last = string(cur)
-		info.Binding, info.Held = now, heldNow
+		info.Binding, info.Held, info.Acceptance = now, heldNow, sb
 		raw, err := json.Marshal(info)
 		if err != nil {
 			continue

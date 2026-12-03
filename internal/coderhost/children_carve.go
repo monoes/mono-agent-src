@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/monoes/mono-agent/internal/dbconn"
+	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // Carved is the budget the children of a session hold; Remaining is what the
@@ -37,13 +38,40 @@ func budgetIn(q querier, profileID, conversationID string) (float64, error) {
 // SetBudget sets a session's cap (the operator's; 0 = none). A cap cannot be set
 // below what the session already handed to its children.
 func (s *Store) SetBudget(profileID, conversationID string, usd float64) error {
-	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return fmt.Errorf("%w: the budget must be a number of at least 0", ErrInvalid)
+	if err := validBudget(usd); err != nil {
+		return err
 	}
 	if _, err := s.EnsureSession(profileID, conversationID); err != nil {
 		return err
 	}
-	res, err := s.db.Exec(`UPDATE coder_sessions SET budget_usd = ?, updated_at = ? WHERE profile_id = ? AND conversation_id = ?
+	return s.setBudgetOn(s.db, profileID, conversationID, usd)
+}
+
+// SetBudgetTx is SetBudget in x, a transaction of the tasks store (the boss's budget is set on its task session and its
+// coder session together), and returns the budget the session had before.
+func (s *Store) SetBudgetTx(ctx context.Context, x tasks.Queryer, profileID, conversationID string, usd float64) (before float64, err error) {
+	if err := validBudget(usd); err != nil {
+		return 0, err
+	}
+	if err := ensureSessionOn(ctx, x, profileID, conversationID, s.stamp()); err != nil {
+		return 0, err
+	}
+	q := txQuerier{ctx, x}
+	if before, err = budgetIn(q, profileID, conversationID); err != nil {
+		return 0, err
+	}
+	return before, s.setBudgetOn(q, profileID, conversationID, usd)
+}
+
+func validBudget(usd float64) error {
+	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return fmt.Errorf("%w: the budget must be a number of at least 0", ErrInvalid)
+	}
+	return nil
+}
+
+func (s *Store) setBudgetOn(q querier, profileID, conversationID string, usd float64) error {
+	res, err := q.Exec(`UPDATE coder_sessions SET budget_usd = ?, updated_at = ? WHERE profile_id = ? AND conversation_id = ?
 		AND (? = 0 OR ? + 1e-9 >= (SELECT COALESCE(SUM(k.budget_usd), 0) FROM coder_sessions k WHERE k.profile_id = ? AND k.parent_conversation_id = ?))`,
 		usd, s.stamp(), profileID, conversationID, usd, usd, profileID, conversationID)
 	return s.applied(res, err, "the budget is below what this session already gave its children")

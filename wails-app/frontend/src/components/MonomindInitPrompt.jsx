@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Sparkles } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { onMonomindInitEvent, notify } from '../services/api.js'
 import { callStep } from '../onboarding/callStep.js'
+import i18nOr from '../lib/i18nOr.js'
 
 const MAX_LOG_LINES = 10
 
@@ -16,6 +18,7 @@ const MAX_LOG_LINES = 10
  * @param {() => void} onInitialized
  */
 export default function MonomindInitPrompt({ onInitialized }) {
+  const { t } = useTranslation()
   const [status, setStatus] = useState('idle') // idle | running | error
   const [lines, setLines] = useState([])
   const runningRef = useRef(false)
@@ -27,7 +30,7 @@ export default function MonomindInitPrompt({ onInitialized }) {
     } else if (payload.kind === 'error') {
       runningRef.current = false
       setStatus('error')
-      notify('initialize monomind', payload.message || 'failed')
+      notify(i18nOr('ui6Set.op_init_monomind'), payload.message || i18nOr('ui6Set.failed_word'))
     } else if (payload.kind === 'done') {
       runningRef.current = false
       setStatus('idle')
@@ -47,7 +50,7 @@ export default function MonomindInitPrompt({ onInitialized }) {
     if (!r.ok && runningRef.current) {
       runningRef.current = false
       setStatus('error')
-      notify('initialize monomind', r.loginRequired ? `${r.message} — sign in to monoes.me, then try again.` : r.message)
+      notify(i18nOr('ui6Set.op_init_monomind'), r.loginRequired ? t('monomindInit.signInAgain', { error: r.message }) : r.message)
     }
   }
 
@@ -55,12 +58,12 @@ export default function MonomindInitPrompt({ onInitialized }) {
     <div className="empty-state" style={{ flex: 1 }}>
       <div className="empty-state-icon"><Sparkles size={30} /></div>
       <div className="empty-state-title">
-        {status === 'running' ? 'Setting up monomind…' : 'This profile isn’t set up with monomind yet'}
+        {status === 'running' ? t('monomindInit.titleRunning') : t('monomindInit.title')}
       </div>
       <div className="empty-state-desc">
         {status === 'running'
-          ? 'This can take a minute or two.'
-          : 'Orgs and agents need monomind initialized in this profile’s folder first. Setting it up may also send one short setup message through your Claude Code account.'}
+          ? t('monomindInit.descRunning')
+          : t('monomindInit.desc')}
       </div>
       {status === 'running' ? (
         <>
@@ -76,7 +79,7 @@ export default function MonomindInitPrompt({ onInitialized }) {
         </>
       ) : (
         <button className="btn btn-primary btn-sm" onClick={start} style={{ marginTop: 8 }}>
-          Set up agents for this profile
+          {t('monomindInit.start')}
         </button>
       )}
     </div>

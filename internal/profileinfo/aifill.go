@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode"
+
+	"github.com/monoes/mono-agent/internal/monomind"
 )
 
 // The AI step: read what the profile's documents say and fill the fields that
@@ -36,6 +39,8 @@ type Result struct {
 	Asked   int      `json:"asked"`
 	Filled  []Filled `json:"filled"`
 	Skipped int      `json:"skipped"`
+	// SandboxStatus is set when the filling turn ran without a sandbox.
+	SandboxStatus string `json:"sandbox_status,omitempty"`
 }
 
 // Complete runs one model turn on prompt and returns its text.
@@ -91,12 +96,27 @@ func trimFacts(in []Fact) []Fact {
 		if len(r) > maxFactText {
 			t = string(r[:maxFactText])
 		}
-		out = append(out, Fact{Source: filepath.Base(f.Source), Text: t})
+		out = append(out, Fact{Source: cleanSource(filepath.Base(f.Source)), Text: t})
 		if len(out) == maxFacts {
 			break
 		}
 	}
 	return out
+}
+
+// cleanSource drops control characters from a document name (it may come from a synced mail's
+// attachment) and caps its length, so it cannot start a line of its own in the prompt.
+func cleanSource(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > 80 {
+		s = string(r[:80])
+	}
+	return s
 }
 
 func buildPrompt(fields []Field, facts []Fact) string {
@@ -132,10 +152,12 @@ func AIFill(ctx context.Context, db *sql.DB, profile string, facts []Fact, compl
 		res.Skipped = len(fields)
 		return res, nil
 	}
-	text, err := complete(ctx, buildPrompt(fields, facts))
+	turns, sandbox := monomind.WatchSandbox(ctx)
+	text, err := complete(turns, buildPrompt(fields, facts))
 	if err != nil {
 		return nil, err
 	}
+	res.SandboxStatus = sandbox.Missing()
 	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
 	if i < 0 || j <= i {
 		return nil, errors.New("the model's answer was not usable")

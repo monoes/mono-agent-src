@@ -48,10 +48,13 @@ type Host struct {
 	Mesh      Mesh
 	MeshEvery time.Duration
 	MeshIdle  time.Duration
-	// TitleOf is a chat's name as the app shows it, which a session without a mesh name of its own
-	// takes (AliasFromTitle). Unset, only a name the person typed counts.
-	TitleOf  func(profileID, conversationID string) (string, error)
-	meshPrev map[meshKey]MeshSession // what the mesh was last told, kept for a session whose records do not read
+	// TitleOf is the name the person gave a chat, which a session without a mesh name of its own
+	// takes (AliasFromTitle); never a title derived from its prompt. Unset, only a name the person typed counts.
+	TitleOf func(profileID, conversationID string) (string, error)
+	// SteerCommand is the command prefix (binary and --profile) a master runs to reach its sessions
+	// (`coder sessions send`), named in its check-in digest. Unset, the digest names none.
+	SteerCommand func(profileID string) string
+	meshPrev     map[meshKey]MeshSession // what the mesh was last told, kept for a session whose records do not read
 
 	// RequireConversations makes the host check that the conversation of a command still exists, and
 	// sweep away sessions and commands of deleted ones. `coder host run` sets it; unit tests that
@@ -86,6 +89,7 @@ type Host struct {
 
 	readHolds map[int64]*readHold  // commands held for a failed read, Tick only
 	capLogged map[string]time.Time // when each unreadable cap was last logged
+	busyLast  map[[2]string]bool   // chats busy on the pass before (busyChats); Tick only
 	capHeld   map[string][2]string // chats whose sends the max_concurrent cap held on the last pass (profile, conversation); Tick only
 
 	// Pursuit, when set, turns on the mission pursuit loop (pursuit.go). Nil: the loop is off.
@@ -117,11 +121,15 @@ func (h *Host) Recover() error {
 		if x.TurnID == "" && x.TurnPID == 0 && x.State != StateRunning {
 			continue
 		}
-		// A bound turn is never adopted: it is stopped (by its leader's own pidfd) and the session settled once the
-		// leader is gone, or held.
+		// A bound turn that is still running is adopted like an unbound one (adoptBound), so a restart never leaves its
+		// agent running beside a new one. One that cannot be adopted is stopped (by its leader's own pidfd) and the
+		// session settled once the leader is gone, or held.
 		if isV2, pid, stamp, err := h.Store.V2Turn(x.ProfileID, x.ConversationID, x.TurnID); err != nil {
 			return err
 		} else if isV2 {
+			if h.adoptBound(x) {
+				continue
+			}
 			h.recoverV2(x, pid, stamp)
 			continue
 		}
@@ -206,7 +214,7 @@ func (h *Host) Tick() error {
 		h.logf("coder host: sessions waiting for nothing: %s", strings.TrimSpace(err.Error()))
 	}
 	h.Store.DropUnstartedCaps()
-	if err := h.Store.ExpireSends(); err != nil {
+	if err := h.Store.ExpireSendsExcept(h.busyChats()); err != nil {
 		return err
 	}
 	h.missionChildPassIfDue() // observes mission child sessions; takes no part in the command pass below
@@ -287,8 +295,8 @@ func (h *Host) Tick() error {
 				}
 			}
 			// A message a master sent to a child counts with the check-ins: after CheckinLimit
-			// host-made turns in a row the child waits for a person, and it is only run for a
-			// session that is still a child.
+			// host-made turns in a row the child waits for a person (below a live open-ended run, its
+			// limits instead: checkinLimitOf), and it is only run for a session that is still a child.
 			if strings.HasPrefix(c.TurnID, MasterTurnPrefix) || c.Issuer != "" {
 				if reason := h.masterSendStillAllowed(x); reason != "" {
 					h.recheckFailed(c, reason, k, blocked)
@@ -299,6 +307,17 @@ func (h *Host) Tick() error {
 			// person's own answer is not held back.
 			if answerGated(c.TurnID) {
 				if reason := h.answerStillAllowed(x); reason != "" {
+					h.recheckFailed(c, reason, k, blocked)
+					continue
+				}
+			}
+			// A mission that spent its budget runs only what the person sends: its wrap-up allowance is theirs.
+			if automatic, err := h.Store.AutomaticTurn(c.ProfileID, c.ConversationID, c.TurnID); err != nil || automatic {
+				reason := h.wrapUpKept(c.ProfileID, c.ConversationID)
+				if err != nil {
+					reason = readFailed + "the turn's sender does not read: " + err.Error()
+				}
+				if reason != "" {
 					h.recheckFailed(c, reason, k, blocked)
 					continue
 				}
@@ -737,6 +756,11 @@ func (h *Host) checkinIfDue() {
 // allowed it to be queued: it can have waited, and the settings can have changed.
 // It returns why not, or "".
 func (h *Host) checkinStillAllowed(x Session, now time.Time) string {
+	if boss, isBoss, err := h.Store.bossOf(x.ProfileID, x.ConversationID); err != nil {
+		return readFailed + "whether the session is a boss's does not read: " + err.Error()
+	} else if isBoss {
+		return h.bossWakeStillAllowed(x, boss, now)
+	}
 	kids, err := h.liveChildren(x.ProfileID, x.ConversationID)
 	if err != nil {
 		return readFailed + "the session's children do not read: " + err.Error()
@@ -760,14 +784,17 @@ func (h *Host) checkinStillAllowed(x Session, now time.Time) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its check-ins in a row; it waits for a person"
 	}
 	return ""
 }
 
 // answerStillAllowed re-checks, when an answer note from a master or a default is
-// about to run, that the session has not had CheckinLimit host-made turns in a row.
+// about to run, that the session has not had CheckinLimit host-made turns in a row (checkinLimitOf: below a live
+// open-ended run the run's limits apply instead).
 func (h *Host) answerStillAllowed(x Session) string {
 	settings, err := h.Store.GetSettings(x.ProfileID, x.ConversationID)
 	if err != nil {
@@ -777,7 +804,9 @@ func (h *Host) answerStillAllowed(x Session) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its host-made turns in a row; it waits for a person"
 	}
 	return ""
@@ -785,8 +814,8 @@ func (h *Host) answerStillAllowed(x Session) string {
 
 // masterSendStillAllowed re-checks, when a master's message to a child is about to
 // run, that the session is still a child of a master that has not been stopped
-// and has not had CheckinLimit host-made turns in a row without a person. It
-// returns why not, or "".
+// and has not had CheckinLimit host-made turns in a row without a person (checkinLimitOf: below a live open-ended
+// run the run's limits apply instead). It returns why not, or "".
 func (h *Host) masterSendStillAllowed(x Session) string {
 	if x.Role != "child" || x.Parent == "" {
 		return "the session is no longer a child session"
@@ -799,7 +828,9 @@ func (h *Host) masterSendStillAllowed(x Session) string {
 	if err != nil {
 		return readFailed + "the session's turns do not read: " + err.Error()
 	}
-	if streak >= settings.CheckinLimit {
+	if atLimit, stop := h.Store.streakLimit(x.ProfileID, x.ConversationID, settings, streak); stop != "" {
+		return stop
+	} else if atLimit {
 		return "the session has had its host-made turns in a row; it waits for a person"
 	}
 	return ""
@@ -833,4 +864,30 @@ func (h *Host) issuerStillAllowed(c Command, x Session) (ok bool, hold bool, rea
 		return false, true, "the session's master is paused"
 	}
 	return true, false, ""
+}
+
+// busyChats are the chats whose own turn runs in this host, or did on the pass before: a master's send to one of
+// them waits for work that is going on, so ExpireSendsExcept spares it. The pass before counts because a turn that
+// ended since then frees the chat for the send that waited behind it, which this pass runs. A send the
+// max_concurrent cap holds is not spared: it waits for other chats' turns, and expires as documented.
+func (h *Host) busyChats() [][2]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := map[[2]string]bool{}
+	for k := range h.live {
+		if profile, conv, ok := strings.Cut(k, "\x00"); ok {
+			now[[2]string{profile, conv}] = true
+		}
+	}
+	out := make([][2]string, 0, len(now)+len(h.busyLast))
+	for p := range now {
+		out = append(out, p)
+	}
+	for p := range h.busyLast {
+		if !now[p] {
+			out = append(out, p)
+		}
+	}
+	h.busyLast = now
+	return out
 }

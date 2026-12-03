@@ -48,6 +48,13 @@ const (
 	EventMissionPlan    EventType = "mission.plan"
 	// EventMissionReport is the final report of a finished mission.
 	EventMissionReport EventType = "mission.report"
+
+	// A2UI (docs/plans/a2ui-integration.html): an agent or the host draws an
+	// interactive surface in the chat. One ui.surface event carries one A2UI
+	// v1.0 agent-to-renderer message; clients fold them in seq order per
+	// surface. ui.action records the user pressing one of its buttons.
+	EventUISurface EventType = "ui.surface"
+	EventUIAction  EventType = "ui.action"
 )
 
 // Event is one journaled/emitted line — the outer envelope. Payload is kept
@@ -216,6 +223,20 @@ type UsageUpdatedPayload struct {
 	// because its runtime reports none (#230).
 	CostEstimated bool   `json:"costEstimated,omitempty"`
 	Source        string `json:"source"`
+	// CostWhole: internal/coderspend subtracts no earlier turn from CostUSD although the turn resumed a claude
+	// session: it is the turn's own (monomind's agent-exec-turn-cost), or not confirmed to be the session's total.
+	CostWhole bool `json:"costWhole,omitempty"`
+	// FollowUp is set on the lead's snapshot after a follow-up exec (the compaction): CostUSD is then the turn's
+	// total, and FollowUp what that exec itself reported.
+	FollowUp *FollowUpUsage `json:"followUp,omitempty"`
+}
+
+// FollowUpUsage is a follow-up exec's own report: the session it ran on, that session's cost as the runtime
+// reported it, and its counters. internal/coderspend judges them (#1744).
+type FollowUpUsage struct {
+	SessionID string                     `json:"sessionId"`
+	CostUSD   float64                    `json:"costUsd"`
+	Models    map[string]CoderModelUsage `json:"models,omitempty"`
 }
 
 // NoticeSeverity classifies a notice event for display — a warning/info
@@ -258,6 +279,8 @@ type CoderModelUsage struct {
 	Output        int64 `json:"output"`
 	CacheRead     int64 `json:"cacheRead"`
 	CacheCreation int64 `json:"cacheCreation"`
+	// Partial: the runtime left one of the counters out, so its 0 says nothing.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // ProcessRef is a pid plus what identified that process when recorded.
@@ -491,4 +514,68 @@ type MissionReportPayload struct {
 	Report    string  `json:"report"`
 	// CloseProposed says the mission is ready and waits for the operator to close it.
 	CloseProposed bool `json:"closeProposed"`
+	// Record is the run's record (internal/missionrecord), when it could be read.
+	Record *RunRecord `json:"record,omitempty"`
+}
+
+// RunRecord is one record of a mission or an open-ended run, read from the app's own rows: the task sessions of the
+// run, their tasks and events, and the chat turns and tool events of their conversations. Times are those rows' own,
+// to the second.
+type RunRecord struct {
+	SessionID   int64 `json:"session_id"`
+	GoalReached bool  `json:"goal_reached"`
+	// CostUSD is what the run spent by role: lead, worker, verifier, boss and judge (every key is always there).
+	CostUSD map[string]float64 `json:"cost_usd"`
+	// Turns counts the chat turns of the run's conversations since the run began.
+	Turns int `json:"turns"`
+	// ToolErrors counts the tool calls that failed, by tool name.
+	ToolErrors map[string]int `json:"tool_errors"`
+	// Retries counts the failed verifications that sent a task back to work.
+	Retries int `json:"retries"`
+	// IdleWakes counts the turns during which nothing of the run changed (spend aside).
+	IdleWakes int `json:"idle_wakes"`
+	// LongestStallSeconds is the longest time the run went with no change (spend aside), up to its end or now.
+	LongestStallSeconds int64 `json:"longest_stall_s"`
+}
+
+// UISurfacePayload is ui.surface's payload: one validated A2UI v1.0
+// agent-to-renderer message (createSurface, updateComponents,
+// updateDataModel or deleteSurface). Clients rebuild a surface by applying
+// its messages in seq order, so replay restores it.
+type UISurfacePayload struct {
+	SurfaceID string `json:"surfaceId"`
+	// Provenance is "system" for a surface the host built from a real record
+	// (a HIL item, a mission) and "agent" for one the model authored.
+	Provenance string `json:"provenance"`
+	// AgentID is the dynamic-org worker that authored it; empty for the lead.
+	AgentID string `json:"agentId,omitempty"`
+	// Ref ties a system surface to the record it was built from, such as
+	// {"kind":"hil","id":"482"} or {"kind":"mission","id":"17"}.
+	Ref *UIRef `json:"ref,omitempty"`
+	// Message is the raw A2UI envelope, {"version":"1.0","<kind>":{...}}.
+	Message json.RawMessage `json:"message"`
+}
+
+// UIRef names the record a system surface was built from.
+type UIRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	// Digest is the record's content digest as the surface shows it (approval
+	// cards): a press decides the record only while it still has it.
+	Digest string `json:"digest,omitempty"`
+	// State is "sending" on the note shown while an approved send runs.
+	State string `json:"state,omitempty"`
+}
+
+// UIActionPayload is ui.action's payload: the user pressed a button on a
+// surface. Outcome says what the host did with it: "accepted" (delivered to
+// the agent or run), "rejected" (failed the guard, with Reason) or "stale"
+// (the surface was already closed).
+type UIActionPayload struct {
+	SurfaceID         string         `json:"surfaceId"`
+	Name              string         `json:"name"`
+	SourceComponentID string         `json:"sourceComponentId"`
+	Context           map[string]any `json:"context,omitempty"`
+	Outcome           string         `json:"outcome"`
+	Reason            string         `json:"reason,omitempty"`
 }

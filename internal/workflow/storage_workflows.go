@@ -177,6 +177,9 @@ func (s *SQLiteWorkflowStore) NodeCounts(ctx context.Context, profileID string) 
 // Nodes and Connections are not touched; use SaveWorkflowNodes /
 // SaveWorkflowConnections for that.
 func (s *SQLiteWorkflowStore) UpdateWorkflow(ctx context.Context, w *Workflow) error {
+	if err := RefuseActiveChange(ctx, s.db, w.ID); err != nil {
+		return err
+	}
 	w.UpdatedAt = time.Now().UTC()
 	w.Version++
 
@@ -196,6 +199,9 @@ func (s *SQLiteWorkflowStore) UpdateWorkflow(ctx context.Context, w *Workflow) e
 // DeleteWorkflow removes a workflow and, via ON DELETE CASCADE, all associated
 // nodes, connections, and executions.
 func (s *SQLiteWorkflowStore) DeleteWorkflow(ctx context.Context, id string) error {
+	if err := RefuseDelete(ctx, s.db, id); err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, "DELETE FROM workflows WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("deleting workflow %s: %w", id, err)
@@ -208,7 +214,10 @@ func (s *SQLiteWorkflowStore) DeleteWorkflow(ctx context.Context, id string) err
 		// instead of matching on this exact message text.
 		return fmt.Errorf("%w: %s", ErrWorkflowNotFound, id)
 	}
-	return nil
+	if err := forgetSwitchedOff(ctx, s.db, id); err != nil {
+		return err
+	}
+	return forgetApproved(ctx, s.db, id)
 }
 
 // SetWorkflowActive toggles the is_active flag on a workflow.
@@ -232,6 +241,9 @@ func (s *SQLiteWorkflowStore) SetWorkflowActive(ctx context.Context, id string, 
 // surviving nodes are untouched; connections of deleted nodes cascade via
 // the source/target FKs as before.
 func (s *SQLiteWorkflowStore) SaveWorkflowNodes(ctx context.Context, workflowID string, nodes []WorkflowNode) error {
+	if err := RefuseActiveChange(ctx, s.db, workflowID); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning save-nodes transaction: %w", err)
@@ -309,6 +321,9 @@ func saveNodesTx(ctx context.Context, tx *sql.Tx, workflowID string, nodes []Wor
 // SaveWorkflowConnections replaces all connections for a workflow atomically.
 // Existing connections are deleted and the supplied slice is inserted fresh.
 func (s *SQLiteWorkflowStore) SaveWorkflowConnections(ctx context.Context, workflowID string, conns []WorkflowConnection) error {
+	if err := RefuseActiveChange(ctx, s.db, workflowID); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning save-connections transaction: %w", err)

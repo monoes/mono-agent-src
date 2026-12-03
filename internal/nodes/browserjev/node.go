@@ -24,6 +24,7 @@ import (
 	"github.com/monoes/mono-agent/internal/jevpick"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/nodes"
+	"github.com/monoes/mono-agent/internal/nodes/decisionclient"
 	"github.com/monoes/mono-agent/internal/vault"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -64,6 +65,7 @@ type Node struct {
 	newClient func(ctx context.Context, config map[string]interface{}) (*jev.Client, error)
 	writer    textWriter
 	open      func(ctx context.Context, url string) (driver, func(), error)
+	openTab   openTabFunc
 	sites     siteAsker // "allow this site?" items; nil: the database's
 }
 
@@ -82,6 +84,8 @@ type runConfig struct {
 	failBlocked bool
 	values      []namedValue
 	files       []browserctl.UploadFile // given to the page's file choosers, in order
+	tab         int                     // an open tab to use; 0: a new one on url
+	keepTab     bool                    // leave a tab the run opened open
 }
 
 func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
@@ -91,6 +95,7 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 		maxActions:  num(config, "max_actions", 40),
 		timeout:     time.Duration(num(config, "timeout", 300)) * time.Second,
 		failBlocked: config["fail_on_blocked"] == true,
+		keepTab:     config["keep_tab"] == true,
 	}
 	var err error
 	if cfg.url == "" || cfg.goal == "" {
@@ -108,6 +113,9 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 		}
 	}
 	if cfg.files, err = parseFiles(config); err != nil {
+		return nil, err
+	}
+	if cfg.tab, err = parseTabID(config); err != nil {
 		return nil, err
 	}
 	newClient := n.newClient
@@ -133,7 +141,8 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 	}
 	out := make([]workflow.Item, 0, len(items))
 	for _, item := range items {
-		result, err := n.run(ctx, cfg, client, writer, open)
+		turns, sandbox := monomind.WatchSandbox(ctx)
+		result, err := n.run(turns, cfg, client, writer, open)
 		if err != nil {
 			return nil, fmt.Errorf("browser.jev: %w", err)
 		}
@@ -147,6 +156,11 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 		for k, v := range result {
 			merged[k] = v
 		}
+		// Its own key: an incoming _agent_sandbox is another node's turn.
+		delete(merged, "_text_agent_sandbox")
+		if s := sandbox.Missing(); s != "" {
+			merged["_text_agent_sandbox"] = s
+		}
 		out = append(out, workflow.Item{JSON: merged})
 	}
 	return []workflow.NodeOutput{{Handle: "main", Items: out}}, nil
@@ -154,14 +168,17 @@ func (n *Node) Execute(ctx context.Context, input workflow.NodeInput, config map
 
 // jevClient resolves the key per plan D3 (explicit api_key → the machine-wide
 // key (`jev key set`; an @secret: ref also tries the profile vault) → TYPESAFE_API_KEY; an unresolved @secret: ref is never sent)
-// and records usage under node:browser.jev.
+// and records usage under node:browser.jev. A `provider` other than TypeSafe
+// (or such a default) uses that provider's own key (decisionclient).
 func jevClient(ctx context.Context, config map[string]interface{}) (*jev.Client, error) {
 	profile, perr := vault.ProfileIDFromContext(ctx)
 	if perr != nil {
 		return nil, fmt.Errorf("browser.jev: ran without a profile: %w", perr)
 	}
-	return jevconf.NewClient(ctx, vault.DBFromContext(ctx), profile,
-		str(config, "api_key"), str(config, "model"), jevconf.NodeSurface("browser.jev"))
+	c, _, err := decisionclient.New(ctx, vault.DBFromContext(ctx), profile, decisionclient.Config{
+		Provider: str(config, "provider"), APIKey: str(config, "api_key"), Model: str(config, "model"),
+	}, jevconf.NodeSurface("browser.jev"))
+	return c, err
 }
 
 // run drives one goal to DONE, BLOCKED, or a budget. Decisions are
@@ -194,6 +211,7 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			value string
 		}
 	)
+	var drv driver
 	finish := func(status, reason string) map[string]interface{} {
 		if page == nil {
 			page = &jevpick.PageState{URL: cfg.url}
@@ -212,6 +230,11 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			"elapsed_ms": time.Since(started).Milliseconds(),
 		}
 		gate.output(out)
+		if cfg.tab != 0 || cfg.keepTab {
+			if t, ok := drv.(interface{ TabID() int }); ok {
+				out["tab_id"] = t.TabID()
+			}
+		}
 		return out
 	}
 
@@ -232,12 +255,16 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 	if err := gate.checkPage(ctx, nil, cfg.url); err != nil {
 		return nil, err
 	}
-	drv, closeTab, err := open(ctx, cfg.url)
-	if err != nil {
+	closeTab := func() {} // a tab that was there before the run stays
+	if cfg.tab != 0 {
+		if drv, err = n.takeTab(ctx, cfg, gate); err != nil {
+			return nil, err
+		}
+	} else if drv, closeTab, err = open(ctx, cfg.url); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if !gate.keepTab() {
+		if !gate.keepTab() && !cfg.keepTab {
 			closeTab()
 		}
 	}()
@@ -349,10 +376,34 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 			recorded = text
 		}
 
+		performed := false // made by the gate, once a person approved it
+		if gate.guards(page.URL) {
+			// No line break reaches the page, where it could send, and no choice
+			// a click would be held for is made without a person.
+			if browserctl.HasLineBreak(text) {
+				text, recorded = browserctl.OneLine(text), browserctl.OneLine(recorded)
+			}
+			if why := heldChoice(a); why != "" {
+				return finish("blocked", why), nil
+			}
+			done, end, err := gate.holdClick(ctx, drv, page, a)
+			switch {
+			case errors.Is(err, jevpick.ErrStale):
+				if page, err = observe(); err != nil {
+					return nil, err
+				}
+				continue
+			case err != nil:
+				return nil, err
+			case end != nil:
+				return finish(end.status, end.reason), nil
+			}
+			performed = done
+		}
 		if err := gate.beforeAct(ctx, page.URL); err != nil {
 			return nil, err
 		}
-		armed := chooser != nil && a.Kind == "click" && len(files) > 0
+		armed := !performed && chooser != nil && a.Kind == "click" && len(files) > 0
 		if armed {
 			if err := chooser.ArmFileChooser(); errors.Is(err, jevpick.ErrStale) {
 				if page, err = observe(); err != nil {
@@ -363,13 +414,15 @@ func (n *Node) run(ctx context.Context, cfg runConfig, client *jev.Client, write
 				return nil, err
 			}
 		}
-		if err := drv.Act(ctx, page, a, text); errors.Is(err, jevpick.ErrStale) {
-			if page, err = observe(); err != nil {
+		if !performed {
+			if err := drv.Act(ctx, page, a, text); errors.Is(err, jevpick.ErrStale) {
+				if page, err = observe(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if err != nil {
 				return nil, err
 			}
-			continue
-		} else if err != nil {
-			return nil, err
 		}
 		textCache.key = nil
 		// Record the execution before observing: a navigation during the

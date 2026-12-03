@@ -181,12 +181,15 @@ func (j *turnJournal) tick() {
 	}
 }
 
-func (j *turnJournal) usageLocked(source string) {
+func (j *turnJournal) usageLocked(source string) { j.journalUsageLocked(source, nil) }
+
+// journalUsageLocked journals the turn's usage so far; followUp is set after a follow-up exec (addUsage).
+func (j *turnJournal) journalUsageLocked(source string, followUp *chatevents.FollowUpUsage) {
 	r := &j.usage
 	if !r.HasInputTokens && !r.HasOutputTokens && !r.HasCostUSD {
 		return
 	}
-	p := chatevents.UsageUpdatedPayload{Source: source}
+	p := chatevents.UsageUpdatedPayload{Source: source, FollowUp: followUp, CostWhole: r.CostWhole}
 	if r.HasInputTokens {
 		v := r.InputTokens
 		p.InputTokens = &v
@@ -251,7 +254,7 @@ func (j *turnJournal) handle(ev monomind.Event) {
 		}
 		// The badge the app shows on the turn; message is the status key.
 		if ev.SandboxStatus != "" {
-			_ = j.appendLocked(chatevents.EventNotice, chatevents.NoticePayload{Code: noticeAgentSandbox, Message: ev.SandboxStatus, Severity: chatevents.SeverityInfo})
+			_ = j.appendLocked(chatevents.EventNotice, chatevents.NoticePayload{Code: noticeAgentSandbox, Message: ev.SandboxStatus, Severity: sandboxSeverity(ev.SandboxStatus)})
 			if detail := sandboxDetail(ev); detail != "" {
 				_ = j.appendLocked(chatevents.EventNotice, chatevents.NoticePayload{Code: noticeAgentSandboxDetail, Message: detail, Severity: chatevents.SeverityInfo})
 			}
@@ -396,6 +399,16 @@ func (j *turnJournal) fail(err error) {
 		code = monomind.AgentNotSetupCode
 	}
 	j.finishCode(false, &monomind.TurnResult{Err: &monomind.ProtocolError{Code: monomind.ErrRunnerError, Message: err.Error()}}, code)
+}
+
+// failOrStop is fail for an error that ended the turn's start-up: when the turn's context was cancelled (a stop
+// landed during the handshake or any other start-up step), the turn ends cancelled/stopped, not as a runner error.
+func (j *turnJournal) failOrStop(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		j.finishCode(true, nil, "")
+		return
+	}
+	j.fail(err)
 }
 
 // sandboxDetail is the extra line a start event's sandbox verdict carries:

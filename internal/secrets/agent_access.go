@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/monoes/mono-agent/internal/credhttp"
 )
 
 // Agent access to a profile's vault. By default a run of a workflow the
@@ -73,10 +75,10 @@ func (g *AccessGrant) allowsHost(rawURL string) bool {
 	return false
 }
 
-// HostOf is the lowercase hostname (no port, no userinfo) of a URL or a
-// bare host, "" when it names none.
+// HostOf is the hostname (no port, no userinfo), its ASCII letters
+// lowercased, of a URL or a bare host, "" when it names none.
 func HostOf(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.Trim(raw, " \t\r\n")
 	if raw == "" {
 		return ""
 	}
@@ -87,7 +89,7 @@ func HostOf(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return strings.TrimSuffix(credhttp.LowerHost(u.Hostname()), ".")
 }
 
 // AllowResolving clears RefuseResolving's mark on ctx for a run under the
@@ -467,10 +469,14 @@ func GetAgentAccess(ctx context.Context, db *sql.DB, profileID string) (*AccessG
 	g := &AccessGrant{Level: level, AnyHost: !anyHost.Valid || anyHost.Int64 != 0}
 	g.EnabledAt, _ = parseTime(enabled.String)
 	if names.Valid && names.String != "" {
-		_ = json.Unmarshal([]byte(names.String), &g.Secrets)
+		if err := json.Unmarshal([]byte(names.String), &g.Secrets); err != nil {
+			return nil, fmt.Errorf("unreadable agent access secret list: %w", err)
+		}
 	}
 	if hosts.Valid && hosts.String != "" {
-		_ = json.Unmarshal([]byte(hosts.String), &g.Hosts)
+		if err := json.Unmarshal([]byte(hosts.String), &g.Hosts); err != nil {
+			return nil, fmt.Errorf("unreadable agent access host list: %w", err)
+		}
 	}
 	if expires.Valid && expires.String != "" {
 		t, perr := parseTime(expires.String)

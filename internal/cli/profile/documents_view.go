@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/captureindex"
 	"github.com/monoes/mono-agent/internal/capturesummary"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -108,6 +109,7 @@ type captureSummaryStatus struct {
 	Runtime    string `json:"runtime"`
 	Error      string `json:"error"`
 	FinishedAt string `json:"finished_at"`
+	Sandbox    string `json:"sandbox,omitempty"` // set when the summary's turn ran without a sandbox
 }
 
 const (
@@ -119,19 +121,50 @@ const (
 )
 
 func (deps Deps) newProfileDocumentsCaptureCmd() *cobra.Command {
-	return &cobra.Command{
+	var part string
+	var offset, limit int
+	cmd := &cobra.Command{
 		Use:   "capture <id>",
 		Short: "Show a browser capture's parts: readable text, screenshot, summary, transcript",
 		Long: "Shows a capture's parts. The text can be long: to find something in it run `profile search-knowledge \"<query>\"` first,\n" +
-			"or read the text in sections instead of cutting it off.",
+			"or read it in sections: --part readable|summary|transcript with --offset and --limit (in characters; next_offset\n" +
+			"says where the rest starts). --part meta lists the parts and their sizes and --part screenshot gives the image's\n" +
+			"file path. Without --part the JSON holds every part, the screenshot inlined.",
+		Example: `  monoagentcli profile documents capture doc-004 --part meta --json
+  monoagentcli profile documents capture doc-004 --part readable --limit 8000 --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if part == "" && (cmd.Flags().Changed("offset") || cmd.Flags().Changed("limit")) {
+				part = captureindex.PartReadable
+			}
+			switch part {
+			case "", captureindex.PartReadable, captureindex.PartSummary, captureindex.PartTranscript, captureindex.PartMeta, captureindex.PartScreenshot:
+			default:
+				return deps.InvalidInput("--part %q must be readable, summary, transcript, meta or screenshot", part)
+			}
+			if offset < 0 || limit < 0 {
+				return deps.InvalidInput("--offset and --limit cannot be negative")
+			}
 			d, err := deps.getProfileDocument(cmd, args[0])
 			if err != nil {
 				return err
 			}
 			if d.CaptureDir == "" {
 				return deps.InvalidInput("document %q is not a browser capture", args[0])
+			}
+			if part != "" {
+				p, err := captureindex.ReadCapturePart(d.CaptureDir, part, offset, limit)
+				if err != nil {
+					return err
+				}
+				if deps.JSONOutput() || p.Section == nil {
+					return json.NewEncoder(cmd.OutOrStdout()).Encode(p)
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), p.Text)
+				if p.NextOffset > 0 {
+					fmt.Fprintf(cmd.ErrOrStderr(), "%d of %d characters from %d; the rest starts at --offset %d\n", p.NextOffset-p.Offset, p.Total, p.Offset, p.NextOffset)
+				}
+				return nil
 			}
 			v, err := readCaptureView(d.CaptureDir)
 			if err != nil {
@@ -144,6 +177,10 @@ func (deps Deps) newProfileDocumentsCaptureCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&part, "part", "", "Only this part: readable, summary, transcript, meta or screenshot")
+	cmd.Flags().IntVar(&offset, "offset", 0, "Start this many characters into the part (implies --part readable)")
+	cmd.Flags().IntVar(&limit, "limit", 0, "At most this many characters (0: the rest of the part)")
+	return cmd
 }
 
 // readCaptureView reads one capture envelope. Missing parts are left empty
@@ -174,6 +211,7 @@ func readCaptureView(dir string) (*captureView, error) {
 	if st, err := capturesummary.ReadStatus(dir); err == nil {
 		v.SummaryStatus = &captureSummaryStatus{
 			Status: capturesummary.StateOf(dir, time.Now()), Runtime: st.Runtime, Error: st.Error, FinishedAt: st.FinishedAt,
+			Sandbox: st.Sandbox,
 		}
 	} else if v.Summary != "" {
 		v.SummaryStatus = &captureSummaryStatus{Status: capturesummary.StateDone}

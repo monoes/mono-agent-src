@@ -13,6 +13,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // The finish verbs against the real store, the real witness (sequencer), real token revocation and a fake kernel. The
@@ -275,4 +276,50 @@ func TestFinishVerbsAreOperatorOnlyAndOffWithoutTheMode(t *testing.T) {
 	if n := count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind LIKE 'finish.%'`); n != 0 {
 		t.Fatalf("%d finish rows written by refused callers", n)
 	}
+}
+
+// Only the run's own person items hold its finish: one of another chat of the profile does not, one of a session below
+// the boss (a task session or a coder child of it) does.
+func TestBeginCountsOnlyThePersonItemsOfTheRunsOwnSessions(t *testing.T) {
+	item := func(t *testing.T, r *finRig, id int, conv string) {
+		t.Helper()
+		if _, err := r.w.DB.Exec(`INSERT INTO coder_session_questions (id, profile_id, conversation_id, class, status, created_at) VALUES (?,'p1',?,'risky_action','open','2026-01-01')`, id, conv); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.w.DB.Exec(`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at) VALUES ('p1',?,'parked_question',?,'2026-01-01')`, conv, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func(t *testing.T) (*finRig, int64) {
+		r := newFinRig(t, finishCharterJSON)
+		top := r.topLead(t, "conv-boss")
+		if _, err := tasks.NewStore(r.w.DB).CreateSession(bg, "p1", tasks.SessionInput{Title: "kid", Goal: "g", ParentSessionID: top, ConversationID: "conv-kid",
+			Kind: tasks.SessionKindDirection, BudgetUSD: 1, MaxTasks: 1}, tasks.Actor{Kind: tasks.Human, Name: "operator"}); err != nil {
+			t.Fatal(err)
+		}
+		r.start(t)
+		if err := r.boss(t, top); err != nil {
+			t.Fatal(err)
+		}
+		return r, top
+	}
+	for _, conv := range []string{"conv-kid", "conv-coder-kid"} {
+		t.Run(conv, func(t *testing.T) {
+			r, _ := setup(t)
+			if _, err := r.w.DB.Exec(`INSERT INTO coder_sessions (profile_id, conversation_id, state, role, parent_conversation_id, created_at, updated_at) VALUES ('p1','conv-coder-kid','idle','child','conv-kid','x','x')`); err != nil {
+				t.Fatal(err)
+			}
+			item(t, r, 1, conv)
+			if rep, err := r.fe.FinishBegin(bg); err != nil || rep.Accepted || !strings.Contains(rep.Refused, "person item") {
+				t.Fatalf("an item of the run's tree did not hold the finish: %+v %v", rep, err)
+			}
+		})
+	}
+	t.Run("another chat", func(t *testing.T) {
+		r, _ := setup(t)
+		item(t, r, 1, "conv-elsewhere")
+		if rep, err := r.fe.FinishBegin(bg); err != nil || !rep.Accepted {
+			t.Fatalf("an item of another chat held the finish: %+v %v", rep, err)
+		}
+	})
 }

@@ -1,0 +1,17 @@
+{
+  "held": [
+    "Submit", "SEND", "post", "Publish now", "pay", "Buy", "confirm", "Order", "sign up", "SignUp", "apply", "Sign-up", "sign_up",
+    "Signed up", "signing up", "signups",
+    "Published", "publishing", "Publishes", "Sent", "sending", "sends", "Posted", "posting", "posts", "Submitted", "submitting",
+    "Paid", "paying", "bought", "confirmed", "orders", "ordered", "Applied", "applies", "Resend", "reposted", "Unpublish",
+    "send_now", "publish_now", "state_published", "SEND_NOW", "send-now", "send.now", "send2", "2send", "publishNow", "sendNow",
+    "rePublish", "SENDNow", "sendNOW", "BuyNow", "x_post_id", "re-send", "State → Publish → live", "Pub\u00adlish", "se\u200bnd",
+    "sendé",
+    "Publish\u200bnow", "Send\u00adnow", "Buy\u2060now"
+  ],
+  "free": [
+    "", "Draft", "Publisher", "Archive", "payment", "Payments", "Postcode", "postal", "Sender", "sendgrid", "Ordinary", "border",
+    "sign in", "signature", "design up", "upload", "Application", "apple", "Buyer", "confirmation", "submission", "disorder",
+    "Everyone", "Save", "Keep"
+  ]
+}

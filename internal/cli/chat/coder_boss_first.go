@@ -16,16 +16,15 @@ import (
 // afterFirstTurnCheck is a seam for tests: it runs between the look at the boss's turns and the insert that holds the same bound.
 var afterFirstTurnCheck = func() {}
 
-// bossRole is the boss's division of labour. The mission prompt it also carries lets a lead "plan and run its tasks yourself" when
-// one plan can carry the goal; for the boss of an open-ended run that is wrong, so the role overrides it: the boss directs,
-// planners plan, doers do.
+// bossRole is the boss's division of labour: the boss directs, planners plan, doers do. Its first turn's text carries it, and
+// its turns carry it in their system prompt (bossSystemPrompt) in place of the mission prompt.
 const bossRole = "YOUR ROLE: you direct; you do not do the work. Do not edit or write files, run build, test or project commands, or carry out any task of the goal yourself, " +
-	"and do not plan the tasks yourself: the mission prompt's shortcut of planning and running one plan of tasks yourself does NOT apply to you. " +
+	"and do not plan the tasks yourself. " +
 	"Use every phase of the mission: UNDERSTAND the goal and the charter, then start planners (mission_session_spawn, kind direction, or kind research for reading only) to plan, " +
 	"and let the planner's own lead spawn the doers that carry the tasks out and the verifiers that check them. " +
 	"Your own actions are to spawn and stop sessions, read their reports as data, answer asks, approve plans and grant budget through your boss tools inside the charter, " +
 	"re-evaluate when a direction finishes or stalls, and finish through the boss finish tools. " +
-	"Record each line of work as a strategy direction with session_boss_strategy_propose (title, rationale, criteria ids) BEFORE you spawn a planner for it, and report it with session_boss_strategy_report (state stalled or finished) when it stalls or ends; `doomsday strategy directions` and `doomsday strategy epochs` are the strategy view. If you catch yourself about to change a file or run the work, spawn a session for it instead.\n\n"
+	"Record each line of work as a strategy direction with session_boss_strategy_propose (title, rationale, criteria ids) BEFORE you spawn a planner for it, and report it with session_boss_strategy_report (state stalled or finished) when it stalls or ends; `doomsday strategy directions` and `doomsday strategy epochs` are the strategy view. If a session below you keeps failing because its model is not capable of the task, change that session's model with session_boss_set_model (a working roster model of the same runtime, with your reason; never your own session). If you catch yourself about to change a file or run the work, spawn a session for it instead.\n\n"
 
 // BossFirstTurn is what the boss is told in its first turn: the run it leads, the charter that bounds it and its goal.
 type BossFirstTurn struct {
@@ -93,7 +92,7 @@ func QueueBossFirstTurn(cfg *Deps, bossConversation string, in BossFirstTurn) (c
 	}
 	afterFirstTurnCheck()
 	// nothing may be waiting: the insert holds that bound (a concurrent caller cannot queue a second one)
-	c, _, err := enqueueBounded(cfg, coderhost.Command{ProfileID: profileID, ConversationID: bossConversation, Kind: coderhost.KindSend,
+	c, _, err := queueBossTurn(cfg, profileID, coderhost.Command{ProfileID: profileID, ConversationID: bossConversation, Kind: coderhost.KindSend,
 		TurnID: "t-" + uuid.NewString(), Message: BossFirstTurnText(in)}, coderhost.SendBounds{MaxPending: 1, NoTurnYet: true})
 	if errors.Is(err, coderhost.ErrTooManyWaiting) || errors.Is(err, coderhost.ErrTurnExists) {
 		return c, clicore.InvalidInput("a message already waits for the boss, or it already had its first turn: nothing was queued")

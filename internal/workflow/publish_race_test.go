@@ -30,16 +30,23 @@ var helperActions = map[string]func(ctx context.Context, h *HybridWorkflowStore,
 		nodes[1].Config = map[string]interface{}{"k": "from-node-set-" + os.Getenv("WF_HELPER_VALUE")}
 		return h.SaveWorkflowNodes(ctx, "wf-c", nodes)
 	},
+	// The operator's node edit: the only kind an active workflow takes.
+	"node-set-operator": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
+		nodes := append([]WorkflowNode(nil), cur.Nodes...)
+		nodes[1].Config = map[string]interface{}{"k": "from-node-set-" + os.Getenv("WF_HELPER_VALUE")}
+		return h.SaveWorkflowNodes(WithApproval(ctx), "wf-c", nodes)
+	},
 	"connections": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
 		return h.SaveWorkflowConnections(ctx, "wf-c", nil)
 	},
 	"toggle": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
 		round, _ := strconv.Atoi(os.Getenv("WF_HELPER_VALUE"))
-		// Activation needs the operator's approval, and the concurrent node edit revokes the earlier one.
+		// Activation needs the operator's approval.
 		return h.SetWorkflowActive(WithApproval(ctx), "wf-c", round%2 == 0)
 	},
 	"delete": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
-		return h.DeleteWorkflow(ctx, "wf-c")
+		// An approved workflow is the operator's to delete.
+		return h.DeleteWorkflow(WithApproval(ctx), "wf-c")
 	},
 	"update": func(ctx context.Context, h *HybridWorkflowStore, cur *Workflow) error {
 		cur.Description = "updated-" + os.Getenv("WF_HELPER_VALUE")
@@ -150,12 +157,12 @@ func TestCrashKilledNodeSetAfterRenameIsRolledBack(t *testing.T) {
 	}
 }
 
-// A toggle and a node edit from two processes both land: neither reads the file outside the lock
+// A toggle and the operator's node edit from two processes both land: neither reads the file outside the lock
 // and writes it back over the other.
 func TestRaceToggleAgainstNodeSet(t *testing.T) {
 	r := newCrashRig(t)
 	for i := 0; i < 8; i++ {
-		if w := r.race(t, i, "node-set", "toggle"); w != 2 {
+		if w := r.race(t, i, "node-set-operator", "toggle"); w != 2 {
 			t.Fatalf("round %d: %d writers won", i, w)
 		}
 		r.assertConsistent(t)

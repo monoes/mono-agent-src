@@ -63,7 +63,6 @@ export function AddOrgSection(arg1:string,arg2:string,arg3:string):Promise<strin
 
 export function AddDocumentTag(arg1:string,arg2:string):Promise<main.TagInfo>;
 
-export function AddPersonMessage(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string):Promise<void>;
 
 export function AddPersonStatus(arg1:string,arg2:string):Promise<main.PersonStatusUpdate>;
 
@@ -105,7 +104,7 @@ export function ApplyToApplication(arg1:string,arg2:Record<string, any>,arg3:Rec
 
 export function ApproveHIL(arg1:string,arg2:string):Promise<void>;
 
-export function ApproveOrgAction(arg1:string,arg2:string,arg3:string):Promise<string>;
+export function ApproveOrgAction(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
 export function ApprovePendingPerson(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
@@ -113,7 +112,6 @@ export function AssignBrowser(arg1:string,arg2:string):Promise<main.AssignReport
 
 export function AssignOrgRole(arg1:string,arg2:string,arg3:string):Promise<string>;
 
-export function BindBrowser(arg1:string,arg2:string):Promise<main.BrowserRow>;
 
 export function BrowserPermissions():Promise<string>;
 
@@ -124,6 +122,8 @@ export function CancelPlatformOAuth(arg1:string):Promise<string>;
 export function CancelAITask(arg1:string):Promise<main.AITask>;
 
 export function CancelWorkflow(arg1:string):Promise<void>;
+
+export function ChatSpendCap(arg1:string):Promise<string>;
 
 export function CheckForUpdate():Promise<main.UpdateInfo>;
 
@@ -149,7 +149,7 @@ export function CoderDisable():Promise<string>;
 
 export function CoderEnable():Promise<string>;
 
-export function CoderSet(arg1:string,arg2:number,arg3:string,arg4:number,arg5:string):Promise<string>;
+export function CoderSet(arg1:string,arg2:number,arg3:string,arg4:number,arg5:string,arg6:string):Promise<string>;
 
 export function CoderSetAppAccess(arg1:boolean):Promise<string>;
 
@@ -166,6 +166,8 @@ export function CoderStatus():Promise<string>;
 export function CoderStopBackground(arg1:string,arg2:string):Promise<string>;
 
 export function CoderConfirmMission(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function CoderFolderAdded(arg1:string):Promise<string>;
 
 export function CoderWorkspaceDefault(arg1:string):Promise<string>;
 
@@ -229,7 +231,7 @@ export function DeleteVaultImage(arg1:string):Promise<void>;
 
 export function DeleteWorkflow(arg1:string):Promise<void>;
 
-export function DenyOrgAction(arg1:string,arg2:string,arg3:string):Promise<string>;
+export function DenyOrgAction(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
 export function DetectChromiumBrowsers():Promise<Array<chromium.Browser>>;
 
@@ -259,7 +261,6 @@ export function EnableAutomation(arg1:string):Promise<string>;
 
 export function EvaluateApplication(arg1:string,arg2:string):Promise<main.FitVerdictInfo>;
 
-export function EvaluatePendingApplications(arg1:string,arg2:number):Promise<main.EvaluateBatchResult>;
 
 export function ExportAction(arg1:string,arg2:string):Promise<string>;
 
@@ -269,7 +270,6 @@ export function ExportData():Promise<main.ExportResult>;
 
 export function ExportVaultAll():Promise<main.VaultExportResult>;
 
-export function ExportWorkflow(arg1:string):Promise<string>;
 
 export function GateApproveOrgAction(arg1:string,arg2:string,arg3:string):Promise<string>;
 
@@ -284,6 +284,8 @@ export function GetActiveProfile():Promise<main.ProfileInfo>;
 export function GetAgentRuntimeModels(arg1:string,arg2:string):Promise<string>;
 
 export function GetAllPersonMessages(arg1:number):Promise<Array<main.PersonMessageWithPerson>>;
+
+export function GetAllPersonMessagesFiltered(arg1:number,arg2:string,arg3:string,arg4:boolean):Promise<Array<main.PersonMessageWithPerson>>;
 
 export function GetAllProfilesRecentExecutions(arg1:number):Promise<Array<main.WorkflowExecutionSummary>>;
 
@@ -303,9 +305,15 @@ export function GetChatConversationRecord(arg1:string):Promise<main.ChatConversa
 
 export function GetChatEvents(arg1:string,arg2:string,arg3:number,arg4:number):Promise<string>;
 
+export function ChatUIAction(arg1:string,arg2:string):Promise<string>;
+
+export function ChatUISyncHIL(arg1:string):Promise<string>;
+
 export function GetChatMissionToggle(arg1:string):Promise<string>;
 
 export function GetChatModeOptions(arg1:string):Promise<string>;
+
+export function GetChatCardTurns(arg1:string,arg2:Array<string>):Promise<string>;
 
 export function GetChatTurns(arg1:string,arg2:string,arg3:number):Promise<string>;
 
@@ -462,6 +470,10 @@ export function HILAttachment(arg1:string,arg2:number):Promise<string>;
 
 export function HILList():Promise<string>;
 
+export function HILOrgPendingAll():Promise<string>;
+
+export function HILPendingAll():Promise<string>;
+
 export function HILResolve(arg1:string,arg2:boolean,arg3:string,arg4:string):Promise<string>;
 
 export function HasGeneratedDocuments(arg1:string):Promise<boolean>;
@@ -490,7 +502,6 @@ export function HilSendShow(arg1:string):Promise<string>;
 
 export function ImportVaultAll(arg1:string,arg2:string):Promise<main.VaultImportResult>;
 
-export function ImportWorkflow(arg1:string):Promise<main.WorkflowImportResult>;
 
 export function ImportWorkflowFull(arg1:string,arg2:string):Promise<string>;
 
@@ -510,7 +521,15 @@ export function IsMonomindInitialized():Promise<boolean>;
 
 export function IsReady():Promise<boolean>;
 
+export function JevAddProvider(arg1:main.JevAddProviderRequest):Promise<main.JevProviderInfo>;
+
+export function JevProbeProvider(arg1:string):Promise<main.JevProbeResult>;
+
+export function JevProviders():Promise<main.JevProviderList>;
+
 export function JevRemoveKey():Promise<main.JevKeyRemoveResult>;
+
+export function JevRemoveProvider(arg1:string):Promise<main.JevRemoveProviderResult>;
 
 export function JevSetKey(arg1:string):Promise<main.JevKeySetResult>;
 
@@ -521,6 +540,8 @@ export function JevStatus():Promise<main.JevStatusInfo>;
 export function JevTestKey():Promise<main.JevKeyTestResult>;
 
 export function JevUsage(arg1:string):Promise<main.JevUsageReport>;
+
+export function JevUseProvider(arg1:string,arg2:string):Promise<main.JevUseResult>;
 
 export function KeyringClearPassphrase():Promise<main.KeyringPassphraseResult>;
 
@@ -560,7 +581,6 @@ export function ListChatConversations(arg1:string,arg2:number):Promise<string>;
 
 export function ListConnections(arg1:string):Promise<Array<connections.SafeConnection>>;
 
-export function ListCredentialsForNode(arg1:string):Promise<Array<main.CredentialOption>>;
 
 export function ListExcludedDocuments():Promise<Array<main.ExcludedDocument>>;
 
@@ -577,6 +597,8 @@ export function ListOrgDecisionLog(arg1:string,arg2:string):Promise<string>;
 export function ListOrgDesigns():Promise<string>;
 
 export function ListOrgGrants(arg1:string):Promise<string>;
+
+export function ListOrgPending():Promise<string>;
 
 export function ListOrgQueuedMessages(arg1:string):Promise<string>;
 
@@ -776,7 +798,6 @@ export function ScanAgentRuntimes():Promise<string>;
 
 export function SearchProfileKnowledge(arg1:string):Promise<Array<main.KnowledgeSearchResult>>;
 
-export function SearchVaultImages(arg1:string):Promise<Array<Record<string, any>>>;
 
 export function SendApplication(arg1:string,arg2:string):Promise<void>;
 
@@ -863,7 +884,6 @@ export function StreamOrgEvents(arg1:string,arg2:string):Promise<string>;
 
 export function SwitchProfile(arg1:string):Promise<void>;
 
-export function TagApplication(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function TaskAdd(arg1:string):Promise<string>;
 

@@ -1,6 +1,8 @@
 package workflowrun
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/cli/clicore"
+	"github.com/monoes/mono-agent/internal/cli/opgate"
 	"github.com/monoes/mono-agent/internal/evaluation"
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -67,7 +71,7 @@ func (d Deps) newEvaluateCmd() *cobra.Command {
 					fmt.Fprintf(os.Stdout, "case %d (row %s): %s%s\n", c.Position+1, caseRow(c), c.Status, caseDetail(c))
 				}
 			}
-			run, err := evaluation.Execute(ctx, db.DB, d.ProfileID(), engine, workflowID, opts)
+			run, err := evaluation.Execute(ctx, db.DB, d.ProfileID(), d.evaluationEngine(ctx, db.DB, engine), workflowID, opts)
 			if err != nil {
 				return workflowNotFound(err, workflowID)
 			}
@@ -90,6 +94,35 @@ func (d Deps) newEvaluateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&dataset, "dataset", "", "Read the rows from this data table (name or id) instead of the trigger's dataset")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "Maximum time to wait for each case's execution")
 	return cmd
+}
+
+// evaluationEngine is the engine an evaluation runs with. The evaluation cancels a case that paused
+// for a person or ran too long; when the caller is not the user, a case waiting on a review only the
+// user decides is left as it is, so the cancel does not reject it.
+func (d Deps) evaluationEngine(ctx context.Context, db *sql.DB, engine evaluation.Engine) evaluation.Engine {
+	if opgate.Refusal() == "" {
+		return engine
+	}
+	return agentEvaluation{Engine: engine, ctx: context.WithoutCancel(ctx), db: db, profile: d.ProfileID()}
+}
+
+type agentEvaluation struct {
+	evaluation.Engine
+	ctx     context.Context
+	db      *sql.DB
+	profile string
+}
+
+func (a agentEvaluation) CancelExecution(id string) {
+	err := reviewsNotTheCallers(a.ctx, a.db, a.profile, id, func(ctx context.Context, itemID string) error {
+		return operator.ItemRefusal(ctx, a.db, a.profile, itemID)
+	})
+	if err != nil {
+		// Also when the reviews could not be read: the run stays as it is.
+		fmt.Fprintf(os.Stderr, "Execution %s left as it is: %v\n", id, err)
+		return
+	}
+	a.Engine.CancelExecution(id)
 }
 
 // runFailure is the error a run ends the command with: one that could not

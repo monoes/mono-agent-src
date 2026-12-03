@@ -279,8 +279,9 @@ func (s *Store) mayHaveChildren(c Caller) (Settings, error) {
 	}
 	lvl, ok := s.level(c.ProfileID, c.ConversationID)
 	ceiling := s.depthCeiling(c.ProfileID, c.ConversationID)
-	if !ok || lvl+1 > ps.MaxDepth || lvl+1 > ceiling {
-		return Settings{}, fmt.Errorf("%w (%w): depth %d would pass max_depth %d; run this work here with workers of this turn instead of a session of its own", ErrLimit, ErrAtWorkingDepth, lvl+1, min(ps.MaxDepth, ceiling))
+	limit := s.effectiveMaxDepth(c.ProfileID, c.ConversationID, ps.MaxDepth) // the lowest max_depth up the chain bounds the subtree
+	if !ok || lvl+1 > limit || lvl+1 > ceiling {
+		return Settings{}, fmt.Errorf("%w (%w): depth %d would pass max_depth %d; run this work here with workers of this turn instead of a session of its own", ErrLimit, ErrAtWorkingDepth, lvl+1, min(limit, ceiling))
 	}
 	return ps, nil
 }
@@ -307,6 +308,11 @@ type spawnHooks struct {
 	admit func(q querier, usd float64, written bool) (string, error)
 
 	ticketed bool // the spawn already holds its dispatch ticket (doomsday_ticket.go)
+
+	// dynamicOrg makes the child's conversation a dynamic org in the transaction that creates it: a direction a lead spawns
+	// plans, runs workers and spawns in its own turns, and those tools come only with a dynamic org. The host sets it, so the
+	// operator's switch for a chat a person opens is not asked.
+	dynamicOrg bool
 }
 
 // spawnWith is Spawn with hooks; every limit of Spawn applies to every caller.
@@ -369,7 +375,14 @@ func (s *Store) spawnWith(c Caller, req SpawnRequest, hk spawnHooks) (Spawned, e
 	if err := s.takeSpawnSlot(c.ProfileID, c.ConversationID); err != nil {
 		return Spawned{}, err
 	}
-	conv, err := store.CreateConversationAccess(c.ProfileID, pconv.Backend, pconv.WorkflowContext, runtimeID, providerID, model, access, cwd, pconv.Effort)
+	var inTx func(ctx context.Context, conn *sql.Conn, conversationID string) error
+	if hk.dynamicOrg {
+		inTx = func(ctx context.Context, conn *sql.Conn, conversationID string) error {
+			_, err := conn.ExecContext(ctx, `UPDATE ai_chat_conversations SET org_mode = ? WHERE id = ? AND profile_id = ?`, ai.OrgModeDynamic, conversationID, c.ProfileID)
+			return err
+		}
+	}
+	conv, err := store.CreateConversationAccessIn(c.ProfileID, pconv.Backend, pconv.WorkflowContext, runtimeID, providerID, model, access, cwd, pconv.Effort, inTx)
 	if err != nil {
 		return Spawned{}, err
 	}
@@ -413,6 +426,7 @@ func (s *Store) spawnWith(c Caller, req SpawnRequest, hk spawnHooks) (Spawned, e
 		undo()
 		return Spawned{}, fmt.Errorf("%w: the budget is more than the master has left (%w)", ErrLimit, err)
 	}
+	ps.MaxDepth = s.effectiveMaxDepth(c.ProfileID, c.ConversationID, ps.MaxDepth) // the child starts at the chain's minimum
 	cs := childSettings(ps, childLevel, s.depthCeiling(c.ProfileID, c.ConversationID))
 	// The child's starting settings replace its document, but not the operator's Mission toggle, which a
 	// writer that got to the child since SetRole (the child is already in its master's tree) may have set.

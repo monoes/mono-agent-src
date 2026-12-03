@@ -110,6 +110,14 @@ type Event struct {
 	SandboxFields
 	SubagentFields
 	ResultFields
+	CostFields
+}
+
+// CostFields are set by Exec, not by monomind, on the events of a resumed claude turn.
+type CostFields struct {
+	// CostWhole: nothing is to be subtracted from cost_usd. It is the turn's own (CapAgentExecTurnCost), or Exec
+	// could not confirm that it is the session's running total.
+	CostWhole bool `json:"cost_whole,omitempty"`
 }
 
 // ResultFields are a `result` event's visibility fields (protocol rev 30,
@@ -131,12 +139,41 @@ type ResultFields struct {
 	AgentLaunches *AgentLaunches `json:"agent_launches,omitempty"`
 }
 
-// ModelUsage is one model's token usage in ResultFields.ModelUsage.
+// ModelUsage is one model's token usage in ResultFields.ModelUsage. On the claude runtime these are the runtime
+// session's running counters, as its cost_usd is (a resume that restored the total carries both over), unless the
+// turn's cost is its own (monomind's CapAgentExecTurnCost): then they are this turn's.
 type ModelUsage struct {
 	Input         int64 `json:"input"`
 	Output        int64 `json:"output"`
 	CacheRead     int64 `json:"cache_read"`
 	CacheCreation int64 `json:"cache_creation"`
+	// Partial: one of the four counters was not reported, so its 0 says nothing.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// UnmarshalJSON records in Partial whether every counter was present.
+func (m *ModelUsage) UnmarshalJSON(data []byte) error {
+	var w struct {
+		Input         *int64 `json:"input"`
+		Output        *int64 `json:"output"`
+		CacheRead     *int64 `json:"cache_read"`
+		CacheCreation *int64 `json:"cache_creation"`
+		Partial       bool   `json:"partial"`
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*m = ModelUsage{Partial: w.Partial}
+	for _, c := range []struct{ from, to *int64 }{
+		{w.Input, &m.Input}, {w.Output, &m.Output}, {w.CacheRead, &m.CacheRead}, {w.CacheCreation, &m.CacheCreation},
+	} {
+		if c.from == nil {
+			m.Partial = true
+			continue
+		}
+		*c.to = *c.from
+	}
+	return nil
 }
 
 // AgentLaunches counts a turn's agent launches, reviews counted apart.
@@ -256,6 +293,7 @@ type eventJSON struct {
 	SandboxFields
 	SubagentFields
 	ResultFields
+	CostFields
 }
 
 // UnmarshalJSON decodes the wire event and records, in HasInputTokens/
@@ -281,6 +319,7 @@ func (e *Event) UnmarshalJSON(data []byte) error {
 		SandboxFields:  w.SandboxFields,
 		SubagentFields: w.SubagentFields,
 		ResultFields:   w.ResultFields,
+		CostFields:     w.CostFields,
 	}
 	if w.ExitCode != nil {
 		e.ExitCode = *w.ExitCode
@@ -322,6 +361,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		SandboxFields:  e.SandboxFields,
 		SubagentFields: e.SubagentFields,
 		ResultFields:   e.ResultFields,
+		CostFields:     e.CostFields,
 	}
 	if e.HasExitCode || e.ExitCode != 0 {
 		w.ExitCode = &e.ExitCode

@@ -80,6 +80,13 @@ type InfraReporter interface {
 	TakeInfra() []string
 }
 
+// Noter is an optional part of a Confiner: what it withheld from a criterion's program on purpose (a folder not shown), which
+// the program's output may not explain. TakeNotes returns the notes since the last call and clears them; the checker clears
+// before each criterion and adds what it reads after it to the criterion's detail, which keeps its verdict.
+type Noter interface {
+	TakeNotes() []string
+}
+
 // Checker is the real Verifier: finish.Sandbox for the machine criteria, finish.RunnerVerifier for the block-only review.
 type Checker struct {
 	cfg       Config
@@ -87,6 +94,12 @@ type Checker struct {
 	capUSD    float64
 	crit, tot time.Duration
 	run       sync.Mutex
+	// machineOnly: built by NewMachine, with no reviewer; only RunMachine runs.
+	machineOnly bool
+	// gitListed: in a git work tree only what git lists is snapshotted (NewMachine).
+	gitListed bool
+	// programPath is the app's PATH (absolute folders only), searched after the system path (NewMachine).
+	programPath string
 }
 
 var _ Verifier = (*Checker)(nil)
@@ -169,6 +182,9 @@ func isProgram(kind string) bool { return kind == "command" || kind == "output" 
 // rechecks stop at once when ctx ends (the copy finishes in the background and removes its own scratch area); the reviewer
 // call is bounded by its timeout (3 minutes by default) plus a 30 second grace.
 func (k *Checker) Run(ctx context.Context, req Request) (Result, error) {
+	if k.machineOnly {
+		return Result{}, errMachineOnly
+	}
 	res, err := k.run1(ctx, req)
 	// A check that never asked the reviewer cost nothing, and that is KNOWN: the host's meter counts an unknown cost at the cap,
 	// and a failed machine check must not be charged $0.50. An abandoned check stays unknown (the host charges its cap), and a
@@ -192,6 +208,25 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	}
 	if ok, _ := Independent(req.JudgePin, k.cfg.Checker, req.LeadPin); !ok {
 		return end(OutcomeCannotCheck, ReasonPinNotIndependent)
+	}
+	tree, done, err := k.machine(ctx, req, &res)
+	if err != nil {
+		return Result{}, err
+	}
+	if done {
+		return res, nil
+	}
+	return k.conclude(ctx, req, tree, &res)
+}
+
+// machine is the machine layer of a check, shared by Run and RunMachine: the confinement's self test, the sealed snapshot
+// of the folder, the criteria run in the finish sandbox (in the confinement and the process group, with the live folder
+// hidden), and the recheck that the folder did not move. done is true when it concluded the outcome itself (res holds it);
+// otherwise the criteria ran and res holds their results.
+func (k *Checker) machine(ctx context.Context, req Request, res *Result) (tree finish.Tree, done bool, err error) {
+	end := func(o Outcome, r Reason) (finish.Tree, bool, error) {
+		res.Outcome, res.Reason = o, r
+		return finish.Tree{}, true, nil
 	}
 	if !platformOK {
 		return end(OutcomeCannotCheck, ReasonNoContainment)
@@ -238,7 +273,7 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 
 	dir, err := os.MkdirTemp(k.cfg.ScratchBase, "check-")
 	if err != nil {
-		return Result{}, fmt.Errorf("verifier: no scratch area: %w", err)
+		return finish.Tree{}, true, fmt.Errorf("verifier: no scratch area: %w", err)
 	}
 	clean := true
 	defer func() {
@@ -248,7 +283,7 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	}()
 	work := filepath.Join(dir, "work")
 	if err := os.Mkdir(work, 0o700); err != nil {
-		return Result{}, fmt.Errorf("verifier: no scratch area: %w", err)
+		return finish.Tree{}, true, fmt.Errorf("verifier: no scratch area: %w", err)
 	}
 	snap := filepath.Join(dir, "snap")
 	type sealed struct {
@@ -260,15 +295,15 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	ch := make(chan sealed, 1)
 	go func() {
 		var s sealed
-		if s.before, s.err = finish.StatManifest(req.Root); s.err == nil {
-			s.tree, s.err = finish.SnapshotCtx(ctx, req.Root, snap)
+		if s.before, s.err = k.manifest(req.Root); s.err == nil {
+			s.tree, s.err = finish.SnapshotSubsetCtx(ctx, req.Root, snap, k.keep(ctx, req.Root))
 		}
 		if s.err == nil {
 			if k.cfg.afterCopy != nil {
 				k.cfg.afterCopy()
 			}
 			// The tree must not have moved while it was copied.
-			live, derr := finish.DigestTreeCtx(ctx, req.Root, "")
+			live, derr := finish.DigestSubsetCtx(ctx, req.Root, "", k.keep(ctx, req.Root))
 			s.moved = derr != nil || live.Digest != s.tree.Digest
 		}
 		ch <- s
@@ -287,7 +322,8 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	if ctx.Err() != nil { // a cancellation that raced the finishing copy is a cancellation, not a refused or moved snapshot
 		return end(OutcomeAbandoned, ReasonCancelled)
 	}
-	before, tree := sl.before, sl.tree
+	before := sl.before
+	tree = sl.tree
 	if sl.err != nil {
 		return end(OutcomeCannotCheck, ReasonSnapshotRefused)
 	}
@@ -310,14 +346,14 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	sb.Place, sb.Scratch = placeBoth(gp, conf), work
 	runCtx, cancel := context.WithTimeout(ctx, k.tot)
 	defer cancel()
-	k.runCriteria(runCtx, sb, conf, snap, tree, req, &res)
+	k.runCriteria(runCtx, sb, conf, snap, tree, req, res)
 	if k.cfg.afterCriteria != nil {
 		k.cfg.afterCriteria()
 	}
 	gp.Close()
 	cancel()
-	if abandoned(ctx, runCtx, &res) {
-		return res, nil
+	if abandoned(ctx, runCtx, res) {
+		return tree, true, nil
 	}
 	if programs > 0 {
 		res.Net = finish.NetEnforced
@@ -337,8 +373,8 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	rc := make(chan rechecked, 1)
 	go func() {
 		var r rechecked
-		r.after, r.aerr = finish.StatManifest(req.Root)
-		r.live, r.derr = finish.DigestTreeCtx(ctx, req.Root, "")
+		r.after, r.aerr = k.manifest(req.Root)
+		r.live, r.derr = finish.DigestSubsetCtx(ctx, req.Root, "", k.keep(ctx, req.Root))
 		rc <- r
 	}()
 	select {
@@ -349,7 +385,26 @@ func (k *Checker) run1(ctx context.Context, req Request) (Result, error) {
 	case <-ctx.Done():
 		return end(OutcomeAbandoned, ReasonCancelled)
 	}
-	return k.conclude(ctx, req, tree, &res)
+	return tree, false, nil
+}
+
+// keep is what of root a check snapshots: everything, or for the machine checker in a git work tree what git lists there
+// (gitfiles.go). It is read again for every digest, so a file added meanwhile shows as a change.
+func (k *Checker) keep(ctx context.Context, root string) finish.Keep {
+	if !k.gitListed {
+		return nil
+	}
+	return gitKeep(ctx, root)
+}
+
+// manifest is the quick stat description of root compared before and after the criteria. A checker that snapshots git's
+// listing compares the digests only: the stat walk covers the whole folder, build output included, which other work may
+// change without changing the subject.
+func (k *Checker) manifest(root string) (string, error) {
+	if k.gitListed {
+		return "", nil
+	}
+	return finish.StatManifest(root)
 }
 
 // abandoned marks the result abandoned when the caller cancelled or the run's deadline passed.

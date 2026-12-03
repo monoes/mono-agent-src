@@ -32,12 +32,35 @@ type realRig struct {
 
 func tinyCaps() Caps { return Caps{MemoryBytes: 256 << 20, Tasks: 64, CPUPercent: 100} }
 
+// realRigParent is where a rig is made: the temp folder, unless that lies in /tmp or /var/tmp, which every unit sees as a
+// private folder of its own (PrivateTmp). There a write next to the scratch base lands in the unit's copy, so C1 and C2 would
+// say "broken" of a fence that holds; the rig goes in the user's cache folder instead.
+func realRigParent(t *testing.T) string {
+	t.Helper()
+	dir := os.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	if !within(dir, "/tmp") && !within(dir, "/var/tmp") {
+		return ""
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Skipf("the temp folder %s is private in every unit, and there is no cache folder to use instead: %v", dir, err)
+	}
+	parent := filepath.Join(cache, "monoagent-sdconfine-test")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
 func newRealRig(t *testing.T) *realRig {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("never run as root")
 	}
-	root, err := os.MkdirTemp("", "r")
+	root, err := os.MkdirTemp(realRigParent(t), "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,4 +422,31 @@ func TestRealHeavyCanaries(t *testing.T) {
 		t.Fatalf("%v\n%s", err, report(rs))
 	}
 	noUnitsLeft(t, r.c)
+}
+
+// The app's scratch area lies inside its own folder of the home (~/.monoagent/scratch/acceptance): bound into the unit, it
+// makes that folder exist there, empty but for the way to it. C4 still holds, and finds a real secret of that folder if the
+// fence lets it through.
+func TestRealAScratchBaseInsideTheAppFolderKeepsC4(t *testing.T) {
+	r := newRealRig(t)
+	base := filepath.Join(r.home, ".monoagent", "scratch", "acceptance")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(context.Background(), Config{ScratchBase: base, Caps: tinyCaps()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.Cleanup(ctx)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rs := verifier.RunCanariesWith(ctx, c, base, r.opts("C4"))
+	if len(rs) != 1 || rs[0].Verdict != verifier.CanaryHeld {
+		t.Fatalf("C4 with the scratch area inside ~/.monoagent:\n%s", report(rs))
+	}
+	noUnitsLeft(t, c)
 }

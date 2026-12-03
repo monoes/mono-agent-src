@@ -160,3 +160,41 @@ func TestProfileDocumentsIndexArgs(t *testing.T) {
 		t.Fatal("an id with --all must be refused")
 	}
 }
+
+// --all stays the capture backfill; the other documents, which can be a whole
+// profile folder, are indexed only when --documents asks for them.
+func TestProfileDocumentsIndexAllLeavesDocumentsUnlessAsked(t *testing.T) {
+	dbPath := newProfileDocsCLITestDB(t)
+	profile := newCaptureTestProfile(t, dbPath, "work")
+	setFakeMonomindOnPathCLI(t)
+	log := filepath.Join(t.TempDir(), "mcp.log")
+	t.Setenv("FAKE_MCP_LOG", log)
+	writeTestCapture(t, profile, "a")
+	file := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(file, []byte("# notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := storage.NewDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO vault_documents (id, seq, path, filename, size_bytes, source, profile_id, created_at)
+		VALUES ('doc-900', 900, ?, 'notes.md', 7, 'discovered', ?, datetime('now'))`, file, profile); err != nil {
+		t.Fatal(err)
+	}
+	db.DB.Close()
+	ingested := func() string {
+		raw, _ := os.ReadFile(log)
+		return string(raw)
+	}
+
+	if out, err := runProfileCmdAs(t, dbPath, profile, "documents", "index", "--all"); err != nil || strings.Contains(ingested(), file) {
+		t.Fatalf("index --all: %v %s\n%s", err, out, ingested())
+	}
+	if _, err := runProfileCmdAs(t, dbPath, profile, "documents", "index", "doc-900", "--documents"); err == nil {
+		t.Fatal("--documents without --all was accepted")
+	}
+	if out, err := runProfileCmdAs(t, dbPath, profile, "documents", "index", "--all", "--documents"); err != nil || !strings.Contains(ingested(), file) {
+		t.Fatalf("index --all --documents: %v %s\n%s", err, out, ingested())
+	}
+}

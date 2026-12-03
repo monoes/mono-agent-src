@@ -23,6 +23,26 @@ func ancestorMarker() string {
 	return walkAncestors(os.Getppid(), processMarker, parentOf)
 }
 
+// ancestorStartedWith reports whether one of this process's parents was
+// started with kv ("NAME=value") in its environment.
+func ancestorStartedWith(kv string) bool {
+	if testmode.On && !ancestorsInTests {
+		return false
+	}
+	return walkAncestors(os.Getppid(), func(pid int) string {
+		env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+		if err != nil {
+			return ""
+		}
+		for _, have := range bytes.Split(env, []byte{0}) {
+			if string(have) == kv {
+				return kv
+			}
+		}
+		return ""
+	}, parentOf) == kv
+}
+
 // walkAncestors climbs from pid through parent and names the first process
 // marker marks; "" when it reaches init (pid 1), ancestorsStopAt or a
 // parent it can't read first. A chain still climbing after ancestorMaxDepth

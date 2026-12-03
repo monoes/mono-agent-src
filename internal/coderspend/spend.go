@@ -1,12 +1,12 @@
 // Package coderspend computes what a coder conversation has cost and writes a deleted mission child's spend down.
-// It is a leaf package so that both the coder host (which charges a mission from it) and the conversation delete in
-// internal/ai (which must record it before the usage events go) use the one implementation and the one format.
+// It imports only the journal's payload types, so that both the coder host (which charges a mission from it) and the
+// conversation delete in internal/ai (which must record it before the usage events go) use the one implementation and
+// the one format.
 package coderspend
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -75,36 +75,10 @@ func Spent(q Querier, profileID, conversationID string) (float64, error) {
 	}
 	rows.Close()
 
-	lead := map[string]float64{}       // turn -> its largest reported total
-	workers := map[[2]string]float64{} // (turn, worker) -> its largest finished cost
-	ev, err := q.Query(`SELECT turn_id, type, payload FROM ai_chat_events WHERE profile_id = ? AND conversation_id = ? AND type IN ('usage.updated', 'agent.finished')`, profileID, conversationID)
+	lead, workers, err := turnCosts(q, profileID, conversationID)
 	if err != nil {
 		return 0, err
 	}
-	for ev.Next() {
-		var turn, typ, raw string
-		if err := ev.Scan(&turn, &typ, &raw); err != nil {
-			ev.Close()
-			return 0, err
-		}
-		var p struct {
-			AgentID string   `json:"agentId"`
-			CostUSD *float64 `json:"costUsd"`
-		}
-		if json.Unmarshal([]byte(raw), &p) != nil || !validCost(p.CostUSD) {
-			continue // not numeric, negative: not a cost
-		}
-		if typ == "usage.updated" {
-			if cur, seen := lead[turn]; p.AgentID == "" && (!seen || *p.CostUSD > cur) {
-				lead[turn] = *p.CostUSD
-			}
-		} else if k := [2]string{turn, p.AgentID}; true {
-			if cur, seen := workers[k]; !seen || *p.CostUSD > cur {
-				workers[k] = *p.CostUSD
-			}
-		}
-	}
-	ev.Close()
 	running, _ := RunningCap(q, profileID, conversationID)
 	total := 0.0
 	workerSum := map[string]float64{} // per turn
@@ -129,6 +103,24 @@ func Spent(q Querier, profileID, conversationID string) (float64, error) {
 		total += v
 	}
 	return total, nil
+}
+
+// LeadTurn is what the lead of one turn added: the figure Spent counts for it, without its workers. reported is
+// false when the turn journaled no cost.
+func LeadTurn(q Querier, profileID, conversationID, turnID string) (usd float64, reported bool, err error) {
+	lead, _, err := turnCosts(q, profileID, conversationID)
+	if err != nil {
+		return 0, false, err
+	}
+	usd, reported = lead[turnID]
+	return usd, reported, nil
+}
+
+// LeadTurns is what the lead added in each of the conversation's turns that journaled a cost (turn -> usd), the
+// figures Spent counts for them: a resumed claude session's turns are not counted again.
+func LeadTurns(q Querier, profileID, conversationID string) (map[string]float64, error) {
+	lead, _, err := turnCosts(q, profileID, conversationID)
+	return lead, err
 }
 
 // Snapshot records the spend of a mission child's conversation, to be called inside the transaction that deletes

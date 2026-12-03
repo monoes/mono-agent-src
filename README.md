@@ -20,12 +20,12 @@
 
 > **Project status:** pre-1.0, single maintainer. Core workflow engine and node set are exercised by CI (`go test ./...`), but expect breaking changes between minor versions until 1.0.
 
-- 🔁 **DAG workflow engine** — 104 built-in node types (default build, 2026-10-13), plus the web automations you add from the monoes.me library: services (GitHub, Google Sheets / Gmail / Drive, Stripe, Salesforce, HubSpot, Jira, Linear, Notion, Airtable), databases, HTTP, data transforms, and comms (Gmail, Outlook, Slack, Telegram, Discord, and more)
+- 🔁 **DAG workflow engine** — a large set of built-in node types (`monoagentcli node list` prints them), plus the web automations you add from the monoes.me library: services (GitHub, Google Sheets / Gmail / Drive, Stripe, Salesforce, HubSpot, Jira, Linear, Notion, Airtable), databases, HTTP, data transforms, and comms (Gmail, Outlook, Slack, Telegram, Discord, and more)
 - 📦 **Single static Go binary** — zero CGO, SQLite embedded, no Docker, no Node.js runtime, no analytics or usage counters (AI steps hand off to the separate monomind runner — see [How AI works](#how-ai-works-in-mono-agent)). Workflow state stays on your machine (crash reports default to local files — see [SECURITY.md](SECURITY.md))
 - 🖥️ **Three ways to drive it** — a visual canvas editor (Wails desktop GUI), a 180+-command CLI with JSON output everywhere, and a built-in MCP server so AI agents can operate it safely
 - 🤝 **Human-in-the-loop as a platform primitive** — pause any workflow for review, edit the payload, then approve or reject; the queue is durable and survives restarts
 - 🌐 **Browser automation where no practical API exists** — drive *your own logged-in Chrome* via the bundled extension bridge, publishing to and reading your own accounts (same model as consumer RPA tools)
-- 📣 **Social platform nodes** (Instagram, LinkedIn, X, TikTok, Hacker News, Product Hunt) for managing your own accounts: their web automations are official packages on [monoes.me](https://monoes.me), added with `monoagentcli account login` (`library login` is the same sign-in) and `monoagentcli library install automation <id>` (a `-tags nosocial` build leaves the nodes out) — see [Usage Policy](https://github.com/monoes/mono-agent/blob/HEAD/docs/USAGE_POLICY.md)
+- 📣 **Social platform nodes** (Instagram, LinkedIn, X, TikTok, Hacker News, Product Hunt) for managing your own accounts: their web automations are official packages on [monoes.me](https://monoes.me), added with `monoagentcli account login` (`library login` is the same sign-in) and `monoagentcli --profile <name> library install automation <id>` (a `-tags nosocial` build leaves the nodes out) — see [Usage Policy](https://github.com/monoes/mono-agent/blob/HEAD/docs/USAGE_POLICY.md)
 - 📚 **monoes.me library** — browsing needs your monoes.me sign-in (`monoagentcli account login`; `library login` is the same sign-in), official items included; then browse, install and publish workflows, orgs and web automations (`library list | install | publish | update`); the desktop app has the same in its Templates, Browser Automations and Orgs pages
 
 Think of it as an honest, self-hosted n8n you can carry in a single file — with human approval gates and first-class agent access built in.
@@ -196,7 +196,7 @@ More ready-to-run workflows (RSS→AI→email, Sheets→Gmail, Stripe→Sheets s
 - Reference items in prompts and posts as `{{@img-001}}`
 - Save audio and video from a web page with the browser extension; audio and video in a profile folder are tracked only if you switch `media scan on` (off by default)
 - Audio and video play in the app; images get a fullscreen editor — crop, resize, rotate, filters
-- AI background removal (U2-Net) plus a full image-processing node set
+- A full image-processing node set
 - Profile-scoped: each workspace sees only its own vault
 
 </td>
@@ -272,7 +272,7 @@ monoagentcli --profile work hil reject <id>        # drop the item
 
 ## How AI works in Mono Agent
 
-Mono Agent has no built-in AI provider and stores no API keys for text AI. Every AI step (the assistant, `agent.ask`, AI extraction, capture summaries, agent orgs) is one turn run by the [monomind](https://github.com/monoes/monomind) runner on an agent CLI you have already installed and logged in: Claude Code, Codex, OpenCode, GitHub Copilot, Qwen, Grok, Crush, Pi, and others. Each turn uses that CLI's own login and plan.
+Mono Agent has no built-in text AI provider and stores no API keys for text AI. Every AI step (the assistant, `agent.ask`, AI extraction, capture summaries, agent orgs) is one turn run by the [monomind](https://github.com/monoes/monomind) runner on an agent CLI you have already installed and logged in: Claude Code, Codex, OpenCode, GitHub Copilot, Qwen, Grok, Crush, Pi, and others. Each turn uses that CLI's own login and plan.
 
 ```bash
 monoagentcli agent scan              # runtimes monomind knows, and which are installed
@@ -285,13 +285,13 @@ Agent turns (except coder mode) run in the agent CLI's own sandbox where monomin
 
 monomind is a separate Node.js tool: `npm install -g @monoes/monomindcli`, or let `monoagentcli --profile <id> doctor --fix` install it. If you have no Node.js >= 22.12, `monoagentcli nodejs install` downloads a private copy. Set `MONOMIND_BIN` to use a specific binary. Without monomind, AI steps fail with an install hint and everything else keeps working.
 
-Some features are not agent turns. [TypeSafe Jev](AGENTS.md#typesafe-jev-decisions-only) makes fast typed decisions (classification, suggestions, the element picker) with its own key, and never writes text. For images there are two paths: `gemini.generate_image` drives Gemini in your own logged-in browser (no key), and `service.huggingface` calls the Hugging Face API with your Hugging Face key. The other `gemini.*` nodes also use the browser session.
+Some features are not agent turns. [Jev](AGENTS.md#decision-models-jev) makes fast typed decisions (classification, suggestions, the element picker) and never writes text: it picks one of the options the code lists, answers yes/no, or a level on a rubric, with a probability. Its default decision provider is TypeSafe Jev, with its own key. You can add your own instead: any OpenAI-compatible server (OpenAI, Ollama, llama.cpp, vLLM, OpenRouter, LM Studio, …), Anthropic, or a Hugging Face zero-shot classifier. Only your own terminal can add or choose a provider, and its key goes only to its own host. For images there are two paths: `gemini.generate_image` drives Gemini in your own logged-in browser (no key), and `service.huggingface` calls the Hugging Face API with your Hugging Face key. The other `gemini.*` nodes also use the browser session.
 
 ---
 
 ## Node Library
 
-> 104 built-in node types in the default build (counted with `node list --json` on 2026-10-13). The social platform actions (below) come from web automation packages on the monoes.me library and add their node types once installed. `monoagentcli node list` prints the exact set your binary has.
+> The built-in node types of the default build are listed below. The social platform actions (below) come from web automation packages on the monoes.me library and add their node types once installed. `monoagentcli node list` prints the exact set your binary has.
 
 <details>
 <summary><strong>⚙️ Core Control (15 nodes)</strong></summary>
@@ -369,7 +369,7 @@ Some features are not agent turns. [TypeSafe Jev](AGENTS.md#typesafe-jev-decisio
 <details>
 <summary><strong>🖼️ Image Processing & Media Vault (9 nodes)</strong></summary>
 
-`image.info` · `image.resize` · `image.crop` · `image.thumbnail` · `image.convert` · `image.adjust` · `image.remove_background` (U2-Net AI) · `image.vault_get` · `image.vault_save`
+`image.info` · `image.resize` · `image.crop` · `image.thumbnail` · `image.convert` · `image.adjust` · `image.vault_get` · `image.vault_save`
 
 </details>
 
@@ -381,13 +381,14 @@ Some features are not agent turns. [TypeSafe Jev](AGENTS.md#typesafe-jev-decisio
 </details>
 
 <details>
-<summary><strong>🧠 AI Agents, Orgs, Gemini, System, People & Vault (18 nodes)</strong></summary>
+<summary><strong>🧠 AI Agents, Orgs, Gemini, System, People & Vault (20 nodes)</strong></summary>
 
 | Node | Description |
 |------|-------------|
 | `agent.ask` | Ask a locally-installed AI agent (claude, codex, kimi, qwen, …) — the node for AI steps |
-| `ai.choose` | Route each item to one of your cases with a TypeSafe Jev choice (probabilities, `low_confidence` output) |
-| `browser.jev` | Browser agent: give it a URL and a goal, it clicks/types/selects its way there in your own browser (TypeSafe Jev picks each action; port of browser-use/jev-ultrafast) |
+| `ai.choose` | Route each item to one of your cases with a Jev choice (probabilities, `low_confidence` output) |
+| `ai.decide` | Ask one typed question per item (`noul` yes/no, `score` on a rubric, `choice` among options) and route on the answer, with a `low_confidence` output |
+| `browser.jev` | Browser agent: give it a URL and a goal, it clicks/types/selects its way there in your own browser (Jev picks each action; port of browser-use/jev-ultrafast) |
 | `browser.read` | Open a page in your own browser and return its title and visible text; it never clicks, types or runs a script (held to your Agent browser permissions) |
 | `org.run` / `org.ask` / `org.send` | Start, question, or message an agent org (via the monomind engine) |
 | `ai.read_page` / `ai.extract_page` | Fetch a page as clean markdown (no AI) / extract fields from it with CSS selectors you give or a local agent writes |
@@ -398,7 +399,18 @@ Some features are not agent turns. [TypeSafe Jev](AGENTS.md#typesafe-jev-decisio
 | `people.sync_outlook_message` | Sync an Outlook message into People history |
 | `vault.secret_get` / `vault.secret_save` | Read or write an entry in the encrypted secrets vault |
 
-> **TypeSafe Jev** (`browser.jev`, `ai.choose`, and opt-in features such as `org autonomy set --decider jev`, action-step element fallback, capture/inbox classification, people links, the `auto` model of the [OpenAI-compatible API](examples/openai-api-quickstart.md)) answers typed questions in ~0.3 s and never generates text. Store a key in Settings › TypeSafe Jev or with `monoagentcli jev key set` (key on stdin), check it with `monoagentcli jev status`, and switch features on per profile with `monoagentcli jev enable <surface>`.
+> **Jev** (`browser.jev`, `ai.choose`, `ai.decide`, and opt-in features such as `org autonomy set --decider jev`, action-step element fallback, capture/inbox classification, people links, the `auto` model of the [OpenAI-compatible API](examples/openai-api-quickstart.md)) answers typed questions and never generates text. Its default provider is TypeSafe Jev (~0.3 s, many questions per request): store a key in Settings › TypeSafe Jev or with `monoagentcli jev key set` (key on stdin), check it with `monoagentcli jev status`, and switch features on per profile with `monoagentcli jev enable <surface>`.
+>
+> **Use your own decision model.** For example a model served by Ollama on this computer (nothing goes to TypeSafe; whether it leaves the computer is up to that server), with no key:
+>
+> ```bash
+> monoagentcli jev provider add local --kind openai --base-url http://localhost:11434/v1 --model <model>
+> monoagentcli jev provider use local                       # the machine default (a provider on another host first lists what follows the default, and asks)
+> monoagentcli --profile work jev provider probe local      # what it can answer and how it gets probabilities
+> monoagentcli --profile work jev usage --since 7d          # calls by surface and provider
+> ```
+>
+> A provider on another host needs a key, taken on stdin (`--key-stdin`) and bound to that host; only a server on this computer may be keyless. `base_url` must be https, or http only to this computer. A chat model makes one request per question where TypeSafe answers many in one, and its probabilities come from token log-probabilities or from 5 repeated answers (a zero-shot classifier's are a forced split across the options): they are not calibrated like Jev's, so check each surface's threshold after switching. Five answers read at most 0.86 on two options (less with more). Only inbox classification, capture classification, people links suggestions, retry triage and the API `auto` model lower a higher threshold to what five agreeing answers read; everywhere else, approvals included, the configured threshold applies, so at 0.9 a provider that samples only suggests there. `jev provider use typesafe` switches back. Details: [AGENTS.md](AGENTS.md#decision-models-jev).
 
 > **Deprecated:** `ai.chat` · `ai.extract` · `ai.classify` · `ai.transform` · `ai.agent` · `ai.embed` (and `service.openrouter`, plus `service.huggingface`'s `generate_text` operation) still exist only so old workflows fail with a migration hint — running one errors out. Use `agent.ask` (put the extraction/classification/rewrite instruction in its prompt), or `ai.choose` to classify. `ai.embed` has no replacement.
 
@@ -426,7 +438,7 @@ Some features are not agent turns. [TypeSafe Jev](AGENTS.md#typesafe-jev-decisio
 <details>
 <summary><strong>📱 Social platform actions</strong></summary>
 
-Publish to and read **your own accounts** on these platforms via the Chrome extension bridge. Their node types arrive with the platform's web automation package from the monoes.me library (`monoagentcli library install automation <id>`); a `go build -tags nosocial` build leaves them out. They exist for managing your own presence; platform terms apply — see the [Usage Policy](https://github.com/monoes/mono-agent/blob/HEAD/docs/USAGE_POLICY.md).
+Publish to and read **your own accounts** on these platforms via the Chrome extension bridge. Their node types arrive with the platform's web automation package from the monoes.me library (`monoagentcli --profile <name> library install automation <id>`); a `go build -tags nosocial` build leaves them out. They exist for managing your own presence; platform terms apply — see the [Usage Policy](https://github.com/monoes/mono-agent/blob/HEAD/docs/USAGE_POLICY.md).
 
 | Platform | Available actions |
 |----------|-------------------|
@@ -622,7 +634,7 @@ go build -o monoagentcli ./cmd/monoagentcli
 go build -tags nosocial -o monoagentcli ./cmd/monoagentcli   # without the social platform nodes
 ```
 
-About the prebuilt install: [install.sh](install.sh) (macOS arm64/amd64, Linux amd64/arm64; reads the signed release manifest from the latest GitHub release, verifies its Ed25519 signature against the pinned release key and each download's SHA256; installs into `~/.local/bin` unless `/usr/local/bin` is writable without sudo; `--app` adds the desktop app; `MONOAGENT_MANIFEST_URL` points it at a mirror, `scripts/install-test.sh` tests it), or download from [releases](https://github.com/monoes/mono-agent/releases/latest) — CLI binaries for macOS, Linux (amd64/arm64), and Windows, plus desktop-app builds for macOS (arm64), Linux (amd64), and Windows.
+About the prebuilt install: [install.sh](install.sh) (macOS arm64/amd64, Linux amd64/arm64; reads the signed release manifest from the latest GitHub release, verifies its Ed25519 signature against the pinned release key and each download's SHA256, and installs nothing it cannot verify: where `openssl` cannot check Ed25519, as on stock macOS, it uses `ssh-keygen` and `manifest.json.sshsig`, and `MONOAGENT_ALLOW_UNSIGNED=1` accepts a checksum-only install; installs into `~/.local/bin` unless `/usr/local/bin` is writable without sudo; `--app` adds the desktop app; `MONOAGENT_MANIFEST_URL` points it at a mirror, `scripts/install-test.sh` tests it), or download from [releases](https://github.com/monoes/mono-agent/releases/latest) — CLI binaries for macOS, Linux (amd64/arm64), and Windows, plus desktop-app builds for macOS (arm64), Linux (amd64), and Windows.
 
 ### Desktop GUI
 
@@ -805,7 +817,7 @@ mono-agent/
 | **Browser** | [go-rod/rod](https://github.com/go-rod/rod) — Chrome DevTools Protocol |
 | **Keyring** | [zalando/go-keyring](https://github.com/zalando/go-keyring) — OS secret storage |
 | **Desktop GUI** | [Wails v2](https://wails.io) + React |
-| **AI** | Local agent CLIs via [monomind](https://github.com/monoes/monomind) (claude, codex, …) · TypeSafe Jev for decisions · images via Gemini (browser session) or Hugging Face |
+| **AI** | Local agent CLIs via [monomind](https://github.com/monoes/monomind) (claude, codex, …) · Jev for decisions (TypeSafe by default, or your own decision model) · images via Gemini (browser session) or Hugging Face |
 
 ---
 

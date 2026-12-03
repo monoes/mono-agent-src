@@ -5,6 +5,7 @@ import * as WailsApp from '../wailsjs/go/main/App'
 import { iconUrl } from './orgdesigner/roleIcons.js'
 import IconPickerModal from './orgdesigner/IconPickerModal.jsx'
 import { requestProfileSetup } from '../onboarding/profileSetup.js'
+import { useEscapeClose } from '../lib/escapeStack.js'
 
 const CreateProfile = WailsApp.CreateProfile ?? (async () => {})
 const ChooseProfileFolder = WailsApp.ChooseProfileFolder ?? (async () => '')
@@ -43,15 +44,11 @@ export default function NewProfileModal({ open, onClose, onCreated }) {
     setError('')
     setBusy(false)
     ListMonomindProjects().then(list => setProjects(Array.isArray(list) ? list : [])).catch(() => setProjects([]))
-    setTimeout(() => nameRef.current?.focus(), 30)
+    const focusTimer = setTimeout(() => nameRef.current?.focus(), 30)
+    return () => clearTimeout(focusTimer)
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e) => { if (e.key === 'Escape' && !iconPickerOpen) onClose?.() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, iconPickerOpen, onClose])
+  useEscapeClose(() => { if (!iconPickerOpen) onClose?.() }, open)
 
   if (!open) return null
 
@@ -65,7 +62,7 @@ export default function NewProfileModal({ open, onClose, onCreated }) {
       const path = await ChooseProfileFolder()
       if (path) setRootDir(path)
     } catch (e) {
-      setError(e?.message || 'Failed to choose folder')
+      setError(e?.message || t('ui6Set.profile_folder_failed'))
     }
   }
 
@@ -82,7 +79,7 @@ export default function NewProfileModal({ open, onClose, onCreated }) {
       onCreated?.(profile)
       onClose?.()
     } catch (e) {
-      setError(e?.message || 'Failed to create profile')
+      setError(e?.message || t('ui6Set.profile_create_failed'))
     } finally {
       setBusy(false)
     }

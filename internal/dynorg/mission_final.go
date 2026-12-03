@@ -69,7 +69,7 @@ func MissionRunToolSpecs(ctx context.Context, m *MissionConfig) []monomind.ToolS
 	if se, err := m.latest(ctx); err != nil || se == nil {
 		return nil
 	}
-	return append(append(missionExecToolSpecs(), missionRunToolSpecs()...), missionSessionSpawnSpec())
+	return append(append(append(missionExecToolSpecs(), missionTaskFinishSpec()), missionRunToolSpecs()...), missionSessionSpawnSpec())
 }
 
 // Unfinished is a task that stops the mission from closing.
@@ -177,7 +177,7 @@ func (c *Conductor) missionFinishStep(ctx context.Context, mc *MissionRun, sid i
 		}
 	}
 	if len(v.Unfinished) > 0 {
-		v.Next = "Not every task is done or verified. Run mission_next for what is ready, mission_verify for what waits in review, and look at the blocked tasks' failure notes: a blocked task needs the operator (or mission_replan to add the missing work). Then call mission_finish again."
+		v.Next = "Not every task is done or verified. Run mission_next for what is ready, mission_verify for what waits in review, and look at the blocked tasks' failure notes: a blocked task needs the operator (or mission_replan to add the missing work, or mission_task_drop_propose to ask the person to drop or replace it). Then call mission_finish again."
 		if len(retried) > 0 {
 			v.Next = strings.Join(retried, "; ") + ". " + v.Next
 		}
@@ -274,6 +274,7 @@ func (c *Conductor) proposeMissionClose(ctx context.Context, mc *MissionRun, se 
 	proposed, err := c.proposeClose(ctx, mc, se.ID, rep, func() {
 		if c.cfg.Emit != nil {
 			c.cfg.Emit.Emit(chatevents.EventMissionReport, payload)
+			c.missionReportSurface(payload)
 		}
 	})
 	if err != nil {
@@ -335,6 +336,11 @@ func (c *Conductor) finalReport(ctx context.Context, mc *MissionRun, se tasks.Se
 	}
 	b.WriteString(".\n\n## Tasks\n\n" + strings.Join(lines, "\n") + "\n")
 	p.Report = boundText(b.String(), maxFinalReport)
+	if mc.Record != nil {
+		if rec, err := mc.Record(ctx, se.ID); err == nil {
+			p.Record = &rec
+		}
+	}
 	return p.Report, p
 }
 
