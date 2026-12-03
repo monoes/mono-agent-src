@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/cli/opgate"
@@ -132,7 +131,7 @@ func (a *App) SetLeadSpendLimit(conversationID string, usd float64) string {
 	if why := opgate.Refusal(); why != "" {
 		return taskRefusal("only the user can set the lead's spend limit: " + why + " (operator_only)")
 	}
-	amount := strconv.FormatFloat(usd, 'f', 2, 64)
+	amount := fmt.Sprintf("%.2f", usd)
 	if bad := personConfirm(a, leadCapDialogTitle, "Let the lead of chat "+conversationID+" spend at most $"+amount+"? Its child sessions are carved from this limit, and a pursuit's wake-ups count against it."); bad != "" {
 		return bad
 	}

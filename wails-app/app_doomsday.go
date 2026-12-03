@@ -45,7 +45,7 @@ const (
 // doomsdayVerbs is the whole of what the app can run through doomsdayArgv, with the flags each takes: the read verbs
 // (overview, feed, probe, status) and stop. render and start are not here: they take a charter and a phrase from the person
 // and have their own fixed argv (doomsdayCharterArgv, in the start form file); nor is rubric, whose answer has its own fixed
-// argv and native dialog (app_doomsday_rubric.go). approve, grant, pause, resume and finish are the terminal's.
+// argv and native dialog (the rubric bindings, DoomsdayRubrics and DoomsdayRubricDecide). approve, grant, pause, resume and finish are the terminal's.
 var doomsdayVerbs = map[string][]string{
 	"overview": nil,
 	"feed":     {"--before", "--limit"},
