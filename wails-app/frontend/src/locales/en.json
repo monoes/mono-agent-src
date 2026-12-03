@@ -2817,7 +2817,18 @@
       "title": "Notifications",
       "sound": "Sound a chime when something needs me (a plan waiting for approval, or a question from a lead)",
       "hint": "The chime plays at most once every five seconds and never twice for the same item. The notification shows whatever this says."
-    }
+    },
+    "pursuitWaitHeading": "A mission pursuit waits for you",
+    "pursuitWaitLabel": "Pursuit of {{title}} waits for you",
+    "next": "Next: {{next}}",
+    "goalCheck": "Goal check #{{id}}: the criteria only you can judge",
+    "goalCheckMoved": "A newer check replaced this one: read the inbox again.",
+    "exitCode": "exit {{code}}",
+    "checkerVerdict": "The checker's verdict: {{verdict}}",
+    "answered": "answered {{answer}}",
+    "goalYes": "Yes, met",
+    "goalNo": "No, not met",
+    "goalNote": "Your words to the lead (optional, sent with your answer)"
   },
   "chatMode": {
     "label": "Chat mode",

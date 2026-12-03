@@ -663,6 +663,10 @@ export function InstallExtension():Promise<main.ExtensionInfo>;
 
 export function PauseOrgAutonomy(arg1:string,arg2:string):Promise<string>;
 
+export function PersonGoalAnswer(arg1:number,arg2:number,arg3:string,arg4:boolean,arg5:string,arg6:string):Promise<string>;
+
+export function PersonGoalCheck(arg1:number):Promise<string>;
+
 export function PersonItemAnswerAsk(arg1:number,arg2:string):Promise<string>;
 
 export function PersonItemApprove(arg1:number,arg2:number,arg3:string):Promise<string>;

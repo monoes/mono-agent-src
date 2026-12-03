@@ -2817,7 +2817,18 @@
       "title": "Notificaciones",
       "sound": "Sonar un aviso cuando algo me necesita (un plan que espera aprobación o una pregunta de un líder)",
       "hint": "El aviso suena como máximo una vez cada cinco segundos y nunca dos veces por el mismo elemento. La notificación se muestra sin importar este ajuste."
-    }
+    },
+    "pursuitWaitHeading": "Una persecución de misión te espera",
+    "pursuitWaitLabel": "La persecución de {{title}} te espera",
+    "next": "Siguiente: {{next}}",
+    "goalCheck": "Comprobación del objetivo n.º {{id}}: los criterios que solo tú puedes juzgar",
+    "goalCheckMoved": "Una comprobación más reciente sustituyó a esta: vuelve a leer la bandeja.",
+    "exitCode": "salida {{code}}",
+    "checkerVerdict": "El veredicto del revisor: {{verdict}}",
+    "answered": "respondido {{answer}}",
+    "goalYes": "Sí, se cumple",
+    "goalNo": "No, no se cumple",
+    "goalNote": "Tus palabras para el líder (opcional, se envían con tu respuesta)"
   },
   "chatMode": {
     "label": "Modo del chat",

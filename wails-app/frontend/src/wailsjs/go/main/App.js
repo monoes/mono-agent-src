@@ -1310,6 +1310,14 @@ export function PauseOrgAutonomy(arg1, arg2) {
   return window['go']['main']['App']['PauseOrgAutonomy'](arg1, arg2);
 }
 
+export function PersonGoalAnswer(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['PersonGoalAnswer'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function PersonGoalCheck(arg1) {
+  return window['go']['main']['App']['PersonGoalCheck'](arg1);
+}
+
 export function PersonItemAnswerAsk(arg1, arg2) {
   return window['go']['main']['App']['PersonItemAnswerAsk'](arg1, arg2);
 }
