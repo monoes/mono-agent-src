@@ -3098,7 +3098,12 @@ an intent after a lease (2 minutes), and while one exists every `session_spawn` 
 --generation N (--keep | --discard) --confirm "resolve spawn intent"`. Spawned sessions are not mission task children: they do not go
 through `Reserve` or the `coder.mission_children_enabled` switch. A spawned child counts against the lead's `max_children` until it is
 stopped; the host's pass stops it once its task session ended (done, stopped, failed or archived) and it is idle with nothing queued and no
-live session below it (`retireFinishedSpawns`, #1815), so a finished direction frees its slot. Mission **task** children (one coder session per marked task) are
+live session below it (`retireFinishedSpawns`, #1815), so a finished direction frees its slot. The spawned task session carries the carve as
+its budget (`tasks.SessionInput.CarvedUSD`, trusted code only; an agent still cannot set `BudgetUSD`), and when the spawner is the
+boss of the running open-ended run its `max_tasks` is held to the charter's per-ask task limit (`spawnMaxTasks`), so the boss can
+approve its plan within the charter. Its lead works it like a mission: `dynorg.MissionConfig.active/latest` take any lead session of
+the chat (`tasks.IsLeadSession`: mission, the planner's board, direction, research, task), so the mission tools and the charge of
+the lead's own turns (`ChargeLeadTurn`) find it. Mission **task** children (one coder session per marked task) are
 a separate, older path: off until the operator runs `coder sessions mission-children enable`, then only for marked tasks; the lead's
 policy is bounded by the operator's `mission-children set` caps. Both are built and not verified live.
 

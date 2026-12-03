@@ -80,8 +80,8 @@ func (m *MissionConfig) addRound(ctx context.Context, session int64, note string
 	return m.Store.AddSessionEvent(ctx, m.ProfileID, session, tasks.EventPlanRevised, note, m.actor(session))
 }
 
-// active is the open mission session of this conversation (draft, running or paused; a session
-// of another kind linked to the chat is not the mission), or nil: the store holds the link, so a new Conductor finds it again.
+// active is the open session this conversation leads (draft, running or paused): its mission, or the direction, research
+// or task session a lead spawned for it (tasks.IsLeadSession); a plain board linked to the chat is not one. Or nil: the store holds the link, so a new Conductor finds it again.
 func (m *MissionConfig) active(ctx context.Context) (*tasks.Session, error) {
 	list, skipped, err := m.Store.ListSessionsChecked(ctx, m.ProfileID, tasks.SessionFilter{}, m.actor(0))
 	if err != nil {
@@ -93,7 +93,7 @@ func (m *MissionConfig) active(ctx context.Context) (*tasks.Session, error) {
 		}
 	}
 	for _, se := range list { // newest first
-		if se.ConversationID != m.ConversationID || !tasks.IsMissionSession(se) {
+		if se.ConversationID != m.ConversationID || !tasks.IsLeadSession(se) {
 			continue
 		}
 		switch se.State {
@@ -142,7 +142,7 @@ func (m *MissionConfig) latest(ctx context.Context) (*tasks.Session, error) {
 		return nil, err
 	}
 	for _, se := range list {
-		if se.ConversationID == m.ConversationID && tasks.IsMissionSession(se) {
+		if se.ConversationID == m.ConversationID && tasks.IsLeadSession(se) {
 			return &se, nil
 		}
 	}

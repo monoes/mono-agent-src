@@ -191,8 +191,10 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 		onCreated:  func(conv string) error { return s.setIntentChild(intent, conv) },
 		beforeMessage: func(conv string) error {
 			var err error
+			// The task session carries the carve as its budget, so its plan is judged on what it may spend, and a session the
+			// boss of an open-ended run spawns is held to the tasks the charter lets the boss approve by itself.
 			made, err = ts.CreateSession(ctx, profile, tasks.SessionInput{Title: title, Goal: req.Goal, ConversationID: conv, ParentSessionID: sid, Kind: req.Kind,
-				MaxTasks: min(MaxSpawnedSessionTasks, se.MaxTasks)},
+				MaxTasks: s.spawnMaxTasks(ctx, profile, c.ConversationID, sid, se.MaxTasks), CarvedUSD: budget},
 				leadActor(c.ConversationID, sid, conv))
 			if errors.Is(err, tasks.ErrLimit) {
 				// The direction cap (mission_directions) is held by CreateSession, in the insert transaction.
@@ -292,4 +294,23 @@ func (h *Host) retireFinishedSpawns() {
 	for _, p := range ended {
 		h.retireIdle(p[0], p[1])
 	}
+}
+
+// spawnMaxTasks is the task cap of a session a lead spawns: at most MaxSpawnedSessionTasks and the lead's own. When the lead is
+// the boss of the profile's running open-ended run and its charter lets the boss approve plans by itself, it is also held to
+// the charter's per-ask task limit, so a plan the boss's child writes can be approved by the boss and cannot grow past it.
+func (s *Store) spawnMaxTasks(ctx context.Context, profile, conv string, sid int64, leadMax int) int {
+	n := min(MaxSpawnedSessionTasks, leadMax)
+	r := s.doomsdayFor(ctx, profile)
+	if r == nil || r.Enforcer == nil || r.Enforcer.Charters == nil {
+		return n
+	}
+	if boss, isBoss, err := s.bossOf(profile, conv); err != nil || !isBoss || boss != sid {
+		return n
+	}
+	act, ok, err := r.Enforcer.Charters.Active(ctx, profile)
+	if err != nil || !ok || act.Constraints.PlanApprove == nil || act.Constraints.PlanApprove.Tasks <= 0 {
+		return n
+	}
+	return min(n, act.Constraints.PlanApprove.Tasks)
 }
