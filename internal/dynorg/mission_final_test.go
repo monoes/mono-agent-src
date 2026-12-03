@@ -264,12 +264,20 @@ func TestMissionRunToolsAreOfferedToAConfirmedLeadWithASession(t *testing.T) {
 		t.Errorf("no session yet: %q", got)
 	}
 	c, _, _ := missionConductor(t, st, "c1", true, nil)
-	if _, err := call(t, c, ToolMissionPlan, goodPlan()); err != nil {
+	res, err := call(t, c, ToolMissionPlan, goodPlan())
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := "mission_next,mission_assign,mission_report,mission_task_finish,mission_verify,mission_finish,mission_evaluate,mission_reevaluate,mission_session_spawn"
+	want := "mission_next,mission_assign,mission_report,mission_task_finish,mission_verify,mission_finish,mission_evaluate,mission_reevaluate"
 	if got := names(conf); got != want {
-		t.Errorf("confirmed with a session: %q", got)
+		t.Errorf("confirmed with a draft session: %q", got)
+	}
+	// sessions of their own start only once the operator approved the plan (#1827)
+	if _, err := st.ApproveSession(context.Background(), missionProfile, int64(res["session_id"].(float64)), operator); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(conf); got != want+",mission_session_spawn" {
+		t.Errorf("confirmed with a running session: %q", got)
 	}
 	if got := names(&MissionConfig{Store: st, ProfileID: missionProfile, ConversationID: "c1", Access: "coding"}); got != "" {
 		t.Errorf("unconfirmed: %q", got)

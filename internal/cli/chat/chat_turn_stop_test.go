@@ -60,6 +60,9 @@ if [ "$1" = "agent" ] && [ "$2" = "exec" ]; then
   read -r r2
   echo '{"v":1,"type":"tool_call","id":"c3","name":"org_wait","args":{"agent_ids":["w1","w2"],"timeout_s":60}}'
   read -r r3
+  # org_wait returns when one of them ends (#1828): wait again for the one still running.
+  echo '{"v":1,"type":"tool_call","id":"c4","name":"org_wait","args":{"agent_ids":["w2"],"timeout_s":60}}'
+  read -r r3
   printf '%s\n' "$r3" > '` + filepath.Join(dir, "wait.json") + `'
   echo '{"v":1,"type":"assistant","text":"The lead is done."}'
   echo '{"v":1,"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","text":"The lead is done."}'

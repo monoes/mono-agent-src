@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +30,17 @@ const (
 // always answers before monomind gives up on the call.
 const ToolTimeout = MaxWait + 30*time.Second
 
+// LeadToolEnv is the lead's environment with Claude Code's own MCP tool timeout set to ToolTimeout, so a long
+// org_wait is not cut short by the runtime (workers that wait get the same, ask.go). env is not changed.
+func LeadToolEnv(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out["MCP_TOOL_TIMEOUT"] = strconv.FormatInt(ToolTimeout.Milliseconds(), 10)
+	return out
+}
+
 func obj(props map[string]any, required ...string) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
@@ -48,6 +61,20 @@ func ToolSpecs(appAccess bool) []monomind.ToolSpec {
 	return toolSpecs((&Staffer{NoAppAccess: !appAccess}).profiles())
 }
 
+// LeadToolSpecs are every tool of a dynamic-org lead's turn: the org tools, the mission tools its conversation has
+// now (mission_plan.go, mission_final.go), the UI tool, and org_merge when writers are isolated. The lead's mission
+// prompt is built from this same list (MissionPrompt), so it never names a tool the turn does not have.
+func LeadToolSpecs(ctx context.Context, appAccess bool, m *MissionConfig, isolated bool) []monomind.ToolSpec {
+	specs := ToolSpecs(appAccess)
+	specs = append(specs, MissionPlanToolSpecs(m)...)
+	specs = append(specs, MissionRunToolSpecs(ctx, m)...)
+	specs = append(specs, UIToolSpecs()...)
+	if isolated {
+		specs = append(specs, MergeToolSpec())
+	}
+	return specs
+}
+
 // toolSpecs are the lead's org tools, offering these access profiles.
 func toolSpecs(profiles []string) []monomind.ToolSpec {
 	return orgToolSpecs(profiles)
@@ -59,10 +86,11 @@ func orgToolSpecs(profiles []string) []monomind.ToolSpec {
 		{Name: ToolRoster, Description: "List what you can staff workers with: the ready models (runtime, model, effort levels, access), the access profiles, the built-in roles, the registry agents by category, cost/quality hints per model, the limits, and the workers so far. Pass brief to get the smallest suggested team for it (an empty team means do it yourself).",
 			Schema: obj(map[string]any{"brief": str("Optional: the task, to get a suggested team.")})},
 		spawnSpec(true, profiles),
-		{Name: ToolWait, Description: "Wait for workers to finish (up to timeout_s, at most 100) and get their reports. Call it again for workers still running.",
+		{Name: ToolWait, Description: fmt.Sprintf("Wait for workers and get their reports. It returns as soon as one of them finishes (or none is running, or timeout_s passes; at most %d), with the status of each and the report of each that finished. A report is given once: a later wait leaves it out (report_already_read) unless you pass again. still_running lists the workers to wait for next.", int(MaxWait.Seconds())),
 			Schema: obj(map[string]any{
 				"agent_ids": strList("Workers to wait for; empty = all."),
-				"timeout_s": map[string]any{"type": "integer", "description": "Seconds to wait, 1-100 (default 100)."},
+				"timeout_s": map[string]any{"type": "integer", "description": fmt.Sprintf("Seconds to wait at most, 1-%d (default %d).", int(MaxWait.Seconds()), int(MaxWait.Seconds()))},
+				"again":     map[string]any{"type": "boolean", "description": "Also give the reports you already read (after your context was shortened, say)."},
 			})},
 		{Name: ToolMessage, Description: "Send a follow-up to a worker that has finished; it continues where it left off. Then org_wait for its new report.",
 			Schema: obj(map[string]any{"agent_id": str("The worker."), "text": str("The follow-up.")}, "agent_id", "text")},
@@ -92,7 +120,7 @@ func spawnSpec(lead bool, profiles []string) monomind.ToolSpec {
 		"access":      str(accessDesc(profiles)),
 		"files":       strList("Files the worker should keep to."),
 		"needs_write": map[string]any{"type": "boolean", "description": "The worker will edit files (it then waits its turn for the write lease)."},
-		"wait":        map[string]any{"type": "boolean", "description": "Wait for the worker to finish (up to 100s) before returning."},
+		"wait":        map[string]any{"type": "boolean", "description": fmt.Sprintf("Wait for the worker to finish (up to %d minutes) before returning.", int(MaxWait.Minutes()))},
 	}
 	desc := "Start a worker agent on a brief. It runs in the background in this chat's folder; use org_wait to read its report. Leave role, skills, model, effort or access out to have them picked for you."
 	if !lead {
@@ -194,11 +222,27 @@ func (c *Conductor) handle(ctx context.Context, parent *worker, name string, arg
 		var a struct {
 			AgentIDs []string `json:"agent_ids"`
 			Timeout  int      `json:"timeout_s"`
+			Again    bool     `json:"again"`
 		}
 		if err := json.Unmarshal(orEmpty(args), &a); err != nil {
 			return "", fmt.Errorf("bad arguments: %v", err)
 		}
-		return marshal(map[string]any{"workers": c.waitFor(ctx, parent, a.AgentIDs, time.Duration(a.Timeout)*time.Second)})
+		mode := waitAny
+		if a.Again {
+			mode = waitAgain
+		}
+		infos := c.waitFor(ctx, parent, a.AgentIDs, time.Duration(a.Timeout)*time.Second, mode)
+		res := map[string]any{"workers": infos}
+		var still []string
+		for _, w := range infos {
+			if running(w.Status) {
+				still = append(still, w.ID)
+			}
+		}
+		if len(still) > 0 {
+			res["still_running"] = still
+		}
+		return marshal(res)
 	case ToolMessage:
 		var a struct {
 			AgentID string `json:"agent_id"`

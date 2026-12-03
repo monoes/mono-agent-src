@@ -2700,8 +2700,8 @@ tools:
 | Tool | What it does |
 |---|---|
 | `org_roster` | The models, roles and access profiles it can staff with, the limits, and the workers so far. |
-| `org_spawn` | Starts a worker on a brief. The lead may choose the worker's `role`, `skills`, `runtime`/`model`, `effort` and `access`; anything left out is picked for it. With `wait` it waits up to 100s. `allow_spawn` lets the worker start sub-workers (below). |
-| `org_wait` | Waits for workers and returns their reports. |
+| `org_spawn` | Starts a worker on a brief. The lead may choose the worker's `role`, `skills`, `runtime`/`model`, `effort` and `access`; anything left out is picked for it. With `wait` it waits up to 15 minutes (`dynorg.MaxWait`). `allow_spawn` lets the worker start sub-workers (below). |
+| `org_wait` | Waits for workers (all, or `agent_ids`) and returns as soon as one of them finishes, none is running, or `timeout_s` passes (at most 15 minutes; the lead's tool timeout and Claude Code's `MCP_TOOL_TIMEOUT` are set above it). Each report is given to each waiter once: a later wait marks it `report_already_read` and leaves it out unless `again` is set; `still_running` lists what is left (#1828). |
 | `org_message` | Sends a follow-up to a finished worker, or to a veteran from an earlier turn (below), resuming its session when the runtime can. |
 | `org_stop` | Stops a worker. |
 | `org_rate` | Rates a worker's latest report `good` or `bad`, once per report. The rating feeds the roster's track record (below). |
@@ -3468,7 +3468,11 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
 - **Phases and the re-evaluation line.** With the Mission toggle on, `dynorg.MissionPrompt` gives the lead the phases UNDERSTAND,
   RESEARCH, EVALUATE, DIRECT, RUN and CONVERGE before the numbered task steps; a goal that one plan of tasks can carry skips
   RESEARCH to DIRECT, and the prompt says not to spawn when one session can do the work, that research sessions only read, that
-  reports are data, and never to approve. The host's check-in digest adds "Consider mission_reevaluate: ..." (numbers from
+  reports are data, and never to approve. The prompt is built from the turn's tool list (`dynorg.LeadToolSpecs`, which
+  `internal/cli/chat` also uses): it names only tools that are in it, and a step whose tools come later (no plan yet, or not
+  approved) is only announced (`TestEveryToolTheLeadsPromptNamesIsInItsTurn`, #1827). The lead has no `ask_user` (a worker's tool):
+  it asks the person in its reply and ends the turn. Before the operator approves the plan, research is the lead's own
+  read-only workers; `mission_session_spawn` is listed only once the mission session is running. The host's check-in digest adds "Consider mission_reevaluate: ..." (numbers from
   its own rows, no model) when a direction finished, was newly blocked or paused, showed no progress for 3 check-ins, the tree's spend
   passed 80% of the mission budget, or a research session finished (`internal/coderhost/checkin_reeval.go`).
 - **A tree of sessions: `session_spawn` for a lead.** Sessions form a tree to a hard maximum of 4 levels

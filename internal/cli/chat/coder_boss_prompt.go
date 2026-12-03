@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/monoes/mono-agent/internal/dynorg"
+	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -31,11 +32,11 @@ func bossSystemPrompt() string {
 // missionSystemPrompt is the mission part of a dynamic-org turn's system prompt: the boss's own in the conversation of a
 // stamped boss of the profile's running run (tasks.BossFrontDesk, then tasks.OpenBossConversation for the chat it stands
 // behind), else the mission prompt: before the stamp, after Stop or the run's end, and when that cannot be read.
-func missionSystemPrompt(ctx context.Context, db *sql.DB, profileID, conversationID string, m *dynorg.MissionConfig) string {
+func missionSystemPrompt(ctx context.Context, db *sql.DB, profileID, conversationID string, m *dynorg.MissionConfig, tools []monomind.ToolSpec) string {
 	if front, stamped, ok, err := tasks.BossFrontDesk(ctx, db, profileID, conversationID); err == nil && ok && stamped {
 		if conv, _, err := tasks.OpenBossConversation(ctx, db, profileID, front); err == nil && conv == conversationID {
 			return bossSystemPrompt()
 		}
 	}
-	return dynorg.MissionPrompt(m)
+	return dynorg.MissionPrompt(m, tools)
 }

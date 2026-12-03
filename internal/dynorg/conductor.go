@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,8 +16,10 @@ import (
 )
 
 // MaxWait caps one org_wait (and a waiting org_spawn), so each call returns
-// well inside the lead's tool timeout; the lead waits again for more.
-const MaxWait = 100 * time.Second
+// inside the lead's tool timeout. A wait returns as soon as one of the workers
+// it covers finishes, so a long cap costs nothing when work is quick and saves
+// the lead a model call every few minutes when it is slow (#1828).
+const MaxWait = 15 * time.Minute
 
 // maxReport caps a worker's report journaled as agent.message.
 const maxReport = 8000
@@ -153,6 +156,9 @@ type worker struct {
 	started       time.Time
 	// followups counts org_message runs, capped at MaxFollowups.
 	followups int
+	// reportRead says, per waiter (the lead "", or a parent worker's id), the run whose report it was given:
+	// the done channel of that run. org_wait gives each report to each waiter once (#1828).
+	reportRead map[string]chan struct{}
 	// askedThisRun counts this run's ask_user calls (capped at
 	// MaxQuestions); questionSeq numbers its questions across runs, so an
 	// id never repeats within the turn (#256). hasSlot says whether it holds
@@ -295,6 +301,8 @@ type WorkerInfo struct {
 	ParentID   string `json:"parent_id,omitempty"`
 	AllowSpawn bool   `json:"allow_spawn,omitempty"`
 	Veteran    bool   `json:"veteran,omitempty"`
+	// ReportRead: the worker's latest report was given to this waiter by an earlier org_wait, so it is left out.
+	ReportRead bool `json:"report_already_read,omitempty"`
 	// Question is the question a waiting_user worker asked the user (#256).
 	Question string `json:"question,omitempty"`
 	// Branch is an isolated writer's branch (#230).
@@ -416,7 +424,7 @@ func (c *Conductor) spawn(ctx context.Context, req SpawnRequest, parent *worker)
 	c.mu.Unlock()
 	c.launch(w, ctx2, cancel, done, req.Brief, "", true)
 	if req.Wait {
-		infos := c.waitFor(ctx, parent, []string{w.id}, MaxWait)
+		infos := c.waitFor(ctx, parent, []string{w.id}, MaxWait, waitAny)
 		if len(infos) == 1 {
 			return infos[0], nil
 		}
@@ -429,51 +437,101 @@ func (c *Conductor) spawn(ctx context.Context, req SpawnRequest, parent *worker)
 }
 
 // Wait blocks until the workers finish or timeout passes, then reports on
-// each; ids empty means every worker.
+// each, every report included; ids empty means every worker. It is not
+// org_wait, which returns when one finishes and gives each report once.
 func (c *Conductor) Wait(ctx context.Context, ids []string, timeout time.Duration) []WorkerInfo {
-	return c.waitFor(ctx, nil, ids, timeout)
+	return c.wait(ctx, nil, ids, timeout, waitAll)
 }
 
-// wait is Wait for whoever is waiting; ids empty means every worker.
-func (c *Conductor) wait(ctx context.Context, ids []string, timeout time.Duration) []WorkerInfo {
+// How a wait ends and what it reports.
+type waitMode int
+
+const (
+	// waitAny is org_wait: it ends when one of the workers has a report the
+	// waiter has not read, and gives each report to a waiter once (#1828).
+	waitAny waitMode = iota
+	// waitAgain is waitAny that also gives the reports already read.
+	waitAgain
+	// waitAll ends when every worker has finished and gives every report.
+	waitAll
+)
+
+// wait is a wait of a waiter (the lead nil, or a worker for its sub-workers);
+// ids empty means every worker. It ends as mode says, when none of the workers
+// is running, or when timeout passes.
+func (c *Conductor) wait(ctx context.Context, waiter *worker, ids []string, timeout time.Duration, mode waitMode) []WorkerInfo {
 	if timeout <= 0 || timeout > MaxWait {
 		timeout = MaxWait
+	}
+	key := ""
+	if waiter != nil {
+		key = waiter.id
 	}
 	c.mu.Lock()
 	if len(ids) == 0 {
 		ids = slices.Clone(c.order)
 	}
-	var waits []chan struct{}
-	for _, id := range ids {
-		if w := c.workers[id]; w != nil && w.done != nil {
-			waits = append(waits, w.done)
-		}
-	}
 	c.mu.Unlock()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	for _, ch := range waits {
-		select {
-		case <-ch:
-		case <-deadline.C:
-			goto report
-		case <-ctx.Done():
-			goto report
+	for {
+		cases := c.waitCases(ids, key, mode)
+		if cases == nil {
+			break
+		}
+		cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(deadline.C)},
+			reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(ctx.Done())})
+		if i, _, _ := reflect.Select(cases); i >= len(cases)-2 {
+			break // the deadline or the context
 		}
 	}
-report:
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := []WorkerInfo{}
 	for _, id := range ids {
-		if w := c.workers[id]; w != nil {
-			// A veteran that hasn't run this turn has no new report.
-			out = append(out, c.infoLocked(w, !running(w.status) && w.done != nil))
-		} else {
+		w := c.workers[id]
+		if w == nil {
 			out = append(out, WorkerInfo{ID: id, Status: "unknown", Error: "no such worker"})
+			continue
 		}
+		// A veteran that hasn't run this turn has no new report.
+		withReport := !running(w.status) && w.done != nil
+		read := withReport && mode == waitAny && w.reportRead[key] == w.done
+		info := c.infoLocked(w, withReport && !read)
+		info.ReportRead = read
+		if withReport && !read && mode != waitAll {
+			if w.reportRead == nil {
+				w.reportRead = map[string]chan struct{}{}
+			}
+			w.reportRead[key] = w.done
+		}
+		out = append(out, info)
 	}
 	return out
+}
+
+// waitCases are the done channels of the workers still running, or nil when
+// the wait is over: none of them is running, or (but for waitAll) one of them
+// has a report the waiter has not read.
+func (c *Conductor) waitCases(ids []string, key string, mode waitMode) []reflect.SelectCase {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var cases []reflect.SelectCase
+	for _, id := range ids {
+		w := c.workers[id]
+		if w == nil || w.done == nil {
+			continue
+		}
+		select {
+		case <-w.done:
+			if mode == waitAgain || (mode == waitAny && w.reportRead[key] != w.done) {
+				return nil
+			}
+		default:
+			cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(w.done)})
+		}
+	}
+	return cases
 }
 
 // Message sends a follow-up to a worker that has finished: its session is

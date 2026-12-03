@@ -32,7 +32,7 @@ func TestMissionPlanAndStatusSayHowManyTasksCouldRunInParallel(t *testing.T) {
 	if status["parallelism"] != float64(2) || status["writers"] != "shared" || status["parallel_hint"] != OrgWritersHint {
 		t.Fatalf("status: %v %v %v", status["parallelism"], status["writers"], status["parallel_hint"])
 	}
-	if !strings.Contains(MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true}), OrgWritersHint) {
+	if !strings.Contains(MissionPrompt(&MissionConfig{Store: st, Access: "coding", Confirmed: true}, nil), OrgWritersHint) {
 		t.Fatal("the planning prompt does not carry the hint")
 	}
 }
