@@ -444,12 +444,13 @@ func (h *Host) pursuitGate(ctx context.Context, rd *inputs.Reader, m pursuitMiss
 		waiting = pursuitWaitingBlocked
 	}
 	if waiting == "" {
-		waiting = h.pursuitCheckWaiting(ctx, m, st, snap)
+		waiting = h.pursuitCheckWaiting(ctx, m, st, snap, selfWakes)
 	}
 	if h.pursuitEngineParked(m.ID) {
 		waiting = pursuitWaitingEngine
 	}
-	if waiting != st.Waiting {
+	moved := waiting != st.Waiting
+	if moved {
 		st.Waiting, changed = waiting, true
 	}
 	if !found {
@@ -461,6 +462,7 @@ func (h *Host) pursuitGate(ctx context.Context, rd *inputs.Reader, m pursuitMiss
 		h.logf("coder host: pursuit of session %d: %v", m.ID, err)
 		return g, false
 	}
+	h.syncPursuitWaitItem(m, st.Waiting, moved)
 	g.st = st
 	g.snap, g.goal = snap, goal
 	g.delivered = h.Store.wakeDelivered(m, snap.Epochs, st.WokenEpoch)

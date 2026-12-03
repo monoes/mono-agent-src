@@ -74,20 +74,27 @@ func (h *Host) pursuitCheckWakeFacts(ctx context.Context, m pursuitMission, self
 	if latestIsPark(gc) {
 		g.finishParks = min(parks, types.MaxParkedFinishRounds)
 	}
-	switch {
-	case !latestIsPark(gc):
-	case g.finishParks > ep.ParkedFinishRounds && ep.ParkedFinishRounds < types.MaxParkedFinishRounds:
-		g.parkWakeDue = true // the engine opens the epoch for it
-	case ep.HasLatest && ep.Latest.State == types.EpochApplied && ep.Latest.Trigger == types.TriggerFinishParked:
-		// the epoch for a park is applied: its wake-up is owed until one is queued or ran (the one being decided on counts for nothing)
-		live, lost, err := h.Store.wakeCounts(h.Store.db, m, ep.Latest.Seq)
-		g.parkWakeDue = err == nil && live-selfWakes <= 0 && lost < maxWakeTries
-	}
+	g.parkWakeDue = h.parkWakeOwed(m, ep, gc, parks, selfWakes)
 	if gc.Satisfied && gc.Latest != nil && checkSettled(g.snap.Tasks) {
 		live, lost, err := h.Store.acceptWakeCounts(h.Store.db, m, gc.Latest.ID)
 		g.acceptWakeDue = err == nil && live-selfWakes <= 0 && lost < maxWakeTries
 	}
 	return true
+}
+
+// parkWakeOwed says whether a wake-up of the lead for the latest check, a park, is still to come: the engine opens the epoch for
+// it, or that epoch is applied and its wake-up has not been queued or run yet (the one being decided on counts for nothing).
+func (h *Host) parkWakeOwed(m pursuitMission, ep inputs.EpochFacts, gc missionpursuit.GoalChecks, parks, selfWakes int) bool {
+	switch {
+	case !latestIsPark(gc):
+		return false
+	case min(parks, types.MaxParkedFinishRounds) > ep.ParkedFinishRounds && ep.ParkedFinishRounds < types.MaxParkedFinishRounds:
+		return true // the engine opens the epoch for it
+	case ep.HasLatest && ep.Latest.State == types.EpochApplied && ep.Latest.Trigger == types.TriggerFinishParked:
+		live, lost, err := h.Store.wakeCounts(h.Store.db, m, ep.Latest.Seq)
+		return err == nil && live-selfWakes <= 0 && lost < maxWakeTries
+	}
+	return false
 }
 
 // finishParksOf is the epoch engine's FinishParks of a mission: the checks that ended without the goal being met, clamped to the

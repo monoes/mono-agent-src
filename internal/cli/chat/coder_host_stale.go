@@ -170,10 +170,11 @@ func openPersonItemsBusy(db *sql.DB, exceptQuestion int64) string {
 }
 
 // itemHoldsRestart says whether an open person item of this kind keeps a stale host running. A stalled mission, a blocked
-// task and a paused boss wait for the person, not for anything this host is doing, so they do not.
+// task, a paused boss and a pursuit that waits for the person wait for the person, not for anything this host is doing, so they
+// do not.
 func itemHoldsRestart(kind string) bool {
 	switch kind {
-	case coderhost.ItemStalledMission, coderhost.ItemBlockedTask, coderhost.ItemBossPaused:
+	case coderhost.ItemStalledMission, coderhost.ItemBlockedTask, coderhost.ItemBossPaused, coderhost.ItemPursuitWaiting:
 		return false
 	}
 	return true
