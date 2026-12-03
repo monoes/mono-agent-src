@@ -34,8 +34,9 @@ jobs:
   # landed on master and was a FULL run (ci-run-is-full.sh, with the job list in
   # ci-expected-shards.txt, both read from that first parent: the default-tag test
   # shards and the default aggregator all ran and passed; jobs the path rules
-  # trimmed elsewhere do not matter). That run tested the PR merged into exactly
-  # that parent, which is this commit. The push-event proof on this very SHA is
+  # trimmed elsewhere do not matter). ci-run-matches-merge.sh (also from that
+  # parent) checks that every one of those jobs checked out GitHub's test merge
+  # "Merge <second parent> into <first parent>": the run tested exactly this commit's tree. The push-event proof on this very SHA is
   # event=push only, so a fast-forward landing cannot accept a PR's trimmed run. Anything else runs them as before.
   test:
     runs-on: ubuntu-latest
@@ -80,13 +81,15 @@ jobs:
               # A PR run counts as proof only if it was a FULL run: path trimming can
               # skip jobs, and a trimmed green run proves nothing about this commit.
               # A trimmed or unreadable run falls through to running the tests here.
-              # It must also be the run of THIS pull request against THIS branch
-              # (ci-run-matches-merge.sh, which takes the merged PR's number from the
-              # commits/SHA/pulls API, not from the editable subject): two PRs can
-              # share a head and target different bases, and the other PR's run
-              # tested another merge tree.
+              # It must also have tested THIS merge (ci-run-matches-merge.sh, which takes
+              # the merged PR's number from the commits/SHA/pulls API, not from the
+              # editable subject, and reads from the required jobs' checkout logs that
+              # they tested $p2 merged into $p1): a run against an older master, another
+              # branch, or a base the PR was retargeted from tested another merge tree.
+              # The run's pull_requests[] is empty once the PR is merged (#1804), so the
+              # script does not use it.
               for id in $(runs "$p2" 'event=pull_request&status=success' ".workflow_runs[] | select(.created_at > \"$landed\") | .id"); do
-                if ! num=$(bash "$mch" "$REPO" "$id" "$BRANCH" "$p2" "$subject" "$SHA"); then
+                if ! num=$(bash "$mch" "$REPO" "$id" "$BRANCH" "$p2" "$subject" "$SHA" "$exp"); then
                   echo "PR run $id is not the run of this merge (PR/base mismatch): not proof"; continue
                 fi
                 if bash "$chk" "$REPO" "$id" "$exp"; then full=$id; pr=$num; break; fi
