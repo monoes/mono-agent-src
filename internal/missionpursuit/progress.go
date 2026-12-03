@@ -88,6 +88,10 @@ func WaitingWhy(waiting string) string {
 		return "waiting for you: the goal checker's model must have a different runtime/model name from the judge's and the lead's, and the lead's model must be known (change MONOAGENT_PURSUIT_VERIFIER, or pin the lead's model, and restart the coder host)"
 	case "verifier-failing":
 		return "waiting for you: the goal checker could not be used by several checks in a row (unavailable, an invalid answer, or another model than its pin); it is not tried again until you act"
+	case "checks-used":
+		return "waiting for you: the work is settled and the goal is not met, and the goal checks are used up (2 since you last acted, or 6 since your last yes or no on a check), so nothing checks or wakes the mission until you act"
+	case "park-rounds-used":
+		return "waiting for you: the latest goal check did not pass and the lead was already woken for 5 checks that did not pass, so nothing wakes it for this one"
 	case "cannot-check":
 		return "waiting for you: the goal cannot be checked here (the project folder cannot be used, or the checker could not be built); task session goal check names why"
 	case "no-chat":
@@ -204,6 +208,10 @@ func NextLine(paused bool, waiting string, seen, hostRuns bool) string {
 		return "Change the host's goal checker model (MONOAGENT_PURSUIT_VERIFIER) so that it differs from the judge's and the lead's, and restart the coder host; or turn the checker off by unsetting it."
 	case waiting == "verifier-failing":
 		return "Act on the mission to try the goal checker again; if it keeps failing, check its model (coder host status)."
+	case waiting == "checks-used":
+		return "Read the latest goal check (task session goal check) and tell the lead what is missing: your action lets two more checks run. After 6 checks with no yes or no of yours, no check runs again: then decide yourself whether the goal is met and close the mission."
+	case waiting == "park-rounds-used":
+		return "Read the latest goal check (task session goal check) and tell the lead what to fix, or decide yourself whether the goal is met and close the mission."
 	case waiting == "cannot-check":
 		return "Read why (task session goal check, coder host status): the project folder, the checker or the confinement of project commands is missing. You decide when to close the mission."
 	case waiting == "over-committed":

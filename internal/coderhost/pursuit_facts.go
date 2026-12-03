@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -187,7 +188,7 @@ func (p *pursuitInputs) Snapshot(ctx context.Context) (epoch.Snapshot, error) {
 		return epoch.Snapshot{}, errPursuitStopped
 	}
 	out := epoch.Snapshot{
-		Criteria:    p.criteria,
+		Criteria:    p.withEvidence(ctx),
 		Summaries:   map[string]string{},
 		Budget:      epoch.BudgetShare{Known: s.Budget.Known, Share: s.Budget.Share},
 		EvidenceSeq: p.evidence(s.EvidenceSeq),
@@ -205,10 +206,33 @@ func (p *pursuitInputs) Snapshot(ctx context.Context) (epoch.Snapshot, error) {
 			continue // unreadable: no summary, no activity, never stalled
 		}
 		f := r.Facts
-		out.Summaries[d.ID] = fmt.Sprintf("%d done, %d failed, %d open, %d blocked", f.TasksDone, f.TasksFailed, f.TasksOpen, f.TasksBlocked)
+		out.Summaries[d.ID] = fmt.Sprintf("%d done, %d failed, %d open, %d blocked; %d evidence rows on verified tasks", f.TasksDone, f.TasksFailed, f.TasksOpen, f.TasksBlocked, f.EvidenceRows)
 		out.Activity = append(out.Activity, epoch.DirectionActivity{ID: d.ID, LastProgress: r.LastProgress, Finished: r.Finished})
 	}
 	return out, nil
+}
+
+// withEvidence is the goal's criteria, each with what the host itself recorded about it (#1818): the latest goal check's result
+// for it and the work of the mission (its session and the sessions below it) in counts. Host-written ids, closed enums and
+// numbers only, never agent text. A read that fails leaves that part out: the judge then sees less, never a guess.
+func (p *pursuitInputs) withEvidence(ctx context.Context) []judge.CriterionInput {
+	out := append([]judge.CriterionInput(nil), p.criteria...)
+	work := ""
+	if f, err := missionpursuit.ReadWorkFacts(ctx, p.db, p.profile, p.mission); err == nil {
+		work = f.Line()
+	}
+	gc, gerr := missionpursuit.NewStore(p.db).GoalChecks(ctx, p.profile, p.mission)
+	for i := range out {
+		var parts []string
+		if gerr == nil {
+			parts = append(parts, missionpursuit.CheckEvidence(gc, out[i].ID))
+		}
+		if work != "" {
+			parts = append(parts, work)
+		}
+		out[i].Evidence = strings.Join(parts, "; ")
+	}
+	return out
 }
 
 // evidence rate-limits the new-evidence trigger: agents can add artifact rows at will, so a growth is shown to the engine
