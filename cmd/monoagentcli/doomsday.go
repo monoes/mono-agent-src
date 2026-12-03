@@ -11,6 +11,7 @@ import (
 	chatcli "github.com/monoes/mono-agent/internal/cli/chat"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	doomsdaycli "github.com/monoes/mono-agent/internal/cli/doomsday"
+	"github.com/monoes/mono-agent/internal/cli/integrations"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
 )
 
@@ -116,6 +117,7 @@ func newDoomsdayCmd(cfg *globalConfig) *cobra.Command {
 	}
 	deps.PinChoices = func(ctx context.Context) ([]doomsdaycli.Pin, error) { return doomsdayPinChoices(ctx, cfg) }
 	deps.UnboundWarning = unboundWarningFor(cfg)
+	deps.BossMCPRegistered = integrations.MCPRegisteredFor
 	deps.ChatStart = func() doomsdaycli.ChatStarter {
 		return doomsdaycli.DBChatStart{
 			Open: func() (*sql.DB, func(), error) {

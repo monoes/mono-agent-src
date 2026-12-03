@@ -360,3 +360,20 @@ func TestClaudeSkillsStateAndMCPRegistration(t *testing.T) {
 		t.Fatalf("current entry not detected: %+v", st)
 	}
 }
+
+// MCPRegisteredFor answers for one runtime: registered (even without --allow-mutations, which the boss's turn does not need),
+// not registered, or unknown when that runtime is not installed or is not one doctor registers with.
+func TestMCPRegisteredFor(t *testing.T) {
+	home := t.TempDir()
+	stubAgentRuntimes(t, home, "claude", "codex")
+	writeAgentCfg(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"ma":{"command":"/usr/local/bin/monoagentcli","args":["mcp"]}}}`)
+	writeAgentCfg(t, filepath.Join(home, ".codex", "config.toml"), "model = \"o3\"\n")
+	for _, tc := range []struct {
+		rt                string
+		registered, known bool
+	}{{"claude", true, true}, {"codex", false, true}, {"gemini", false, false}, {"nope", false, false}} {
+		if r, k := MCPRegisteredFor(tc.rt); r != tc.registered || k != tc.known {
+			t.Errorf("%s: registered %v known %v, want %v %v", tc.rt, r, k, tc.registered, tc.known)
+		}
+	}
+}
