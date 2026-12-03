@@ -126,7 +126,7 @@ func TestAJudgeRoundProposesAHostWrittenDirectionOncePerCriterion(t *testing.T) 
 	if err := w.st.db.QueryRow(`SELECT message FROM coder_session_commands WHERE turn_id LIKE 'pursuit-%' ORDER BY id LIMIT 1`).Scan(&msg); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(msg, "HOSTILE") || !strings.Contains(msg, "1 direction(s) are proposed and have no session yet") || !strings.Contains(msg, "direction "+dirs[0].ID+": proposed") {
+	if strings.Contains(msg, "HOSTILE") || !strings.Contains(msg, "1 direction(s) are proposed and have no session yet") || !strings.Contains(msg, "direction "+dirs[0].ID+" (criterion c1): proposed") {
 		t.Fatalf("the wake-up text:\n%s", msg)
 	}
 	// the same criterion again: the novelty gate refuses it, there is still one direction
@@ -277,5 +277,23 @@ func TestAnEndedDirectionSessionStillTakesItsDirection(t *testing.T) {
 	got := w.strategyDirections()
 	if got[0].Lead != "601" || got[1].Lead != "602" {
 		t.Fatalf("directions %+v: the ended session was skipped and the next one paired with the wrong direction", got)
+	}
+}
+
+// #1837: the wake-up names the goal criterion of each direction the host proposed for one, read from what the host wrote; a
+// direction the host did not write as one (another proposer, another title, an id the goal does not have) names none.
+func TestTheWakeUpNamesEachDirectionsCriterion(t *testing.T) {
+	g := pursuitGateResult{goal: goalWith("c1", "c2")}
+	g.snap.Directions = []types.Direction{
+		{ID: "d-a", Title: directionTitle("c2"), ProposerSession: pursuitProposer, State: types.DirActive},
+		{ID: "d-b", Title: directionTitle("c2"), ProposerSession: "7", State: types.DirProposed},
+		{ID: "d-c", Title: directionTitle("c9"), ProposerSession: pursuitProposer, State: types.DirProposed},
+		{ID: "d-d", Title: directionTitle("c1") + " please", ProposerSession: pursuitProposer, State: types.DirProposed},
+	}
+	text := pursuitDigest(types.Epoch{Seq: 3, Trigger: types.TriggerTimer}, g, types.Direction{}, false)
+	for _, want := range []string{"- direction d-a (criterion c2): active\n", "- direction d-b: proposed\n", "- direction d-c: proposed\n", "- direction d-d: proposed\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the wake-up lacks %q:\n%s", want, text)
+		}
 	}
 }

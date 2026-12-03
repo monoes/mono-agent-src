@@ -37,6 +37,22 @@ const (
 // time, so a criterion gets one proposed direction for the life of the pursuit.
 func directionTitle(criterion string) string { return "Work toward criterion " + criterion }
 
+// directionCriterion is the goal criterion a direction works toward, read back from what the host itself wrote when it proposed it
+// (#1837): the host is the proposer, the title is exactly directionTitle of an id, and that id is one of the goal's criteria. Any
+// other direction names none (""). Only the host proposes the directions of a mission, so this needs no column of its own.
+func directionCriterion(d types.Direction, goal missionpursuit.Goal) string {
+	id, ok := strings.CutPrefix(d.Title, directionTitle(""))
+	if !ok || d.ProposerSession != pursuitProposer {
+		return ""
+	}
+	for _, c := range goal.Criteria {
+		if c.ID == id {
+			return id
+		}
+	}
+	return ""
+}
+
 // proposalsOf turns the next actions of a judgment into proposals: one per goal criterion an action names by its exact id,
 // in the order named, at most maxProposalsPerEpoch. Actions that name none are dropped.
 func proposalsOf(j *types.Judgment, goal missionpursuit.Goal, epochSeq int64) []types.Proposal {

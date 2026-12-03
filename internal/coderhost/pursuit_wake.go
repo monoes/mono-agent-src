@@ -184,7 +184,11 @@ func pursuitDigest(ep types.Epoch, g pursuitGateResult, focus types.Direction, p
 		if !hostID.MatchString(d.ID) || n >= maxDigestDirections {
 			continue
 		}
-		fmt.Fprintf(&b, "- direction %s: %s\n", d.ID, d.State)
+		if c := directionCriterion(d, g.goal); c != "" {
+			fmt.Fprintf(&b, "- direction %s (criterion %s): %s\n", d.ID, c, d.State)
+		} else {
+			fmt.Fprintf(&b, "- direction %s: %s\n", d.ID, d.State)
+		}
 		n++
 	}
 	unlinked := 0
