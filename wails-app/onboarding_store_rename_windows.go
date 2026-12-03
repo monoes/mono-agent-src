@@ -13,8 +13,8 @@ import (
 const errSharingViolation syscall.Errno = 32
 
 // guiStateRenameAttempts bounds the wait for another handle on the target
-// (an antivirus scan, an indexer, a second reader) to close: about two seconds
-// in all, as internal/account's replaceFile waits.
+// (an antivirus scan, an indexer, a second reader) to close: 5 ms more on each
+// try, about 0.4 seconds in all, as internal/account's replaceFile waits.
 const guiStateRenameAttempts = 12
 
 // replaceGuiStateFile renames from over to, retrying while the target is
