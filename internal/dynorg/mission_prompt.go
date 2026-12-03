@@ -29,18 +29,23 @@ func MissionPrompt(m *MissionConfig) string {
 }
 
 // ReviewerFor picks the model that reviews a plan: a ready model other than the
-// lead's when the roster has one (a second opinion), else the lead's own.
+// lead's when the roster has one (a second opinion, the one nearest the lead's price
+// by secondOpinion), else the lead's own.
 func ReviewerFor(s *Staffer) Model {
 	if s == nil {
 		return Model{}
 	}
+	var others []Model
 	for _, m := range s.Roster {
 		if m.Stale || (m.Runtime == s.Lead.Runtime && m.Model == s.Lead.Model) {
 			continue
 		}
 		if m.FullAccess || m.Read || m.ReadOnlySandbox {
-			return m
+			others = append(others, m)
 		}
+	}
+	if m, ok := secondOpinion(s.Roster, others, s.Lead); ok {
+		return m
 	}
 	return s.Lead
 }

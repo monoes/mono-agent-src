@@ -285,6 +285,26 @@ func TestVerifierForPrefersAnotherReadyModel(t *testing.T) {
 	}
 }
 
+// The verifier is the ready model nearest the executor's price, at or above it (#1837): a cheap worker's
+// task is checked on the next model up, not on the lead's priciest one that comes first in the roster.
+func TestVerifierForPicksTheModelNearestTheExecutorsPrice(t *testing.T) {
+	lead := Model{Runtime: opus.Runtime, Model: opus.Model, FullAccess: true, Read: true} // the lead's Model carries no price
+	s := &Staffer{Roster: []Model{opus, haiku, gpt}, Lead: lead}
+	if m, same, _ := verifierOf(s, haiku); m.Key() != gpt.Key() || same {
+		t.Errorf("executor haiku: %s %v, want %s (the next model up, not the lead's)", m.Key(), same, gpt.Key())
+	}
+	if m, _, _ := verifierOf(s, opus); m.Key() != gpt.Key() {
+		t.Errorf("executor opus: %s, want %s (the priciest below it, nothing is above)", m.Key(), gpt.Key())
+	}
+	if m, _, _ := verifierOf(s, Model{}); m.Key() != gpt.Key() {
+		t.Errorf("an unknown executor counts as the lead, priced from its roster entry: %s, want %s", m.Key(), gpt.Key())
+	}
+	unpriced := Model{Runtime: "pi", Model: "x", FullAccess: true, Read: true}
+	if m, _, _ := verifierOf(s, unpriced); m.Key() != opus.Key() {
+		t.Errorf("an executor with no known price keeps roster order: %s, want %s", m.Key(), opus.Key())
+	}
+}
+
 // tooled is m taking caller tools at read and full access.
 func tooled(m Model) Model { m.CallerTools, m.CallerToolsFull = true, true; return m }
 

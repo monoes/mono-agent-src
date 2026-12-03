@@ -66,6 +66,19 @@ func TestReviewerForPrefersAnotherReadyModel(t *testing.T) {
 	}
 }
 
+// The plan's reviewer is the ready model nearest the lead's price (#1837), not whichever other model comes
+// first in the roster.
+func TestReviewerForPicksTheModelNearestTheLeadsPrice(t *testing.T) {
+	lead := Model{Runtime: opus.Runtime, Model: opus.Model, FullAccess: true, Read: true} // priced from its roster entry
+	if got := ReviewerFor(&Staffer{Roster: []Model{opus, haiku, gpt}, Lead: lead}); got.Key() != gpt.Key() {
+		t.Errorf("reviewer %s, want %s (the priciest below the lead's opus)", got.Key(), gpt.Key())
+	}
+	cheapLead := Model{Runtime: haiku.Runtime, Model: haiku.Model, FullAccess: true, Read: true}
+	if got := ReviewerFor(&Staffer{Roster: []Model{haiku, opus, gpt}, Lead: cheapLead}); got.Key() != gpt.Key() {
+		t.Errorf("reviewer %s, want %s (the next model up from haiku)", got.Key(), gpt.Key())
+	}
+}
+
 func TestBuildReviewBriefListsEveryTask(t *testing.T) {
 	se := tasks.Session{Title: "Add flag", Goal: "ship --json"}
 	ts := []tasks.Task{
