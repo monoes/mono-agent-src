@@ -49,6 +49,9 @@ describe('states of the page', () => {
     for (const verb of ['doomsday render --charter', 'doomsday start --charter', '--boss-session', 'doomsday status']) expect(hint).toContain(verb)
     expect(screen.queryByRole('button', { name: /start/i })).toBeNull()
     for (const id of ['cr-tree', 'cr-spend', 'cr-feed', 'cr-stop']) expect(screen.queryByTestId(id)).toBeNull()
+    // #1834: the subtitle says a run starts from a chat; the empty state must not say it starts only from the terminal.
+    expect(screen.getByTestId('cr-no-run')).not.toHaveTextContent('not from here')
+    expect(screen.getByTestId('cr-no-run')).toHaveTextContent('from a chat in open-ended mode')
   })
   it('healthy: header, clusters, spend, feed and Stop', async () => {
     await show(running, 'cr-tree')
@@ -125,9 +128,61 @@ describe('states of the page', () => {
     expect(screen.getByRole('button', { name: /Stop run/ })).toBeEnabled()
   })
   it('a quiescent run: ended, Stop disabled', async () => {
-    await show({ ...running, run: { ...running.run, state: 'quiescent', active: false, stopping: true } }, 'cr-stop')
+    await show({ ...running, needs_attention: false, run: { ...running.run, state: 'quiescent', active: false, stopping: true } }, 'cr-stop')
     expect(screen.getByTestId('cr-run-state')).toHaveTextContent('Run ended')
     expect(screen.getByRole('button', { name: /Stop run/ })).toBeDisabled()
+  })
+  // #1830 / #1835: a run that ended into a finish that is not done still needs the person: it does not read as merely ended,
+  // Stop stays (it ends the finish), and the finish says where it stands and what comes next.
+  it('a finishing run: not merely ended, Stop enabled, the finish and its next step shown', async () => {
+    const finishing = { ...running, needs_attention: true, run: { ...running.run, state: 'quiescent', active: false, stopping: true },
+      finish: { state: 'finish-parked', reason: 'criteria-failed', round: 2, rubrics_waiting: [], next: 'reverify_or_stop' } }
+    await show(finishing, 'cr-finish')
+    expect(screen.getByTestId('cr-run-state')).toHaveTextContent('finish needs you')
+    expect(screen.getByTestId('cr-run-state')).not.toHaveClass('cr-state-ended')
+    expect(screen.getByTestId('cr-finish-state')).toHaveTextContent('parked')
+    expect(screen.getByTestId('cr-finish-state')).toHaveTextContent('criteria-failed')
+    expect(screen.getByTestId('cr-finish-next')).toHaveAttribute('data-next', 'reverify_or_stop')
+    expect(screen.getByRole('button', { name: /Stop run/ })).toBeEnabled()
+  })
+  it('a finished run: ended, the finish says finished, Stop disabled', async () => {
+    await show({ ...running, needs_attention: false, run: { ...running.run, state: 'quiescent', active: false, stopping: true },
+      finish: { state: 'finished', round: 1, rubrics_waiting: [] } }, 'cr-finish')
+    expect(screen.getByTestId('cr-run-state')).toHaveTextContent('Run ended')
+    expect(screen.getByTestId('cr-finish-state')).toHaveTextContent('Finished and verified')
+    expect(screen.queryByTestId('cr-finish-next')).toBeNull()
+    expect(screen.getByRole('button', { name: /Stop run/ })).toBeDisabled()
+  })
+  it('rubrics that wait are listed and answered with the dossier hash shown', async () => {
+    const waiting = { ...running, needs_attention: true, run: { ...running.run, state: 'quiescent', active: false, stopping: true },
+      finish: { state: 'verifying', round: 1, rubrics_waiting: ['c1'], next: 'answer_rubrics' } }
+    api.rubrics = vi.fn().mockResolvedValue([{ id: 'c1', statement: 'the docs read well', dossier: 'DOSSIER TEXT', hash: 'abcdef0123456789' }])
+    api.decideRubric = vi.fn().mockResolvedValue({ ok: true, output: 'c1: approve recorded.' })
+    await show(waiting, 'cr-finish')
+    expect(await screen.findByTestId('cr-rubric-dossier')).toHaveTextContent('DOSSIER TEXT')
+    expect(screen.getByTestId('cr-finish-waiting')).toHaveTextContent('c1')
+    fireEvent.change(screen.getByRole('textbox', { name: /reason/i }), { target: { value: 'fine' } })
+    fireEvent.click(screen.getByTestId('cr-rubric-approve'))
+    await waitFor(() => expect(api.decideRubric).toHaveBeenCalledWith('c1', true, 'abcdef0123456789', 'fine'))
+    await waitFor(() => expect(api.rubrics).toHaveBeenCalledTimes(2)) // read again after the answer
+  })
+  it('a rubric answer the binding refused is shown, not swallowed', async () => {
+    const waiting = { ...running, needs_attention: true, run: { ...running.run, state: 'quiescent', active: false },
+      finish: { state: 'verifying', round: 1, rubrics_waiting: ['c1'], next: 'answer_rubrics' } }
+    api.rubrics = vi.fn().mockResolvedValue([{ id: 'c1', statement: 's', dossier: 'd', hash: 'abcdef0123456789' }])
+    api.decideRubric = vi.fn().mockResolvedValue({ error: 'declined; nothing changed', code: 'declined' })
+    await show(waiting, 'cr-finish')
+    fireEvent.click(await screen.findByTestId('cr-rubric-reject'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('declined')
+  })
+  // #1834: the model turns of the run's sessions are shown apart from the asks and grants, and the goal with its progress.
+  it('shows the model turns and the goal with the judge\'s progress', async () => {
+    await show({ ...running, model_spend: { boss_micro: 1_200_000, planner_micro: 300_000, doer_micro: 2_000_000, total_micro: 3_500_000, sessions: 4, enforced: false, authenticated: false },
+      goal: { text: 'Send the applications', criteria: [{ kind: 'rubric', text: '50 applications sent' }], progress: [{ id: 'c0', text: '50 applications sent', target: 50, count: 12 }] } }, 'cr-model-spend')
+    expect(screen.getByTestId('cr-model-spend')).toHaveTextContent('$3.50')
+    expect(screen.getByTestId('cr-model-spend')).toHaveTextContent('boss $1.20')
+    expect(screen.getByTestId('cr-goal-text')).toHaveTextContent('Send the applications')
+    expect(screen.getByTestId('cr-goal-progress')).toHaveTextContent('12 / 50')
   })
 })
 
@@ -233,7 +288,7 @@ describe('Stop survives a failed poll', () => {
     expect(screen.getByTestId('cr-stop')).toBeInTheDocument()
   })
   it('the last known ended run keeps Stop enabled under an error (a stale row must not lock the operator out)', async () => {
-    await firstOk({ ...running, run: { ...running.run, state: 'quiescent', active: false } })
+    await firstOk({ ...running, needs_attention: false, run: { ...running.run, state: 'quiescent', active: false } })
     // findByTestId can resolve on the first render (the pre-poll error view, where Stop is rightly enabled); wait for
     // the first good poll to apply. A disabled Stop needs a poll with a verified chain that says the run is not active.
     await waitFor(() => expect(screen.getByRole('button', { name: /Stop run/ })).toBeDisabled())

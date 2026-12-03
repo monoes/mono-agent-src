@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -25,16 +26,19 @@ var now = time.Now
 // code is the error_code when that reason is "error". A failure to read is never the mode off: err is then non-nil and
 // the caller prints the error document before returning it.
 func (d Deps) readView(ctx context.Context, q store.ViewQuery) (v store.View, unavailable, code string, err error) {
-	eng := d.engine
-	if d.ReadEngine != nil {
-		eng = func() Engine {
-			if e := d.ReadEngine(); e != nil {
-				return e
-			}
-			return d.engine()
-		}
-	}
-	vr, ok := eng().(ViewReader)
+	v, _, unavailable, code, err = d.readViewOf(ctx, q)
+	return v, unavailable, code, err
+}
+
+// readViewOf is readView that also returns the engine it read through, so the overview can read more of the same run.
+func (d Deps) readViewOf(ctx context.Context, q store.ViewQuery) (v store.View, eng Engine, unavailable, code string, err error) {
+	eng = d.statusEngine()
+	v, unavailable, code, err = viewOf(ctx, eng, q)
+	return v, eng, unavailable, code, err
+}
+
+func viewOf(ctx context.Context, eng Engine, q store.ViewQuery) (v store.View, unavailable, code string, err error) {
+	vr, ok := eng.(ViewReader)
 	if !ok {
 		return store.View{}, ReasonOff, "", nil
 	}
@@ -72,7 +76,7 @@ func (d Deps) newOverview() *cobra.Command {
 			if err := d.operatorGate("read the open-ended run's control room"); err != nil {
 				return err
 			}
-			v, why, code, err := d.readView(cmd.Context(), store.ViewQuery{FeedLimit: 1})
+			v, eng, why, code, err := d.readViewOf(cmd.Context(), store.ViewQuery{FeedLimit: 1})
 			o := unavailableOverview(why, code)
 			if why == "" {
 				o = BuildOverview(v, now().Unix())
@@ -81,6 +85,7 @@ func (d Deps) newOverview() *cobra.Command {
 						o.ModelSpend = ms
 					}
 				}
+				d.addRunDetail(cmd.Context(), eng, v, &o)
 			}
 			if perr := printControlRoom(cmd.OutOrStdout(), d.json(), o, func(w io.Writer) { overviewText(w, o) }); perr != nil {
 				return perr
@@ -123,6 +128,26 @@ func (d Deps) newFeed() *cobra.Command {
 	return c
 }
 
+// addRunDetail adds the finish and the goal to an overview whose chain is consistent, and says whether the run needs the
+// person. Both are readings beside the verified view: an unreadable goal is left out, and an unreadable finish of a
+// finishing run is state unknown (it still needs the person); neither fails the overview.
+func (d Deps) addRunDetail(ctx context.Context, eng Engine, v store.View, o *Overview) {
+	if r, ok := eng.(runDetailReader); ok && o.Run != nil && v.Chain.Verified {
+		o.Finish, _ = r.FinishOf(ctx, v.Run)
+		if g, err := r.GoalOf(ctx, v.Run.Generation); err == nil {
+			if d.ReadStrategyReader != nil {
+				if sr := d.ReadStrategyReader(); sr != nil {
+					if sv, err := sr.ReadStatus(ctx, v.Run.Generation); err == nil && sv.Progress != nil {
+						g.Progress = sv.Progress
+					}
+				}
+			}
+			o.Goal = g
+		}
+	}
+	o.NeedsAttention = needsAttention(*o)
+}
+
 // reportedRead marks a failed read as already reported: its document is on stdout, so main adds no second one.
 func reportedRead(err error) error {
 	if err == nil {
@@ -152,6 +177,15 @@ func overviewText(w io.Writer, o Overview) {
 		fmt.Fprintf(w, "spend: %d micro used (asks and grants only; the sessions' own model turns, the boss's included, are not counted here)\n", o.Spend.UsedMicro)
 	}
 	writeModelSpend(w, o.ModelSpend)
+	if f := o.Finish; f != nil {
+		fmt.Fprintf(w, "finish: %s%s\n", f.State, finishDetail(Status{FinishRound: f.Round, FinishReason: f.Reason}))
+		if len(f.RubricsWaiting) > 0 {
+			fmt.Fprintf(w, "waiting for your decision on: %s (see `doomsday rubric`)\n", strings.Join(f.RubricsWaiting, ", "))
+		}
+	}
+	if o.Run != nil && !o.Run.Active && o.NeedsAttention {
+		fmt.Fprintln(w, "the run has ended but still needs you (a finish to verify, or a run that cannot be verified)")
+	}
 }
 
 func feedText(w io.Writer, p FeedPage) {

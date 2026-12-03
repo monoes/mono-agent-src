@@ -2859,7 +2859,7 @@
     "loading": "Cargando...",
     "off": "El modo abierto no está disponible en esta instalación.",
     "noRun": "Aún no hay ninguna ejecución.",
-    "noRunHow": "El modo abierto se inicia desde tu terminal, no desde aquí. Después, esta página muestra la ejecución y te permite detenerla.",
+    "noRunHow": "Inicia una ejecución abierta desde un chat en modo abierto, o desde tu terminal. Después, esta página muestra la ejecución y te permite detenerla.",
     "noRunCommands": "monoagentcli --profile <profile> doomsday render --charter <file>\nmonoagentcli --profile <profile> doomsday start --charter <file> --boss-session <N>\nmonoagentcli --profile <profile> doomsday status",
     "error": "No se pudo leer la sala de control: {{message}}",
     "integrity": {
@@ -2873,7 +2873,8 @@
       "stopping": "Deteniendo la ejecución",
       "ended": "Ejecución terminada",
       "generation": "generación {{n}}",
-      "charter": "Carta"
+      "charter": "Carta",
+      "finishing": "Ejecución terminada: su cierre te necesita"
     },
     "errorCode": {
       "db_unavailable": "No se pudo abrir la base de datos de la ejecución, así que la sala de control no puede mostrarla. Puede que la ejecución siga en marcha; Detener sigue disponible.",
@@ -2916,7 +2917,12 @@
       "rate": "Unos {{rate}} por hora (aprox., según esta ventana)",
       "rateNone": "Ritmo: aún no hay suficientes lecturas (aprox., según esta ventana)",
       "split": "peticiones {{ask}}, concesiones {{grant}}",
-      "unauthenticated": "Estos contadores no están autenticados: las firmas de la cadena de auditoría no cubren los totales."
+      "unauthenticated": "Estos contadores no están autenticados: las firmas de la cadena de auditoría no cubren los totales.",
+      "modelTitle": "Turnos de modelo",
+      "modelSplit": "jefe {{boss}}, planificadores {{planners}}, ejecutores {{doers}}",
+      "runBudget": "{{used}} del presupuesto de la ejecución de {{budget}} está comprometido",
+      "runBudgetSpent": "El presupuesto de la ejecución está agotado: no empieza nada nuevo y la ejecución espera.",
+      "modelNote": "Lo que cuestan los turnos de modelo de las sesiones, leído de su uso: se muestra como información, aparte de las solicitudes y concesiones de arriba."
     },
     "feed": {
       "title": "Decisiones",
@@ -2949,6 +2955,34 @@
       "failed": "NO se confirmó la parada",
       "partial": "Detenida, pero la limpieza no terminó",
       "retry": "Reintentar la limpieza"
+    },
+    "goal": {
+      "title": "Objetivo",
+      "progressNote": "Progreso según lo informó el juez por última vez (su opinión, no un cierre):"
+    },
+    "finish": {
+      "title": "Cierre",
+      "state": {
+        "quiescent": "El cierre ha empezado: espera a ser congelado y verificado.",
+        "verifying": "El cierre se está verificando: aún no ha terminado.",
+        "finish-parked": "El cierre está aparcado: la ejecución NO ha terminado.",
+        "finished": "Terminado y verificado.",
+        "stopped": "El cierre se detuvo.",
+        "unknown": "No se pudo leer el cierre: puede que la ejecución aún te necesite."
+      },
+      "round": "(ronda {{n}})",
+      "reason": "Motivo: {{reason}}.",
+      "waiting": "Esperan tu respuesta: {{ids}}",
+      "next": {
+        "run_finish": "Siguiente: impulsa el cierre desde tu terminal (doomsday finish; la primera llamada nombra la carpeta a verificar con --subject).",
+        "answer_rubrics": "Siguiente: responde las rúbricas de abajo. Cada respuesta se registra una vez; luego impulsa el cierre de nuevo desde tu terminal (doomsday finish).",
+        "reverify_or_stop": "Siguiente: empieza otra ronda desde tu terminal (doomsday finish --reverify), o detén la ejecución.",
+        "read_status": "Siguiente: lee el estado de la ejecución desde tu terminal (doomsday status)."
+      },
+      "dossierHash": "dosier {{hash}}",
+      "note": "Tu motivo (opcional)",
+      "approve": "Aprobar rúbrica",
+      "reject": "Rechazar rúbrica"
     }
   },
   "steering": {
@@ -3149,7 +3183,43 @@
     "idle": "La persecución está activa pero en espera hasta que elijas un modelo juez.",
     "paused": "En pausa.",
     "failed": "La pausa no se aplicó.",
-    "broken": "No se pudo mostrar el panel de persecución (datos inesperados)."
+    "broken": "No se pudo mostrar el panel de persecución (datos inesperados).",
+    "resume": "Reanudar persecución",
+    "resumed": "Reanudada.",
+    "stateLabel": "Estado de la persecución",
+    "state": {
+      "running": "La persecución está en marcha.",
+      "paused": "La persecución está en pausa: no se despierta ni se juzga nada.",
+      "waiting": "La persecución espera.",
+      "off-host": "La persecución no puede avanzar: ningún host de coder ejecuta su bucle."
+    },
+    "needsYou": "Te necesita.",
+    "counters": "Desde tu última acción: {{wakes}} de {{wakesMax}} despertares, {{parked}} de {{parkedMax}} preguntas aparcadas, {{spent}} gastados (límite {{pct}}% del presupuesto).",
+    "ofBudget": "Presupuesto {{budget}}.",
+    "lastRound": "La última ronda del juez: {{outcome}}.",
+    "next": {
+      "resume_pursuit": "Siguiente: reanúdala cuando quieras que el trabajo siga.",
+      "act_on_mission": "Siguiente: mira la misión y actúa (responde una pregunta, aprueba un plan o di al líder lo que quieres); eso reinicia los contadores de ausencia.",
+      "set_mission_budget": "Siguiente: da a la misión un presupuesto que no haya superado.",
+      "set_lead_cap": "Siguiente: fija un límite de gasto para el chat del líder.",
+      "choose_judge": "Siguiente: elige un modelo juez distinto del del líder.",
+      "answer_goal_check": "Siguiente: lee la comprobación del objetivo y responde los criterios que solo tú puedes juzgar.",
+      "unblock_task": "Siguiente: mira la tarea bloqueada y desbloquéala, o decide sobre la propuesta del líder de quitarla o sustituirla.",
+      "close_mission": "Siguiente: esta misión no tiene chat que despertar; ciérrala o ejecuta el trabajo desde un chat.",
+      "fix_host": "Siguiente: arregla lo que falta para el bucle del host de coder (abajo).",
+      "operator_change": "Siguiente: debe cambiar un ajuste del host de coder; el estado de la misión en la terminal dice cuál.",
+      "wait": "Nada que hacer ahora: sigue por sí sola.",
+      "none": "Nada que hacer: la persecución funciona. Cierra la misión cuando se cumpla el objetivo."
+    },
+    "restartHost": "Reiniciar host de coder",
+    "restarted": "Se reinició el host de coder.",
+    "leadCap": "Límite de gasto del líder (USD)",
+    "setLeadCap": "Fijar límite",
+    "capSet": "El límite de gasto del líder está fijado.",
+    "judge": "Modelo juez (runtime/modelo)",
+    "judgePlaceholder": "runtime/modelo",
+    "setJudge": "Usar como juez y reiniciar el host",
+    "judgeSet": "El juez está guardado y el host de coder se reinició."
   },
   "htmlView": {
     "confirm": "La vista interactiva quiere enviar este mensaje:",

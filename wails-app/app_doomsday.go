@@ -44,8 +44,8 @@ const (
 
 // doomsdayVerbs is the whole of what the app can run through doomsdayArgv, with the flags each takes: the read verbs
 // (overview, feed, probe, status) and stop. render and start are not here: they take a charter and a phrase from the person
-// and have their own fixed argv (doomsdayCharterArgv, in the start form file). approve, grant, pause, resume, finish and
-// rubric are the terminal's.
+// and have their own fixed argv (doomsdayCharterArgv, in the start form file); nor is rubric, whose answer has its own fixed
+// argv and native dialog (app_doomsday_rubric.go). approve, grant, pause, resume and finish are the terminal's.
 var doomsdayVerbs = map[string][]string{
 	"overview": nil,
 	"feed":     {"--before", "--limit"},
@@ -273,7 +273,8 @@ func (a *App) DoomsdayFeed(before, limit int64) string {
 	return a.doomsdayRead("feed", extra...)
 }
 
-// doomsdayProbeDoc is what the nav needs: whether the mode exists in this build and whether the profile has a run.
+// doomsdayProbeDoc is what the nav needs: whether the mode exists in this build and whether the profile has a run that needs the
+// person (run_exists).
 // It carries no run data.
 type doomsdayProbeDoc struct {
 	ModeAvailable bool `json:"mode_available"`
@@ -322,15 +323,23 @@ func (a *App) DoomsdayProbe() string {
 	gen := c.gen.Load()
 	c.mu.Unlock()
 	var ov struct {
-		SchemaVersion int    `json:"schema_version"`
-		Available     bool   `json:"available"`
-		Reason        string `json:"reason"`
+		SchemaVersion  int    `json:"schema_version"`
+		Available      bool   `json:"available"`
+		Reason         string `json:"reason"`
+		NeedsAttention *bool  `json:"needs_attention"`
 	}
 	if json.Unmarshal([]byte(a.doomsdayRead("overview")), &ov) != nil || ov.SchemaVersion != 1 ||
 		!(ov.Available || ov.Reason == "off" || ov.Reason == "no_run") {
 		return `{"error":"the control room could not be read"}`
 	}
-	b, _ := json.Marshal(doomsdayProbeDoc{ModeAvailable: ov.Available || ov.Reason == "no_run", RunExists: ov.Available})
+	// A run "exists" for the nav and the chats while it needs the person: active, a finish that is not done, or a run that cannot
+	// be verified (the CLI's needs_attention). An ended run does not, so the badge and the chats' Stop go away. A CLI without
+	// the field says only that a run row exists.
+	exists := ov.Available
+	if ov.NeedsAttention != nil {
+		exists = ov.Available && *ov.NeedsAttention
+	}
+	b, _ := json.Marshal(doomsdayProbeDoc{ModeAvailable: ov.Available || ov.Reason == "no_run", RunExists: exists})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gen.Load() == gen {

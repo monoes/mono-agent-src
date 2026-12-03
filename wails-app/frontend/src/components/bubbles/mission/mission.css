@@ -29,3 +29,4 @@
 .ms-panel-check input { margin-top: 2px; flex: none; }
 .ms-panel-check span { min-width: 0; overflow-wrap: anywhere; }
 .ms-panel-ceiling { max-width: 100%; width: 14em; color: var(--text); background: var(--surface, transparent); border: 1px solid var(--border-bright, var(--border)); border-radius: 4px; padding: 2px 6px; }
+.ms-panel-fix { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: 4px; }

@@ -25,7 +25,13 @@ const authorityDialogTitle = "Widen what this mission may do"
 
 // authorityConfirm asks the person; it returns "" when they said yes, else the refusal document.
 func authorityConfirm(a *App, body string) string {
-	yes, returned, err := askNativeTitled(a, authorityDialogTitle, body)
+	return personConfirm(a, authorityDialogTitle, body)
+}
+
+// personConfirm asks the person in the native dialog titled title; it returns "" when they said yes, else the refusal document
+// (declined, busy, no native dialog, or a dialog that did not return). Nothing has run when it refuses.
+func personConfirm(a *App, title, body string) string {
+	yes, returned, err := askNativeTitled(a, title, body)
 	switch {
 	case !returned:
 		return aiError(&codedError{msg: dialogTimedOutDetail("nothing changed"), code: "declined"})

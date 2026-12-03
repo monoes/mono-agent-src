@@ -74,6 +74,9 @@ func e2eConfirm(_ *App, title, body string) (bool, error) {
 	if title == authorityDialogTitle { // nor is turning on mission child sessions or the lead's approval: refused here, as for a start
 		return false, errNoNativeDialog
 	}
+	if _, ok := personConfirmLabels[title]; ok { // nor a pursuit resume, a judge, a host restart, a lead's limit or a rubric answer
+		return false, errNoNativeDialog
+	}
 	home := os.Getenv("HOME")
 	if f, err := os.OpenFile(filepath.Join(home, e2eDialogLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		fmt.Fprintf(f, "--- %s\n%s\n", title, body)

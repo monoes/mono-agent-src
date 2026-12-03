@@ -9,13 +9,16 @@ import TreeClusters from './TreeClusters.jsx'
 import SpendMeter from './SpendMeter.jsx'
 import DecisionFeed from './DecisionFeed.jsx'
 import StopPanel from './StopPanel.jsx'
+import FinishPanel, { finishPending } from './FinishPanel.jsx'
+import GoalCard from './GoalCard.jsx'
 import ShowBossLink from '../../components/agents/ShowBossLink.jsx'
 import { useSessionOrbit } from '../../components/bubbles/useSessionOrbit.js'
 import { activeBoss } from '../../lib/sessionOrbit.js'
 import './controlRoom.css'
 
-// The doomsday control room: reads `doomsday overview` and `doomsday feed`, offers one action, Stop. It never starts
-// a run and has no approve, pause or resume. Nothing here is a healthy state unless the audit chain verified.
+// The doomsday control room: reads `doomsday overview` and `doomsday feed`, offers Stop, and lets the person answer the
+// rubrics a finish waits for (each confirmed again in a native dialog). It never starts a run and has no plan approve, pause
+// or resume. Nothing here is a healthy state unless the audit chain verified.
 export default function ControlRoom({ isActive = true, api = controlRoomApi }) {
   const { t } = useTranslation()
   const { doc, view, lastRun, feed, rate, loadOlder, refresh } = useControlRoom(isActive, api)
@@ -29,9 +32,10 @@ export default function ControlRoom({ isActive = true, api = controlRoomApi }) {
   const runActive = view.state === 'ok' && !!run?.active
   const { sessions: orbitSessions } = useSessionOrbit(runActive)
   const hasBoss = !!activeBoss(orbitSessions)
-  // Stop is disabled only when a poll whose chain verified (yes) says the run is not active. Any other chain, any
-  // error and a stale last-known run keep it enabled: a forged or stale ended row must not lock the operator out.
-  const stopDisabled = view.state === 'ok' && view.chain === 'yes' && !!run && !run.active
+  // Stop is disabled only when a poll whose chain verified (yes) says the run is not active and needs nothing more of the
+  // person. Any other chain, any error, a stale last-known run and a finish that is not done keep it enabled: a forged or
+  // stale ended row must not lock the operator out, and Stop ends a finish that waits.
+  const stopDisabled = view.state === 'ok' && view.chain === 'yes' && !!run && !run.active && doc?.needs_attention !== true && !finishPending(doc?.finish)
   return (
     <div className="cr-page" data-testid="cr-page">
       <div className="page-header">
@@ -57,13 +61,15 @@ export default function ControlRoom({ isActive = true, api = controlRoomApi }) {
         ) : null}
         {view.state === 'ok' ? (
           <>
-            <RunHeader run={run} integrity={doc.integrity} />
+            <RunHeader run={run} integrity={doc.integrity} finishing={finishPending(doc.finish)} />
             {runActive ? <div style={{ margin: '6px 0' }}><ShowBossLink show={hasBoss} /></div> : null}
             {view.chain === 'unanchored' ? <UnanchoredBanner reason={doc.integrity?.reason} /> : null}
             {!hasData(view.chain) ? <BadChainBanner chain={view.chain} reason={doc.integrity?.reason} /> : (
               <div className="cr-grid">
+                {doc.finish ? <FinishPanel finish={doc.finish} api={api} onChanged={refresh} /> : null}
+                <GoalCard goal={doc.goal} />
                 <TreeClusters tree={doc.tree} />
-                <SpendMeter spend={doc.spend} rate={rate} />
+                <SpendMeter spend={doc.spend} rate={rate} modelSpend={doc.model_spend} />
                 <DecisionFeed feed={feed} onLoadOlder={loadOlder} />
               </div>
             )}
