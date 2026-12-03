@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/doomsday/finish"
@@ -70,10 +71,10 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 	acc, err := programBinds(prog, work, accessRules{home: c.cfg.Home, uid: c.sys.uid, protect: append(append([]string(nil), c.cfg.Protect...), c.hide, c.cfg.ScratchBase),
 		modCache: c.cfg.GoModCache, modCacheWithheld: c.cfg.GoModCacheWithheld})
 	if err != nil {
-		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
+		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %s", tildeHome(err.Error(), c.cfg.Home))
 	}
 	env := withEnv(cmd.Env, acc)
-	spec := Spec{Work: work, Hide: c.hide, Lim: lim, Caps: c.caps, PrivatePIDs: c.privatePIDs, ReadOnly: acc.binds}
+	spec := Spec{Work: work, Hide: c.hide, Lim: lim, Caps: c.caps, PrivatePIDs: c.privatePIDs, ReadOnly: acc.binds, ReadOnlyAt: acc.at, Homes: c.homes}
 	build := c.propsFn
 	if build == nil {
 		build = Properties
@@ -100,7 +101,7 @@ func (c *Confiner) Place(cmd *exec.Cmd) (func(), error) {
 	// in it needs a write into the bound path's folder or one above it up to the home, which the checks showed only this user
 	// or root can write, so only the same user can use it.
 	if err := acc.recheck(); err != nil {
-		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %w", err)
+		return nil, fmt.Errorf("sdconfine: the program is not made visible in the unit, so it was not started: %s", tildeHome(err.Error(), c.cfg.Home))
 	}
 	if acc.note != "" {
 		c.infra.mu.Lock()
@@ -157,4 +158,21 @@ func withEnv(env []string, acc programAccess) []string {
 		set("PATH", path+":"+acc.pathDir)
 	}
 	return out
+}
+
+// tildeHome writes the home folder (as given and resolved) as ~ in a refusal: a criterion's detail keeps 600 bytes, and the
+// paths of a long home would push out the rule the refusal names.
+func tildeHome(msg, home string) string {
+	if home == "" || home == "/" {
+		return msg
+	}
+	forms := []string{filepath.Clean(home)}
+	if rh, err := filepath.EvalSymlinks(home); err == nil && rh != forms[0] && rh != "/" {
+		forms = append(forms, rh)
+	}
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) }) // one may hold the other
+	for _, h := range forms {
+		msg = regexp.MustCompile(regexp.QuoteMeta(h)+`(/|$|[^A-Za-z0-9._-])`).ReplaceAllString(msg, "~${1}")
+	}
+	return msg
 }
