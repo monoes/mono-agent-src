@@ -347,7 +347,7 @@
       "sectionTitle": "System health",
       "checking": "Checking…",
       "notChecked": "Not checked yet",
-      "ready": "Everything monoagent needs is installed and working",
+      "ready": "Everything MonoAgent needs is installed and working",
       "issues": "{{n}} issue(s) to look at",
       "broken": "Setup isn't finished — {{n}} required item(s) missing",
       "lastChecked": "Checked",
