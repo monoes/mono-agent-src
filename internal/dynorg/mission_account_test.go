@@ -180,6 +180,7 @@ func TestWorkerAccountingOffKeepsTheCapPath(t *testing.T) {
 	r := newRig(t, rigOpts{budget: 10})
 	a := r.add(spec{title: "a", files: "a.go"})
 	r.approve()
+	r.verdicts(func(int64) (bool, string) { return true, "ok" }) // mission_next starts a's verifier: it ends with a verdict
 	r.next(r.c)
 	r.ex.release(a.ID)
 	r.waitStatus(a.ID, tasks.StatusReview)

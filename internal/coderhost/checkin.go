@@ -190,6 +190,11 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	stuck := settings.SkipIfUnchanged && settings.CheckinMinutes > 0 && !changed && len(events) == 0 && len(children) == 0 &&
 		!lastTurnEnd.IsZero() && cur.Mission.stuck()
 	rewake := false
+	// A mission lead whose last turn ended cleanly and moved the mission, with work still open, gets its next turn
+	// MinCheckinGap after that turn rather than an interval later (#1826). Each such turn needs progress of its own (the
+	// look is recorded with it), and the check-in limit and the budget bound them like any check-in.
+	next := settings.CheckinMinutes > 0 && len(children) == 0 && !lastTurnEnd.IsZero() && !lastFailed &&
+		cur.Mission.open() && cur.Mission.movedSince(before.Mission) && h.lastTurnCompleted(m)
 
 	if stuck && cur.Rewake >= MaxRewakes {
 		// Woken as often as it may be with nothing moving: it waits for the person, who is told.
@@ -208,6 +213,7 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 	}
 	switch {
 	case len(events) > 0:
+	case next && h.turnFits(m):
 	case due && (!settings.SkipIfUnchanged || changed):
 	case stuck && now.Sub(lastTurnEnd) >= RewakeBackoff[cur.Rewake]:
 		if _, _, err := h.Store.TurnCap(m.ProfileID, m.ConversationID); errors.Is(err, errBudgetUsedUp) {
@@ -238,8 +244,11 @@ func (h *Host) checkinOne(now time.Time, m Session, children []Session) {
 		return
 	}
 	reason := "scheduled"
-	if len(events) > 0 {
+	switch {
+	case len(events) > 0:
 		reason = strings.Join(events, ", ")
+	case next && !due:
+		reason = "your last turn moved the mission and work is still open"
 	}
 	if rewake {
 		cur.Rewake++

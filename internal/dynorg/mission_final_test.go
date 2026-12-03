@@ -201,7 +201,9 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	it, _ := taskByTitle(t, r, integrationTitle)
-	// the writer that produced a has a branch the lead has not merged
+	r.next(r.c) // the lead takes the integration check
+	// the writer that produced a has a branch the lead has not merged, recorded once the check began (a dependent
+	// that has not begun waits for the merge: #1824)
 	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
 	var wid string
 	for _, art := range d.Artifacts {
@@ -214,7 +216,6 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 	w.branch = "monoagent/turn1-w1"
 	r.c.mu.Unlock()
 	r.c.recordBranch(tbg, r.mc, w) // what the worker's hand-back records for an isolated writer
-	r.next(r.c)
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: r.sid, Task: it.ID}
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "checks pass"}, lead); err != nil {
 		t.Fatal(err)

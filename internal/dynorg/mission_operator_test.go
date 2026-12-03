@@ -21,6 +21,7 @@ var operatorSites = map[string]string{
 	"mission_integration.go: requeueIntegration": "an integration check that had begun goes back to Ready when the tree changed under it (Move out of Review or Done is the operator's)",
 	"mission_lead_spend.go: ChargeLeadTurn":      "AddSessionSpend: only the host process records what the lead's own turn cost, once, after the turn (the lead cannot hide its cost)",
 	"mission_merges.go: recordBranch":            "the store reserves branch artifacts for the operator's process",
+	"mission_merges.go: recordCheckpoint":        "attaches the host's own checkpoint commits of an isolated writer's branch, whatever the run's outcome, when the worker's claim may be gone (the evidence gate still checks each)",
 	"mission_merges.go: recordMerge":             "the store reserves merge artifacts for the operator's process",
 }
 
