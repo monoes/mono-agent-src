@@ -20,9 +20,9 @@ import (
 // the chat open (a lead mission in draft, running or paused locks the chat's mode toggle) are not, so afterStop ends them
 // once the stop is proven, and writes one message into the transcript of each chat it touched.
 //
-// Which sessions: the run's boss (the top-level lead stamped with the run's charter and generation), and every open lead
-// session (kind mission, direction, research or task, or the planner's board session: coderhost.LeadSessionSQL) of the chats
-// the boss belongs to. Nothing else: not another lead of the profile, not a plain board session, not a session already
+// Which sessions: the run's boss (the top-level lead stamped with the run's charter and generation), every open session below
+// it at any depth (its directions and what they started), and every open lead session (kind mission, direction, research or
+// task, or the planner's board session: coderhost.LeadSessionSQL) of the chats the boss belongs to. Nothing else: not another lead of the profile, not a plain board session, not a session already
 // finished. A session is stopped, never closed (closing is the operator's verdict on the work, and Stop makes none).
 
 // stopMessage is the transcript message: who, when, and the exact stop line (which says "best effort" when it was).
@@ -217,6 +217,15 @@ func (w Wiring) openRunSessions(ctx context.Context, runs []RunRef, notAfter str
 				return nil, nil, err
 			}
 			add(leads)
+			// The sessions below the boss at any depth (its directions and what they started) are the run's too.
+			below, err := w.queryRunSessions(ctx, `WITH RECURSIVE tree(id) AS (SELECT id FROM task_sessions WHERE profile_id = ? AND parent_session_id = ?
+				UNION ALL SELECT c.id FROM task_sessions c JOIN tree t ON c.parent_session_id = t.id WHERE c.profile_id = ?)
+				SELECT id, COALESCE(conversation_id, '') FROM task_sessions WHERE profile_id = ? AND id IN tree AND archived_at = ''
+				AND state IN ('draft','running','paused') AND (? = '' OR created_at <= ?)`, w.Profile, b.id, w.Profile, w.Profile, notAfter, notAfter)
+			if err != nil {
+				return nil, nil, err
+			}
+			add(below)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })

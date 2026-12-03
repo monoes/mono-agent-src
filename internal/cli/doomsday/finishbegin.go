@@ -45,7 +45,21 @@ func (e *FinishEngine) FinishBegin(ctx context.Context) (BeginReport, error) {
 	if !report.Stopped() { // a best-effort stop prints its lines too: they carry the limit
 		rep.Lines = report.Lines() // the run is not quiescent yet: the finish waits for cleanup
 	}
+	if runEnded(report) {
+		rep.Lines = append(rep.Lines, e.endFinishSessions(ctx, *run)...)
+	}
 	return rep, nil
+}
+
+// endFinishSessions is afterStop for a run its finish stopped, once the stop is proven: the boss and the lead sessions of its
+// chat are stopped (not closed: the finish's verdict is the ledger's, not the sessions') and the chat gets one message. It is
+// idempotent, as afterStop is: only open sessions are ended, and a chat is written to only when one of its sessions was.
+func (e *FinishEngine) endFinishSessions(ctx context.Context, run store.Run) []string {
+	at := e.W.clock().Now()
+	o := StopOutcome{Runs: []RunRef{{CharterID: run.CharterID, Generation: run.Generation}}, MarkerRecorded: true, IntentRecorded: true}
+	msg := "Open-ended run stopped for its finish at " + at.UTC().Format("2006-01-02 15:04:05") +
+		" UTC: its sessions are stopped while the finish is verified (`doomsday status` shows the finish)."
+	return e.W.endRunSessions(ctx, o, "stopped for its finish", msg, at).Lines
 }
 
 // beginPreconditions checks what finish.begin needs before anything is begun: a running run (nil run with the refusal in rep

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **A finished open-ended run releases its chat.** Once the finish has stopped the run, the boss's session and every session below it are stopped and the chat gets one message, as after Stop; before, they stayed running and kept the chat's mode toggle locked. Stop now also ends the open sessions below the boss.
 - **A plan the boss leaves for you shows up in your inbox.** When a plan is over what the charter lets the boss approve, it now waits in `task session person inbox`, where you can approve it; before, nothing told you and only the plain session approve worked.
 - **The boss of an open-ended run can approve the directions it starts.** A direction's task session now carries the budget set aside for it, and one the boss starts holds no more tasks than the charter lets the boss approve by itself; before, every such plan waited for you.
 - **A direction's lead works its own session.** The lead of a direction, research or task session finds that session with the mission tools, and the cost of its own turns counts against it; before, it was told to plan a mission first and its spend was not recorded.

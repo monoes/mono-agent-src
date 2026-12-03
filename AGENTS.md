@@ -5466,7 +5466,10 @@ turn start with `coderhost.ErrDeferred`; at most 2 hours). The coder host's stra
 finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person); a failure writes
 a `finish-check` row, lifts the hold and queues a host message to the boss naming what failed; after 3 failures the boss's
 finish.begin is refused and the person decides. The operator's `doomsday finish --begin` (`FinishBegin`) stops at once, as before,
-and the operator's `doomsday finish` verbs verify and commit. Finish
+and the operator's `doomsday finish` verbs verify and commit. Once a finish's stop is proven (either path) the run's sessions are ended
+as after `doomsday stop` (`endFinishSessions` over `endRunSessions`: the boss, every open session below it and the leads of its
+chat are stopped, not closed, and the chat gets one "stopped for its finish" message); Stop's own `afterStop` also takes the
+sessions below the boss. Finish
 criteria run under process limits (CPU, address space, open files, file size, process count), a scratch byte cap and, where the
 kernel allows an unprivileged user namespace, without a network (`denied(enforced)`; otherwise `denied(declared-only)`, and
 `doomsday finish --require-net-deny` parks with `enforcement-required`); each round's verification unit is witnessed and a `verify`

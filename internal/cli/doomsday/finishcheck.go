@@ -315,7 +315,13 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d pass", res.Round)); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("finish check %d passed: the run is stopping (cause finish), state %s", res.Round, rep.Final), nil
+	line := fmt.Sprintf("finish check %d passed: the run is stopping (cause finish), state %s", res.Round, rep.Final)
+	if runEnded(rep) {
+		if l := e.endFinishSessions(ctx, *run); len(l) > 0 {
+			line += "; " + strings.Join(l, "; ")
+		}
+	}
+	return line, nil
 }
 
 // advanceStoppedFinish takes the newest generation's finish as far as it goes, once, when the run stopped for a finish the
@@ -333,6 +339,9 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 		return "", err // a finish the operator began: the person drives it
 	}
 	f, err := w.Chained().FinishLedger(w.Profile, run.Generation).Facts(ctx)
+	if err == nil && f.State == string(store.StateQuiescent) && f.Round.N == 0 {
+		e.endFinishSessions(ctx, run) // a stop that was proven only after the check's own step (idempotent)
+	}
 	if err != nil || f.State != string(store.StateQuiescent) || f.Round.N != 0 {
 		return "", err // frozen already (or not readable): nothing more for the host to start
 	}

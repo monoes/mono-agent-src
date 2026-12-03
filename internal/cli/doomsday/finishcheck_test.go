@@ -9,6 +9,7 @@ import (
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
+	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // checkRig is a finish rig with a running run, its boss recorded and the subject named.
@@ -159,5 +160,42 @@ func TestTheBossFinishChecksTheBossFolderWhenNoSubjectIsNamed(t *testing.T) {
 	}
 	if got, err := r.fe.subjectRoot(1, ""); err != nil || got != abs(r.subject) {
 		t.Fatalf("the recorded subject is %q (%v), want the boss's folder %q", got, err, r.subject)
+	}
+}
+
+// Once the finish's stop is proven the run's sessions are stopped (not closed) and the chat gets one message, as after a
+// Stop: the boss's session and its directions no longer read as running.
+func TestAFinishStopsTheRunsSessionsAndTellsTheChat(t *testing.T) {
+	for _, path := range []string{"boss", "operator"} {
+		t.Run(path, func(t *testing.T) {
+			r, top := checkRig(t, finishCharterJSON)
+			ctx := context.Background()
+			dir, err := tasks.NewStore(r.w.DB).CreateSession(ctx, "p1", tasks.SessionInput{Title: "dir", Goal: "g", ConversationID: "conv-dir", ParentSessionID: top,
+				Kind: tasks.SessionKindDirection, MaxTasks: 1}, tasks.Actor{Kind: tasks.Human, Name: "operator"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var notes []string
+			r.fe.W.ChatNote = func(_ context.Context, conv, msg string) error { notes = append(notes, conv+": "+msg); return nil }
+			if path == "boss" {
+				if res, err := r.fe.BossFinishRequest(ctx); err != nil || !res.Accepted {
+					t.Fatalf("%+v %v", res, err)
+				}
+				if _, err := r.fe.DriveFinish(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else if res, err := r.fe.FinishBegin(ctx); err != nil || !res.Accepted {
+				t.Fatalf("%+v %v", res, err)
+			}
+			for _, id := range []int64{top, dir.ID} {
+				se, err := tasks.NewStore(r.w.DB).GetSession(ctx, "p1", id, tasks.Actor{Kind: tasks.Human, Name: "operator"})
+				if err != nil || se.State != tasks.SessionStopped {
+					t.Fatalf("session %d after the finish: %s %v", id, se.State, err)
+				}
+			}
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "conv-boss: ") || !strings.Contains(notes[0], "finish") {
+				t.Fatalf("chat messages: %q", notes)
+			}
+		})
 	}
 }
