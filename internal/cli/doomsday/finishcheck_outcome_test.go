@@ -36,17 +36,20 @@ func TestAFailedCheckWhoseDetailEndsInPassIsNotAPass(t *testing.T) {
 	}
 }
 
+// noKernel is a SandboxFor whose unit cannot take a criterion: every check is a fault.
+func noKernel(int64) func(context.Context, int64) (finish.Sandbox, func(), error) {
+	return func(context.Context, int64) (finish.Sandbox, func(), error) {
+		return finish.Sandbox{}, nil, errors.New("no containment kernel is wired")
+	}
+}
+
 // A check the host could not run (here the run's unit cannot take a criterion) is its own outcome (#1861): it closes the
 // request and lifts the hold, the boss is told it does not count, and it uses up none of the boss's MaxFinishChecks.
 func TestACheckThatCouldNotRunDoesNotUseUpTheBossChecks(t *testing.T) {
 	r, top := checkRig(t, failingCharterJSON)
 	ctx := context.Background()
-	r.fe.SandboxFor = func(int64) func(context.Context, int64) (finish.Sandbox, func(), error) {
-		return func(context.Context, int64) (finish.Sandbox, func(), error) {
-			return finish.Sandbox{}, nil, errors.New("no containment kernel is wired")
-		}
-	}
-	for i := 1; i <= MaxFinishChecks+1; i++ {
+	r.fe.SandboxFor = noKernel
+	for i := 1; i <= MaxFinishFaults; i++ {
 		res, err := r.w.BossFinishBegin(ctx, top)
 		if err != nil || !res.Accepted {
 			t.Fatalf("request %d: %+v %v", i, res, err)
@@ -78,11 +81,60 @@ func TestACheckThatCouldNotRunDoesNotUseUpTheBossChecks(t *testing.T) {
 			told++
 		}
 	}
-	if told != MaxFinishChecks+1 {
-		t.Fatalf("the boss was told %d time(s), want %d", told, MaxFinishChecks+1)
+	if told != MaxFinishFaults {
+		t.Fatalf("the boss was told %d time(s), want %d", told, MaxFinishFaults)
 	}
 	if got := finishDecideItems(t, r); len(got) != 1 || got[0].ConversationID != "conv-boss" || got[0].RefID != top {
 		t.Fatalf("the person was not told the finish could not be checked: %+v", got)
+	}
+}
+
+// After MaxFinishFaults checks in a row that could not run, the boss's next request is refused without a check (#1861): a
+// host that can never check does not cost a boss turn per request for good. A check that ran in between ends the streak.
+func TestFaultsInARowStopTheBossRequestsAndACheckThatRanResetsThem(t *testing.T) {
+	r, top := checkRig(t, failingCharterJSON)
+	ctx := context.Background()
+	kernel := r.fe.SandboxFor
+	ask := func(what string, sandbox func(int64) func(context.Context, int64) (finish.Sandbox, func(), error), want string) {
+		t.Helper()
+		r.fe.SandboxFor = sandbox
+		if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+			t.Fatalf("%s: %+v %v", what, res, err)
+		}
+		if line, err := r.fe.DriveFinish(ctx); err != nil || !strings.Contains(line, want) {
+			t.Fatalf("%s: %q %v", what, line, err)
+		}
+	}
+	for i := 1; i < MaxFinishFaults; i++ {
+		ask("a fault before the fail", noKernel, "could not run")
+	}
+	ask("a check that ran", kernel, "failed")
+	for i := 1; i <= MaxFinishFaults; i++ {
+		ask("a fault after the fail", noKernel, "could not run")
+	}
+	var before int
+	if err := r.w.DB.QueryRow(`SELECT COUNT(*) FROM doomsday_audit WHERE profile = 'p1' AND generation = 1 AND kind IN (?, ?)`, KindFinishRequest, KindFinishChecked).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.w.BossFinishBegin(ctx, top)
+	if err != nil || res.Accepted || !strings.Contains(res.Refused, "could not run the check the last 3 times") {
+		t.Fatalf("the request after %d faults in a row: %+v %v", MaxFinishFaults, res, err)
+	}
+	if r.w.FinishHeld(ctx) {
+		t.Fatal("a refused request holds the run")
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a refused request was checked: %q %v", line, err)
+	}
+	var after int
+	if err := r.w.DB.QueryRow(`SELECT COUNT(*) FROM doomsday_audit WHERE profile = 'p1' AND generation = 1 AND kind IN (?, ?)`, KindFinishRequest, KindFinishChecked).Scan(&after); err != nil || after != before {
+		t.Fatalf("the refused request wrote request or check rows: %d then %d %v", before, after, err)
+	}
+	if n, err := failedFinishChecks(ctx, r.w.DB, "p1", 1); err != nil || n != 1 {
+		t.Fatalf("failed checks %d %v, want 1 (the refusal costs no check)", n, err)
+	}
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+		t.Fatalf("the run: %+v", run)
 	}
 }
 
