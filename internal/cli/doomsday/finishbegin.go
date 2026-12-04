@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
@@ -98,6 +99,8 @@ func (e *FinishEngine) beginPreconditions(ctx context.Context) (*store.Run, Begi
 	if err != nil {
 		return run, rep, "the open person items cannot be read: " + err.Error(), nil
 	}
+	// The item that asks the person to decide the finish does not hold that finish back.
+	items = slices.DeleteFunc(items, func(it coderhost.PersonItem) bool { return it.Kind == coderhost.ItemFinishDecide })
 	if len(items) > 0 {
 		return run, rep, fmt.Sprintf("%d person item(s) are open: answer them first (a finish cannot be begun while one blocks completion)", len(items)), nil
 	}

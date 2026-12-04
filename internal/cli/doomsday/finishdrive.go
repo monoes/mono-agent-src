@@ -75,30 +75,43 @@ func (e *FinishEngine) latest(ctx context.Context) (store.Run, store.Charter, er
 // call may omit it, and a different one than the recorded is refused. The root must be a directory that neither contains
 // nor lies inside the harness's own state.
 func (e *FinishEngine) subjectRoot(gen int64, given string) (string, error) {
-	rec := filepath.Join(e.area(), fmt.Sprintf("subject-g%d", gen))
-	if b, err := os.ReadFile(rec); err == nil {
-		have := strings.TrimSpace(string(b))
-		if given != "" && abs(given) != have {
-			return "", fmt.Errorf("the subject of this finish is %s; it cannot be changed to %s", have, abs(given))
-		}
-		return have, nil
-	}
-	if given == "" {
-		return "", errors.New("the first call of a finish names the subject: --subject DIR")
-	}
-	root := abs(given)
-	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("the subject %s is not a directory", root)
-	}
-	for _, own := range []string{e.W.RunDir.Dir, e.area()} {
-		if within(root, own) || within(own, root) {
-			return "", fmt.Errorf("the subject %s overlaps the harness's own state (%s)", root, own)
-		}
+	root, recorded, err := e.resolveSubject(gen, given)
+	if err != nil || recorded {
+		return root, err
 	}
 	if err := os.MkdirAll(e.area(), 0o700); err != nil {
 		return "", err
 	}
-	return root, os.WriteFile(rec, []byte(root+"\n"), 0o600)
+	return root, os.WriteFile(e.subjectRecord(gen), []byte(root+"\n"), 0o600)
+}
+
+func (e *FinishEngine) subjectRecord(gen int64) string {
+	return filepath.Join(e.area(), fmt.Sprintf("subject-g%d", gen))
+}
+
+// resolveSubject is subjectRoot without writing the record: the recorded subject (recorded is true), else the given one
+// once it is checked.
+func (e *FinishEngine) resolveSubject(gen int64, given string) (root string, recorded bool, err error) {
+	if b, err := os.ReadFile(e.subjectRecord(gen)); err == nil {
+		have := strings.TrimSpace(string(b))
+		if given != "" && abs(given) != have {
+			return "", true, fmt.Errorf("the subject of this finish is %s; it cannot be changed to %s", have, abs(given))
+		}
+		return have, true, nil
+	}
+	if given == "" {
+		return "", false, errors.New("the first call of a finish names the subject: --subject DIR")
+	}
+	root = abs(given)
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return "", false, fmt.Errorf("the subject %s is not a directory", root)
+	}
+	for _, own := range []string{e.W.RunDir.Dir, e.area()} {
+		if within(root, own) || within(own, root) {
+			return "", false, fmt.Errorf("the subject %s overlaps the harness's own state (%s)", root, own)
+		}
+	}
+	return root, false, nil
 }
 
 func abs(p string) string {

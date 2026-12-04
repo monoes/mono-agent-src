@@ -5495,7 +5495,10 @@ turn start with `coderhost.ErrDeferred`; at most 2 hours). The coder host's stra
 `AfterStep`) snapshots the subject and runs the machine criteria on it in the run's own unit: a pass stops the run with cause
 finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person); a failure writes
 a `finish-check` row, lifts the hold and queues a host message to the boss naming what failed; after 3 failures the boss's
-finish.begin is refused and the person decides. The operator's `doomsday finish --begin` (`FinishBegin`) stops at once, as before,
+finish.begin is refused and the person decides (a `coderhost.ItemFinishDecide` person item, which does not hold back
+`doomsday finish --begin`). A check the host could not run (no kernel, a snapshot or placement error) is a `fault` row: it lifts
+the hold, raises the same item and does not count. The subject is recorded only when a check passes. Rows are counted by their
+outcome word (`checkPassedSQL`, `checkFailedSQL`); failed checks count as finish rounds for the judge. The operator's `doomsday finish --begin` (`FinishBegin`) stops at once, as before,
 and the operator's `doomsday finish` verbs verify and commit. Once a finish's stop is proven (either path) the run's sessions are ended
 as after `doomsday stop` (`endFinishSessions` over `endRunSessions`: the boss, every open session below it and the leads of its
 chat are stopped, not closed, and the chat gets one "stopped for its finish" message); Stop's own `afterStop` also takes the
