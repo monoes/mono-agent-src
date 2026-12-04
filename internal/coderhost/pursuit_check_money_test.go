@@ -205,6 +205,10 @@ func TestTheChecksNeedTheLoopAndIndependentPinsAndAFolder(t *testing.T) {
 func TestTheProjectFolderRules(t *testing.T) {
 	w := newCW(t)
 	m := pursuitMission{ID: 77, Profile: "p", Conv: "m"}
+	// made before the cases, which run in map order: "a parent of the state folder" needs it to exist as much as "inside" does (#1879)
+	if err := os.MkdirAll(w.root+"/sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		cwd string
 		fb  ForbiddenFolders
@@ -224,9 +228,6 @@ func TestTheProjectFolderRules(t *testing.T) {
 		"an empty path":                   {"", ForbiddenFolders{}, false},
 		"a relative path":                 {"relative/dir", ForbiddenFolders{}, false},
 	} {
-		if c.cwd == w.root+"/sub" {
-			_ = os.MkdirAll(c.cwd, 0o755)
-		}
 		w.exec(`UPDATE ai_chat_conversations SET cwd = ? WHERE id = 'm'`, c.cwd)
 		w.dep.Forbidden = c.fb
 		root, why := w.h.checkSubject(m)
