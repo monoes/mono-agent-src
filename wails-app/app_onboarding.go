@@ -151,12 +151,21 @@ func (a *App) gatherOnboardingFacts(full bool) (onboardingFacts, bool) {
 		f.ProfileCount = 1
 	}
 	if facts != nil {
+		// The facts are read one after the other, so a fact that came in
+		// before the deadline may be read after it: once the deadline has
+		// passed, an answer already sent still counts (select picks among
+		// ready cases at random).
 		recv := func(c chan bool) bool {
 			select {
 			case v := <-c:
 				return v
 			case <-ctx.Done():
-				return false
+				select {
+				case v := <-c:
+					return v
+				default:
+					return false
+				}
 			}
 		}
 		f.MonomindOn = recv(facts.monomind)
