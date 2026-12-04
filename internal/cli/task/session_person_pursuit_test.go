@@ -36,7 +36,7 @@ func TestPersonInboxShowsAPursuitThatWaitsForThePerson(t *testing.T) {
 	}
 	it := l.Items[0]
 	if it.Kind != "pursuit_waiting" || it.SessionID != s || it.Waiting != "checks-used" || !strings.Contains(it.WaitingWhy, "goal checks are used up") ||
-		!strings.Contains(it.Next, "task session goal check") || it.CheckID != 0 {
+		!strings.Contains(it.Next, "task session goal check") || it.NextAction != "act_on_mission" || it.CheckID != 0 {
 		t.Fatalf("item = %+v", it)
 	}
 	out, _, err := runTask(t, db, "default", false, "", "session", "person", "inbox")

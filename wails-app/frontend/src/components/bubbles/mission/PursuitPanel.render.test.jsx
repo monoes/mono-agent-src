@@ -276,8 +276,23 @@ describe('pursuit state, resume and fixes (#1831, #1832, #1836)', () => {
     rerender(<PursuitPanel sessionId={7} conversationId="c1" pulse={1} startedAt={123} />)
     await waitFor(() => expect(screen.getByTestId('pursuit-pause')).toBeEnabled())
     const reads = go.PursuitReadiness.mock.calls.length
+    const others = [go.PursuitHostStatus, go.MissionChildrenState, go.GetChatMissionToggle].map(f => f.mock.calls.length)
     rerender(<PursuitPanel sessionId={7} conversationId="c1" pulse={2} startedAt={123} />)
     await waitFor(() => expect(go.PursuitReadiness.mock.calls.length).toBe(reads + 1))
+    // #1863: a pulse reads only the readiness (one CLI process), not the host status, the children switch or the chat settings
+    expect([go.PursuitHostStatus, go.MissionChildrenState, go.GetChatMissionToggle].map(f => f.mock.calls.length)).toEqual(others)
+  })
+  it('a pulse during the first read does not lose the host status, the switches or the chat settings', async () => {
+    let status
+    go.PursuitHostStatus.mockReturnValueOnce(new Promise(r => { status = r }))
+    const { rerender } = render(<PursuitPanel sessionId={7} conversationId="c1" pulse={1} startedAt={0} />)
+    await waitFor(() => expect(go.PursuitHostStatus).toHaveBeenCalledTimes(1))
+    rerender(<PursuitPanel sessionId={7} conversationId="c1" pulse={2} startedAt={0} />)
+    await waitFor(() => expect(go.PursuitReadiness).toHaveBeenCalledTimes(2))
+    status(JSON.stringify({ notice: NOTICE, pendingRestart: true }))
+    expect(await screen.findByTestId('pursuit-status-restart')).toBeInTheDocument()
+    expect(screen.getByTestId('pursuit-children')).toBeEnabled()
+    expect(screen.getByTestId('pursuit-approval')).toBeEnabled()
   })
   it('a missing item the app can fix gets its control instead of the terminal command', async () => {
     go.PursuitReadiness.mockReturnValue(j({ ready: false, items: [

@@ -55,6 +55,31 @@ describe('pursuit_waiting in the inbox', () => {
     expect(api.goalAnswer).toHaveBeenCalledWith(7, 41, 'c1', false, '', 'abcdef0123456789')
     expect(api.goalCheck).toHaveBeenCalledTimes(1)
   })
+  it('words the next step from the CLI id, never the terminal line, and keeps the line for an older CLI', () => {
+    render(<PursuitWaitCard item={wait({ nextAction: 'act_on_mission', next: 'Read the goal check (task session goal check)' })} />)
+    expect(screen.getByTestId('pursuit-wait-next')).not.toHaveTextContent('task session')
+    expect(screen.getByTestId('pursuit-wait-next')).toHaveTextContent('look at the mission and act on it')
+    cleanup()
+    render(<PursuitWaitCard item={wait({ nextAction: 'not-an-id' })} />)
+    expect(screen.getByTestId('pursuit-wait-next')).toHaveTextContent('act on it')
+  })
+  it('opens the agent by the lead chat when the item names no chat of its own', () => {
+    const open = vi.fn()
+    render(<PursuitWaitCard item={wait({ conversationId: undefined, leadConversationId: 'lead-1' })} onOpenAgent={open} />)
+    fireEvent.click(screen.getByRole('button', { name: /open this agent/i }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'lead-1' }))
+  })
+  it('caps the note at 500 UTF-8 bytes, as the CLI does, without splitting a character', async () => {
+    const api = { goalCheck: vi.fn().mockResolvedValue(check()), goalAnswer: vi.fn() }
+    render(<PursuitWaitCard item={wait({ waiting: 'goal-answer', checkId: 41 })} api={api} />)
+    const box = await screen.findByRole('textbox')
+    const bytes = v => new TextEncoder().encode(v).length
+    fireEvent.change(box, { target: { value: 'é'.repeat(300) } })
+    expect(box.value).toBe('é'.repeat(250))
+    fireEvent.change(box, { target: { value: 'a' + '😀'.repeat(200) } })
+    expect(bytes(box.value)).toBeLessThanOrEqual(500)
+    expect(box.value).toBe('a' + '😀'.repeat(124))
+  })
   it('a newer check than the item named offers no answer buttons', async () => {
     const api = { goalCheck: vi.fn().mockResolvedValue(check({ id: 42 })), goalAnswer: vi.fn() }
     render(<PursuitWaitCard item={wait({ waiting: 'goal-answer', checkId: 41 })} api={api} />)

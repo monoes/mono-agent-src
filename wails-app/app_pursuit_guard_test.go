@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -271,9 +272,42 @@ func other() { _ = []string{"task", "session", "pursuit", "stop", "5"} }`)))) ==
 }
 
 // The pursuit dialog goes through the one seam (askNativeTitled -> confirmNative -> showDialog): the pursuit files name neither
-// the Wails dialog nor showDialog nor the real confirm, and only the start function asks.
+// the Wails dialog nor showDialog nor the real confirm, and only the start function asks directly. The other asks of the pursuit
+// files go through personConfirm (which calls askNativeTitled): only the four fixes call it, once each, with their own title and
+// before any verb runs (personConfirmViolations).
 func TestPursuitDialogGoesThroughTheSharedSeam(t *testing.T) {
 	fs := nonTestSources(t)
+	var pursuit []srcFile
+	for _, f := range fs {
+		if strings.HasPrefix(filepath.Base(f.path), "app_pursuit_") {
+			pursuit = append(pursuit, f)
+		}
+	}
+	for _, v := range personConfirmViolations(pursuit) {
+		t.Error(v)
+	}
+	mutant := func(src string) []string {
+		return personConfirmViolations([]srcFile{parseSource(t, "app_pursuit_mutant.go", []byte("package main\n"+src))})
+	}
+	fixes := `func (a *App) PursuitResume() string { if bad := personConfirm(a, resumeDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) PursuitSetJudge() string { if bad := personConfirm(a, judgeDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) CoderHostRestart() string { if bad := personConfirm(a, hostRestartDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) SetLeadSpendLimit() string { if bad := personConfirm(a, leadCapDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+`
+	if v := mutant(fixes); len(v) != 0 {
+		t.Fatalf("the scan refuses the reviewed shape: %v", v)
+	}
+	for what, src := range map[string]string{
+		"another function asks":       fixes + `func (a *App) PursuitPause() string { _ = personConfirm(a, resumeDialogTitle, ""); return "" }`,
+		"a verb runs before the ask":  strings.Replace(fixes, `{ if bad := personConfirm(a, resumeDialogTitle`, `{ a.jsonResult("y"); if bad := personConfirm(a, resumeDialogTitle`, 1),
+		"another dialog's title":      strings.Replace(fixes, "personConfirm(a, leadCapDialogTitle", "personConfirm(a, authorityDialogTitle", 1),
+		"a fix that does not ask":     strings.Replace(fixes, `if bad := personConfirm(a, hostRestartDialogTitle, ""); bad != "" { return bad }; `, "", 1),
+		"personConfirm used as value": fixes + `var ask = personConfirm`,
+	} {
+		if len(mutant(src)) == 0 {
+			t.Errorf("the scan does not see %s", what)
+		}
+	}
 	for _, f := range fs {
 		base := filepath.Base(f.path)
 		ast.Inspect(f.file, func(n ast.Node) bool {
@@ -299,6 +333,58 @@ func TestPursuitDialogGoesThroughTheSharedSeam(t *testing.T) {
 			}
 		}
 	}
+}
+
+// personConfirmViolations are the places in the pursuit files fs where personConfirm is called other than once by each of the four
+// fixes (PursuitResume, PursuitSetJudge, CoderHostRestart, SetLeadSpendLimit) with its own dialog title before its first
+// jsonResult, or used as a value.
+func personConfirmViolations(fs []srcFile) []string {
+	titles := map[string]string{"PursuitResume": "resumeDialogTitle", "PursuitSetJudge": "judgeDialogTitle",
+		"CoderHostRestart": "hostRestartDialogTitle", "SetLeadSpendLimit": "leadCapDialogTitle"}
+	var out []string
+	seen := map[string]int{}
+	for _, f := range fs {
+		calls, uses := callsOf(f.file, "personConfirm")
+		if uses != len(calls) {
+			out = append(out, f.path+": personConfirm used as a value")
+		}
+		for _, d := range f.file.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			cs, _ := callsOf(fd, "personConfirm")
+			if len(cs) == 0 {
+				continue
+			}
+			want, fix := titles[fd.Name.Name]
+			if !fix {
+				out = append(out, f.fset.Position(cs[0]).String()+": "+fd.Name.Name+" asks through personConfirm")
+				continue
+			}
+			seen[fd.Name.Name] += len(cs)
+			var call *ast.CallExpr
+			ast.Inspect(fd, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok && c.Pos() == cs[0] {
+					call = c
+				}
+				return call == nil
+			})
+			if len(call.Args) < 2 || !mentions(call.Args[1], want) {
+				out = append(out, f.fset.Position(cs[0]).String()+": "+fd.Name.Name+" must ask with "+want)
+			}
+			if verbs, _ := callsOf(fd, "jsonResult"); len(verbs) > 0 && verbs[0] < cs[0] {
+				out = append(out, f.fset.Position(verbs[0]).String()+": "+fd.Name.Name+" runs a verb before it asks")
+			}
+		}
+	}
+	for name := range titles {
+		if seen[name] != 1 {
+			out = append(out, fmt.Sprintf("%s calls personConfirm %d times, want once", name, seen[name]))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Both bindings are for the page only: no Go code of the app calls them, none names them as a string (reflection), and the

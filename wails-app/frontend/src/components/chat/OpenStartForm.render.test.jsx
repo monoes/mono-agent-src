@@ -354,6 +354,15 @@ describe('the chat of the start and the boss\'s first turn', () => {
     await toStart()
     await screen.findByTestId('open-started')
     expect(screen.queryByTestId('open-no-first-turn')).toBeNull()
+    expect(screen.queryByTestId('open-boss-tools')).toBeNull()
+  })
+  // #1863: the start's warning that the boss's runtime has no monoagent MCP server (stderr under --json) is shown in words.
+  it('says the boss may find none of its tools when the start warned so, never naming a terminal command', async () => {
+    openStartApi.start.mockResolvedValue({ ok: true, started: true, output: '{"run_id":"p/1","first_turn":"queued"}', detail: '', code: '', boss_tools_missing: true })
+    await toStart()
+    await screen.findByTestId('open-started')
+    expect(screen.getByTestId('open-boss-tools')).toHaveTextContent('none of its tools')
+    expect(screen.getByTestId('open-boss-tools')).not.toHaveTextContent('monoagentcli')
   })
 })
 

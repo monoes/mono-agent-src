@@ -121,3 +121,27 @@ func TestDoomsdayOpenEntryRunsTheProbeVerb(t *testing.T) {
 		t.Fatalf("argv %q", got)
 	}
 }
+
+// #1863: under --json the start prints its warning that the boss's runtime has no monoagent MCP server on stderr; the start
+// document carries it as boss_tools_missing (the page words it), and only a line that begins with the warning counts.
+func TestStartCarriesTheBossToolsWarning(t *testing.T) {
+	for name, c := range map[string]struct {
+		stderr string
+		want   bool
+	}{
+		"warned": {`echo 'warning: claude has no monoagent MCP server in its settings, so the boss may find none of its tools' >&2`, true},
+		"silent": {`echo 'CHARTER abc' >&2`, false},
+		"echoed": {`echo 'Goal: say warning: claude has no monoagent MCP server in its settings' >&2`, false},
+	} {
+		g := newGrantRig(t)
+		g.startBehaves(c.stderr + "\necho '{\"run_id\":\"work/1\"}'")
+		raw := g.a.DoomsdayStart(dmCharter, g.render(dmCharter), "chat-5", "")
+		var d struct {
+			OK      bool `json:"ok"`
+			Missing bool `json:"boss_tools_missing"`
+		}
+		if json.Unmarshal([]byte(raw), &d) != nil || !d.OK || d.Missing != c.want {
+			t.Errorf("%s: %s", name, raw)
+		}
+	}
+}

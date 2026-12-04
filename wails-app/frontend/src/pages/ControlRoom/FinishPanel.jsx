@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { clip, num } from './controlRoomModel.js'
 
@@ -6,6 +6,8 @@ import { clip, num } from './controlRoomModel.js'
 // person's next step, worded here from the CLI's ids. A finish that is not done still needs the person, so an ended run is
 // never shown as merely ended. The rubrics that wait are answered here: each answer is bound to the dossier hash shown, and
 // the binding asks again in a native dialog before the CLI records it. Driving the finish itself stays the terminal's.
+// The rubrics are read again when the waiting ids or the round change (a new round may wait on the same ids with a new dossier);
+// the old ones are not offered meanwhile, and the answer of an older read is dropped.
 const STATES = ['quiescent', 'verifying', 'finish-parked', 'finished', 'stopped', 'unknown']
 const NEXT = ['run_finish', 'answer_rubrics', 'reverify_or_stop', 'read_status']
 
@@ -41,14 +43,21 @@ export default function FinishPanel({ finish, api, onChanged }) {
   const [rubrics, setRubrics] = useState(null)
   const [error, setError] = useState('')
   const waiting = Array.isArray(finish?.rubrics_waiting) ? finish.rubrics_waiting : []
-  const key = waiting.join(',')
+  const key = `${num(finish?.round)}:${waiting.join(',')}`
+  const req = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++req.current
     const r = await api.rubrics()
+    if (mine !== req.current) return
     if (r?.error) { setError(clip(r.error, 400)); setRubrics(null); return }
     setError('')
     setRubrics((Array.isArray(r) ? r : []).filter(i => i && typeof i.id === 'string' && typeof i.hash === 'string').slice(0, 20))
   }, [api])
-  useEffect(() => { if (key && api.rubrics) load() }, [key, api, load])
+  useEffect(() => {
+    setRubrics(null)
+    if (waiting.length && api.rubrics) load()
+    return () => { req.current++ }
+  }, [key, api, load]) // key stands for the round and the waiting ids
   if (!finish || typeof finish !== 'object') return null
   const state = STATES.includes(finish.state) ? finish.state : 'unknown'
   const next = NEXT.includes(finish.next) ? finish.next : ''
@@ -64,7 +73,7 @@ export default function FinishPanel({ finish, api, onChanged }) {
       {next ? <p data-testid="cr-finish-next" data-next={next}>{t(`controlRoom.finish.next.${next}`)}</p> : null}
       {error ? <p className="cr-warn" role="alert" data-testid="cr-rubrics-error">{error}</p> : null}
       {waiting.length > 0 && rubrics && rubrics.length > 0 ? (
-        <ul className="cr-rubrics">{rubrics.map(i => <Rubric key={i.id} item={i} api={api} onDone={() => { load(); if (onChanged) onChanged() }} />)}</ul>
+        <ul className="cr-rubrics">{rubrics.map(i => <Rubric key={`${i.id}:${i.hash}`} item={i} api={api} onDone={() => { load(); if (onChanged) onChanged() }} />)}</ul>
       ) : null}
     </section>
   )

@@ -22,6 +22,7 @@ func fillPursuitWaitView(ctx context.Context, v *personItemView, db *sql.DB, pro
 	}
 	v.Waiting, v.WaitingWhy = pr.Waiting, pr.Why
 	v.Next = missionpursuit.NextLine(false, pr.Waiting, pr.Seen, true)
+	v.NextAction = missionpursuit.NextAction(false, pr.Waiting, pr.Seen, true)
 	if pr.Waiting != "goal-answer" {
 		return
 	}

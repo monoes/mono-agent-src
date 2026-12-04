@@ -3083,6 +3083,7 @@
     "started": "The run started. Stop is in the chat header.",
     "noBoss": "This chat cannot start a run from here.",
     "noFirstTurn": "Run started, but the boss has no first turn: steer it by typing in the chat, or press Stop in the chat header.",
+    "bossNoTools": "The boss's runtime has no monoagent MCP server in its settings, so the boss may find none of its tools and the run may do nothing. Press Stop in the chat header, fix it in Doctor Diagnostics, and start again.",
     "noFirstTurnWhy": "What the host said: {{reason}}",
     "steerBoss": "Steer the boss",
     "stopRun": "Stop the run",
