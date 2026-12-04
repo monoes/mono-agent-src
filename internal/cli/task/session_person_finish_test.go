@@ -38,8 +38,8 @@ func TestPersonInboxShowsAFinishThePersonDecides(t *testing.T) {
 		t.Fatalf("text inbox: %v\n%s", err, out)
 	}
 
-	// the run stopped: nothing is left to decide
-	exec(`UPDATE doomsday_runs SET state = 'quiescent' WHERE profile = 'default' AND generation = 1`)
+	// the run is stopping: nothing is left to decide (a run's state moves one step at a time, so not straight to quiescent)
+	exec(`UPDATE doomsday_runs SET state = 'stop-requested' WHERE profile = 'default' AND generation = 1`)
 	l = personList{}
 	mustTaskJSON(t, db, "default", &l, "", "session", "person", "inbox")
 	if len(l.Items) != 0 {
