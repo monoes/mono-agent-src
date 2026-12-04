@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { api, onMonomindInitEvent, notify } from '../services/api.js'
+import * as WailsApp from '../wailsjs/go/main/App'
+import { onMonomindInitEvent, notify } from '../services/api.js'
+import { callStep } from '../onboarding/callStep.js'
 import i18nOr from '../lib/i18nOr.js'
 
 const MAX_LOG_LINES = 10
@@ -42,18 +44,13 @@ export default function MonomindInitPrompt({ onInitialized }) {
     setLines([])
     // The binding returns before init finishes; progress arrives as events.
     // A refusal (e.g. signed out) is returned without an event, so read it
-    // here or the spinner would never stop.
-    let message = ''
-    try {
-      const r = await api.initializeMonomindProfile()
-      if (r && r.error) message = r.login_required ? t('monomindInit.signInAgain', { error: r.error }) : r.error
-    } catch (e) {
-      message = e?.message || String(e)
-    }
-    if (message && runningRef.current) {
+    // here or the spinner would never stop. callStep reads every answer
+    // style: a thrown error, a JSON {error}, the sign-in refusal.
+    const r = await callStep(() => WailsApp.InitializeMonomindProfile())
+    if (!r.ok && runningRef.current) {
       runningRef.current = false
       setStatus('error')
-      notify(i18nOr('ui6Set.op_init_monomind'), message)
+      notify(i18nOr('ui6Set.op_init_monomind'), r.loginRequired ? t('monomindInit.signInAgain', { error: r.message }) : r.message)
     }
   }
 

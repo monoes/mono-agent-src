@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { GetExtensionInfo, InstallExtension } from '../../wailsjs/go/main/App'
 import i18nOr from '../../lib/i18nOr.js'
 
-// The browser extension is how monoagent drives a browser; there is no other
+// The browser extension is how MonoAgent drives a browser; there is no other
 // way. It ships inside the app and is unpacked, on request, to a fixed folder
 // (`monoagentcli extension info|install`, app_extension_install.go), which
 // the browser loads once with "Load unpacked". This shows that folder and
@@ -73,7 +73,11 @@ export default function ExtensionSection() {
             </div>
           )}
           <ol style={{ ...hint, margin: 0, paddingLeft: 18 }}>
-            <li>{t('ui6SetBrowser.step_open')} <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>).</li>
+            <li>
+              {t('ui6SetBrowser.step_open_page')} <code>chrome://extensions</code>, <code>edge://extensions</code>,{' '}
+              <code>brave://extensions</code>, <code>arc://extensions</code>, <code>vivaldi://extensions</code>{' '}
+              {t('ui6SetBrowser.step_open_or')} <code>opera://extensions</code> {t('ui6SetBrowser.step_open_other')}
+            </li>
             <li>{t('ui6SetBrowser.step_turn_on')} <strong>{t('ui6SetBrowser.developer_mode')}</strong> {t('ui6SetBrowser.step_top_right')}</li>
             <li>{t('ui6SetBrowser.step_click')} <strong>{t('ui6SetBrowser.load_unpacked')}</strong> {t('ui6SetBrowser.step_choose')}</li>
             <li>{t('ui6SetBrowser.step_pin')} <strong>MonoAgent Bridge</strong>, {t('ui6SetBrowser.step_pair')}</li>

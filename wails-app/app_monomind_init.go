@@ -50,6 +50,12 @@ func (a *App) IsMonomindInitialized() bool {
 	if err != nil {
 		return false
 	}
+	return a.monomindInitializedFor(id)
+}
+
+// monomindInitializedFor is IsMonomindInitialized for profile id (the
+// onboarding's monomind step reads it for the profile it shows).
+func (a *App) monomindInitializedFor(id string) bool {
 	return isMonomindInitializedAt(profiledir.Root(a.db, id))
 }
 

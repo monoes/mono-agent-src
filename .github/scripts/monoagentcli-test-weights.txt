@@ -219,6 +219,9 @@ TestBrowserHeldSubmitExits3AndIsApprovedOnce 2
 TestBrowserOpenAsksTheTurnAwareGate 1
 TestBrowserPermissionRefusals 3
 TestBrowserPermissionsAreTheUsers 1
+TestBrowserPermissionsListsThePresets 1
+TestBrowserPermissionsPreset 2
+TestBrowserPermissionsPresetIsTheUsers 1
 TestBrowserPermissionsShowAndSet 2
 TestBrowserPermissionsSiteForms 1
 TestBrowserProfileGateClasses 1

@@ -194,7 +194,7 @@ func TestDoctorChangesNothingInAnyGroup(t *testing.T) {
 
 	// Set up: data folder, database, profile folder (these are fixes).
 	var setup sync.Map
-	healthEnvHook = offlineEnv(t, &setup, "Migrate", "EnsureProfile")
+	healthEnvHook = seedDefaultAfterMigrate(offlineEnv(t, &setup, "Migrate", "EnsureProfile"))
 	if out, err := runDoctor(t, home, "doctor", "--json", "--group", "core", "--fix"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}

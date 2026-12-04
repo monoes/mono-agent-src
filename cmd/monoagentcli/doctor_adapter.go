@@ -45,7 +45,10 @@ func healthEnvDeps(cfg *globalConfig) doctorcli.EnvDeps {
 			return info.Tag, nil
 		},
 		MigrateDB: func() error {
-			db, err := initDB(&globalConfig{DBPath: cfg.DBPath, ProfileID: cfg.ProfileID})
+			// Migrating needs no profile. A new database has none, so naming
+			// one here would fail the fix after the migration succeeded;
+			// core.profile reports a profile that does not exist.
+			db, err := initDB(&globalConfig{DBPath: cfg.DBPath})
 			if err != nil {
 				return err
 			}

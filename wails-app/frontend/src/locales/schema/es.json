@@ -306,6 +306,10 @@
   "timeout": {"label":"Tiempo límite (segundos)"},
   "fail_on_blocked": {"label":"Fallar si no termina en DONE","help":"El nodo da error salvo que la ejecución termine en DONE (en caso contrario, status queda en el elemento)."}
 },
+"browser.read": {
+  "url": {"label":"URL","help":"Se abre en una pestaña nueva del navegador vinculado a este perfil y se cierra una vez leída. No se hace clic ni se escribe nada en la página.","placeholder":"https://example.com"},
+  "max_chars": {"label":"Máximo de caracteres","help":"El título, el texto y el primer párrafo se recortan cada uno a esta cantidad de caracteres (como máximo 200000)."}
+},
 "comm.bluesky": {
   "credential_id": {"label":"Conexión de Bluesky"},
   "operation": {"label":"Operación"},

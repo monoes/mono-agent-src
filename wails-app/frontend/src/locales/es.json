@@ -286,26 +286,6 @@
       "switchTo": "Cambiar a {{name}}",
       "chipTitle": "Del perfil {{name}}",
       "line": "{{active}} activos · {{running}} en curso · {{failed}} fallidos (24 h) · {{waiting}} esperándote"
-    },
-    "getStarted": {
-      "title": "Primeros pasos",
-      "progress": "{{done}} de {{total}} hechos",
-      "dismiss": "Ocultar esta lista",
-      "optional": "opcional",
-      "done": "Hecho",
-      "signIn": "Inicia sesión en monoes.me",
-      "signInWhy": "MonoAgent necesita una cuenta de monoes.me antes de ejecutar nada.",
-      "signInAction": "Iniciar sesión",
-      "firstRun": "Ejecuta tu primer flujo de trabajo",
-      "firstRunWhy": "Empieza con una plantilla y pulsa Ejecutar.",
-      "firstRunAction": "Elegir una plantilla",
-      "extension": "Conecta la extensión del navegador",
-      "extensionWhy": "Las automatizaciones web se ejecutan en tu propio navegador a través de la extensión.",
-      "extensionWhyUnpaired": "El puente está en marcha pero aún no acepta esta app. Emparéjalo con el botón.",
-      "extensionAction": "Configurar",
-      "daemon": "Mantén los flujos en marcha en segundo plano",
-      "daemonWhy": "Las programaciones y los webhooks necesitan el servicio en segundo plano.",
-      "daemonAction": "Abrir configuración"
     }
   },
   "agentSetup": {
@@ -3312,7 +3292,7 @@
   "monomindInit": {
     "title": "Este perfil aún no está configurado con monomind",
     "titleRunning": "Configurando monomind…",
-    "desc": "Las organizaciones y los agentes necesitan que monomind esté inicializado primero en la carpeta de este perfil. La configuración también envía un breve mensaje a través de tu cuenta de Claude Code.",
+    "desc": "Las organizaciones y los agentes necesitan que monomind esté inicializado primero en la carpeta de este perfil. La configuración también puede enviar un breve mensaje de configuración a través de tu cuenta de Claude Code.",
     "descRunning": "Esto puede tardar uno o dos minutos.",
     "start": "Configurar agentes para este perfil",
     "signInAgain": "{{error}} — inicia sesión en monoes.me e inténtalo de nuevo."
@@ -3545,7 +3525,7 @@
     "shellCheckFailed": "Solo lectura: no se pudo comprobar si un agente inició esta app ({{error}}). Reinicia la app para editar el tablero."
   },
   "getStartedReopen": {
-    "showAgain": "Mostrar los pasos para empezar"
+    "showAgain": "Mostrar la tarjeta Termina la configuración"
   },
   "agentsChatFallback": {
     "unavailable": "El chat no se pudo abrir desde aquí. Abre el chat del Coder desde el dock de burbujas."
@@ -3872,7 +3852,7 @@
     "tags": "Etiquetas",
     "clear": "Borrar",
     "init_running": "Configurando monomind para este perfil; puede tardar uno o dos minutos…",
-    "init_needed": "Monomind aún no está configurado para este perfil: los documentos subidos no se podrán buscar hasta que lo esté.",
+    "init_needed": "Este perfil aún no está configurado con monomind. Los archivos subidos se guardan igualmente y se envían a indexar; un documento que no se pudo indexar lo indica en su fila.",
     "init_button": "Iniciar monomind",
     "no_results": "No se encontró contenido que coincida.",
     "select_all": "Seleccionar todos los documentos",
@@ -4699,15 +4679,17 @@
   },
   "ui6SetBrowser": {
     "ext_title": "Extensión MonoAgent Bridge",
-    "ext_about": "monoagent navega a través de esta extensión, en tu propio navegador y con tu sesión iniciada. Nunca abre un navegador propio. La extensión completa viene con la aplicación: cárgala una vez en Chrome o Edge como extensión descomprimida.",
+    "ext_about": "MonoAgent navega a través de esta extensión, en tu propio navegador y con tu sesión iniciada. Nunca abre un navegador propio. La extensión completa viene con la aplicación: cárgala una vez en cualquier navegador basado en Chromium (Chrome, Edge, Brave, Arc, Vivaldi, Opera y otros) como extensión descomprimida.",
     "copied": "Copiado",
     "copy_path": "Copiar ruta",
     "ext_stale": "La copia descomprimida no es la que incluye esta aplicación. Haz clic en Actualizar y después recarga la extensión en tu navegador.",
     "ext_missing": "La extensión aún no está descomprimida. Haz clic en Instalar para ponerla en la carpeta de arriba.",
-    "step_open": "Abre",
+    "step_open_page": "Abre la página de extensiones del navegador:",
+    "step_open_or": "o",
+    "step_open_other": "(en otro navegador, normalmente Menú y luego Extensiones).",
     "step_turn_on": "Activa el",
     "developer_mode": "Modo para desarrolladores",
-    "step_top_right": "(arriba a la derecha).",
+    "step_top_right": "(arriba a la derecha; en Edge, en la barra lateral izquierda).",
     "step_click": "Haz clic en",
     "load_unpacked": "Cargar descomprimida",
     "step_choose": "y elige la carpeta de arriba.",
@@ -5534,7 +5516,7 @@
     "firstSteps_s1": "Primero inicia sesión en monoes.me: MonoAgent necesita una cuenta antes de ejecutar nada. En una terminal, ejecuta monoagentcli account login.",
     "firstSteps_s2": "Crea un perfil: el panel muestra lo que ocurre dentro de uno. Ejecuta monoagentcli profile create <name> o usa el panel.",
     "firstSteps_s3": "Parte de una plantilla y pulsa Ejecutar. La plantilla hello no necesita credenciales: monoagentcli workflow templates run hello --profile <name>.",
-    "firstSteps_s4": "¿Ocultaste la lista de primeros pasos y quieres recuperarla? Esto la vuelve a mostrar en el panel.",
+    "firstSteps_s4": "¿Ocultaste la tarjeta Termina la configuración y quieres recuperarla? Esto la vuelve a mostrar en el panel.",
     "profiles_title": "Perfiles",
     "profiles_blurb": "Todo lo que tienes vive en un perfil, y cada llamada lo nombra.",
     "profiles_quip": "No hay perfil predeterminado. Sí, vas a escribir --profile muchas veces. Así tus cuentas no se conocen en las fiestas.",
@@ -6611,5 +6593,494 @@
     "sending": "Enviando…",
     "skip": "Omitir esta",
     "skipped": "Omitida (pulsa para deshacer)"
+  },
+  "onboarding": {
+    "scene": {
+      "found": "Encontrados {{n}} de {{total}}",
+      "rebuild": "Reconstruir el pueblo",
+      "plan": {
+        "welcome": "El paso 1 construye el camino a tu pueblo",
+        "system": "El paso 2 construye el taller",
+        "profile": "El paso 3 construye tu primera casa",
+        "about": "El paso 4 construye el jardín",
+        "monomind": "El paso 5 construye el molino, el motor",
+        "agents": "El paso 6 trae los robots",
+        "browser": "El paso 7 construye el puente a una segunda parcela",
+        "permissions": "El paso 8 construye la puerta y sus farolillos",
+        "firstRun": "El paso 9 enciende la hoguera y las luces",
+        "finish": "Tu pueblo está vivo"
+      }
+    },
+    "shell": {
+      "brand": "MonoAgent",
+      "subtitle": "Configuración inicial",
+      "subtitleProfile": "Configura este perfil",
+      "progress": "Progreso de la configuración",
+      "eyebrow": "Paso {{n}} de {{total}} · {{name}}",
+      "announce": "Paso {{n}} de {{total}}: {{name}}",
+      "railItem": "Paso {{n}}, {{name}}: {{state}}",
+      "state": {
+        "current": "actual",
+        "done": "hecho",
+        "skipped": "omitido",
+        "upcoming": "pendiente"
+      },
+      "skipped": "Omitido",
+      "back": "Atrás",
+      "backToApp": "Volver a MonoAgent",
+      "skip": "Omitir por ahora",
+      "continue": "Continuar",
+      "done": "Listo",
+      "rail": {
+        "welcome": "Bienvenida",
+        "system": "Sistema",
+        "profile": "Perfil",
+        "about": "Sobre ti",
+        "monomind": "monomind",
+        "agents": "Tus agentes",
+        "browser": "Navegador",
+        "permissions": "Permisos",
+        "firstRun": "Primera ejecución",
+        "finish": "Todo listo"
+      },
+      "signIn": "Tu sesión ha terminado. Inicia sesión en monoes.me para continuar."
+    },
+    "welcome": {
+      "title": "Te damos la bienvenida",
+      "start": "Empezar",
+      "lead": "Automatizaciones y agentes de IA que se ejecutan en tu propio equipo. La configuración lleva unos cinco minutos. Puedes saltarte cualquier paso y volver a él más tarde.",
+      "listTitle": "Lo que vamos a configurar",
+      "items": {
+        "profile": "Tu perfil",
+        "engine": "El motor (monomind)",
+        "agent": "Un agente de IA",
+        "browser": "Tu navegador",
+        "firstRun": "Una primera ejecución"
+      }
+    },
+    "system": {
+      "title": "Revisión del sistema",
+      "lead": "MonoAgent necesita algunas cosas en este equipo.",
+      "listLabel": "Resultados de la comprobación del sistema",
+      "rows": {
+        "cli": "Línea de comandos de MonoAgent",
+        "node": "Node.js",
+        "monomind": "monomind",
+        "monomindNote": "El motor detrás de cada paso de IA.",
+        "service": "Servicio en segundo plano",
+        "serviceNote": "Ejecuta las programaciones y los disparadores, y permite que se conecte la extensión del navegador."
+      },
+      "status": {
+        "checking": "Comprobando",
+        "found": "Encontrado",
+        "installed": "Instalado",
+        "running": "En marcha",
+        "notFound": "No encontrado",
+        "notInstalled": "No instalado",
+        "notRunning": "Detenido",
+        "attention": "Requiere atención",
+        "notChecked": "Sin comprobar"
+      },
+      "fix": {
+        "install": "Instalar",
+        "installing": "Instalando",
+        "start": "Iniciar",
+        "starting": "Iniciando",
+        "restart": "Reiniciar",
+        "restarting": "Reiniciando",
+        "fix": "Arreglar",
+        "fixing": "Arreglando",
+        "manual": "Hazlo tú y vuelve a comprobar:",
+        "cancelled": "Se canceló el arreglo.",
+        "failed": "El arreglo no terminó."
+      },
+      "checking": "Comprobando este equipo...",
+      "ready": "Todo está listo.",
+      "todo": "Instala o inicia lo que aparece en rojo para continuar.",
+      "again": "Comprobar de nuevo",
+      "cliMissing": "MonoAgent no encontró su línea de comandos, así que no puede comprobar lo demás. Vuelve a instalar MonoAgent y comprueba de nuevo.",
+      "todoNoFix": "Esto no se puede arreglar desde aquí. Comprueba de nuevo cuando esté resuelto, o sáltate este paso por ahora."
+    },
+    "profile": {
+      "title": "Crea tu perfil",
+      "lead": "Un perfil es un espacio de trabajo aparte. Tiene su propia carpeta, documentos, secretos, memoria de los agentes, organizaciones y navegador. Crea uno para cada ámbito que quieras mantener separado, por ejemplo Personal, Trabajo o un cliente.",
+      "nameLabel": "Nombre del perfil",
+      "namePlaceholder": "Por ejemplo: Trabajo",
+      "suggestions": "Sugerencias de nombre",
+      "suggest": {
+        "personal": "Personal",
+        "work": "Trabajo",
+        "client": "Nombre del cliente"
+      },
+      "iconLabel": "Icono",
+      "icons": {
+        "coder": "Programador",
+        "researcher": "Investigador",
+        "productManager": "Responsable de producto",
+        "contentCreator": "Creador de contenido",
+        "studioProducer": "Productor",
+        "salesEngineer": "Ingeniero de ventas",
+        "gameDesigner": "Diseñador de juegos",
+        "dataEngineer": "Ingeniero de datos"
+      },
+      "folderLabel": "Carpeta",
+      "folderDefault": "~/.monoagent/profiles/",
+      "folderHint": "El perfil recibe una carpeta nueva aquí, salvo que elijas otra.",
+      "change": "Cambiar",
+      "useDefault": "Usar la predeterminada",
+      "previewLabel": "Vista previa en la barra lateral",
+      "previewName": "Nombre del perfil",
+      "previewSub": "Perfil",
+      "create": "Crear perfil",
+      "errorEmpty": "Ponle un nombre a tu perfil.",
+      "errorDefault": "Elige un nombre que diga para qué es este perfil.",
+      "haveOne": "Ya creaste tu perfil. Puedes añadir más perfiles más tarde desde la barra lateral.",
+      "reloadFailed": "Tu perfil se creó, pero la configuración no pudo leerlo: {{message}}"
+    },
+    "about": {
+      "title": "Sobre ti",
+      "lead": "Se usa cuando los agentes rellenan formularios y solicitudes por ti.",
+      "name": "Tu nombre",
+      "role": "Cargo",
+      "rolePlaceholder": "Por ejemplo: Dirección",
+      "company": "Empresa o proyecto",
+      "helpLabel": "¿Con qué quieres ayuda?",
+      "help": {
+        "outreach": "Captación",
+        "content": "Contenido",
+        "research": "Investigación",
+        "coding": "Programación",
+        "inbox": "Bandeja de entrada",
+        "operations": "Operaciones"
+      },
+      "helpLine": "Quiere ayuda con: {{list}}.",
+      "pointer": "Puedes editarlo más tarde en la pestaña Info.",
+      "retry": "Reintentar"
+    },
+    "monomind": {
+      "title": "Activa monomind",
+      "lead": "monomind es el motor de cada paso con IA en MonoAgent.",
+      "docsTitle": "Para documentos",
+      "docsBody": "Los archivos que añades a este perfil se indexan en su Segundo Cerebro. Los agentes buscan en él, y un grafo de conocimiento enlaza lo que va junto.",
+      "orgsTitle": "Para organizaciones",
+      "orgsBody": "Una organización es un equipo de agentes con roles, objetivos y un jefe. Las organizaciones funcionan con monomind y guardan su memoria en este perfil.",
+      "agentNote": "Puede que también envíe un mensaje corto de configuración a través de tu cuenta de Claude Code.",
+      "checking": "Comprobando este perfil…",
+      "turnOn": "Activar para {{name}}",
+      "running": "Activando monomind para {{name}}",
+      "runningHint": "Puede tardar un minuto o dos. Puedes seguir adelante; continúa por su cuenta.",
+      "progress": "Progreso",
+      "on": "monomind está activo para {{name}}.",
+      "failed": "No se pudo activar monomind: {{message}}",
+      "pointer": "Lo encontrarás más adelante en la pestaña Documentos."
+    },
+    "agents": {
+      "title": "Tus agentes",
+      "lead": "Los agentes son las herramientas de programación con IA instaladas en este equipo. MonoAgent las dirige. Necesitas al menos una.",
+      "checkAgain": "Comprobar de nuevo",
+      "scanning": "Buscando herramientas de programación con IA en este equipo",
+      "scanningHint": "Tarda unos segundos.",
+      "scanFailed": "No se pudieron buscar agentes: {{message}}",
+      "monomindMissing": "monomind aún no está instalado. La comprobación del sistema lo instala.",
+      "backToSystem": "Volver a la comprobación del sistema",
+      "emptyTitle": "No se encontraron agentes. Instala uno para continuar.",
+      "recommended": "Recomendado: {{name}}.",
+      "tag": {
+        "installing": "Instalando",
+        "notInstalled": "No instalado",
+        "unsupported": "No se puede ejecutar aquí",
+        "ready": "Listo",
+        "signIn": "Falta iniciar sesión",
+        "installed": "Instalado"
+      },
+      "runs": "Ejecuta",
+      "manualInstall": "Para instalarlo, ejecuta:",
+      "install": "Instalar",
+      "installName": "Instalar {{name}}",
+      "installingName": "Instalando {{name}}",
+      "installProgress": "Progreso de la instalación",
+      "installBusy": "{{name}} ya se está instalando.",
+      "installFailed": "La instalación falló: {{message}}",
+      "readingModels": "Leyendo los modelos",
+      "modelsFailed": "No se pudieron leer los modelos: {{message}}",
+      "noModels": "{{name}} no ofrece modelos que probar. Puedes añadir uno más adelante en Ajustes, en Agentes de IA.",
+      "modelFor": "Modelo para {{name}}",
+      "testNote": "Esto envía un mensaje de prueba corto a {{name}}.",
+      "test": "Enviar un mensaje de prueba",
+      "testName": "Enviar un mensaje de prueba a {{name}}",
+      "testing": "Enviando un mensaje de prueba…",
+      "testFailed": "El mensaje de prueba falló: {{message}}",
+      "noResult": "no llegó ninguna respuesta",
+      "signInRun": "Ejecuta",
+      "signInThen": "en una terminal para iniciar sesión y vuelve a enviar la prueba.",
+      "readyNote": "{{name}} respondió al mensaje de prueba.",
+      "rosterFailed": "La prueba terminó, pero no se pudo leer la lista de agentes comprobados: {{message}} Pulsa Comprobar de nuevo.",
+      "pointer": "Lo encontrarás más adelante en Ajustes, en Agentes de IA."
+    },
+    "browser": {
+      "title": "Conecta tu navegador",
+      "lead": "La extensión permite que los agentes trabajen en tu navegador real. Usan las cuentas con las que ya has iniciado sesión allí, así que nada necesita tus contraseñas.",
+      "subLabel": "Pasos para configurar el navegador",
+      "subItem": "{{n}}. {{name}}",
+      "sub": {
+        "pick": "Elegir navegador",
+        "open": "Abrir perfil",
+        "install": "Instalar",
+        "pair": "Vincular",
+        "confirm": "Confirmar"
+      },
+      "pickLead": "Funciona con cualquier navegador basado en Chromium.",
+      "installed": "Instalado",
+      "notFound": "No encontrado en este equipo",
+      "other": "Otro navegador Chromium",
+      "thisProfile": "este perfil",
+      "openLead": "Abre el perfil de {{browser}} cuyas cuentas con sesión iniciada pertenecen a {{profile}}. Haz los siguientes pasos en esa ventana.",
+      "openOther": "Abre el perfil del navegador cuyas cuentas con sesión iniciada pertenecen a {{profile}}. Haz los siguientes pasos en esa ventana.",
+      "openButton": "Abrir {{browser}}",
+      "opening": "Abriendo…",
+      "next": "Siguiente",
+      "install": {
+        "openTitle": "Abre la página de extensiones",
+        "typeAddress": "Escribe esta dirección en la barra de direcciones de {{browser}}:",
+        "otherAddress": "Abre la página de extensiones de tu navegador (normalmente Menú y luego Extensiones).",
+        "devTitle": "Activa el modo de desarrollador",
+        "devRight": "El interruptor está arriba a la derecha de la página.",
+        "devLeft": "El interruptor está en la barra lateral izquierda.",
+        "devOther": "Busca el interruptor del modo de desarrollador en la página de extensiones.",
+        "loadTitle": "Haz clic en Cargar descomprimida y elige esta carpeta:",
+        "preparing": "Preparando la carpeta de la extensión…",
+        "retry": "Reintentar",
+        "loaded": "Ya cargué la extensión",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "copyAddress": "Copiar la dirección",
+        "copyFolder": "Copiar la carpeta",
+        "copyFailed": "No se pudo copiar. Selecciona el texto y cópialo tú.",
+        "reinstallWhy": "La extensión ya está en esta carpeta.",
+        "reinstall": "Reinstalar",
+        "otherCopy": "Esta carpeta tiene una copia de la extensión distinta de la que trae esta app: una versión anterior o una que instalaste tú. Reinstalar la reemplaza; después haz clic en Recargar en la extensión, en la página de extensiones de tu navegador."
+      },
+      "guide": {
+        "labelRight": "Dónde están los controles en {{browser}}: 1 la barra de direcciones, 2 el interruptor del modo de desarrollador arriba a la derecha, 3 el botón Cargar descomprimida",
+        "labelLeft": "Dónde están los controles en {{browser}}: 1 la barra de direcciones, 2 el interruptor del modo de desarrollador en la barra lateral izquierda, 3 el botón Cargar descomprimida",
+        "addressOther": "página de extensiones",
+        "extensions": "Extensiones",
+        "devMode": "Modo de desarrollador",
+        "loadUnpacked": "Cargar descomprimida"
+      },
+      "diagram": {
+        "label": "El perfil de MonoAgent {{profile}} se conecta con un perfil del navegador, que guarda tus sitios con sesión iniciada",
+        "monoagent": "Perfil de MonoAgent",
+        "browser": "Perfil del navegador",
+        "sites": "Sitios con sesión"
+      },
+      "pair": {
+        "checking": "Comprobando el servicio en segundo plano…",
+        "again": "Comprobar de nuevo",
+        "off": "El servicio en segundo plano no está en marcha.",
+        "offWhy": "Permite que la extensión se conecte con MonoAgent.",
+        "start": "Iniciar",
+        "starting": "Iniciando…",
+        "waiting": "Esperando a que la extensión se conecte. Mantén abierta la ventana del navegador.",
+        "unpaired": "La extensión aún no está vinculada con MonoAgent.",
+        "lead": "Vincula la extensión con MonoAgent para que puedan comunicarse.",
+        "button": "Vincular extensión",
+        "pairing": "Vinculando…",
+        "opened": "La página de vinculación se abrió en tu navegador. Apruébala allí.",
+        "connected": "Conectado.",
+        "stuck": "El servicio en segundo plano está en marcha, pero el puente de la extensión no responde.",
+        "restart": "Reiniciar el servicio",
+        "restarting": "Reiniciando…",
+        "comingUp": "El servicio se inició. Esperando a que el puente de la extensión esté listo…",
+        "restartTitle": "¿Reiniciar el servicio en segundo plano?",
+        "restartBody": "Reiniciar detiene el servicio en segundo plano y lo vuelve a iniciar. Interrumpe todo lo que esté ejecutando: flujos de trabajo y ejecuciones de organizaciones.",
+        "restartConfirm": "Reiniciar de todos modos",
+        "restartCancel": "Cancelar"
+      },
+      "confirm": {
+        "loading": "Buscando navegadores conectados…",
+        "lead": "Los agentes que trabajen en {{profile}} solo usarán este perfil del navegador.",
+        "none": "Aún no hay ningún navegador conectado. Vuelve a Vincular y conecta la extensión.",
+        "legacy": "No se puede elegir un navegador con una extensión antigua. Recarga la extensión en su página de extensiones.",
+        "listLabel": "Navegadores conectados",
+        "version": "Extensión {{version}}",
+        "use": "Usar este navegador",
+        "saving": "Guardando…",
+        "again": "Comprobar de nuevo",
+        "done": "Los agentes que trabajan en {{profile}} ahora usan {{browser}}.",
+        "unnamed": "Navegador",
+        "usedBy": "Ya lo usa: {{names}}"
+      },
+      "pointer": "Encontrarás esto más adelante en Ajustes, en Extensión del navegador."
+    },
+    "permissions": {
+      "title": "Qué pueden hacer los agentes en tu navegador",
+      "lead": "Tú decides hasta dónde llegan los agentes por su cuenta.",
+      "choices": "Qué pueden hacer los agentes",
+      "recommended": "Recomendado",
+      "ask": {
+        "title": "Preguntar antes de enviar nada",
+        "desc": "Los agentes pueden abrir cualquier sitio; el envío de un formulario en un sitio real espera tu aprobación."
+      },
+      "free": {
+        "title": "Dejar que los agentes trabajen libremente",
+        "desc": "Los agentes pueden abrir cualquier sitio; los formularios se envían sin preguntarte (el rellenado de solicitudes sigue preguntando), y los scripts se ejecutan en cualquier página, donde pueden leer las cookies y el almacenamiento de ese sitio."
+      },
+      "off": {
+        "title": "Mantener a los agentes fuera de mi navegador",
+        "desc": "Los agentes no pueden usar el navegador."
+      },
+      "custom": "Tienes una configuración personalizada. Continuar la mantiene.",
+      "machine": "Esto se aplica a todos los perfiles de este equipo.",
+      "approvals": "Cuando un agente necesita tu visto bueno, espera en Human-in-Loop hasta que lo apruebes o lo rechaces.",
+      "settings": "Más adelante puedes ajustarlo por tipo de agente en Ajustes, en Permisos del navegador.",
+      "retry": "Reintentar",
+      "keep": {
+        "title": "Mantener mi configuración actual",
+        "desc": "No cambia nada."
+      },
+      "widens": "Hoy la mayoría de los agentes solo pueden usar páginas locales y de desarrollo. Esta opción les permite abrir cualquier sitio; los envíos siguen esperándote."
+    },
+    "firstRun": {
+      "title": "Tu primera ejecución",
+      "lead": "Elige una para ver MonoAgent en acción.",
+      "starter": {
+        "page": {
+          "title": "Leer una página web",
+          "line": "Descarga example.com y muestra su título y su primer párrafo. No necesita un agente de IA."
+        },
+        "summary": {
+          "title": "Resumir una página web",
+          "line": "Lee example.com y pide a tu agente de IA que la resuma en tres frases."
+        },
+        "browser": {
+          "title": "Leer una página en tu navegador",
+          "line": "Abre example.com en tu propio navegador, la lee y tu agente de IA dice de qué trata."
+        }
+      },
+      "needs": "Termina primero «{{step}}».",
+      "goTo": "Ir a {{step}}",
+      "idle": "Todavía no se ha ejecutado nada.",
+      "addsWorkflow": "Al ejecutarla, este flujo de trabajo se añade a tu lista.",
+      "waiting": "Esperándote en Human-in-Loop: {{name}}",
+      "partial": "La ejecución terminó, pero algunos pasos informaron errores.",
+      "progress": "Progreso de la ejecución",
+      "nodeState": "{{name}}: {{state}}",
+      "node": {
+        "todo": "en espera",
+        "running": "en curso",
+        "done": "hecho",
+        "waiting": "esperándote",
+        "failed": "falló",
+        "skipped": "omitido"
+      },
+      "preparing": "Preparando el flujo de trabajo…",
+      "starting": "Iniciando la ejecución…",
+      "started": "En curso…",
+      "running": "En curso: {{name}}…",
+      "result": "Resultado",
+      "resultEmpty": "La ejecución terminó.",
+      "field": {
+        "title": "Título",
+        "firstParagraph": "Primer párrafo",
+        "summary": "Resumen",
+        "description": "Qué es",
+        "page": "Página"
+      },
+      "failed": "La ejecución no terminó.",
+      "approval": "Tu navegador pregunta si los agentes pueden abrir este sitio. Apruébalo en Human-in-Loop y vuelve a ejecutarlo.",
+      "agentNotSetup": "Todavía no hay ningún agente de IA listo. Configura uno en «Tus agentes» y vuelve a ejecutarlo.",
+      "notStarted": "La ejecución se detuvo antes de empezar.",
+      "lost": "Se perdió el contacto con la ejecución. Puede que siga en curso; puedes revisarla más tarde en Flujos de trabajo.",
+      "noErrorText": "La ejecución falló sin un mensaje de error.",
+      "retry": "Reintentar"
+    },
+    "finish": {
+      "title": "Todo listo",
+      "left_one": "Queda {{count}} paso para más tarde. Todo lo demás está listo.",
+      "left_other": "Quedan {{count}} pasos para más tarde. Todo lo demás está listo.",
+      "allDone": "Todos los pasos están hechos. Tu aldea está lista.",
+      "summary": "Resumen de la configuración",
+      "done": "hecho",
+      "skipped": "Omitido",
+      "notDone": "Sin hacer",
+      "finishThis": "Terminar esto",
+      "finishThisStep": "Terminar esto: {{name}}",
+      "catalogue": "Qué puedes hacer con MonoAgent",
+      "open": "Abrir MonoAgent",
+      "cat": {
+        "workflows": {
+          "title": "Flujos de trabajo",
+          "line": "Crea automatizaciones en un lienzo con más de 100 nodos y plantillas.",
+          "where": "Barra lateral: Flujos de trabajo"
+        },
+        "orgs": {
+          "title": "Organizaciones",
+          "line": "Dirige un equipo de agentes con funciones y objetivos.",
+          "where": "Barra lateral: Organización"
+        },
+        "chat": {
+          "title": "Chat y programador",
+          "line": "Habla con un agente o pídele que escriba código.",
+          "where": "Barra lateral: Agentes de IA; un chat nuevo desde la barra de estado"
+        },
+        "documents": {
+          "title": "Documentos",
+          "line": "Tu segundo cerebro: añade archivos y haz preguntas.",
+          "where": "Barra lateral: Documentos"
+        },
+        "people": {
+          "title": "Personas y comunicaciones",
+          "line": "Contactos, correo sincronizado y mensajes.",
+          "where": "Barra lateral: Personas, Comunicaciones"
+        },
+        "social": {
+          "title": "Automatizaciones sociales",
+          "line": "Instagram, LinkedIn, X, TikTok, Hacker News, Product Hunt.",
+          "where": "Flujos de trabajo: Plantillas"
+        },
+        "schedules": {
+          "title": "Horarios y disparadores",
+          "line": "Ejecuta cosas con un temporizador o ante un evento.",
+          "where": "Flujos de trabajo: nodos disparadores"
+        },
+        "tasks": {
+          "title": "Tareas",
+          "line": "Un tablero del que los agentes pueden tomar trabajo.",
+          "where": "Barra lateral: Tareas"
+        },
+        "secrets": {
+          "title": "Bóveda de secretos",
+          "line": "Claves e inicios de sesión, guardados por perfil.",
+          "where": "Barra lateral: Bóveda"
+        },
+        "api": {
+          "title": "API y MCP",
+          "line": "Una API compatible con OpenAI y un servidor MCP para otras herramientas.",
+          "where": "Ajustes: API"
+        },
+        "library": {
+          "title": "Biblioteca",
+          "line": "Instala automatizaciones y plantillas desde monoes.me.",
+          "where": "Flujos de trabajo: Plantillas, Biblioteca"
+        }
+      }
+    },
+    "finishCard": {
+      "title": "Termina la configuración",
+      "progress": "{{done}} de {{total}} hechos",
+      "dismiss": "Ocultar esta tarjeta",
+      "refresh": "Comprobar de nuevo",
+      "skipped": "omitido",
+      "notDone": "sin hacer",
+      "open": "Terminar esto",
+      "openStep": "Terminar esto: {{name}}"
+    },
+    "runAgain": {
+      "sectionTitle": "Bienvenida",
+      "label": "Repetir la bienvenida",
+      "hint": "Recorre de nuevo la bienvenida. Lo que ya está hecho sigue hecho.",
+      "action": "Repetir la bienvenida"
+    }
   }
 }

@@ -212,11 +212,14 @@ WHERE AN AGENT MAY GO
   screenshot is not masked, and the capture needs extension 1.15.0 or newer. A
   capture you made yourself is not masked, whoever reads it. Tabs an agent opens go into the tab group
   "Coder · <label>". No cookie commands and no raw CDP for agents.
-  browser permissions [--json]              {levels,sites,kinds,catalog,you:{kind,level}};
+  browser permissions [--json]              {levels,sites,kinds,catalog,you:{kind,level},
+                                            presets:{ask|free|off:{kind:level}}};
                                             an agent may read it, never change it
   browser permissions set <kind|all> <level>
                                             the user's (refused in an agent); all sets every kind,
                                             e.g. set all full
+  browser permissions preset <ask|free|off> the user's; every kind at once, site rules kept:
+                                            ask full, free full-no-approvals (apply full), off
   browser permissions site <origin> <allow|block|clear>
                                             the user's; origin scheme://host[:port] or *.host
                                             (a block also takes a bare host)

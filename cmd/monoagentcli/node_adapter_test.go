@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/testhome"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ func TestNodeAdapterWiring(t *testing.T) {
 	if err := db.ApplyMigrations(); err != nil {
 		t.Fatal(err)
 	}
+	testdb.AddDefaultProfile(t, db.DB) // the profile 'default' the test names
 	t.Cleanup(func() { db.DB.Close() })
 	if _, err := db.DB.Exec(`INSERT INTO profiles (id, name, created_at) VALUES ('work', 'Work', '2026-01-01')`); err != nil {
 		t.Fatal(err)

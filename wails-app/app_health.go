@@ -42,12 +42,25 @@ const (
 )
 
 // healthArgs builds `--profile P --json doctor [--skip-group runtimes |
-// --deep | --projects]` for a mode.
+// --deep | --projects]` for a mode. An empty profile is errNoProfile, as for
+// every scoped builder; machineHealthArgs is the check before the first
+// profile exists.
 func healthArgs(profileID, mode string) ([]string, error) {
 	args, err := scopedCLIArgs(profileID, "doctor")
 	if err != nil {
 		return nil, err
 	}
+	return withHealthMode(args, mode)
+}
+
+// machineHealthArgs builds `--json doctor [mode flags]`: the machine-wide
+// check onboarding runs while no profile exists yet.
+func machineHealthArgs(mode string) ([]string, error) {
+	return withHealthMode(unscopedCLIArgs("doctor"), mode)
+}
+
+// withHealthMode appends a mode's flags to a doctor argv.
+func withHealthMode(args []string, mode string) ([]string, error) {
 	switch mode {
 	case healthModeBackground:
 		return append(args, "--skip-group", "runtimes"), nil
@@ -61,10 +74,43 @@ func healthArgs(profileID, mode string) ([]string, error) {
 	return nil, fmt.Errorf("unknown health check mode %q", mode)
 }
 
-// healthFixArgs builds `--profile P --json doctor fix <id>`.
+// healthFixArgs builds `--profile P --json doctor fix -- <id>`; an empty
+// profile is errNoProfile (machineHealthFixArgs is the unscoped one).
 func healthFixArgs(profileID, fixID string) ([]string, error) {
 	// "--" so a fix id can never be read as a flag.
 	return scopedCLIArgs(profileID, "doctor", "fix", "--", fixID)
+}
+
+// machineHealthFixArgs builds `--json doctor fix -- <id>`: a fix run before
+// the first profile exists.
+func machineHealthFixArgs(fixID string) []string {
+	return unscopedCLIArgs("doctor", "fix", "--", fixID)
+}
+
+// healthCheckArgv is the argv of a check from the bindings: on the selected
+// profile, or machine-wide (machineHealthArgs) while none is selected. Any
+// other failure to read the selection is returned.
+func (a *App) healthCheckArgv(mode string) ([]string, error) {
+	pid, err := a.profileID()
+	if errors.Is(err, errNoProfile) {
+		return machineHealthArgs(mode)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return healthArgs(pid, mode)
+}
+
+// healthFixArgv is healthCheckArgv for a fix.
+func (a *App) healthFixArgv(fixID string) ([]string, error) {
+	pid, err := a.profileID()
+	if errors.Is(err, errNoProfile) {
+		return machineHealthFixArgs(fixID), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return healthFixArgs(pid, fixID)
 }
 
 // healthReportJSON returns the doctor report verbatim. doctor exits 1 when a
@@ -93,11 +139,7 @@ func (a *App) RunHealthCheck(mode string) string {
 		b, _ := json.Marshal(map[string]any{"error": err.Error(), "cli_missing": true})
 		return string(b)
 	}
-	pid, err := a.profileID()
-	if err != nil {
-		return aiError(err)
-	}
-	args, err := healthArgs(pid, mode)
+	args, err := a.healthCheckArgv(mode)
 	if err != nil {
 		return aiError(err)
 	}
@@ -219,11 +261,7 @@ func (a *App) RunHealthFix(fixID string) string {
 	// One run per fix (per runtime for installs): two `doctor fix`
 	// processes for the same fix would start two daemons or two npm
 	// installs into one global folder.
-	pid, err := a.profileID()
-	if err != nil {
-		return aiError(err)
-	}
-	args, err := healthFixArgs(pid, fixID)
+	args, err := a.healthFixArgv(fixID)
 	if err != nil {
 		return aiError(err)
 	}

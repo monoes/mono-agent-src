@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"github.com/monoes/mono-agent/internal/testhome"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"github.com/monoes/mono-agent/data"
 	doctorcli "github.com/monoes/mono-agent/internal/cli/doctor"
 	"github.com/monoes/mono-agent/internal/health"
+	"github.com/monoes/mono-agent/internal/storage"
+	"github.com/monoes/mono-agent/internal/testdb"
 )
 
 // Skills move from flat <name>.md files to <name>/SKILL.md folders. The old
@@ -68,6 +71,41 @@ func runDoctor(t *testing.T, home string, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// seedDefaultAfterMigrate is a TEST FIXTURE: it returns hook (which may be nil)
+// with env.Migrate extended to add the profile 'default' these tests name
+// (runDoctor, withTestProfile) once the database is migrated. A new real
+// database has no profile (internal/storage/no_seed_profile_migration_test.go),
+// so a fresh HOME would otherwise fail core.profile.
+func seedDefaultAfterMigrate(hook func(*health.Env)) func(*health.Env) {
+	return func(env *health.Env) {
+		if hook != nil {
+			hook(env)
+		}
+		migrate := env.Migrate
+		if migrate == nil {
+			return
+		}
+		env.Migrate = func(ctx context.Context, progress func(string)) error {
+			if err := migrate(ctx, progress); err != nil {
+				return err
+			}
+			db, err := storage.NewDatabase(env.DBPath)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			return testdb.EnsureDefaultProfile(db.DB)
+		}
+	}
+}
+
+// useDefaultProfileSeed sets healthEnvHook to seedDefaultAfterMigrate(nil) for t.
+func useDefaultProfileSeed(t *testing.T) {
+	t.Helper()
+	healthEnvHook = seedDefaultAfterMigrate(nil)
+	t.Cleanup(func() { healthEnvHook = nil })
+}
+
 func decodeDoctor(t *testing.T, out string) doctorJSON {
 	t.Helper()
 	var rep struct {
@@ -91,6 +129,7 @@ func resultByID(rep doctorJSON, id string) health.Result {
 
 func TestDoctorFreshHomeFailsThenFixes(t *testing.T) {
 	keyring.MockInit()
+	useDefaultProfileSeed(t)
 	home := t.TempDir()
 
 	out, err := runDoctor(t, home, "doctor", "--json", "--group", "core")
@@ -136,16 +175,32 @@ func TestDoctorFixStreamsNDJSON(t *testing.T) {
 	keyring.MockInit()
 	home := t.TempDir()
 
-	out, err := runDoctor(t, home, "doctor", "fix", health.FixDBMigrate, "--json")
-	if err != nil {
-		t.Fatalf("doctor fix: %v\n%s", err, out)
+	// A fresh HOME with nothing migrated yet, so every migration streams. A new database has no profile,
+	// so the fix runs naming none (runDoctor names 'default'), with stderr apart from the NDJSON on stdout.
+	testhome.SetHome(t, home)
+	root := newRootCmd()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"--profile=", "doctor", "fix", health.FixDBMigrate, "--json",
+		"--db-path", filepath.Join(home, ".monoagent", "monoagent.db")})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("doctor fix: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
+	out := stdout.String()
 	lines := strings.Split(strings.TrimSpace(out), "\n")
+	applied := 0
 	for _, l := range lines {
 		var ev fixEvent
 		if err := json.Unmarshal([]byte(l), &ev); err != nil {
 			t.Fatalf("non-NDJSON line %q", l)
 		}
+		if ev.Kind == "line" && strings.HasPrefix(ev.Message, "applied migration ") {
+			applied++
+		}
+	}
+	if applied < 100 {
+		t.Fatalf("%d migration line(s) streamed, want one per migration of a new database:\n%s", applied, out)
 	}
 	var last fixEvent
 	_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
@@ -181,6 +236,7 @@ func TestDoctorChangesNothing(t *testing.T) {
 // --profile takes a name as well as an id, as for every other command.
 func TestDoctorProfileByName(t *testing.T) {
 	keyring.MockInit()
+	useDefaultProfileSeed(t)
 	home := t.TempDir()
 	if out, err := runDoctor(t, home, "doctor", "--json", "--group", "core", "--fix"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)

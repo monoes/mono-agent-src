@@ -197,6 +197,13 @@ describe('Documents folder upload', () => {
 })
 
 describe('Documents initiate monomind', () => {
+  it('says what an upload before the set-up really does', async () => {
+    WailsApp.IsMonomindInitialized.mockResolvedValue(false)
+    await renderLoaded()
+    expect(await screen.findByText(/Uploads are still saved and still sent for indexing; a document that could not be indexed says so in its row\./)).toBeInTheDocument()
+    expect(screen.queryByText(/won't be searchable until it is/)).not.toBeInTheDocument()
+  })
+
   it('leaves the spinner with the refusal when signed out (no error event is emitted)', async () => {
     WailsApp.IsMonomindInitialized.mockResolvedValue(false)
     WailsApp.InitializeMonomindProfile.mockResolvedValue(JSON.stringify({ error: 'sign in to continue', login_required: true }))
@@ -207,6 +214,31 @@ describe('Documents initiate monomind', () => {
     expect(await screen.findByText('Initiate monomind')).toBeInTheDocument()
     expect(document.querySelector('.spinner')).toBeNull()
     expect(errs.some(e => /sign in/i.test(e.message))).toBe(true)
+    off && off()
+  })
+
+  it('a thrown sign-in refusal stops the spinner and says to sign in', async () => {
+    WailsApp.IsMonomindInitialized.mockResolvedValue(false)
+    WailsApp.InitializeMonomindProfile.mockRejectedValue('Log in to monoes.me first: monoagentcli account login')
+    const errs = []
+    const off = onApiError(e => errs.push(e))
+    await renderLoaded()
+    fireEvent.click(await screen.findByText('Initiate monomind'))
+    await waitFor(() => expect(errs.some(e => /sign in to monoes\.me, then try again/.test(e.message))).toBe(true))
+    expect(await screen.findByText('Initiate monomind')).toBeInTheDocument()
+    expect(document.querySelector('.spinner')).toBeNull()
+    off && off()
+  })
+
+  it('a JSON error answer stops the spinner and reports it', async () => {
+    WailsApp.IsMonomindInitialized.mockResolvedValue(false)
+    WailsApp.InitializeMonomindProfile.mockResolvedValue(JSON.stringify({ error: 'monoagentcli not found' }))
+    const errs = []
+    const off = onApiError(e => errs.push(e))
+    await renderLoaded()
+    fireEvent.click(await screen.findByText('Initiate monomind'))
+    await waitFor(() => expect(errs.some(e => /monoagentcli not found/.test(e.message))).toBe(true))
+    expect(await screen.findByText('Initiate monomind')).toBeInTheDocument()
     off && off()
   })
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/monoes/mono-agent/internal/testhome"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,7 +40,7 @@ func TestHILPendingAllIsRefusedToWhateverIsNotTheOperator(t *testing.T) {
 // every other.
 func TestHILPendingAllNeedsAndTakesNoProfile(t *testing.T) {
 	testhome.SetHome(t, t.TempDir())
-	dbPath := filepath.Join(t.TempDir(), "gate.db")
+	dbPath := seededDBPath(t, "gate.db") // with the profile 'default' it names
 	if _, err := runGateCLIOn(dbPath, "--profile", "default", "hil", "pending"); err != nil {
 		t.Fatalf("with a profile: %v", err)
 	}

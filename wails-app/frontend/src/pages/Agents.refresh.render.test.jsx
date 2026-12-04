@@ -12,7 +12,7 @@ vi.mock('../lib/agentRuntimes.js', async importOriginal => ({
   invalidateAgentScan: vi.fn(),
 }))
 vi.mock('../lib/health.js', () => ({ installRuntime: vi.fn(), runHealth: vi.fn() }))
-vi.mock('../services/api.js', () => ({ api: { isMonomindInitialized: () => Promise.resolve(true) } }))
+vi.mock('../services/api.js', () => ({ api: { isMonomindInitialized: () => Promise.resolve(true) }, onMonomindInitEvent: () => () => {} }))
 vi.mock('../components/ConfirmDialog.jsx', () => ({ confirm: vi.fn() }))
 vi.mock('../components/MonomindInitPrompt.jsx', () => ({ default: () => null }))
 vi.mock('../components/agents/AgentRoster.jsx', () => ({ default: () => null }))

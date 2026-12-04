@@ -7,12 +7,14 @@ import { api, notify, onMonomindInitEvent, onDocumentsChanged } from '../service
 import FileViewerModal, { fileViewerKind } from '../components/FileViewerModal.jsx'
 import CaptureViewerModal, { summaryStatusText } from '../components/CaptureViewerModal.jsx'
 import { isMonomindNotFound } from '../lib/agentRuntimes.js'
+import { callStep } from '../onboarding/callStep.js'
 import SortableTh from '../components/SortableTh.jsx'
 import {
   sourceLabel, documentType, viewerFilename, isCapture, sortDocuments, nextSort,
   loadSort, saveSort, sourceOptions, filterBySource, tagOptions, filterByTags,
 } from '../lib/documentSort.js'
 import { useReloadOnActivate } from '../lib/useReloadOnActivate'
+import { useMonomindNotInitialized } from '../lib/useMonomindNotInitialized.js'
 import t from '../lib/i18nOr.js'
 
 // maxInlinePreviewBytes mirrors the backend's own GetProfileDocumentData
@@ -150,8 +152,9 @@ export default function Documents({ isActive = true }) {
   // Per-profile check, independent of any single document's own
   // indexed/index_error outcome -- lets us suggest setup BEFORE the user
   // uploads anything, not just after a failed upload. Mirrors Agents.jsx's
-  // identical notInitialized check.
-  const [notInitialized, setNotInitialized] = useState(false)
+  // identical notInitialized check. Re-read after any finished init and
+  // whenever the page becomes active again (useMonomindNotInitialized).
+  const [notInitialized] = useMonomindNotInitialized(isActive)
   const [initStatus, setInitStatus] = useState('idle') // idle | running | error
   const initRunningRef = useRef(false)
   const [viewingDoc, setViewingDoc] = useState(null)
@@ -222,7 +225,6 @@ export default function Documents({ isActive = true }) {
 
   useEffect(() => { load() }, [load])
   useReloadOnActivate(isActive, load)
-  useEffect(() => { api.isMonomindInitialized().then(v => setNotInitialized(!v)) }, [])
 
   // Live-refresh: the background document watcher (wails-app/app_documents_watch.go)
   // discovers files added to the profile folder from outside the app (e.g.
@@ -237,9 +239,9 @@ export default function Documents({ isActive = true }) {
       setInitStatus('error')
       notify(t('ui6PagesDocs.op_init'), payload.message || t('ui6PagesDocs.failed'))
     } else if (payload.kind === 'done') {
+      // the banner itself goes once useMonomindNotInitialized re-reads
       initRunningRef.current = false
       setInitStatus('idle')
-      setNotInitialized(false)
     }
   }), [])
 
@@ -248,18 +250,13 @@ export default function Documents({ isActive = true }) {
     setInitStatus('running')
     // The binding returns before init finishes; progress arrives as events.
     // A refusal (e.g. signed out) is returned without an event, so read it
-    // here or the spinner would never stop.
-    let message = ''
-    try {
-      const r = await api.initializeMonomindProfile()
-      if (r && r.error) message = r.login_required ? t('ui6PagesDocs.sign_in_retry', { error: r.error }) : r.error
-    } catch (e) {
-      message = e?.message || String(e)
-    }
-    if (message && initRunningRef.current) {
+    // here or the spinner would never stop. callStep reads every answer
+    // style: a thrown error, a JSON {error}, the sign-in refusal.
+    const r = await callStep(() => WailsApp.InitializeMonomindProfile())
+    if (!r.ok && initRunningRef.current) {
       initRunningRef.current = false
       setInitStatus('error')
-      notify(t('ui6PagesDocs.op_init'), message)
+      notify(t('ui6PagesDocs.op_init'), r.loginRequired ? t('ui6PagesDocs.sign_in_retry', { error: r.message }) : r.message)
     }
   }
 
@@ -545,6 +542,10 @@ export default function Documents({ isActive = true }) {
           <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 1 }}>
             {initStatus === 'running'
               ? t('ui6PagesDocs.init_running')
+              // The upload path checks no set-up: the file is saved, then
+              // knowledge_ingest is tried and its outcome stored on the row
+              // (internal/cli/profile/documents.go:34-50, 70, 86-89;
+              // internal/monomind/docsync.go:46-55).
               : t('ui6PagesDocs.init_needed')}
           </div>
           {initStatus === 'running' ? (

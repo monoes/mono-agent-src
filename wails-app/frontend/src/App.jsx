@@ -50,7 +50,11 @@ const maxInlinePreviewBytes = 25 * 1024 * 1024
 // banners: the account notices AccountApp hands the app to wear (components/account).
 export { PAGE_IDS }
 
-export default function App({ banners = null }) {
+// initialNav: { page, opts } the onboarding's last step asked for, or null;
+// applied once on mount (onboarding/OnboardingGate.jsx).
+// navRequest: the same, for an onboarding that finished over the running app
+// (it stays mounted underneath); each new object navigates once.
+export default function App({ banners = null, initialNav = null, navRequest = null }) {
   const [activePage, setActivePage] = useState('dashboard')
   const [navData, setNavData] = useState(null) // extra data passed to a page (e.g., executionId)
   const [profileId, setProfileId] = useState(null)
@@ -121,6 +125,15 @@ export default function App({ banners = null }) {
     setActivePage(page)
   }, [])
 
+  const initialNavRef = useRef(initialNav)
+  useEffect(() => {
+    const n = initialNavRef.current
+    if (n && n.page) navigate(n.page, n.opts)
+  }, [navigate])
+  useEffect(() => {
+    if (navRequest && navRequest.page) navigate(navRequest.page, navRequest.opts)
+  }, [navRequest, navigate])
+
   // Marks whatever page is active as visited — deliberately keyed off
   // activePage itself (not routed through navigate()) so it also catches
   // the couple of places that call setActivePage directly (Settings'
@@ -135,7 +148,8 @@ export default function App({ banners = null }) {
   // System health section can finish it.
   useEffect(() => {
     const stop = startBackgroundHealth()
-    let opened = false
+    // A page the onboarding opened (initialNav) is not taken over by it (its System check just covered health).
+    let opened = !!initialNavRef.current?.page
     const off = subscribeHealth(h => {
       if (opened || (!h.report && !h.cliMissing)) return
       opened = true
@@ -293,7 +307,7 @@ export default function App({ banners = null }) {
     help: <Help onNavigate={navigate} />,
     tasks: <Tasks isActive={activePage === 'tasks'} navData={activePage === 'tasks' ? navData : null} />,
     ...(controlRoom.show || activePage === 'controlroom' ? { controlroom: <ControlRoom isActive={activePage === 'controlroom'} /> } : {}),
-    ai: <Agents />,
+    ai: <Agents isActive={activePage === 'ai'} />,
     orgs: <Orgs isActive={activePage === 'orgs'} onNavigate={navigate} pendingSelectOrgName={pendingOrgSelect} onConsumePendingSelect={() => setPendingOrgSelect(null)} />,
     logs:      <Logs logs={logs} onClear={() => { api.clearLogs(); setLogs([]) }} onRefresh={refreshLogs} />,
     settings:  <SettingsPage onNavigate={navigate} navData={activePage === 'settings' ? navData : null} isActive={activePage === 'settings'} />,

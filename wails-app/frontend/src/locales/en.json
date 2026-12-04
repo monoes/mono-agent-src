@@ -286,26 +286,6 @@
       "switchTo": "Switch to {{name}}",
       "chipTitle": "From profile {{name}}",
       "line": "{{active}} active · {{running}} running · {{failed}} failed (24h) · {{waiting}} waiting for you"
-    },
-    "getStarted": {
-      "title": "Get started",
-      "progress": "{{done}} of {{total}} done",
-      "dismiss": "Hide this checklist",
-      "optional": "optional",
-      "done": "Done",
-      "signIn": "Sign in to monoes.me",
-      "signInWhy": "MonoAgent needs a monoes.me account before anything runs.",
-      "signInAction": "Sign in",
-      "firstRun": "Run your first workflow",
-      "firstRunWhy": "Start from a template and press Run.",
-      "firstRunAction": "Pick a template",
-      "extension": "Connect the browser extension",
-      "extensionWhy": "Web automations run in your own browser through the extension.",
-      "extensionWhyUnpaired": "The bridge is running but doesn't accept this app yet. Pair it with the button.",
-      "extensionAction": "Set up",
-      "daemon": "Keep workflows running in the background",
-      "daemonWhy": "Schedules and webhooks need the background service.",
-      "daemonAction": "Open setup"
     }
   },
   "agentSetup": {
@@ -3312,7 +3292,7 @@
   "monomindInit": {
     "title": "This profile isn’t set up with monomind yet",
     "titleRunning": "Setting up monomind…",
-    "desc": "Orgs and agents need monomind initialized in this profile’s folder first. Setting it up also sends one short prompt through your Claude Code account.",
+    "desc": "Orgs and agents need monomind initialized in this profile’s folder first. Setting it up may also send one short setup message through your Claude Code account.",
     "descRunning": "This can take a minute or two.",
     "start": "Set up agents for this profile",
     "signInAgain": "{{error}} — sign in to monoes.me, then try again."
@@ -3545,7 +3525,7 @@
     "shellCheckFailed": "Read-only: could not check whether an agent started this app ({{error}}). Restart the app to edit the board."
   },
   "getStartedReopen": {
-    "showAgain": "Show the get-started steps"
+    "showAgain": "Show the Finish setting up card"
   },
   "agentsChatFallback": {
     "unavailable": "The chat could not open from here. Open the Coder chat from the bubble dock instead."
@@ -3872,7 +3852,7 @@
     "tags": "Tags",
     "clear": "Clear",
     "init_running": "Setting up monomind for this profile — this can take a minute or two…",
-    "init_needed": "Monomind isn't set up for this profile yet — uploaded documents won't be searchable until it is.",
+    "init_needed": "This profile isn't set up with monomind yet. Uploads are still saved and still sent for indexing; a document that could not be indexed says so in its row.",
     "init_button": "Initiate monomind",
     "no_results": "No matching content found.",
     "select_all": "Select all documents",
@@ -4699,15 +4679,17 @@
   },
   "ui6SetBrowser": {
     "ext_title": "MonoAgent Bridge extension",
-    "ext_about": "monoagent browses through this extension, in your own browser and signed in as you. It never starts a browser of its own. The full extension comes with the app: load it in Chrome or Edge once, as an unpacked extension.",
+    "ext_about": "MonoAgent browses through this extension, in your own browser and signed in as you. It never starts a browser of its own. The full extension comes with the app: load it once in any Chromium-based browser (Chrome, Edge, Brave, Arc, Vivaldi, Opera and others), as an unpacked extension.",
     "copied": "Copied",
     "copy_path": "Copy path",
     "ext_stale": "The unpacked copy is not the one this app ships. Click Update, then Reload the extension in your browser.",
     "ext_missing": "The extension is not unpacked yet. Click Install to put it in the folder above.",
-    "step_open": "Open",
+    "step_open_page": "Open the browser's extensions page:",
+    "step_open_or": "or",
+    "step_open_other": "(in another browser, usually Menu, then Extensions).",
     "step_turn_on": "Turn on",
     "developer_mode": "Developer mode",
-    "step_top_right": "(top right).",
+    "step_top_right": "(top right; in Edge, the left sidebar).",
     "step_click": "Click",
     "load_unpacked": "Load unpacked",
     "step_choose": "and choose the folder above.",
@@ -5534,7 +5516,7 @@
     "firstSteps_s1": "Sign in to monoes.me first: MonoAgent needs an account before anything runs. In a terminal, run monoagentcli account login.",
     "firstSteps_s2": "Create a profile: the dashboard shows what happens inside one. Run monoagentcli profile create <name>, or use the dashboard.",
     "firstSteps_s3": "Start from a template and press Run. The hello template needs no credentials: monoagentcli workflow templates run hello --profile <name>.",
-    "firstSteps_s4": "Hid the get-started checklist and want it back? This brings it back on the dashboard.",
+    "firstSteps_s4": "Hid the Finish setting up card and want it back? This brings it back on the dashboard.",
     "profiles_title": "Profiles",
     "profiles_blurb": "Everything you own lives in a profile, and every call names it.",
     "profiles_quip": "There is no default profile. Yes, you will type --profile a lot. It keeps your accounts from meeting each other at parties.",
@@ -6611,5 +6593,494 @@
     "sending": "Sending…",
     "skip": "Skip this one",
     "skipped": "Skipped (press to undo)"
+  },
+  "onboarding": {
+    "scene": {
+      "found": "Found {{n}} of {{total}}",
+      "rebuild": "Rebuild the village",
+      "plan": {
+        "welcome": "Step 1 builds the path into your village",
+        "system": "Step 2 builds the workshop",
+        "profile": "Step 3 builds your first house",
+        "about": "Step 4 builds the garden",
+        "monomind": "Step 5 builds the windmill, the engine",
+        "agents": "Step 6 builds the robots",
+        "browser": "Step 7 builds the bridge to a second plot",
+        "permissions": "Step 8 builds the gate and its lanterns",
+        "firstRun": "Step 9 builds the campfire and the lights",
+        "finish": "Your village is alive"
+      }
+    },
+    "shell": {
+      "brand": "MonoAgent",
+      "subtitle": "First-run setup",
+      "subtitleProfile": "Set up this profile",
+      "progress": "Setup progress",
+      "eyebrow": "Step {{n}} of {{total}} · {{name}}",
+      "announce": "Step {{n}} of {{total}}: {{name}}",
+      "railItem": "Step {{n}}, {{name}}: {{state}}",
+      "state": {
+        "current": "current",
+        "done": "done",
+        "skipped": "skipped",
+        "upcoming": "upcoming"
+      },
+      "skipped": "Skipped",
+      "back": "Back",
+      "backToApp": "Back to MonoAgent",
+      "skip": "Skip for now",
+      "continue": "Continue",
+      "done": "Done",
+      "rail": {
+        "welcome": "Welcome",
+        "system": "System check",
+        "profile": "Profile",
+        "about": "About you",
+        "monomind": "monomind",
+        "agents": "Your agents",
+        "browser": "Browser",
+        "permissions": "Permissions",
+        "firstRun": "First run",
+        "finish": "You're set"
+      },
+      "signIn": "Your sign-in has ended. Sign in to monoes.me to continue."
+    },
+    "welcome": {
+      "title": "Welcome",
+      "start": "Get started",
+      "lead": "Automations and AI agents that run on your own machine. Setup takes about five minutes. You can skip any step and come back to it later.",
+      "listTitle": "What we will set up",
+      "items": {
+        "profile": "Your profile",
+        "engine": "The engine (monomind)",
+        "agent": "An AI agent",
+        "browser": "Your browser",
+        "firstRun": "A first run"
+      }
+    },
+    "system": {
+      "title": "System check",
+      "lead": "MonoAgent needs a few things on this machine.",
+      "listLabel": "System check results",
+      "rows": {
+        "cli": "MonoAgent command line",
+        "node": "Node.js",
+        "monomind": "monomind",
+        "monomindNote": "The engine behind every AI step.",
+        "service": "Background service",
+        "serviceNote": "Runs schedules and triggers, and lets the browser extension connect."
+      },
+      "status": {
+        "checking": "Checking",
+        "found": "Found",
+        "installed": "Installed",
+        "running": "Running",
+        "notFound": "Not found",
+        "notInstalled": "Not installed",
+        "notRunning": "Not running",
+        "attention": "Needs attention",
+        "notChecked": "Not checked"
+      },
+      "fix": {
+        "install": "Install",
+        "installing": "Installing",
+        "start": "Start",
+        "starting": "Starting",
+        "restart": "Restart",
+        "restarting": "Restarting",
+        "fix": "Fix",
+        "fixing": "Fixing",
+        "manual": "Do this yourself, then check again:",
+        "cancelled": "The fix was cancelled.",
+        "failed": "The fix did not finish."
+      },
+      "checking": "Checking this machine...",
+      "ready": "Everything is ready.",
+      "todo": "Install or start the items marked in red to continue.",
+      "again": "Check again",
+      "cliMissing": "MonoAgent could not find its command line, so it cannot check the rest. Reinstall MonoAgent, then check again.",
+      "todoNoFix": "This cannot be fixed from here. Check again once it is sorted, or skip this step for now."
+    },
+    "profile": {
+      "title": "Create your profile",
+      "lead": "A profile is a separate workspace. It has its own folder, documents, secrets, agents' memory, orgs and browser. Make one for each context you keep apart, for example Personal, Work, or a client.",
+      "nameLabel": "Profile name",
+      "namePlaceholder": "For example: Work",
+      "suggestions": "Name suggestions",
+      "suggest": {
+        "personal": "Personal",
+        "work": "Work",
+        "client": "Client name"
+      },
+      "iconLabel": "Icon",
+      "icons": {
+        "coder": "Coder",
+        "researcher": "Researcher",
+        "productManager": "Product manager",
+        "contentCreator": "Content creator",
+        "studioProducer": "Producer",
+        "salesEngineer": "Sales engineer",
+        "gameDesigner": "Game designer",
+        "dataEngineer": "Data engineer"
+      },
+      "folderLabel": "Folder",
+      "folderDefault": "~/.monoagent/profiles/",
+      "folderHint": "The profile gets a new folder here, unless you choose another one.",
+      "change": "Change",
+      "useDefault": "Use the default",
+      "previewLabel": "Preview in the sidebar",
+      "previewName": "Profile name",
+      "previewSub": "Profile",
+      "create": "Create profile",
+      "errorEmpty": "Give your profile a name.",
+      "errorDefault": "Pick a name that says what this profile is for.",
+      "haveOne": "You already made your profile. You can add more profiles later from the sidebar.",
+      "reloadFailed": "Your profile was created, but setup could not read it back: {{message}}"
+    },
+    "about": {
+      "title": "About you",
+      "lead": "Used when agents fill forms and applications for you.",
+      "name": "Your name",
+      "role": "Role",
+      "rolePlaceholder": "For example: Founder",
+      "company": "Company or project",
+      "helpLabel": "What do you want help with?",
+      "help": {
+        "outreach": "Outreach",
+        "content": "Content",
+        "research": "Research",
+        "coding": "Coding",
+        "inbox": "Inbox",
+        "operations": "Operations"
+      },
+      "helpLine": "Wants help with: {{list}}.",
+      "pointer": "You can edit this later in the Info tab.",
+      "retry": "Try again"
+    },
+    "monomind": {
+      "title": "Turn on monomind",
+      "lead": "monomind is the engine behind every AI step in MonoAgent.",
+      "docsTitle": "For documents",
+      "docsBody": "Files you add to this profile are indexed into its Second Brain. Agents search it, and a knowledge graph links what belongs together.",
+      "orgsTitle": "For orgs",
+      "orgsBody": "An org is a team of agents with roles, goals and a boss. Orgs run on monomind and keep their memory in this profile.",
+      "agentNote": "This may also send one short setup message through your Claude Code account.",
+      "checking": "Checking this profile…",
+      "turnOn": "Turn on for {{name}}",
+      "running": "Turning on monomind for {{name}}",
+      "runningHint": "This can take a minute or two. You can skip ahead; it keeps going.",
+      "progress": "Progress",
+      "on": "monomind is on for {{name}}.",
+      "failed": "monomind could not be turned on: {{message}}",
+      "pointer": "You'll find this later in the Documents tab."
+    },
+    "agents": {
+      "title": "Your agents",
+      "lead": "Agents are the AI coding tools installed on this machine. MonoAgent drives them. You need at least one.",
+      "checkAgain": "Check again",
+      "scanning": "Looking for AI coding tools on this machine",
+      "scanningHint": "This takes a few seconds.",
+      "scanFailed": "Could not look for agents: {{message}}",
+      "monomindMissing": "monomind is not installed yet. The system check installs it.",
+      "backToSystem": "Back to system check",
+      "emptyTitle": "No agents found. Install one to continue.",
+      "recommended": "Recommended: {{name}}.",
+      "tag": {
+        "installing": "Installing",
+        "notInstalled": "Not installed",
+        "unsupported": "Can't run here",
+        "ready": "Ready",
+        "signIn": "Sign in needed",
+        "installed": "Installed"
+      },
+      "runs": "Runs",
+      "manualInstall": "To install it, run:",
+      "install": "Install",
+      "installName": "Install {{name}}",
+      "installingName": "Installing {{name}}",
+      "installProgress": "Install progress",
+      "installBusy": "{{name}} is already being installed.",
+      "installFailed": "Installing failed: {{message}}",
+      "readingModels": "Reading the models",
+      "modelsFailed": "Could not read the models: {{message}}",
+      "noModels": "{{name}} lists no models to test. You can add one later in Settings, under AI agents.",
+      "modelFor": "Model for {{name}}",
+      "testNote": "This sends one short test message to {{name}}.",
+      "test": "Send a test message",
+      "testName": "Send a test message to {{name}}",
+      "testing": "Sending a test message…",
+      "testFailed": "The test message failed: {{message}}",
+      "noResult": "no answer came back",
+      "signInRun": "Run",
+      "signInThen": "in a terminal to sign in, then send the test again.",
+      "readyNote": "{{name}} answered the test message.",
+      "rosterFailed": "The test finished, but the list of checked agents could not be read: {{message}} Press Check again.",
+      "pointer": "You'll find this later in Settings, under AI agents."
+    },
+    "browser": {
+      "title": "Connect your browser",
+      "lead": "The extension lets agents work in your real browser. They use the accounts you are already signed in to there, so nothing needs your passwords.",
+      "subLabel": "Browser setup steps",
+      "subItem": "{{n}}. {{name}}",
+      "sub": {
+        "pick": "Pick browser",
+        "open": "Open profile",
+        "install": "Install",
+        "pair": "Pair",
+        "confirm": "Confirm"
+      },
+      "pickLead": "Works with any Chromium-based browser.",
+      "installed": "Installed",
+      "notFound": "Not found on this machine",
+      "other": "Other Chromium browser",
+      "thisProfile": "this profile",
+      "openLead": "Open the {{browser}} profile whose logged-in accounts belong to {{profile}}. Do the next steps in that window.",
+      "openOther": "Open the browser profile whose logged-in accounts belong to {{profile}}. Do the next steps in that window.",
+      "openButton": "Open {{browser}}",
+      "opening": "Opening…",
+      "next": "Next",
+      "install": {
+        "openTitle": "Open the extensions page",
+        "typeAddress": "Type this address in {{browser}}'s address bar:",
+        "otherAddress": "Open your browser's extensions page (usually Menu, then Extensions).",
+        "devTitle": "Turn on Developer mode",
+        "devRight": "The switch is at the top right of the page.",
+        "devLeft": "The switch is in the left sidebar.",
+        "devOther": "Look for the Developer mode switch on the extensions page.",
+        "loadTitle": "Click Load unpacked and choose this folder:",
+        "preparing": "Preparing the extension folder…",
+        "retry": "Try again",
+        "loaded": "I loaded the extension",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyAddress": "Copy the address",
+        "copyFolder": "Copy the folder",
+        "copyFailed": "Could not copy. Select the text and copy it yourself.",
+        "reinstallWhy": "The extension is already in this folder.",
+        "reinstall": "Reinstall",
+        "otherCopy": "This folder holds a copy of the extension other than the one this app ships: an older version, or one you installed yourself. Reinstall replaces it; then click Reload on the extension in your browser's extensions page."
+      },
+      "guide": {
+        "labelRight": "Where the controls are in {{browser}}: 1 the address bar, 2 the Developer mode switch at the top right, 3 the Load unpacked button",
+        "labelLeft": "Where the controls are in {{browser}}: 1 the address bar, 2 the Developer mode switch in the left sidebar, 3 the Load unpacked button",
+        "addressOther": "extensions page",
+        "extensions": "Extensions",
+        "devMode": "Developer mode",
+        "loadUnpacked": "Load unpacked"
+      },
+      "diagram": {
+        "label": "MonoAgent profile {{profile}} connects to a browser profile, which holds your logged-in sites",
+        "monoagent": "MonoAgent profile",
+        "browser": "Browser profile",
+        "sites": "Logged-in sites"
+      },
+      "pair": {
+        "checking": "Checking the background service…",
+        "again": "Check again",
+        "off": "The background service is not running.",
+        "offWhy": "It lets the extension connect to MonoAgent.",
+        "start": "Start",
+        "starting": "Starting…",
+        "waiting": "Waiting for the extension to connect. Keep the browser window open.",
+        "unpaired": "The extension is not paired with MonoAgent yet.",
+        "lead": "Pair the extension with MonoAgent so they can talk to each other.",
+        "button": "Pair extension",
+        "pairing": "Pairing…",
+        "opened": "The pairing page opened in your browser. Approve it there.",
+        "connected": "Connected.",
+        "stuck": "The background service is running, but the extension's bridge is not answering.",
+        "restart": "Restart the service",
+        "restarting": "Restarting…",
+        "comingUp": "The service started. Waiting for the extension's bridge to come up…",
+        "restartTitle": "Restart the background service?",
+        "restartBody": "Restarting stops the background service and starts it again. It interrupts whatever it is running: workflows and org runs.",
+        "restartConfirm": "Restart anyway",
+        "restartCancel": "Cancel"
+      },
+      "confirm": {
+        "loading": "Looking for attached browsers…",
+        "lead": "Agents working in {{profile}} will only use this browser profile.",
+        "none": "No browser is attached yet. Go back to Pair and connect the extension.",
+        "legacy": "A browser with an older extension cannot be chosen. Reload the extension on its extensions page.",
+        "listLabel": "Attached browsers",
+        "version": "Extension {{version}}",
+        "use": "Use this browser",
+        "saving": "Saving…",
+        "again": "Check again",
+        "done": "Agents working in {{profile}} now use {{browser}}.",
+        "unnamed": "Browser",
+        "usedBy": "Already used by: {{names}}"
+      },
+      "pointer": "You'll find this later in Settings, under Browser Extension."
+    },
+    "permissions": {
+      "title": "What agents may do in your browser",
+      "lead": "You decide how far agents go on their own.",
+      "choices": "What agents may do",
+      "recommended": "Recommended",
+      "ask": {
+        "title": "Ask before anything is submitted",
+        "desc": "Agents may open any site; a form submit on a real site waits for your approval."
+      },
+      "free": {
+        "title": "Let agents work freely",
+        "desc": "Agents may open any site; form submits go through without asking you (application fill still asks), and scripts run on any page, where they can read that site's cookies and storage."
+      },
+      "off": {
+        "title": "Keep agents out of my browser",
+        "desc": "Agents can't use the browser."
+      },
+      "custom": "You have custom settings. Continue keeps them.",
+      "machine": "This applies to every profile on this machine.",
+      "approvals": "When an agent needs your OK, it waits in Human-in-Loop until you approve or reject.",
+      "settings": "You can set this per kind of agent later in Settings, under Browser permissions.",
+      "retry": "Try again",
+      "keep": {
+        "title": "Keep my current settings",
+        "desc": "Nothing changes."
+      },
+      "widens": "Today most agents are limited to local and dev pages. This choice lets them open any site; submits still wait for you."
+    },
+    "firstRun": {
+      "title": "Your first run",
+      "lead": "Pick one to see MonoAgent work.",
+      "starter": {
+        "page": {
+          "title": "Read a web page",
+          "line": "Fetches example.com and shows its title and first paragraph. No AI agent needed."
+        },
+        "summary": {
+          "title": "Summarise a web page",
+          "line": "Reads example.com and has your AI agent sum it up in three sentences."
+        },
+        "browser": {
+          "title": "Read a page in your browser",
+          "line": "Opens example.com in your own browser, reads it, and has your AI agent say what it is."
+        }
+      },
+      "needs": "Finish '{{step}}' first.",
+      "goTo": "Go to {{step}}",
+      "idle": "Nothing has run yet.",
+      "addsWorkflow": "Running it adds this workflow to your list.",
+      "waiting": "Waiting for you in Human-in-Loop: {{name}}",
+      "partial": "The run finished, but some steps reported errors.",
+      "progress": "Run progress",
+      "nodeState": "{{name}}: {{state}}",
+      "node": {
+        "todo": "waiting",
+        "running": "running",
+        "done": "done",
+        "waiting": "waiting for you",
+        "failed": "failed",
+        "skipped": "skipped"
+      },
+      "preparing": "Getting the workflow ready…",
+      "starting": "Starting the run…",
+      "started": "Running…",
+      "running": "Running: {{name}}…",
+      "result": "Result",
+      "resultEmpty": "The run finished.",
+      "field": {
+        "title": "Title",
+        "firstParagraph": "First paragraph",
+        "summary": "Summary",
+        "description": "What it is",
+        "page": "Page"
+      },
+      "failed": "The run did not finish.",
+      "approval": "Your browser asks whether agents may open this site. Approve it in Human-in-Loop, then run it again.",
+      "agentNotSetup": "No AI agent is ready yet. Set one up in 'Your agents', then run it again.",
+      "notStarted": "The run stopped before it started.",
+      "lost": "Lost contact with the run. It may still be running; you can check it later under Workflows.",
+      "noErrorText": "The run failed without an error message.",
+      "retry": "Try again"
+    },
+    "finish": {
+      "title": "You're set",
+      "left_one": "{{count}} step is left for later. Everything else is ready.",
+      "left_other": "{{count}} steps are left for later. Everything else is ready.",
+      "allDone": "Every step is done. Your village is ready.",
+      "summary": "Setup summary",
+      "done": "done",
+      "skipped": "Skipped",
+      "notDone": "Not done",
+      "finishThis": "Finish this",
+      "finishThisStep": "Finish this: {{name}}",
+      "catalogue": "What you can do with MonoAgent",
+      "open": "Open MonoAgent",
+      "cat": {
+        "workflows": {
+          "title": "Workflows",
+          "line": "Build automations on a canvas from 100+ nodes and templates.",
+          "where": "Sidebar: Workflows"
+        },
+        "orgs": {
+          "title": "Orgs",
+          "line": "Run a team of agents with roles and goals.",
+          "where": "Sidebar: Org"
+        },
+        "chat": {
+          "title": "Chat and coder",
+          "line": "Talk to an agent or have it write code.",
+          "where": "Sidebar: AI agents; a new chat from the status bar"
+        },
+        "documents": {
+          "title": "Documents",
+          "line": "Your Second Brain; add files and ask questions.",
+          "where": "Sidebar: Documents"
+        },
+        "people": {
+          "title": "People and Communications",
+          "line": "Contacts, synced email and messages.",
+          "where": "Sidebar: People, Communications"
+        },
+        "social": {
+          "title": "Social automations",
+          "line": "Instagram, LinkedIn, X, TikTok, Hacker News, Product Hunt.",
+          "where": "Workflows: Templates"
+        },
+        "schedules": {
+          "title": "Schedules and triggers",
+          "line": "Run things on a timer or an event.",
+          "where": "Workflows: trigger nodes"
+        },
+        "tasks": {
+          "title": "Tasks",
+          "line": "A board agents can pick work from.",
+          "where": "Sidebar: Tasks"
+        },
+        "secrets": {
+          "title": "Secrets vault",
+          "line": "Keys and logins, kept per profile.",
+          "where": "Sidebar: Vault"
+        },
+        "api": {
+          "title": "API and MCP",
+          "line": "An OpenAI-compatible API and an MCP server for other tools.",
+          "where": "Settings: API"
+        },
+        "library": {
+          "title": "Library",
+          "line": "Install automations and templates from monoes.me.",
+          "where": "Workflows: Templates, Library"
+        }
+      }
+    },
+    "finishCard": {
+      "title": "Finish setting up",
+      "progress": "{{done}} of {{total}} done",
+      "dismiss": "Hide this card",
+      "refresh": "Check again",
+      "skipped": "skipped",
+      "notDone": "not done",
+      "open": "Finish this",
+      "openStep": "Finish this: {{name}}"
+    },
+    "runAgain": {
+      "sectionTitle": "Onboarding",
+      "label": "Rerun onboarding",
+      "hint": "Walk through the onboarding again. What is already done stays done.",
+      "action": "Rerun onboarding"
+    }
   }
 }

@@ -1,7 +1,7 @@
 // The at-a-glance home. Every number comes from the CLI — `summary`,
 // `org summary`, `workflow list` and `workflow executions --all` (see
 // dashboard/useDashboardData.js); this page only lays the cards out.
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw, GitBranch } from 'lucide-react'
 import { api, reportRunFailure } from '../services/api.js'
@@ -20,34 +20,21 @@ import AutomationsCard from './dashboard/AutomationsCard.jsx'
 import AccountsCard from './dashboard/AccountsCard.jsx'
 import { loadScope, saveScope, currentProfileId } from './dashboard/scope.js'
 import ProfilesCard from './dashboard/ProfilesCard.jsx'
-import GetStartedCard from './dashboard/GetStartedCard.jsx'
-import { bridgeState, getStartedSteps, getStartedComplete, clearDismissed, loadDismissed, okRunCount, saveDismissed } from './dashboard/getStarted.js'
-import { AccountContext } from '../lib/accountContext.js'
+import FinishSetupCard from './dashboard/FinishSetupCard.jsx'
+import { bridgeState, clearDismissed, loadDismissed, saveDismissed } from './dashboard/getStarted.js'
 import NewProfileModal from '../components/NewProfileModal.jsx'
 import { switchToProfile } from './dashboard/profileSwitch.js'
 import i18nOr from '../lib/i18nOr.js'
-
-const noGate = { subscribe: () => () => {}, getSnapshot: () => null }
 
 export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOpenHil }) {
   const { t } = useTranslation()
   const [scope, setScopeState] = useState(loadScope)
   const setScope = (s) => { saveScope(s); setScopeState(s) }
   const { summary, summaryFailed, noProfile, extension, orgs, workflows, executions, loading, refresh, setExecutions, reloadLists } = useDashboardData({ active: isActive, scope })
-  const gate = useContext(AccountContext) || noGate
-  const accountSnap = useSyncExternalStore(gate.subscribe, gate.getSnapshot)
   const bridge = bridgeState(summary?.services?.bridge, extension)
-  const [getStartedHidden, setGetStartedHidden] = useState(loadDismissed)
-  const steps = getStartedSteps({
-    signedIn: !!accountSnap?.status?.user,
-    okRuns: okRunCount(executions),
-    bridge,
-    daemonRunning: summary?.services?.daemon?.running,
-  })
-  // Help can un-hide the checklist while this page is in the background.
-  useEffect(() => { if (isActive) setGetStartedHidden(loadDismissed()) }, [isActive])
-  const canReopenGetStarted = getStartedHidden && !loading && !getStartedComplete(steps)
-  const showGetStarted = !loading && !getStartedHidden && !getStartedComplete(steps)
+  const [setupHidden, setSetupHidden] = useState(loadDismissed)
+  // Help can un-hide the setup card while this page is in the background.
+  useEffect(() => { if (isActive) setSetupHidden(loadDismissed()) }, [isActive])
   const currentId = currentProfileId(summary)
   const [ver, setVer] = useState(null)
   const [newProfileOpen, setNewProfileOpen] = useState(false)
@@ -115,8 +102,8 @@ export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOp
               {t('dashboard.scope.global')}
             </button>
           </div>
-          {canReopenGetStarted && (
-            <button className="btn btn-ghost btn-sm" onClick={() => { clearDismissed(); setGetStartedHidden(false) }}>
+          {setupHidden && !loading && (
+            <button className="btn btn-ghost btn-sm" onClick={() => { clearDismissed(); setSetupHidden(false) }}>
               {t('getStartedReopen.showAgain')}
             </button>
           )}
@@ -131,11 +118,8 @@ export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOp
       </div>
 
       <div className="page-body dash-page">
-        {showGetStarted && (
-          <GetStartedCard steps={steps} bridge={bridge} onNavigate={onNavigate}
-            onSignedIn={() => gate.check?.('manual')}
-            onDismiss={() => { saveDismissed(); setGetStartedHidden(true) }} />
-        )}
+        <FinishSetupCard isActive={isActive} hidden={setupHidden}
+          onDismiss={() => { saveDismissed(); setSetupHidden(true) }} />
         {noProfile && scope === 'profile' ? (
           <div className="card dash-empty-state" data-testid="dash-no-profile">
             <div className="section-title">{t('dashboard.noProfile.title')}</div>

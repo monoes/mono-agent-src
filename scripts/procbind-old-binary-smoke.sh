@@ -142,7 +142,8 @@ mcp() { # BIN SECRET : initialize, then the session and a task, as a bound or un
 mcp "$old" "" | jq -e 'select(.id == 1) | .result' >/dev/null || fail "the old binary's MCP server does not answer over the database with the v2 rows"
 ok "the old binary opens the database with the v2 rows and answers over MCP"
 if [ "$gated" = 0 ]; then
-  jq -e 'length >= 2' <(bin "$old" --json profile list 2>/dev/null) >/dev/null || fail "old 'profile list' did not list the profiles"
+  # a new database has no profile of its own: smoke, made above, is the one to list
+  jq -e 'any(.[]; .name == "smoke")' <(bin "$old" --json profile list 2>/dev/null) >/dev/null || fail "old 'profile list' did not list the profiles"
   ok "the old binary lists the profiles"
 fi
 

@@ -35,7 +35,7 @@ export function runHelpAction(action, deps) {
     if (!KNOWN_PAGES.includes(action.target)) return fail(`unknown page: ${String(action.target)}`)
     if (typeof navigate !== 'function') return fail('navigation unavailable')
     if (action.params && (typeof action.params !== 'object' || Array.isArray(action.params))) return fail('invalid params')
-    // The dashboard's get-started checklist can be hidden for good; this link brings it back.
+    // The dashboard's setup card (Finish setting up) can be hidden for good; this link brings it back.
     if (action.target === 'dashboard' && action.params?.showGetStarted) clearDismissed()
     // A fresh object each time so pages keyed on navData identity re-fire.
     navigate(action.target, action.params ? { ...action.params } : undefined)
