@@ -398,10 +398,11 @@ func (h *StrategyHost) runEvidence(ctx context.Context, run StrategyRun, rounds 
 	return ev
 }
 
-// finishRounds is how many times the FINISH ENGINE's own record shows a finish that did not go through: parked rounds and
-// refused begin attempts of the boss, counted from the audit chain (read-only; nothing is asked of the engine).
+// finishRounds is how many times the FINISH ENGINE's own record shows a finish that did not go through: parked rounds,
+// refused begin attempts of the boss and failed checks of its finish, counted from the audit chain (read-only; nothing is
+// asked of the engine). A check the host could not run is not the boss's round and is not counted.
 func (h *StrategyHost) finishRounds(ctx context.Context, gen int64) (int, error) {
-	return h.ready().auditCount(ctx, gen, `kind IN ('finish.park', ?)`, KindFinishDenied)
+	return h.ready().auditCount(ctx, gen, `(kind IN ('finish.park', ?) OR (`+checkFailedSQL+`))`, KindFinishDenied)
 }
 
 func (h *StrategyHost) ready() readyCalc {

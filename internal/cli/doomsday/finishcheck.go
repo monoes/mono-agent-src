@@ -25,16 +25,26 @@ import (
 // the snapshot, in the run's own unit. Only when every one passes does it stop the run (cause finish) and drive the finish as
 // far as it goes (freeze, the criteria again on the frozen subject, the pinned verifier, the commit). A failure lifts the hold
 // and goes back to the boss as a message naming what failed, up to MaxFinishChecks rounds; after that the boss's finish.begin
-// is refused and the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
+// is refused and the person decides. A check the host could not run lifts the hold too but does not count against the boss
+// (checkFault); after MaxFinishFaults of them in a row the boss's finish.begin is refused too, until the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
 // operator's `doomsday finish --begin` stays the direct path (FinishBegin): the person may finish without the check.
 
 const (
 	// KindFinishRequest is the audit row of a boss's finish.begin that was accepted: payload "round=N at=UNIX subject=PATH".
 	KindFinishRequest = "finish-check-request"
-	// KindFinishChecked is the audit row of a finished check: payload "round=N pass" or "round=N fail: WHAT".
+	// KindFinishChecked is the audit row of a finished check: payload "round=N pass", "round=N fail: WHAT" or, for a check
+	// the host could not run, "round=N fault: WHY" (it closes the request but is not one of the boss's MaxFinishChecks).
 	KindFinishChecked = "finish-check"
+	// checkPassedSQL and checkFailedSQL pick the check rows by their outcome word, the field after "round=N", so a detail
+	// that happens to end in " pass" does not make a failed check read as passed.
+	checkPassedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) = 'pass'"
+	checkFailedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'fail:%'"
 	// MaxFinishChecks is how many failed checks the boss gets before the person decides.
 	MaxFinishChecks = 3
+	// MaxFinishFaults is how many checks in a row the host may fail to run before the boss's next request is refused without
+	// a check: a host that cannot check does not take a boss turn per request for good. A check that ran (passed or failed)
+	// ends the streak.
+	MaxFinishFaults = 3
 	// finishHoldMax bounds the hold of one request: a request older than this holds no turn (a host that died mid-check
 	// does not keep the run held for good; the next host checks again).
 	finishHoldMax = 2 * time.Hour
@@ -79,7 +89,33 @@ func openFinishRequest(ctx context.Context, db *sql.DB, profile string, gen int6
 
 // failedFinishChecks counts the failed checks of generation gen.
 func failedFinishChecks(ctx context.Context, db *sql.DB, profile string, gen int64) (int64, error) {
-	return (AuditCounter{DB: db}).count(ctx, profile, gen, "kind = '"+KindFinishChecked+"' AND payload LIKE '% fail%'")
+	return (AuditCounter{DB: db}).count(ctx, profile, gen, checkFailedSQL)
+}
+
+// finishFaultStreak counts the checks the host could not run since the newest one it ran (passed or failed), up to
+// MaxFinishFaults: only the newest rows are read.
+func finishFaultStreak(ctx context.Context, db *sql.DB, profile string, gen int64) (int64, error) {
+	if db == nil {
+		return 0, errors.New("no database to read the finish checks from")
+	}
+	rows, err := db.QueryContext(ctx, `SELECT substr(payload, instr(payload, ' ') + 1) FROM doomsday_audit
+		WHERE profile = ? AND generation = ? AND kind = ? ORDER BY seq DESC LIMIT ?`, profile, gen, KindFinishChecked, MaxFinishFaults)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var n int64
+	for rows.Next() {
+		var outcome string
+		if err := rows.Scan(&outcome); err != nil {
+			return 0, err
+		}
+		if !strings.HasPrefix(outcome, "fault:") {
+			break
+		}
+		n++
+	}
+	return n, rows.Err()
 }
 
 // FinishHeld says whether the profile's running run is held for the check of its finish: an open request younger than
@@ -96,17 +132,18 @@ func (w Wiring) FinishHeld(ctx context.Context) bool {
 	return err == nil && ok && w.clock().Now().Sub(time.Unix(r.At, 0)) < finishHoldMax
 }
 
-// bossFolder is the boss's conversation and its working folder: what the check verifies when no subject is recorded.
-func (e *FinishEngine) bossFolder(ctx context.Context, run store.Run) (conv, cwd string, err error) {
+// bossFolder is the boss's task session, its conversation and its working folder: what the check verifies when no subject
+// is recorded.
+func (e *FinishEngine) bossFolder(ctx context.Context, run store.Run) (boss int64, conv, cwd string, err error) {
 	w := e.W
 	boss, ok, err := (BossSource{Wiring: w}).BossOf(ctx, ops.Active{ID: run.CharterID, Generation: run.Generation, Profile: w.Profile})
 	if err != nil || !ok {
-		return "", "", errors.Join(errors.New("the run has no recorded boss"), err)
+		return 0, "", "", errors.Join(errors.New("the run has no recorded boss"), err)
 	}
 	var c, d sql.NullString
 	err = w.DB.QueryRowContext(ctx, `SELECT s.conversation_id, c.cwd FROM task_sessions s LEFT JOIN ai_chat_conversations c ON c.id = s.conversation_id AND c.profile_id = s.profile_id
 		WHERE s.profile_id = ? AND s.id = ?`, w.Profile, boss).Scan(&c, &d)
-	return c.String, d.String, err
+	return boss, c.String, d.String, err
 }
 
 // BossFinishRequest is the boss's finish.begin (#1816): the preconditions of FinishBegin, then, instead of the Stop, a request
@@ -135,13 +172,22 @@ func (e *FinishEngine) BossFinishRequest(ctx context.Context) (BeginReport, erro
 	if failed >= MaxFinishChecks {
 		return e.denyBegin(ctx, *run, rep, fmt.Sprintf("the finish was checked %d times and failed each time: the person decides now (the run goes on)", failed))
 	}
-	subject, err := e.subjectRoot(run.Generation, "")
+	faults, err := finishFaultStreak(ctx, w.DB, w.Profile, run.Generation)
 	if err != nil {
-		_, cwd, ferr := e.bossFolder(ctx, *run)
+		return BeginReport{}, err
+	}
+	if faults >= MaxFinishFaults {
+		return e.denyBegin(ctx, *run, rep, fmt.Sprintf("the host could not run the check the last %d times: it cannot check this run's finish, so the person decides now (the item in their inbox asks them; the run goes on)", faults))
+	}
+	// The subject is only checked here; it is recorded when a check passes (checkOpenRequest), so a check that did not pass
+	// leaves the person free to name another for their own finish.
+	subject, _, err := e.resolveSubject(run.Generation, "")
+	if err != nil {
+		_, _, cwd, ferr := e.bossFolder(ctx, *run)
 		if ferr != nil || cwd == "" {
 			return e.denyBegin(ctx, *run, rep, "there is no folder to check: the boss's working folder is not known")
 		}
-		if subject, err = e.subjectRoot(run.Generation, cwd); err != nil {
+		if subject, _, err = e.resolveSubject(run.Generation, cwd); err != nil {
 			return e.denyBegin(ctx, *run, rep, "the boss's working folder cannot be checked: "+err.Error())
 		}
 	}
@@ -297,19 +343,28 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err() // the host is going down: the request stays open and the next host checks it
 		}
-		res = FinishCheckResult{Round: req.Round, Failed: []string{"the check could not run: " + cleanLine(err.Error())}}
+		return e.checkFault(ctx, *run, req.Round, cleanLine(err.Error()))
 	}
 	if !res.Passed {
 		if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d fail: %s", res.Round, strings.Join(res.Failed, "; "))); err != nil {
 			return "", err
 		}
+		line := fmt.Sprintf("finish check %d failed: %s", res.Round, strings.Join(res.Failed, "; "))
 		if err := e.tellBoss(ctx, *run, finishFailedMessage(res)); err != nil {
-			return fmt.Sprintf("finish check %d failed; the boss could not be told: %v", res.Round, err), nil
+			line = fmt.Sprintf("finish check %d failed; the boss could not be told: %v", res.Round, err)
 		}
-		return fmt.Sprintf("finish check %d failed: %s", res.Round, strings.Join(res.Failed, "; ")), nil
+		if res.Round >= MaxFinishChecks { // the boss's checks are used up: the person decides
+			if err := e.tellPerson(ctx, *run); err != nil {
+				line += fmt.Sprintf("; the person could not be told: %v", err)
+			}
+		}
+		return line, nil
 	}
 	if w.Tokens == nil {
 		return "", errors.New("token revocation is not wired; the passed finish check did not stop the run")
+	}
+	if _, err := e.subjectRoot(run.Generation, req.Subject); err != nil {
+		return e.checkFault(ctx, *run, req.Round, "the subject cannot be recorded: "+cleanLine(err.Error()))
 	}
 	rep := w.Stopper("finish", e.ender()).Stop(ctx, uint64(run.Generation), run.CharterID, store.FinishCause)
 	if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d pass", res.Round)); err != nil {
@@ -324,6 +379,25 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	return line, nil
 }
 
+// checkFault records a check the host could not run (no containment kernel, a snapshot or placement error): it closes the
+// request and lifts the hold like a failed check, but it is not one of the boss's MaxFinishChecks (MaxFinishFaults in a row
+// stop the boss's requests instead). The boss is told so, and the person gets an item: while the host cannot check, only
+// the person can finish the run.
+func (e *FinishEngine) checkFault(ctx context.Context, run store.Run, round int64, why string) (string, error) {
+	w := e.W
+	if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d fault: the check could not run: %s", round, why)); err != nil {
+		return "", err
+	}
+	line := fmt.Sprintf("finish check %d could not run (it does not count): %s", round, why)
+	if err := e.tellBoss(ctx, run, finishFaultMessage(why)); err != nil {
+		line += fmt.Sprintf("; the boss could not be told: %v", err)
+	}
+	if err := e.tellPerson(ctx, run); err != nil {
+		line += fmt.Sprintf("; the person could not be told: %v", err)
+	}
+	return line, nil
+}
+
 // advanceStoppedFinish takes the newest generation's finish as far as it goes, once, when the run stopped for a finish the
 // host checked and is quiescent but not yet frozen. A finish that waits for the person (a rubric) or is parked is left to
 // the person's `doomsday finish` verbs.
@@ -333,9 +407,8 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 	if err != nil || run.State != store.StateQuiescent || run.Cause != store.FinishCause {
 		return "", nil
 	}
-	var passed int
-	if err := w.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_audit WHERE profile = ? AND generation = ? AND kind = ? AND payload LIKE '% pass'`,
-		w.Profile, run.Generation, KindFinishChecked).Scan(&passed); err != nil || passed == 0 {
+	passed, err := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, run.Generation, checkPassedSQL)
+	if err != nil || passed == 0 {
 		return "", err // a finish the operator began: the person drives it
 	}
 	f, err := w.Chained().FinishLedger(w.Profile, run.Generation).Facts(ctx)
@@ -372,9 +445,18 @@ func finishFailedMessage(r FinishCheckResult) string {
 	return b.String()
 }
 
+// finishFaultMessage is what the boss is told when the host could not run the check: why, and that it does not count.
+func finishFaultMessage(why string) string {
+	return fmt.Sprintf("[CHECK-IN] Your finish could not be checked: the check could not run on this host (%s). "+
+		"This does not count as one of your %d checks; the run was not stopped and goes on, and the person is told.\n"+
+		"You may call session_boss_finish_begin again later, but after %d checks in a row that could not run it is refused; "+
+		"while the host cannot check, the person decides whether the run finishes.\n"+
+		"This message was written by the host, not by the person or by any session.", why, MaxFinishChecks, MaxFinishFaults)
+}
+
 // tellBoss queues a host-made message to the boss's conversation.
 func (e *FinishEngine) tellBoss(ctx context.Context, run store.Run, msg string) error {
-	conv, _, err := e.bossFolder(ctx, run)
+	_, conv, _, err := e.bossFolder(ctx, run)
 	if err != nil || conv == "" {
 		return errors.Join(errors.New("the boss's conversation is not known"), err)
 	}
@@ -383,4 +465,14 @@ func (e *FinishEngine) tellBoss(ctx context.Context, run store.Run, msg string) 
 	_, err = coderhost.NewStore(e.W.DB).Enqueue(coderhost.Command{ProfileID: e.W.Profile, ConversationID: conv, Kind: coderhost.KindSend,
 		TurnID: coderhost.CheckinTurnPrefix + hex.EncodeToString(b), Message: msg})
 	return err
+}
+
+// tellPerson raises the person item of a finish the host's check did not settle (coderhost.ItemFinishDecide): the person
+// decides whether the run finishes.
+func (e *FinishEngine) tellPerson(ctx context.Context, run store.Run) error {
+	boss, conv, _, err := e.bossFolder(ctx, run)
+	if err != nil || conv == "" {
+		return errors.Join(errors.New("the boss's conversation is not known"), err)
+	}
+	return coderhost.NewStore(e.W.DB).RaiseFinishDecide(e.W.Profile, conv, boss)
 }

@@ -110,6 +110,33 @@ func TestHostParkedFinishWaitsForANewJudgment(t *testing.T) {
 	}
 }
 
+// A failed finish check is a finish round that did not go through, as a park is (#1861): it opens a finish-parked epoch and
+// the judge's evidence counts it. A check the host could not run is not the boss's round and counts for nothing.
+func TestHostCountsAFailedFinishCheckAsARoundThatDidNotGoThrough(t *testing.T) {
+	e := newFenv(t, nil)
+	e.model.set(types.CritPlausiblyMet)
+	e.tickAfter(t, 31*time.Minute)
+	if _, err := e.core.AppendAudit(bg, e.prof, e.gen, KindFinishChecked, "round=1 fault: the check could not run: no kernel"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.host.finishRounds(bg, e.gen); err != nil || n != 0 {
+		t.Fatalf("a check that could not run counts as %d round(s) (%v), want 0", n, err)
+	}
+	if tk := e.tickAfter(t, 6*time.Minute); tk.Epoch != nil && tk.Epoch.Trigger == types.TriggerFinishParked {
+		t.Fatalf("a check that could not run opened a finish-parked epoch: %+v", tk.Epoch)
+	}
+	if _, err := e.core.AppendAudit(bg, e.prof, e.gen, KindFinishChecked, "round=1 fail: c1: fail (exit 1)"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.host.finishRounds(bg, e.gen); err != nil || n != 1 {
+		t.Fatalf("a failed check counts as %d round(s) (%v), want 1", n, err)
+	}
+	tk := e.tickAfter(t, 6*time.Minute)
+	if tk.Epoch == nil || tk.Epoch.Trigger != types.TriggerFinishParked {
+		t.Fatalf("the failed check did not open an epoch: %+v", tk.Epoch)
+	}
+}
+
 // A6: after any Stop the host starts no epoch, calls no judge and writes no marker, whatever the clock says.
 func TestHostIsInertAfterStop(t *testing.T) {
 	e := newFenv(t, nil)

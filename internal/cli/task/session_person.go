@@ -172,6 +172,10 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 						writePursuitWaitLine(w, v)
 						continue
 					}
+					if v.Kind == coderhost.ItemFinishDecide {
+						fmt.Fprintf(w, "%s  item %d  the host's check did not settle the boss's finish: `doomsday finish --begin` finishes the run, or it goes on\n", v.Kind, v.ID)
+						continue
+					}
 					if v.SessionID == 0 {
 						fmt.Fprintf(w, "%s  item %d  (answer it where it was raised)\n", v.Kind, v.ID)
 						continue

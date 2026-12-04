@@ -135,7 +135,8 @@ func TestATurnWaitsWhileTheFinishIsChecked(t *testing.T) {
 	}
 }
 
-// With no subject named, the boss's finish checks the boss's own working folder, and records it as the finish's subject.
+// With no subject named, the boss's finish checks the boss's own working folder, and records it as the finish's subject once
+// the check passed (#1861: not at the request, so a check that fails leaves the person free to name another).
 func TestTheBossFinishChecksTheBossFolderWhenNoSubjectIsNamed(t *testing.T) {
 	r := newFinRig(t, finishCharterJSON)
 	if _, err := r.w.DB.Exec(`INSERT OR IGNORE INTO profiles (id, name) VALUES ('p1', 'P1')`); err != nil {
@@ -157,6 +158,12 @@ func TestTheBossFinishChecksTheBossFolderWhenNoSubjectIsNamed(t *testing.T) {
 	ctx := context.Background()
 	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
 		t.Fatalf("%+v %v", res, err)
+	}
+	if got, err := r.fe.subjectRoot(1, ""); err == nil {
+		t.Fatalf("the subject %q was recorded before the check", got)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || !strings.Contains(line, "passed") {
+		t.Fatalf("%q %v", line, err)
 	}
 	if got, err := r.fe.subjectRoot(1, ""); err != nil || got != abs(r.subject) {
 		t.Fatalf("the recorded subject is %q (%v), want the boss's folder %q", got, err, r.subject)
