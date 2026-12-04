@@ -324,7 +324,16 @@ func (a *App) startRun(pid, charterJSON, phrase, chatID, mode string) string {
 	}
 	out, errText, _, err := a.execDoomsdayGrace(doomsdayStartTimeout, doomsdayProbeGrace, argv, strings.NewReader(charterJSON))
 	if err == nil {
-		return startDoc("started", out, "", "")
+		doc := startDoc("started", out, "", "")
+		if bossToolsMissing(errText) {
+			var m map[string]any
+			if json.Unmarshal([]byte(doc), &m) == nil {
+				m["boss_tools_missing"] = true
+				b, _ := json.Marshal(m)
+				doc = string(b)
+			}
+		}
+		return doc
 	}
 	var ce struct{ Error, Code string }
 	_ = json.Unmarshal([]byte(lastJSONLine(out)), &ce)
@@ -339,6 +348,18 @@ func (a *App) startRun(pid, charterJSON, phrase, chatID, mode string) string {
 		return startDoc("unknown", "", "the run may have started: check the Control room and press Stop if it is running. "+detail, "unknown")
 	}
 	return startDoc("not_started", out, detail, ce.Code)
+}
+
+// bossToolsMissing says whether the CLI's start warned that the boss's runtime has no monoagent MCP server in its settings
+// (#1837; under --json the warning goes to stderr, which a started run's document does not carry). The page words it itself:
+// the CLI's line names a terminal command. Only a line that begins with the warning counts, not the charter the CLI echoes.
+func bossToolsMissing(stderr string) bool {
+	for _, l := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(l, "warning: ") && strings.Contains(l, " has no monoagent MCP server in its settings") {
+			return true
+		}
+	}
+	return false
 }
 
 // doomsdayDialogTimeout is how long a start waits for the native dialog before it gives the start lock back and counts

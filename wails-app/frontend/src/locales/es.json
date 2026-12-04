@@ -3083,6 +3083,7 @@
     "started": "La ejecucion empezo. Detener esta en el encabezado del chat.",
     "noBoss": "Este chat no puede iniciar una ejecución desde aquí.",
     "noFirstTurn": "La ejecución empezó, pero el jefe no tiene primer turno: dirígelo escribiendo en el chat, o pulsa Detener en la cabecera del chat.",
+    "bossNoTools": "El entorno del jefe no tiene el servidor MCP de monoagent en su configuración, así que el jefe puede no encontrar ninguna de sus herramientas y la ejecución puede no hacer nada. Pulsa Detener en la cabecera del chat, corrígelo en Diagnóstico de Doctor y vuelve a empezar.",
     "noFirstTurnWhy": "Lo que dijo el anfitrión: {{reason}}",
     "steerBoss": "Dirigir al jefe",
     "stopRun": "Detener la ejecución",
