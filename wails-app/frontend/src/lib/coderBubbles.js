@@ -7,6 +7,7 @@
 import { vaultRelatedCall } from '../components/chat/toolLinks.js'
 import { maskCredentials } from '../components/chat/credentials.js'
 import { isAccess } from './chatAccess.js'
+import { noteResumed, leadCharges } from './resumedCost.js'
 
 export const MAX_VISIBLE = 6
 export const STORAGE_KEY = 'monoagent:coderBubbles:v1'
@@ -34,9 +35,12 @@ export function emptySummary() {
 }
 
 // totalCost sums each turn's latest cost snapshot (usage.updated reports a
-// running total per turn, never a delta), and each worker's.
+// running total per turn, never a delta), and each worker's. A resumed claude
+// turn's snapshot is the session's running total: it counts what it added over
+// the session's previous turn (#1744, resumedCost.js).
 export function totalCost(summary) {
-  return Object.values(summary?.costByTurn || {}).reduce((n, c) => n + (Number(c) || 0), 0)
+  const costs = leadCharges(summary?.costByTurn || {}, summary?.resumed)
+  return Object.values(costs).reduce((n, c) => n + (Number(c) || 0), 0)
 }
 
 // costEstimated reports whether any of totalCost is a worker's estimate
@@ -47,9 +51,15 @@ export function costEstimated(summary) {
 
 // applyChatEvent folds one chat:event envelope into a bubble's summary.
 // expanded says whether the user is looking at that chat right now: a turn
-// that finishes while collapsed counts as unread.
+// that finishes while collapsed counts as unread. What a turn reported about
+// its claude session is kept in resumed, for totalCost.
 export function applyChatEvent(summary, ev, expanded) {
   const s = summary || emptySummary()
+  const resumed = noteResumed(s.resumed, ev)
+  return applyBubbleEvent(resumed === s.resumed ? s : { ...s, resumed }, ev, expanded)
+}
+
+function applyBubbleEvent(s, ev, expanded) {
   const p = ev?.payload || {}
   switch (ev?.type) {
     case 'turn.started':
