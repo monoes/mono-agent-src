@@ -90,6 +90,16 @@ func (g *gateExec) release(ids ...int64) {
 	}
 }
 
+// hold closes a task's gate again after a release: its next runs wait (or end with the context).
+func (g *gateExec) hold(id int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.open[id] {
+		g.open[id] = false
+		g.gates[id] = make(chan struct{})
+	}
+}
+
 func (g *gateExec) runCount(id int64) int { g.mu.Lock(); defer g.mu.Unlock(); return g.runs[id] }
 
 func (g *gateExec) exec(ctx context.Context, o monomind.ExecOptions, on func(monomind.Event)) (*monomind.TurnResult, error) {
