@@ -33,6 +33,10 @@ const (
 	KindFinishRequest = "finish-check-request"
 	// KindFinishChecked is the audit row of a finished check: payload "round=N pass" or "round=N fail: WHAT".
 	KindFinishChecked = "finish-check"
+	// checkPassedSQL and checkFailedSQL pick the check rows by their outcome word, the field after "round=N", so a detail
+	// that happens to end in " pass" does not make a failed check read as passed.
+	checkPassedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) = 'pass'"
+	checkFailedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'fail:%'"
 	// MaxFinishChecks is how many failed checks the boss gets before the person decides.
 	MaxFinishChecks = 3
 	// finishHoldMax bounds the hold of one request: a request older than this holds no turn (a host that died mid-check
@@ -79,7 +83,7 @@ func openFinishRequest(ctx context.Context, db *sql.DB, profile string, gen int6
 
 // failedFinishChecks counts the failed checks of generation gen.
 func failedFinishChecks(ctx context.Context, db *sql.DB, profile string, gen int64) (int64, error) {
-	return (AuditCounter{DB: db}).count(ctx, profile, gen, "kind = '"+KindFinishChecked+"' AND payload LIKE '% fail%'")
+	return (AuditCounter{DB: db}).count(ctx, profile, gen, checkFailedSQL)
 }
 
 // FinishHeld says whether the profile's running run is held for the check of its finish: an open request younger than
@@ -333,9 +337,8 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 	if err != nil || run.State != store.StateQuiescent || run.Cause != store.FinishCause {
 		return "", nil
 	}
-	var passed int
-	if err := w.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM doomsday_audit WHERE profile = ? AND generation = ? AND kind = ? AND payload LIKE '% pass'`,
-		w.Profile, run.Generation, KindFinishChecked).Scan(&passed); err != nil || passed == 0 {
+	passed, err := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, run.Generation, checkPassedSQL)
+	if err != nil || passed == 0 {
 		return "", err // a finish the operator began: the person drives it
 	}
 	f, err := w.Chained().FinishLedger(w.Profile, run.Generation).Facts(ctx)
