@@ -102,12 +102,18 @@ func TestMissionVerdictStopsVerifierRetries(t *testing.T) {
 		}
 		eventually(t, "the first ending", func() bool { return r.noVerdictComments(a.ID) == 1 && !r.c.verifierLive(a.ID) })
 		r.verdicts(func(int64) (bool, string) { return pass, "criterion 1 not met" })
+		if !pass {
+			// A failed verdict returns the task to ready and a step starts its retry worker. Held at its gate, that worker
+			// cannot hand the task back: a hand-back would rightly get a verifier of its own from mission_next (#1826),
+			// which is not a retry of the old one.
+			r.ex.hold(a.ID)
+		}
 		r.next(r.c)
 		if pass {
 			eventually(t, "verified", func() bool { return r.task(a.ID).Verified })
 		} else {
-			// Not waitStatus(ready): the step that returned the task to ready also starts the retry worker, which (the rig's
-			// gate being open) can send it straight back to review before the poll sees ready. The retry count cannot undo.
+			// Not waitStatus(ready): the step that returned the task to ready also starts the retry worker. The retry count
+			// cannot undo.
 			eventually(t, "the failed verdict to be counted", func() bool { return r.task(a.ID).Retries >= 1 })
 		}
 		eventually(t, "the verifier to end", func() bool { return !r.c.verifierLive(a.ID) })
