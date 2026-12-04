@@ -60,10 +60,12 @@ type personItemView struct {
 	BlockedWhy   string              `json:"blockedWhy,omitempty"`
 	DropProposal *tasks.DropProposal `json:"dropProposal,omitempty"`
 	// A pursuit_waiting item (session_person_pursuit.go): why the mission's pursuit waits for the person and what they can do,
-	// host-written; CheckID is the goal check whose criteria wait for their answers (goal-answer only).
+	// host-written; CheckID is the goal check whose criteria wait for their answers (goal-answer only). NextAction is Next as an
+	// id (missionpursuit.NextAction): Next names terminal commands, the app words the id itself.
 	Waiting    string `json:"waiting,omitempty"`
 	WaitingWhy string `json:"waitingWhy,omitempty"`
 	Next       string `json:"next,omitempty"`
+	NextAction string `json:"nextAction,omitempty"`
 	CheckID    int64  `json:"checkId,omitempty"`
 }
 
