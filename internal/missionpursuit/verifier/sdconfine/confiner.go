@@ -197,6 +197,11 @@ func newWith(ctx context.Context, cfg Config, sys system) (*Confiner, error) {
 	return c, nil
 }
 
+// within says whether p is dir or lies inside it.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
 // outsideHomes are the home folders (Config.Home and $HOME), resolved, that lie outside the folders ProtectHome hides (/home,
 // /root and /run/user, as named): a home on another disk, /var/home/<user>, a home reached through a link. A unit hides each
 // with a tmpfs of its own. A home that is not there or is the root has nothing to hide; one that cannot be written in a unit

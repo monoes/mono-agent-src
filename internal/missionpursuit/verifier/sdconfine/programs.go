@@ -371,11 +371,6 @@ func systemProgram(p string) bool {
 	return false
 }
 
-// within says whether p is dir or lies inside it.
-func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
-}
-
 // refuse says why folder b may not be bound, or nil.
 func (r accessRules) refuse(b, work string) error {
 	if err := SafePath(b); err != nil {
