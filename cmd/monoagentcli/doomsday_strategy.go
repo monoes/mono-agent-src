@@ -80,6 +80,7 @@ func startStrategyLoop(cfg *globalConfig, db *sql.DB) {
 // newStrategyLoop is the loop of startStrategyLoop, not yet started.
 func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 	w := doomsdayWiring(cfg, db)
+	logFinish := finishLogger(func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
 	return &doomsdaycli.StrategyLoop{
 		// With no run open a tick is this one read-only count: no build (so no pinned connection and no watch), no key, no log.
 		Active: doomsdaycli.OpenRunPrecheck(db, cfg.ProfileID, processRunActivity(cfg.ProfileID), func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }),
@@ -92,12 +93,31 @@ func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 		// newest run it is one count.
 		AfterStep: func(ctx context.Context) {
 			processGovernor(cfg, db).Tick(ctx)
-			if line, err := w.FinishEngine().DriveFinish(ctx); err != nil && ctx.Err() == nil {
-				fmt.Fprintf(os.Stderr, "doomsday finish: %v\n", err)
-			} else if line != "" {
-				fmt.Fprintf(os.Stderr, "doomsday finish: %s\n", line)
+			line, err := w.FinishEngine().DriveFinish(ctx)
+			if err != nil && ctx.Err() != nil {
+				return
 			}
+			logFinish(line, err)
 		},
+	}
+}
+
+// finishLogger is the log of the finish driver's result on every tick: a line as it comes, a fault once until it changes
+// or a tick goes through without one, as the loop logs a tick's fault (StrategyLoop.Run).
+func finishLogger(logf func(format string, args ...any)) func(line string, err error) {
+	var last string
+	return func(line string, err error) {
+		if err != nil {
+			if msg := err.Error(); msg != last {
+				logf("doomsday finish: %v", err)
+				last = msg
+			}
+			return
+		}
+		last = ""
+		if line != "" {
+			logf("doomsday finish: %s", line)
+		}
 	}
 }
 

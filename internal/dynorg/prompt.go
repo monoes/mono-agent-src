@@ -125,7 +125,7 @@ func LeadPrompt(l Limits, appAccess bool) string {
 		"Your own file edits take the same write lease: writers wait while you edit, and you must not edit files " +
 		"while a writing worker runs; org_wait for it first. " +
 		fmt.Sprintf("This turn allows %d workers, %d running at once%s. ", l.MaxAgents, l.MaxConcurrent, budget) +
-		"A worker in status waiting_user has asked the user a question (shown in org_wait) and holds no lease or slot " +
+		"A worker in status waiting_user has asked the user a question (org_roster and org_wait show it; org_wait does not return for it) and holds no lease or slot " +
 		"while it waits; it goes on by itself within 10 minutes, answered or not, so keep working and org_wait for it " +
 		"rather than stopping it. " +
 		"Prefer org_spawn over your runtime's own subagent tool: org workers can use other models and the user sees them. " +

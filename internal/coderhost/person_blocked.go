@@ -20,11 +20,18 @@ const (
 	DropDenied   = "denied"
 )
 
-// RaiseBlockedTaskItems makes the item of every blocked task of a running mission that is bound to a chat, once per task
-// (the table's unique key), in every profile. The tasks store blocks a task in its own transaction without the host, so the
-// host raises the items at each check-in pass (checkinPass); reading the items writes nothing. created_at is when the task
-// was blocked.
+// RaiseBlockedTaskItems makes the item of every blocked task of a running mission that is bound to a chat, once per block
+// (the table's unique key holds one per task), in every profile. The tasks store blocks a task in its own transaction without
+// the host, so the host raises the items at each check-in pass (checkinPass); reading the items writes nothing. created_at
+// is when the task was blocked, copied from its newest block event: a task blocked again (#1825's start limit, after the
+// person unblocked it) has a newer one, and its old item is replaced by a new one, so the person is told again (the app
+// tells of an item id once).
 func (s *Store) RaiseBlockedTaskItems() error {
+	if _, err := s.db.Exec(`DELETE FROM coder_session_person_items WHERE kind = ?
+		AND created_at <> COALESCE((SELECT MAX(at) FROM task_events WHERE task_id = coder_session_person_items.ref_id AND kind = 'blocked'), created_at)`,
+		ItemBlockedTask); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at)
 		SELECT t.profile_id, (SELECT conversation_id FROM task_sessions WHERE id = t.session_id), ?, t.id,
 			COALESCE((SELECT MAX(at) FROM task_events WHERE task_id = t.id AND kind = 'blocked'), ?)
