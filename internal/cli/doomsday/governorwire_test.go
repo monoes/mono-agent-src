@@ -162,6 +162,36 @@ func TestGovernorHoldsTheCapDefersTheRestAndLeaksNoTicket(t *testing.T) {
 	}
 }
 
+// #1878: the governor governs the host's profile only. While p1's run uses every slot and its finish is held, a turn of p2
+// (which has no open run, so the dispatch gate lets it through) starts at once: it takes no slot, joins no queue and is not
+// held. p1's own next turn still waits. Revert proof: without the profile check in governedLauncher.start, p2's turn is deferred.
+func TestAnotherProfilesTurnTakesNoSlotAndIsNotHeld(t *testing.T) {
+	r := newGovRig(t, "")
+	r.gate.ForeignOpenRuns = OpenRunCount(r.db.DB)
+	r.start(t)
+	for _, id := range []string{"a", "b"} {
+		tn, err := r.startTurn(id)
+		if err != nil {
+			t.Fatalf("turn %s: %v", id, err)
+		}
+		go func() { _ = tn.Wait() }()
+	}
+	r.gw.Hold = func(context.Context) bool { return true }
+	slots := r.liveSlots(t)
+	for _, id := range []string{"x", "y", "z"} {
+		if _, err := r.h.L.Start("p2", "conv-"+id, "t-"+id, "hi", nil, ""); err != nil {
+			t.Fatalf("p2's turn %s waited on p1's run: %v", id, err)
+		}
+	}
+	if r.l.count() != 5 || r.liveSlots(t) != slots || count(t, r.db, `SELECT COUNT(*) FROM doomsday_queue`) != 0 {
+		t.Fatalf("starts %d, live slots %d (was %d), queue %d: p2's turns must use none of p1's run", r.l.count(), r.liveSlots(t), slots,
+			count(t, r.db, `SELECT COUNT(*) FROM doomsday_queue`))
+	}
+	if _, err := r.startTurn("c"); !errors.Is(err, coderhost.ErrDeferred) {
+		t.Fatalf("p1's turn while its run is full and held: %v, want deferred", err)
+	}
+}
+
 // Through the real host: sends beyond the cap stay pending (not failed), in order, and start as turns end.
 func TestTheHostKeepsSendsPendingBeyondTheCapAndStartsThemAsTurnsEnd(t *testing.T) {
 	r := newGovRig(t, "")

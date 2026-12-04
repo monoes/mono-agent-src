@@ -50,8 +50,13 @@ func (g governedBudgetLauncher) StartCapped(profileID, conversationID, turnID, m
 	})
 }
 
-// start asks the governor for a slot, then makes the turn. With no running run it is mk and nothing else.
+// start asks the governor for a slot, then makes the turn. With no running run it is mk and nothing else. Another profile's
+// turn is mk too (#1878): the run governed here is the wire's profile's, so its slots and its finish hold are not that turn's,
+// and the dispatch gate under this launcher starts it plainly or refuses it (HostGate.Governs).
 func (g governedLauncher) start(profileID, conversationID, turnID string, mk func() (coderhost.Turn, error)) (coderhost.Turn, error) {
+	if profileID != "" && profileID != g.w.Profile {
+		return mk()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), govCallTimeout)
 	rg, err := g.w.For(ctx)
 	if err != nil {
