@@ -86,10 +86,11 @@ func init() {
 		// gate whose launcher hooks cannot be installed still stands (the ticket is then taken around Start).
 		chatcli.HostBuilt = func(st *coderhost.Store, h *coderhost.Host, db *sql.DB) {
 			// A host started by hand with `--profile NAME` still carries the name here; every turn names its profile by id, and the
-			// gate refuses a turn of a profile it is not wired for. Wire it for the id.
+			// gate governs only the profile it is wired for: another profile's turn starts plainly, or is refused while that profile
+			// has an open-ended run. Wire it for the id.
 			hostCfg, err := hostConfigWithProfileID(cfg, db)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "coder host: %v (the open-ended mode's gate refuses every turn of a profile it is not wired for)\n", err)
+				fmt.Fprintf(os.Stderr, "coder host: %v (the open-ended mode's gate governs no profile's runs; a profile that has an open-ended run cannot start turns on this host)\n", err)
 			}
 			w := doomsdayWiring(hostCfg, db)
 			// A run the host starts beside is known before the first dispatch (one read-only count, no key, nothing written).
@@ -291,6 +292,7 @@ func processHostGate(cfg *globalConfig, db *sql.DB) *doomsdaycli.HostGate {
 	w := doomsdayWiring(cfg, db)
 	g := &doomsdaycli.HostGate{Store: w.Chained(), Fresh: w.Fresh(), Profile: w.Profile, RunDir: w.RunDir, Kernel: w.Kernel, Journal: doomsdaycli.MergeJournal(db, w.Store),
 		UnitEnded: w.UnitEnded, Activity: processRunActivity(w.Profile),
+		ForeignOpenRuns: doomsdaycli.OpenRunCount(db), DBFlag: chatcli.DBPathFlag(cfg.DBPath),
 		BindingOn: func() (bool, error) { return chatcli.PeercredBindingOn(db) },
 		Anchors:   stop.ServeAnchors,
 		UnboundRun: func(ctx context.Context, profile string, gen int64) bool {

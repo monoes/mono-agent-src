@@ -170,7 +170,7 @@ func (s *Store) IssueSessionToken(profileID, conversationID, turnID string) (tok
 	if s.dispatch == nil {
 		return s.issueSessionToken(profileID, conversationID, turnID)
 	}
-	gerr := s.gated(PointTokenMint, func() error { tok, err = s.issueSessionToken(profileID, conversationID, turnID); return err })
+	gerr := s.gated(PointTokenMint, profileID, func() error { tok, err = s.issueSessionToken(profileID, conversationID, turnID); return err })
 	if err == nil && gerr != nil {
 		return "", gerr // the barrier refused: nothing was minted
 	}

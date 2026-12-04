@@ -321,7 +321,7 @@ func (s *Store) spawnWith(c Caller, req SpawnRequest, hk spawnHooks) (Spawned, e
 		hk.ticketed = true
 		var out Spawned
 		var ferr error
-		gerr := s.gated(PointSessionSpawn, func() error { out, ferr = s.spawnWith(c, req, hk); return ferr })
+		gerr := s.gated(PointSessionSpawn, c.ProfileID, func() error { out, ferr = s.spawnWith(c, req, hk); return ferr })
 		if ferr == nil && gerr != nil {
 			return Spawned{}, gerr // the barrier refused: nothing was spawned
 		}

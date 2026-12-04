@@ -28,11 +28,17 @@ const (
 // hostStopCommand is the exact command that stops the host of the database at dbPath: --db-path is named when it is not the
 // default database, so the operator cannot stop a different host.
 func hostStopCommand(dbPath string) string {
+	return "monoagentcli " + DBPathFlag(dbPath) + "coder host stop"
+}
+
+// DBPathFlag is the --db-path flag, with a trailing space, that a command shown to the person needs for dbPath: "" for the
+// default database.
+func DBPathFlag(dbPath string) string {
 	const def = "~/.monoagent/monoagent.db"
 	if dbPath == "" || clicore.ExpandPath(dbPath) == clicore.ExpandPath(def) {
-		return "monoagentcli coder host stop"
+		return ""
 	}
-	return fmt.Sprintf("monoagentcli --db-path %q coder host stop", clicore.ExpandPath(dbPath))
+	return fmt.Sprintf("--db-path %q ", clicore.ExpandPath(dbPath))
 }
 
 // StaleHostReason is "" unless a coder host is running whose info file shows it predates runGateVersion. Such a host refuses

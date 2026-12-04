@@ -15,10 +15,10 @@ import (
 // returns a release to call; with a run open whose unit cannot be placed in, it refuses (the launcher starts nothing)
 // and leaves no cgroup fd on the command. Mutant tried: Install without Place: the hook is nil and the test is red.
 func TestInstallGivesTheLauncherAPlaceHookThatFollowsTheOpenRun(t *testing.T) {
-	w, _ := newWire(t, func() error { return nil }, fakeKernel{}, nil)
+	w, db := newWire(t, func() error { return nil }, fakeKernel{}, nil)
 	var got Hooks
 	h := &coderhost.Host{Store: w.host, L: &fakeLauncher{}}
-	g := &HostGate{Store: w.w.Store, Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel,
+	g := &HostGate{Store: w.w.Store, Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel, ForeignOpenRuns: OpenRunCount(db.DB),
 		InstallHooks: func(_ *coderhost.Store, _ *coderhost.Host, hk Hooks) error { got = hk; return nil }}
 	if err := g.Install(w.host, h); err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestInstallGivesTheLauncherAPlaceHookThatFollowsTheOpenRun(t *testing.T) {
 	if got.Place == nil || got.PlaceRequired == nil {
 		t.Fatal("Install did not give the launcher a Place hook and its PlaceRequired check")
 	}
-	// PlaceRequired follows the open run: false with none (a legacy launch is allowed), true with one (it is refused), an error for a foreign profile.
+	// PlaceRequired follows the open run: false with none (a legacy launch is allowed), true with one (it is refused); another profile's turn (with no open run of its own) is never placed nor refused.
 	if need, err := got.PlaceRequired("p1", "c1"); need || err != nil {
 		t.Fatalf("no run open: need=%v err=%v", need, err)
 	}
@@ -41,15 +41,16 @@ func TestInstallGivesTheLauncherAPlaceHookThatFollowsTheOpenRun(t *testing.T) {
 	if need, err := got.PlaceRequired("p1", "c1"); !need || err != nil {
 		t.Fatalf("run open: need=%v err=%v", need, err)
 	}
-	if _, err := got.PlaceRequired("other", "c1"); err == nil {
-		t.Fatal("a foreign profile was not an error")
+	if need, err := got.PlaceRequired("other", "c1"); need || err != nil {
+		t.Fatalf("another profile, p1's run open: need=%v err=%v", need, err)
 	}
 	cmd = exec.Command("true")
 	if rel, err = got.Place(cmd, "p1", "c1"); err == nil || rel != nil || cmd.SysProcAttr != nil {
 		t.Fatalf("run open, unit cannot be placed in: err=%v release=%v attr=%+v", err, rel != nil, cmd.SysProcAttr)
 	}
-	if _, err = got.Place(exec.Command("true"), "other", "c1"); err == nil {
-		t.Fatal("a foreign profile was placed")
+	cmd = exec.Command("true")
+	if rel, err = got.Place(cmd, "other", "c1"); err != nil || rel == nil || cmd.SysProcAttr != nil {
+		t.Fatalf("another profile, p1's run open: err=%v release=%v attr=%+v", err, rel != nil, cmd.SysProcAttr)
 	}
 	g.Kernel = nil
 	if _, err = got.Place(exec.Command("true"), "p1", "c1"); err == nil {

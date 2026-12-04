@@ -82,7 +82,10 @@ func (g *HostGate) unboundAllowed(generation int64) bool {
 
 // RunStamp is the supplier of the run stamp: the profile's open run, or nothing (a zero answer stamps nothing, so a host with
 // no open run is what it was). A run state that cannot be read stamps nothing; BeforeRelease refuses that turn anyway.
-func (g *HostGate) RunStamp(string, string) (string, int64) {
+func (g *HostGate) RunStamp(profile, _ string) (string, int64) {
+	if gov, _ := g.Governs(profile); !gov {
+		return "", 0 // another profile's turn is never stamped; one that must not start is refused by BeforeRelease
+	}
 	runs, err := g.Store.OpenRuns(context.Background(), g.Profile)
 	if err != nil || len(runs) == 0 {
 		return "", 0
@@ -96,7 +99,11 @@ func (g *HostGate) RunStamp(string, string) (string, int64) {
 // The ticket is taken under the gate's own lock, after ctx.Err() is checked under that same lock: a check that finishes after
 // the launcher gave up (its deadline cancelled ctx) consumes nothing. A turn id holds at most one ticket, so a repeated call
 // for it (a retry, a late duplicate) consumes nothing more.
-func (g *HostGate) BeforeRelease(ctx context.Context, _, conv, turnID string, bound bool) error {
+func (g *HostGate) BeforeRelease(ctx context.Context, profile, conv, turnID string, bound bool) error {
+	if gov, err := g.Governs(profile); err != nil || !gov {
+		g.takeStart(conv)
+		return err // another profile's turn is released plainly, or refused while it has a run (hostgate_foreign.go)
+	}
 	gate, run, err := g.currentRun(context.Background()) // not ctx: the only cancellation check is the one under the lock
 	startGen, started := g.takeStart(conv)
 	if err != nil {
