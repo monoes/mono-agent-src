@@ -27,7 +27,7 @@ func TestPlaceBindsGoFromTheHomeAndItsModuleCacheReadOnly(t *testing.T) {
 	}
 	lim := finish.Limits{CPUSeconds: 7, AddressSpace: 5 << 30, OpenFiles: 33, FileSize: 4096, Procs: 3001}
 	want := []string{"/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--pipe", "--unit=monoagent-check-4242-100-0000000000000001"}
-	for _, p := range Properties(Spec{Work: testWork, Lim: lim, Caps: c.caps, PrivatePIDs: true, ReadOnly: []string{h.goroot, h.modCache}}) {
+	for _, p := range Properties(Spec{Work: testWork, Lim: lim, Caps: c.caps, PrivatePIDs: true, ReadOnly: []string{h.goroot, h.modCache}, Homes: c.homes}) {
 		want = append(want, "-p", p)
 	}
 	tmp := testWork + "/scratch/tmp"
