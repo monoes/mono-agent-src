@@ -178,7 +178,8 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	if got := e.startedIDs(res); len(got) != 2 || !(got[0] == b2 && got[1] == c1 || got[0] == c1 && got[1] == b2) {
 		t.Fatalf("third step %v, want the retry and One: wire", got)
 	}
-	e.ex.release(c1) // Two: model's gate is open for good
+	b2Started := e.verifierStartedIn(res, b2) // its gate is open for good: it may hand back inside the step
+	e.ex.release(c1)
 	e.waitStatus(b2, tasks.StatusReview)
 	e.waitStatus(c1, tasks.StatusReview)
 	e.workersEnded(L1, b2, c1)
@@ -186,8 +187,10 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 		t.Fatal(err)
 	}
 	eventually(t, "the doomed verifier to start", func() bool { return e.verifierRuns(c1) == 1 })
-	if _, err := e.verify(b2); err != nil {
-		t.Fatal(err)
+	if !b2Started {
+		if _, err := e.verify(b2); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.verified(b2)
 	merge(L1, b2)

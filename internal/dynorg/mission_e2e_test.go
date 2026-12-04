@@ -206,6 +206,11 @@ func (e *e2eRig) runToVerdict(c *Conductor, id int64) {
 	if got := e.startedIDs(res); len(got) != 1 || got[0] != id {
 		e.t.Fatalf("mission_next started %v, want only #%d: %+v", got, id, res)
 	}
+	// a worker that hands back before mission_next returns gets its first verifier from that
+	// same call (#1826); the caller then waits for the verdict's status
+	if e.verifierStartedIn(res, id) {
+		return
+	}
 	e.waitStatus(id, tasks.StatusReview)
 	e.workerEnded(c, id)
 	if _, err := c.Handle(tbg, ToolMissionVerify, mustJSON(map[string]any{"task_id": id})); err != nil {

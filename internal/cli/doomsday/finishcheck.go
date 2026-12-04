@@ -193,7 +193,7 @@ func (e *FinishEngine) checkCriteria(ctx context.Context, run store.Run, req fin
 		return out, fmt.Errorf("the subject could not be snapshotted: %w", err)
 	}
 	var sb finish.Sandbox
-	end := func() {}
+	var end func()
 	if e.SandboxFor != nil {
 		if sb, end, err = e.SandboxFor(run.Generation)(ctx, -req.Round); err != nil {
 			return out, err
