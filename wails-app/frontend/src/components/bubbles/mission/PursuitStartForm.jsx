@@ -23,7 +23,7 @@ const readable = r => plainObj(r?.goal) && typeof r.goal.hash === 'string' && Ar
 
 const Alert = ({ children, ...rest }) => (children ? <p className="ms-error" role="alert" {...rest}>{children}</p> : null)
 
-function Review({ sessionId, preview, onReread, onLock }) {
+function Review({ sessionId, preview, onReread, onLock, onStarted }) {
   const { t } = useTranslation()
   const [phrase, setPhrase] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,7 +54,7 @@ function Review({ sessionId, preview, onReread, onLock }) {
       return
     }
     setBusy(false)
-    if (r?.ok && r?.started) { setStarted(true); return }
+    if (r?.ok && r?.started) { setStarted(true); if (onStarted) onStarted(); return }
     const code = String(r?.code || '')
     // An answer that is not a start document (unparseable, or without a state) leaves it unknown whether the CLI ran: never "did not start".
     const known = r?.state === 'started' || r?.state === 'not_started' || r?.state === 'unknown' || r?.login_required === true
@@ -119,7 +119,8 @@ function Review({ sessionId, preview, onReread, onLock }) {
   )
 }
 
-export default function PursuitStartForm({ sessionId }) {
+// onStarted is told after a start, so the pursuit panel reads the started pursuit at once.
+export default function PursuitStartForm({ sessionId, onStarted }) {
   const { t } = useTranslation()
   const [lim, setLim] = useState({ parkedMax: '', pct: '', wakesMax: '' })
   const [preview, setPreview] = useState(null)
@@ -166,7 +167,7 @@ export default function PursuitStartForm({ sessionId }) {
         <button type="button" className="btn btn-secondary btn-sm" data-testid="pursuit-read" disabled={busy || locked || bad.length > 0} onClick={read}>{t('pursuitStart.read')}</button>
       </div>
       <Alert data-testid="pursuit-preview-error">{error}</Alert>
-      {preview && <Review key={`${round}:${preview.start_token}`} sessionId={sessionId} preview={preview} onReread={read} onLock={setLocked} />}
+      {preview && <Review key={`${round}:${preview.start_token}`} sessionId={sessionId} preview={preview} onReread={read} onLock={setLocked} onStarted={onStarted} />}
     </div>
   )
 }

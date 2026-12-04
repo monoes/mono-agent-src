@@ -53,17 +53,17 @@ describe('the budget is chosen, never defaulted', () => {
 
 describe('buildCharter', () => {
   it('builds the charter file the CLI reads, with the defaults of the standard preset', () => {
-    const { charter, errors } = buildCharter(good({ lines: ['spending'] }))
+    const { charter, errors } = buildCharter(good({ lines: ['spending'], perAsk: { ...emptyForm().perAsk, enabled: false } }))
     expect(errors).toEqual({})
     expect(charter).toEqual({
       goal: 'ship it',
       criteria: [{ kind: 'command', command: 'go test ./...', expected: 'ok' }],
-      limits: { tree_depth: 4, live_per_tree: 30, max_concurrent: 30, spawn_rate: 6, open_sessions: 50, max_total: 100, budget_micro: 5000000 },
+      limits: { tree_depth: 4, live_per_tree: 12, max_concurrent: 12, spawn_rate: 6, open_sessions: 50, max_total: 100, budget_micro: 5000000 },
       lines: ['spending'],
       pins: { boss: pin('anthropic', 'opus', '4'), verifier: pin('anthropic', 'sonnet', '4'), judging_policy: 'default' },
       per_ask: {},
     })
-    expect(LIMIT_PRESETS.standard).toEqual({ tree_depth: 4, live_per_tree: 30, max_concurrent: 30, spawn_rate: 6, open_sessions: 50, max_total: 100 })
+    expect(LIMIT_PRESETS.standard).toEqual({ tree_depth: 4, live_per_tree: 12, max_concurrent: 12, spawn_rate: 6, open_sessions: 50, max_total: 100 })
   })
   it('needs a goal, at least one success criterion, and pins that differ', () => {
     expect(buildCharter(good({ goal: '  ' })).errors.goal).toBeTruthy()
@@ -80,8 +80,8 @@ describe('buildCharter', () => {
     expect(buildCharter(good({ lines: ['host_settings', 'spending'] })).charter.lines).toEqual(['spending', 'host_settings'])
     expect(buildCharter(good({ lines: ['everything'] })).errors.lines).toBeTruthy()
   })
-  it('per-ask limits are omitted (deny) unless switched on, and then need every number, a bounded access and run caps', () => {
-    expect(buildCharter(good()).charter.per_ask).toEqual({})
+  it('per-ask limits are omitted (deny) when switched off, and when on need every number, a bounded access and run caps', () => {
+    expect(buildCharter(good({ perAsk: { ...emptyForm().perAsk, enabled: false } })).charter.per_ask).toEqual({})
     const on = { enabled: true, spendUsd: '1', tasks: '2', access: 'coding', depth: '1', runSpendUsd: '5', runTasks: '10' }
     expect(buildCharter(good({ perAsk: on })).charter.per_ask).toEqual({ ask_spend_micro: 1000000, ask_tasks: 2, ask_access: 'coding', ask_depth: 1, run_spend_micro: 5000000, run_tasks: 10 })
     expect(buildCharter(good({ perAsk: { ...on, access: 'full' } })).errors.perAsk).toBeTruthy()
@@ -103,8 +103,12 @@ describe('the form refuses what charter.go refuses, so Review does not fail with
     expect(lim({ tree_depth: 12 })).toBeFalsy()
   })
   it('max total is not below live per tree', () => {
-    expect(lim({ live_per_tree: 30, max_total: 29 })).toBeTruthy()
-    expect(lim({ live_per_tree: 30, max_total: 30 })).toBeFalsy()
+    expect(lim({ live_per_tree: 12, max_total: 11 })).toBeTruthy()
+    expect(lim({ live_per_tree: 12, max_total: 12 })).toBeFalsy()
+  })
+  it('live per tree is at most the host\'s own limit of 12 live sessions (#1815)', () => {
+    expect(lim({ live_per_tree: 13 })).toBeTruthy()
+    expect(lim({ live_per_tree: 12 })).toBeFalsy()
   })
   it('numbers beyond a safe integer or a sane size are refused, not rounded', () => {
     expect(lim({ open_sessions: '9007199254740993' })).toBeTruthy()
@@ -137,6 +141,13 @@ const ROSTER = { runtimes: [
 ] }
 
 describe('the defaults of the start form', () => {
+  it('start with the per-ask limits switched on, so the boss approves small plans and budget requests (#1814)', () => {
+    const r = buildCharter(good())
+    expect(emptyForm().perAsk.enabled).toBe(true)
+    expect(r.errors).toEqual({})
+    expect(r.charter.per_ask.ask_tasks).toBeGreaterThan(0)
+    expect(r.charter.per_ask.ask_spend_micro).toBeGreaterThan(0)
+  })
   it('start with the judging policy and a careful per-ask limit set, and need only the goal, a criterion and a budget', () => {
     const f = emptyForm()
     expect(JUDGING_POLICIES).toContain(f.pins.judging)

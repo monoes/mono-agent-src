@@ -33,8 +33,11 @@ package doomsday
 //     always false, whatever the badge says; the app labels the totals accordingly.
 //   - available is false with reason "error" (and error_code: db_unavailable, read_timeout or read_failed) when the
 //     read itself failed; the verb then exits non-zero and integrity is "unknown". Never "off": a run may be live.
-//   - No field carries operator text, an answer, a vault name or a secret value: every string is from a closed set or a
+//   - No field carries an answer, a vault name or a secret value, and none carries operator text except goal.text and
+//     goal.criteria[].text (the person's own charter, cut and made one line): every other string is from a closed set or a
 //     short identifier (see store.FeedItem).
+//   - needs_attention is true while the run asks something of the person (active, a finish that is not done, or a run
+//     that cannot be verified); finish says where a finish stands and what the person does next.
 
 // ControlRoomSchema is the schema_version of every control room document.
 const ControlRoomSchema = 1
@@ -84,6 +87,55 @@ type Overview struct {
 	// ModelSpend is the model turns of the run's sessions: informational, apart from Spend (see ModelSpend).
 	ModelSpend *ModelSpend    `json:"model_spend,omitempty"`
 	Integrity  *IntegrityInfo `json:"integrity,omitempty"`
+	// NeedsAttention says whether the run still asks something of the person: it is active, its finish is not done (it
+	// waits to be verified, waits for rubric answers or is parked), or it cannot be verified. An ended run that finished,
+	// or that was stopped, does not; the app's "run active" badge and its Stop buttons follow this field.
+	NeedsAttention bool `json:"needs_attention"`
+	// Finish is where the run's finish stands; absent for a run that is not finishing.
+	Finish *FinishInfo `json:"finish,omitempty"`
+	// Goal is the charter's goal and criteria and the judge's reported progress; absent when the chain does not verify.
+	Goal *GoalInfo `json:"goal,omitempty"`
+}
+
+// Values of FinishInfo.Next: what the person does next about a finish. The app words each one itself.
+const (
+	// FinishNextRun: drive the finish (`doomsday finish`, the first call names the subject with --subject DIR).
+	FinishNextRun = "run_finish"
+	// FinishNextRubrics: rubric criteria wait for the person's answer (`doomsday rubric`, or the app).
+	FinishNextRubrics = "answer_rubrics"
+	// FinishNextParked: the finish is parked; start another round (`doomsday finish --reverify`) or stop the run.
+	FinishNextParked = "reverify_or_stop"
+	// FinishNextUnknown: the finish could not be read; `doomsday status` says more.
+	FinishNextUnknown = "read_status"
+)
+
+// FinishStateUnknown is FinishInfo.State when the finish of a finishing run could not be read.
+const FinishStateUnknown = "unknown"
+
+// FinishInfo is the state of a finish: State is quiescent while the freeze is awaited, then verifying, finish-parked
+// (Reason is the closed park reason), finished, or stopped (by the operator's Stop); unknown when it could not be read. RubricsWaiting lists the ids of the
+// rubric criteria of this round that wait for the person's answer (their statements are in `doomsday rubric`). Next is
+// one of the FinishNext* values, empty once finished or stopped.
+type FinishInfo struct {
+	State          string   `json:"state"`
+	Reason         string   `json:"reason,omitempty"`
+	Round          int64    `json:"round,omitempty"`
+	RubricsWaiting []string `json:"rubrics_waiting"`
+	Next           string   `json:"next,omitempty"`
+}
+
+// GoalInfo is the charter's goal (the person's own words, cut to goalTextCap) and its criteria, and for each criterion
+// that names a target count the judge's last reported count (its opinion, never a finish decision).
+type GoalInfo struct {
+	Text     string               `json:"text"`
+	Criteria []GoalCriterion      `json:"criteria"`
+	Progress []CriterionCountView `json:"progress"`
+}
+
+// GoalCriterion is one criterion of the charter: its kind (rubric, command, ...) and its text, cut.
+type GoalCriterion struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
 }
 
 // RunInfo identifies the run. State is the store's run state; Active is false only for a quiescent run, Stopping is

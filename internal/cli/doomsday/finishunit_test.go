@@ -198,9 +198,19 @@ func TestBossFinishBeginBeginsTheFinishOnlyOnARunningRun(t *testing.T) {
 	if runs, _ := r.w.Store.OpenRuns(ctx, "p1"); len(runs) != 1 || runs[0].State != store.StateRunning {
 		t.Fatalf("a refused call changed the run: %+v", runs)
 	}
+	if _, err := r.fe.subjectRoot(1, r.subject); err != nil {
+		t.Fatal(err)
+	}
 	res, err := r.w.BossFinishBegin(ctx, top)
-	if err != nil || !res.Accepted || res.Generation != 1 {
+	if err != nil || !res.Accepted || res.Generation != 1 || res.State != "checking" {
 		t.Fatalf("%+v %v", res, err)
+	}
+	// the run stops only once the host's check passed (#1816)
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+		t.Fatalf("the boss's finish stopped the run before it was checked: %+v", run)
+	}
+	if _, err := r.fe.DriveFinish(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateQuiescent || run.Cause != store.FinishCause {
 		t.Fatalf("%+v", run)

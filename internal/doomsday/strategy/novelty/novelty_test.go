@@ -132,6 +132,36 @@ func TestUncheckedAllowanceIsOnePerEpoch(t *testing.T) {
 	}
 }
 
+// With no similarity source set up at all (#1818) an epoch takes more unchecked proposals than with one that failed; the exact
+// key checks of the run's own tables still refuse a repeat, and hits a source-less corpus returns anyway are not read.
+func TestNoSimilaritySourceAllowsMoreUncheckedProposalsAnEpoch(t *testing.T) {
+	f := newFake()
+	f.simErr = fmt.Errorf("the host has none: %w", ErrNoSource)
+	f.hits = []Hit{{ID: "ignored", Score: 1}}
+	c, _ := New(f, 0)
+	var props []types.Proposal
+	for i := 0; i <= types.MaxUncheckedNoSource; i++ {
+		props = append(props, types.Proposal{Title: fmt.Sprintf("idea number %d", i)})
+	}
+	res, u := c.Check(context.Background(), props, 0)
+	if u != types.MaxUncheckedNoSource {
+		t.Fatalf("unchecked = %d, want %d", u, types.MaxUncheckedNoSource)
+	}
+	for i, r := range res {
+		want := types.NoveltyAcceptedUnchecked
+		if i == types.MaxUncheckedNoSource {
+			want = types.NoveltyRefusedCorpus
+		}
+		if r.Outcome != want {
+			t.Errorf("proposal %d: %s, want %s", i, r.Outcome, want)
+		}
+	}
+	f.ledger[res[0].KeyHash] = "d-1"
+	if r, _ := one(t, f, props[0].Title, 0); r.Outcome != types.NoveltyRefusedLedger {
+		t.Errorf("a repeat with no similarity source: %s", r.Outcome)
+	}
+}
+
 func TestDefiniteHitBeatsUncheckedAndDoesNotSpendAllowance(t *testing.T) {
 	f := newFake()
 	f.simErr = errors.New("down")

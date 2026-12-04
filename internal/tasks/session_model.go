@@ -131,6 +131,10 @@ type SessionInput struct {
 	// creation. It is how a caller makes a condition it read elsewhere hold at the moment the row exists
 	// (the mission planner: the chat's Mission toggle is still on). Trusted code sets it, never user input.
 	BeforeInsert func(ctx context.Context, x Queryer) error `json:"-"`
+	// CarvedUSD, when above 0, is the budget the coder host carved out of the parent's for a session a lead spawned
+	// (coderhost.SpawnSession): the new session's budget, within the parent's as any budget. Trusted code sets it, never
+	// user input; an agent still cannot set BudgetUSD.
+	CarvedUSD float64 `json:"-"`
 }
 
 // SessionUpdate changes what only the operator may. A nil field stays as it is.

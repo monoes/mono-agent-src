@@ -69,7 +69,10 @@ type GovernorWire struct {
 	// Alive says whether the turn of a conversation is still a live process (Launcher.Adopt); nil counts only turns this
 	// process started. A restarted host uses it to keep counting turns that outlived it.
 	Alive func(conversation, turn string) bool
-	Logf  func(format string, args ...any)
+	// Hold says whether the running run is held (its finish is being checked, Wiring.FinishHeld): a turn start then waits,
+	// as for a full governor (coderhost.ErrDeferred). Nil holds nothing.
+	Hold func(ctx context.Context) bool
+	Logf func(format string, args ...any)
 
 	// Activity is the record of whether this process has seen a run (see RunActivity); share one with the dispatch gate and
 	// the strategy loop. Nil is a private one.

@@ -15,9 +15,9 @@ import (
 
 // A whole mission once more, harder: two parallel branches, auto_close_verified off, one
 // failed verification, one verifier that died with its turn, the lead dropped and resumed
-// on a new Conductor, the writers' branches merged from a real repository in a later turn
-// (org_merge), and mission_finish closing the session. Fakes only: no model, agent or
-// platform is called.
+// on a new Conductor, the writers' branches merged from a real repository (org_merge) as the
+// tasks that depend on them come up (a dependent waits for its dependency's merge: #1824),
+// and mission_finish closing the session. Fakes only: no model, agent or platform is called.
 
 func e2eParallelPlan() map[string]any {
 	w := func(ref, title string, deps []string, file string) PlanTask {
@@ -123,6 +123,27 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	}
 	e.verified(s)
 
+	// a writer's work reaches the chat folder only by the lead's merge: until then the tasks that
+	// depend on it wait, and say so
+	res = e.next(L1)
+	if got := e.startedIDs(res); len(got) != 0 || !strings.Contains(e.waitingReason(res, b1), "merge task #") {
+		t.Fatalf("the model tasks started before Setup's branch was merged: %+v", res)
+	}
+	branchOf := map[int64]string{}
+	merge := func(c *Conductor, id int64) {
+		t.Helper()
+		branchOf[id] = e.newestBranch(id)
+		m, err := e.mergeTool(c, branchOf[id])
+		if err != nil || !m.Merged || m.Branch != branchOf[id] {
+			t.Fatalf("merge of %s: %+v %v", branchOf[id], m, err)
+		}
+		want := "task-" + fmt.Sprint(id) + ".txt"
+		if len(m.Files) != 1 || m.Files[0] != want {
+			t.Fatalf("merge of %s brought %v, want %s", branchOf[id], m.Files, want)
+		}
+	}
+	merge(L1, s)
+
 	// the two branches start in one step and run side by side
 	res = e.next(L1)
 	if got := e.startedIDs(res); len(got) != 2 || !(got[0] == b1 && got[1] == b2 || got[0] == b2 && got[1] == b1) {
@@ -151,12 +172,14 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 		t.Fatalf("with auto close off a verified task waits in review: %+v", tk)
 	}
 
-	// the retry of Two: model and the verified One: model's dependent
+	// the retry of Two: model and the verified One: model's dependent, once One: model is merged
+	merge(L1, b1)
 	res = e.next(L1)
 	if got := e.startedIDs(res); len(got) != 2 || !(got[0] == b2 && got[1] == c1 || got[0] == c1 && got[1] == b2) {
 		t.Fatalf("third step %v, want the retry and One: wire", got)
 	}
-	e.ex.release(c1) // Two: model's gate is open for good
+	b2Started := e.verifierStartedIn(res, b2) // its gate is open for good: it may hand back inside the step
+	e.ex.release(c1)
 	e.waitStatus(b2, tasks.StatusReview)
 	e.waitStatus(c1, tasks.StatusReview)
 	e.workersEnded(L1, b2, c1)
@@ -164,10 +187,13 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 		t.Fatal(err)
 	}
 	eventually(t, "the doomed verifier to start", func() bool { return e.verifierRuns(c1) == 1 })
-	if _, err := e.verify(b2); err != nil {
-		t.Fatal(err)
+	if !b2Started {
+		if _, err := e.verify(b2); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.verified(b2)
+	merge(L1, b2)
 	res = e.next(L1)
 	if got := e.startedIDs(res); len(got) != 1 || got[0] != c2 {
 		t.Fatalf("fourth step %v, want only Two: wire", got)
@@ -198,18 +224,27 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	if !strings.Contains(res.Note, "attempt 2 of 2") {
 		t.Fatalf("the new conductor did not count the dead verifier: %q", res.Note)
 	}
-	// The re-run verifier of One: wire may give its verdict before that step looks for ready
-	// tasks (then the same step already starts the integration check) or after it (then the next
-	// step does): either way exactly one step starts it, and it is the lead's own.
-	first := res
-	e.verified(c1)
-	begun := append([]StartedTask{}, first.Started...)
-	if len(begun) == 0 {
-		res = e.next(L2)
-		begun = append(begun, res.Started...)
+	if got := e.startedIDs(res); len(got) != 0 {
+		t.Fatalf("something began while One: wire waits for its verdict: %+v", res)
 	}
-	if len(begun) != 1 || begun[0].TaskID != chk || begun[0].Executor != ExecLead {
-		t.Fatalf("the integration check is the lead's own: %+v first=%+v last=%+v", begun, first, res)
+	e.verified(c1)
+	if res = e.next(L2); len(res.Started) != 0 || !strings.Contains(e.waitingReason(res, chk), "merge task #") {
+		t.Fatalf("the integration check began before the wire tasks were merged: %+v", res)
+	}
+
+	// everything but the check is verified, and still the session does not close: the wire
+	// tasks' branches are not merged
+	v := e.finishOf(L2)
+	if v.Finished || len(v.MergesRemaining) != 2 || e.session().State != tasks.SessionRunning || len(e.em.find(chatevents.EventMissionReport)) != 0 {
+		t.Fatalf("unmerged branches block closing: %+v", v)
+	}
+	// the new turn merges them from the store (its Conductor holds no worker of theirs), and
+	// the lead takes the integration check on the merged tree
+	merge(L2, c1)
+	merge(L2, c2)
+	res = e.next(L2)
+	if got := res.Started; len(got) != 1 || got[0].TaskID != chk || got[0].Executor != ExecLead {
+		t.Fatalf("the integration check is the lead's own: %+v", res)
 	}
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: e.sid, Task: chk}
 	if _, err := e.store.SessionFinish(tbg, "default", e.sid, chk, tasks.Outcome{Result: "go build and go test pass on the merged tree"}, lead); err != nil {
@@ -220,16 +255,8 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	}
 	e.verified(chk)
 
-	// everything is verified, and still the session does not close: the writers' branches
-	// (Setup, both model tasks, both wire tasks: the failed first run of Two: model has one
-	// too, but only the newest of a task counts) are not merged
-	v := e.finishOf(L2)
-	if v.Finished || len(v.MergesRemaining) != 5 || e.session().State != tasks.SessionRunning || len(e.em.find(chatevents.EventMissionReport)) != 0 {
-		t.Fatalf("unmerged branches block closing: %+v", v)
-	}
-	branchOf := map[int64]string{}
+	// the failed first run of Two: model has a branch too, and its retry continued from it
 	for _, id := range []int64{s, b1, b2, c1, c2} {
-		branchOf[id] = e.newestBranch(id)
 		if !strings.HasPrefix(branchOf[id], BranchPrefix) {
 			t.Fatalf("task #%d has no writer branch: %q", id, branchOf[id])
 		}
@@ -237,21 +264,11 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	if e.count(b2, tasks.ArtifactBranch) != 2 || branchOf[b2] == branchOf[b1] {
 		t.Fatalf("Two: model should hold the branches of both runs: %d", e.count(b2, tasks.ArtifactBranch))
 	}
-	L2.Close() // the turn ends; the branches have commits, so they outlive their worktrees
+	L2.Close() // the turn ends
 
-	// a later turn merges them, one at a time, from the real repository, and finishes
+	// a later turn finds every branch merged and the check verified on the merged tree
 	L3 := e.conductorOf(e.leadOf(e2eConv))
 	e.setLead(L3)
-	for _, id := range []int64{s, b1, b2, c1, c2} {
-		m, err := e.mergeTool(L3, branchOf[id])
-		if err != nil || !m.Merged || m.Branch != branchOf[id] {
-			t.Fatalf("merge of %s: %+v %v", branchOf[id], m, err)
-		}
-		want := "task-" + fmt.Sprint(id) + ".txt"
-		if len(m.Files) != 1 || m.Files[0] != want {
-			t.Fatalf("merge of %s brought %v, want %s", branchOf[id], m.Files, want)
-		}
-	}
 	for id := range branchOf {
 		if f := "task-" + fmt.Sprint(id) + ".txt"; gitT(t, repo, "ls-files", f) != f {
 			t.Fatalf("%s is not in the merged tree", f)
@@ -260,25 +277,6 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	if st := gitT(t, repo, "status", "--porcelain"); st != "" {
 		t.Fatalf("tree not clean:\n%s", st)
 	}
-	// every merge changed the tree, so each requeued the settled integration check
-	// (recordMerge): the verdict about the old tree no longer counts and the session
-	// cannot close on it
-	v = e.finishOf(L3)
-	if v.Finished || len(v.MergesRemaining) != 0 || len(v.Unfinished) != 1 || v.Unfinished[0].ID != chk || v.Unfinished[0].Status != string(tasks.StatusReady) {
-		t.Fatalf("finish after the merges must wait for a fresh integration check: %+v", v)
-	}
-	// the lead runs and verifies the check again, on the merged tree
-	res = e.next(L3)
-	if got := e.startedIDs(res); len(got) != 1 || got[0] != chk || res.Started[0].Executor != ExecLead {
-		t.Fatalf("the requeued integration check is the lead's own: %+v", res)
-	}
-	if _, err := e.store.SessionFinish(tbg, "default", e.sid, chk, tasks.Outcome{Result: "go build and go test pass on the merged tree, after the merges"}, lead); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.verify(chk); err != nil {
-		t.Fatal(err)
-	}
-	e.verified(chk)
 	v = e.finishOf(L3)
 	if v.Finished || !v.CloseProposed || len(v.MergesRemaining) != 0 || v.Session.State != string(tasks.SessionRunning) {
 		t.Fatalf("finish after the merges and the second check: %+v", v)
@@ -342,16 +340,16 @@ func TestMissionEndToEndParallelBranchesFailuresResumeMergeAndClose(t *testing.T
 	if !final || len(e.em.find(chatevents.EventMissionReport)) != 1 {
 		t.Errorf("final report attached %v, %d report events", final, len(e.em.find(chatevents.EventMissionReport)))
 	}
-	// spend: 6 worker runs and 8 verdicts at 0.01 (the cut verifier cost nothing; the integration check was verified twice)
-	if got := e.session().SpentUSD; got < 0.1395 || got > 0.1405 {
-		t.Errorf("spent %v, want 0.14", got)
+	// spend: 6 worker runs and 7 verdicts at 0.01 (the cut verifier cost nothing)
+	if got := e.session().SpentUSD; got < 0.1295 || got > 0.1305 {
+		t.Errorf("spent %v, want 0.13", got)
 	}
 	e.untouched()
 	e.mu.Lock()
 	execs := e.execs
 	e.mu.Unlock()
-	if execs != 15 { // 6 workers + 9 verifier runs (8 verdicts and the one that was cut)
-		t.Errorf("%d runs through the fake exec, want 15", execs)
+	if execs != 14 { // 6 workers + 8 verifier runs (7 verdicts and the one that was cut)
+		t.Errorf("%d runs through the fake exec, want 14", execs)
 	}
 
 	// nothing is left running

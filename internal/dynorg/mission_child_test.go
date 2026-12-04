@@ -590,7 +590,7 @@ func TestReconcileEndedChildWithoutReportIsAFailedAttempt(t *testing.T) {
 			}
 			// in marked mode the lead decides: the task waits to be marked again, it does not fall to a worker
 			res := r.next(r.c)
-			if why := r.waitingReason(res, a.ID); !strings.Contains(why, "mark it again") || fs.spawnCount() != 1 || inTurnRuns(r, a.ID) != 0 {
+			if why := r.waitingReason(res, a.ID); !strings.Contains(why, "with own_session") || strings.Contains(why, "mission_child_mark") || fs.spawnCount() != 1 || inTurnRuns(r, a.ID) != 0 {
 				t.Fatalf("waiting = %q spawns=%d res=%+v", why, fs.spawnCount(), res)
 			}
 		})
@@ -760,7 +760,7 @@ func TestRuleModeDoesNotRespawnAStoppedOrBudgetEndedChild(t *testing.T) {
 			}
 			eventually(t, "the claim back", func() bool { return r.task(a.ID).Claim == nil })
 			res := r.next(r.c)
-			if fs.spawnCount() != 1 || !strings.Contains(r.waitingReason(res, a.ID), "mark it again") {
+			if fs.spawnCount() != 1 || !strings.Contains(r.waitingReason(res, a.ID), "with own_session") || strings.Contains(r.waitingReason(res, a.ID), "mission_child_mark") {
 				t.Fatalf("spawns=%d waiting=%q", fs.spawnCount(), r.waitingReason(res, a.ID))
 			}
 		})

@@ -87,8 +87,17 @@ func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 			return w.StrategyHost(ctx, doomsdaycli.StrategyExtras{})
 		},
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
-		// The resource governor pumps its queue and reports on this loop; with no running run it does nothing.
-		AfterStep: processGovernor(cfg, db).Tick,
+		// The resource governor pumps its queue and reports on this loop; with no running run it does nothing. The finish
+		// driver checks a boss's finish request and takes a checked finish as far as it goes (#1816); with no request in the
+		// newest run it is one count.
+		AfterStep: func(ctx context.Context) {
+			processGovernor(cfg, db).Tick(ctx)
+			if line, err := w.FinishEngine().DriveFinish(ctx); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "doomsday finish: %v\n", err)
+			} else if line != "" {
+				fmt.Fprintf(os.Stderr, "doomsday finish: %s\n", line)
+			}
+		},
 	}
 }
 

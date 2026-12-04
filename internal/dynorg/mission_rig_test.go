@@ -302,6 +302,12 @@ func (r *missionRig) startedIDs(res StepResult) []int64 {
 	return out
 }
 
+// verifierStartedIn says the step started the task's first verifier itself: its worker had
+// handed back before the step's end (#1826).
+func (r *missionRig) verifierStartedIn(res StepResult, id int64) bool {
+	return strings.Contains(res.Note, fmt.Sprintf("task #%d: its verifier started", id))
+}
+
 func (r *missionRig) waitingReason(res StepResult, id int64) string {
 	for _, w := range res.Waiting {
 		if w.TaskID == id {

@@ -5,6 +5,7 @@ import { itemsForConversation } from '../../lib/personItems.js'
 import { usePersonItemsContext } from './PersonItemsContext.jsx'
 import { MuteToggle } from './PersonItemCard.jsx'
 import { PersonCard } from './AskItemCard.jsx'
+import { PursuitWaitCard } from './PursuitWaitCard.jsx'
 import './personitem.css'
 
 // A card item: a giant plan waiting for approval, or a critical ask of a lead (it names its ask).
@@ -86,10 +87,11 @@ export function PersonItemTray() {
 }
 
 // PersonItemsInbox is the section at the top of the inbox (the Human in Loop panel): every open
-// item, a plan as its full card, any other kind as a row that opens the chat it was raised in.
+// item, a plan as its full card, a pursuit that waits for the person as its card (#1833), any other kind as a row that opens the
+// chat it was raised in.
 export function PersonItemsInbox() {
   const { t } = useTranslation()
-  const { items, answer, review, expand, openAgent } = usePersonItemsContext()
+  const { items, answer, review, expand, openAgent, refresh } = usePersonItemsContext()
   const keep = useKeepFocus(items.length, () => document.querySelector('[data-testid="person-inbox"]'))
   if (items.length === 0) return null
   return (
@@ -99,7 +101,9 @@ export function PersonItemsInbox() {
         <span>{t('personItem.inboxTitle', { count: items.length })}</span>
         <MuteToggle />
       </div>
-      {items.map(it => isPlan(it)
+      {items.map(it => it.kind === 'pursuit_waiting' && it.sessionId > 0
+        ? <PursuitWaitCard key={it.id} item={it} onOpenAgent={openAgent} onAnswered={refresh} />
+        : isPlan(it)
         ? <PersonCard key={it.id} item={it} onAnswer={keep(answer)} onReview={it => review(it.id)} onExpand={expand} onOpenAgent={openAgent} showMute={false} />
         : (
           <div className="pi-row" key={it.id} data-kind={it.kind}>

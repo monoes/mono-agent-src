@@ -41,6 +41,9 @@ var knownPersonSites = map[string]int{
 	// outside coderhost: queueing
 	"internal/cli/chat/coder_boss_guard.go:enqueueBounded:EnqueueSendBounded": 1, // a person's chat send (t- turn id, no issuer; reserved prefixes refused by enqueueOn)
 	"internal/cli/chat/coder_sessions.go:enqueueStarting:Enqueue":             1, // the coder send/steer/stop/pause CLI verbs: the person's plain send, same refusal
+	// the coder host's finish driver (#1816): a host-made check-in message to the boss (checkin- turn id, no issuer) naming what
+	// failed in a finish check; it speaks for the host, says so in its text, and is not a person's send
+	"internal/cli/doomsday/finishcheck.go:tellBoss:Enqueue": 1,
 	// outside coderhost: person helpers, all behind personGate and a ProvePerson of its actor
 	"internal/cli/task/session_person.go:newPersonAskCmd:ProvePerson":                      1, // person ask <plan>: personGate -> ProvePerson -> TellLeadAboutPlan
 	"internal/cli/task/session_person.go:newPersonAskCmd:TellLeadAboutPlan":                1,

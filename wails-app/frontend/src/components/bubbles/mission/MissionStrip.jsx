@@ -28,6 +28,7 @@ export default function MissionStrip({ conversationId, enabled = true, bump = 0,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [pursuit, setPursuit] = useState(false)
+  const [startedAt, setStartedAt] = useState(0) // a start in the form: the pursuit panel reads again
   if (!stripFor(session, reported) || session.conversation_id !== conversationId) return null
   const { spent, budget } = spendParts(session)
   // The lead proposed closing and the operator has not: the session is still open.
@@ -66,8 +67,8 @@ export default function MissionStrip({ conversationId, enabled = true, bump = 0,
           </button>
         )}
       </div>
-      {(session.state === 'running' || session.state === 'paused') && <PursuitPanel key={`panel-${session.id}`} sessionId={session.id} conversationId={conversationId} />}
-      {pursuit && <PursuitStartForm key={session.id} sessionId={session.id} />}
+      {(session.state === 'running' || session.state === 'paused') && <PursuitPanel key={`panel-${session.id}`} sessionId={session.id} conversationId={conversationId} pulse={session.rev} startedAt={startedAt} />}
+      {pursuit && <PursuitStartForm key={session.id} sessionId={session.id} onStarted={() => setStartedAt(Date.now())} />}
       {working.length > 0 && (
         <ul className="ms-working" data-testid="mission-working">
           {working.map(w => <li key={w.id}>{w.title}{w.worker ? <span className="ms-worker"> {w.worker}</span> : null}</li>)}

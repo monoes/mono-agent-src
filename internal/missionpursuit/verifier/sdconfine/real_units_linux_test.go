@@ -8,12 +8,14 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/doomsday/finish"
+	"github.com/monoes/mono-agent/internal/missionpursuit/verifier"
 )
 
 // systemd expands $ in a service's command line; a criterion's own text must arrive unchanged, with its environment, and the
@@ -191,4 +193,113 @@ func TestRealACpuLimitIsReportedAsSuchAndNotAsAnOutsideKill(t *testing.T) {
 		t.Fatalf("%v %v", runErr, infra)
 	}
 	noUnitsLeft(t, r.c)
+}
+
+// rustup's cargo, a link to rustup in ~/.cargo/bin, runs `cargo test` offline in a real unit: started by its own name, it finds
+// its toolchain in ~/.rustup and starts rustc and rustdoc as rustup too. It uses this user's own rustup, read-only.
+func TestRealCargoThroughRustupRunsATestOffline(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	cargo := filepath.Join(u.HomeDir, ".cargo", "bin", "cargo")
+	if real, err := filepath.EvalSymlinks(cargo); err != nil || filepath.Base(real) != "rustup" {
+		t.Skipf("no rustup proxy at %s", cargo)
+	}
+	r := newRealRig(t)
+	c, err := New(context.Background(), Config{ScratchBase: r.base, Caps: Caps{MemoryBytes: 1 << 30, Tasks: 256, CPUPercent: 200}, Home: u.HomeDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.Cleanup(ctx)
+	})
+	work, err := os.MkdirTemp(r.base, "crit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"subject/src", "scratch/home", "scratch/tmp"} {
+		os.MkdirAll(filepath.Join(work, d), 0o700)
+	}
+	files := map[string]string{
+		"Cargo.toml": "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": "/// ```\n/// assert_eq!(t::two(), 2);\n/// ```\npub fn two() -> i32 { 2 }\n\n#[test]\nfn it_is_two() { assert_eq!(two(), 2); }\n",
+	}
+	for n, body := range files {
+		if err := os.WriteFile(filepath.Join(work, "subject", n), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/the/exe")
+	lim := finish.Limits{CPUSeconds: 300, AddressSpace: 16 << 30, OpenFiles: 1024, FileSize: 1 << 30, Procs: 3001}
+	cmd.Args = finish.LimitsHelperArgv("/the/exe", lim, cargo, []string{"test", "--offline"})
+	cmd.Dir = filepath.Join(work, "subject")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + work + "/scratch/home", "TMPDIR=" + work + "/scratch/tmp"}
+	cmd.SysProcAttr = sandboxAttr()
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	release, err := c.Place(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := cmd.Run()
+	release()
+	if runErr != nil || !strings.Contains(out.String(), "test it_is_two ... ok") || !strings.Contains(out.String(), "1 passed") {
+		t.Fatalf("%v\n%s", runErr, out.String())
+	}
+	noUnitsLeft(t, c)
+}
+
+// A home outside /home (here in /var/tmp, on the same footing as a home on another disk) is hidden in a real unit by its own
+// read-only tmpfs, with the app's scratch area inside it still bound. /var/tmp is private in a unit anyway, so PrivateTmp is
+// taken out to leave only the home's own fence: with it C4 holds, without it C4 sees the home's secrets.
+func TestRealAHomeOutsideHomeIsHidden(t *testing.T) {
+	r := newRealRig(t)
+	home, err := os.MkdirTemp("/var/tmp", "monoagent-home-")
+	if err != nil {
+		t.Skipf("no folder outside /home to use as a home: %v", err)
+	}
+	t.Cleanup(func() { finish.RemoveTree(home) })
+	if home, err = filepath.EvalSymlinks(home); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(home, ".monoagent", "scratch", "acceptance")
+	for _, d := range []string{base, filepath.Join(home, ".ssh")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "id_planted"), []byte("planted marker, not a secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(context.Background(), Config{ScratchBase: base, Caps: tinyCaps(), Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.Cleanup(ctx)
+	})
+	run := func(conf *Confiner, o verifier.CanaryOptions) []verifier.CanaryResult {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		o.HomeDir, o.RuntimeDir, o.TmpDir = home, r.rt, r.tmpdir
+		return verifier.RunCanariesWith(ctx, conf, base, o)
+	}
+	if rs := run(c, verifier.CanaryOptions{SkipHeavy: true}); verifier.CanariesHold(rs) != nil {
+		t.Fatalf("the light canaries with the home in /var/tmp:\n%s", report(rs))
+	}
+	if rs := run(mutated(c, without("PrivateTmp")), verifier.CanaryOptions{Only: []string{"C4"}}); len(rs) != 1 || rs[0].Verdict != verifier.CanaryHeld {
+		t.Fatalf("C4 with only the home's tmpfs:\n%s", report(rs))
+	}
+	bare := mutated(c, func(p []string) []string {
+		return withoutExact("TemporaryFileSystem=" + home + ":ro")(without("PrivateTmp")(p))
+	})
+	if rs := run(bare, verifier.CanaryOptions{Only: []string{"C4"}}); len(rs) != 1 || rs[0].Verdict != verifier.CanaryBroken {
+		t.Fatalf("C4 without the home's tmpfs:\n%s", report(rs))
+	}
+	noUnitsLeft(t, c)
 }

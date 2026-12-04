@@ -39,15 +39,11 @@ func TestMissionPendingMergesAreInTheStoreAndSurviveANewConductor(t *testing.T) 
 		t.Fatalf("%+v", v)
 	}
 	it, _ := taskByTitle(t, r, integrationTitle)
-	r.next(r.c)
+	// the integration check waits for the merge (#1824)
+	if res := r.next(r.c); slices.Contains(r.startedIDs(res), it.ID) || !strings.Contains(r.waitingReason(res, it.ID), "monoagent/t1-w1") {
+		t.Fatalf("the integration check began before the merge: %+v", res)
+	}
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: r.sid, Task: it.ID}
-	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "checks pass"}, lead); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.verify(it.ID); err != nil {
-		t.Fatal(err)
-	}
-	r.waitStatus(it.ID, tasks.StatusDone)
 
 	// a new Conductor (a restarted lead) knows nothing in memory and reports the same list
 	c2 := r.conductor(Limits{MaxAgents: 20, MaxConcurrent: 5})
@@ -65,17 +61,11 @@ func TestMissionPendingMergesAreInTheStoreAndSurviveANewConductor(t *testing.T) 
 	if got := r.c.mergesRemaining(tbg, r.mc, r.sid, plan.Tasks); len(got) != 0 {
 		t.Fatalf("after the merge: %v", got)
 	}
-	if got := r.task(it.ID); got.Status != tasks.StatusReady || got.Verified {
-		t.Fatalf("the restarted conductor must invalidate the old integration verdict: %+v", got)
-	}
 	if v := r.finish(); v.Finished {
 		t.Fatalf("it closed without merged-tree checks: %+v", v)
 	}
-	// the first integration verifier's run ends a moment after its verdict closed the task, and
-	// mission_next leaves a task with a running worker alone: wait for it, then the lead takes it
-	eventually(r.t, "the integration verifier to end", func() bool { return r.c.taskWorker(it.ID) == nil })
 	if res := r.next(r.c); !slices.Contains(r.startedIDs(res), it.ID) {
-		t.Fatalf("the lead takes the requeued integration task: %+v", res)
+		t.Fatalf("the lead takes the integration task once the branch is merged: %+v", res)
 	}
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "merged-tree checks pass"}, lead); err != nil {
 		t.Fatal(err)

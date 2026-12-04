@@ -30,7 +30,7 @@ func (w *cworld) hostCheck(o verifier.Outcome, reason verifier.Reason, failC1 bo
 	if failC1 {
 		res.Criteria[0].Result = verifier.ResFail
 	}
-	hc := missionpursuit.NewHostChecks(missionpursuit.NewStore(w.st.db))
+	hc := missionpursuit.NewHostChecks(missionpursuit.NewStore(w.st.db).WithClock(w.clk.Now)) // on the world's clock, as the person's acts
 	id, err := hc.Begin(ctx, "p", 77, missionpursuit.BeginCheck{GoalHash: g.Hash, Round: round, SubjectRoot: w.root})
 	if err != nil {
 		w.t.Fatal(err)

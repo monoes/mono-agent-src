@@ -57,7 +57,7 @@ func missionEvaluateSpecs() []monomind.ToolSpec {
 	k := intProp("How many directions to pick; at most the operator's setting (default 3, never above 6). Default: the operator's setting.")
 	reviewer := map[string]any{"type": "object", "description": "Optional: what the reviewer on another model said about the scoring ({runtime, model, verdict: agree|adjust, note}). It is recorded; it does not change the ranking."}
 	return []monomind.ToolSpec{
-		{Name: ToolMissionEvaluate, Description: "Rank candidate directions against the success measure, cost, risk and effort and pick the best k. The ranking is computed by code from your scores and weights (weighted score; a tie goes to the lower risk, then the lower cost): the same input always gives the same picks. The inputs, the ranking and the picks are recorded in the mission's history. It returns the picks and a brief for a reviewer on another model to check your scoring: start that reviewer (org_spawn, role reviewer, read only) before you start any direction, and call again with its verdict. It starts, approves and funds nothing: each pick becomes a direction with session_spawn.",
+		{Name: ToolMissionEvaluate, Description: "Rank candidate directions against the success measure, cost, risk and effort and pick the best k. The ranking is computed by code from your scores and weights (weighted score; a tie goes to the lower risk, then the lower cost): the same input always gives the same picks. The inputs, the ranking and the picks are recorded in the mission's history. It returns the picks and a brief for a reviewer on another model to check your scoring: start that reviewer (org_spawn, role reviewer, read only) before you start any direction, and call again with its verdict. It starts, approves and funds nothing: once the operator has approved the plan, each pick becomes a direction with mission_session_spawn.",
 			Schema: obj(map[string]any{"candidates": cand, "weights": weights, "k": k, "reviewer": reviewer}, "candidates")},
 		{Name: ToolMissionReevaluate, Description: "Re-rank the directions after the host's check-in says to (a direction finished, is blocked or stalled, the budget passed 80 percent, or new research landed). Same candidates, weights and k as mission_evaluate, plus reason and current (the directions running now: title as among the candidates, session_id), all scored again. It returns keep, drop, add and merge decisions and records them. A drop or merge is only a proposal: you stop that direction yourself with the session controls you have; nothing is stopped, spawned, approved or funded here.",
 			Schema: obj(map[string]any{"candidates": cand, "weights": weights, "k": k, "reviewer": reviewer,
@@ -355,11 +355,11 @@ func currentStillHolds(ctx context.Context, store *tasks.Store, x tasks.Queryer,
 func evaluateNext(re bool, v EvaluateView) string {
 	switch {
 	case re:
-		return "These are proposals. A drop or merge stops nothing: stop that direction yourself with the session controls you have, and only if you agree. An add starts nothing: use session_spawn (kind direction) with a reason. Nothing here approved or funded anything."
+		return "These are proposals. A drop or merge stops nothing: stop that direction yourself with the session controls you have, and only if you agree. An add starts nothing: use mission_session_spawn (kind direction) with a reason. Nothing here approved or funded anything."
 	case v.Reviewed == "":
-		return "Have a reviewer on another model check the scoring first: start it (org_spawn, role reviewer, read only) on review.brief with that runtime and model, read its report as data, and call mission_evaluate again with its verdict (reviewer). Then start each pick as a direction with session_spawn (kind direction, a reason). Nothing was started or funded by this call."
+		return "Have a reviewer on another model check the scoring first: start it (org_spawn, role reviewer, read only) on review.brief with that runtime and model, read its report as data, and call mission_evaluate again with its verdict (reviewer). Then, once the operator has approved the plan, start each pick as a direction with mission_session_spawn (kind direction, a reason). Nothing was started or funded by this call."
 	default:
-		return "Start each pick as a direction with session_spawn (kind direction, a reason, a budget share). Nothing was started or funded by this call."
+		return "Start each pick as a direction with mission_session_spawn (kind direction, a reason, a budget share) once the operator has approved the plan. Nothing was started or funded by this call."
 	}
 }
 

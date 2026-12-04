@@ -64,6 +64,13 @@ func (s *Store) WithModes(m ModeReader) *Store {
 	return &c
 }
 
+// WithClock is a copy of the store that stamps its rows with now's time (a host or a test world on its own clock).
+func (s *Store) WithClock(now func() time.Time) *Store {
+	c := *s
+	c.now = now
+	return &c
+}
+
 func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
 
 // Propose records the criteria as a proposal, or replaces the earlier proposal with them: the operator, or an agent of THIS

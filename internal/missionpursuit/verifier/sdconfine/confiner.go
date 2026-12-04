@@ -1,5 +1,5 @@
 // Package sdconfine is a verifier.Confiner built on systemd: every program a goal check runs is one transient `systemd-run
-// --user` SERVICE with no network, a read-only root, an empty /run, a private /tmp, no /home, a private pid, ipc and user
+// --user` SERVICE with no network, a read-only root, an empty /run, a private /tmp, no /home (nor a home folder that lies elsewhere), a private pid, ipc and user
 // namespace, no new privileges, no capabilities, a system-call filter, resource caps and a cgroup kill. It is a library: it wires
 // no host, adds no flag and changes no row. Where a piece is missing (not Linux, no systemd-run, no user manager, no delegated
 // controller, a property the manager does not know) New returns a typed *Unavailable naming it and the verifier keeps
@@ -29,6 +29,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,6 +96,7 @@ type Confiner struct {
 	envBin      string // the trusted env, which starts every program with an empty environment
 	owner       string // <pid>-<start time> of this process: in every unit name, so a sweep knows whose units are stale
 	privatePIDs bool
+	homes       []string // the home folders ProtectHome does not hide (Spec.Homes)
 
 	logf     func(string, ...any)
 	canaries func(context.Context, verifier.Confiner, string, verifier.CanaryOptions) []verifier.CanaryResult
@@ -156,6 +158,9 @@ func newWith(ctx context.Context, cfg Config, sys system) (*Confiner, error) {
 		return nil, fmt.Errorf("sdconfine: this process's start time cannot be read: %v", err)
 	}
 	c.owner = fmt.Sprintf("%d-%s", sys.pid, start)
+	if c.homes, err = outsideHomes(cfg.Home, sys.getenv("HOME")); err != nil {
+		return nil, err
+	}
 	dir := sys.getenv("XDG_RUNTIME_DIR")
 	if dir == "" || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || SafePath(dir) != nil {
 		return nil, unavailable(MissingUserManager, "XDG_RUNTIME_DIR is not set to an absolute path (there is no user session here)")
@@ -192,6 +197,36 @@ func newWith(ctx context.Context, cfg Config, sys system) (*Confiner, error) {
 	return c, nil
 }
 
+// within says whether p is dir or lies inside it.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// outsideHomes are the home folders (Config.Home and $HOME), resolved, that lie outside the folders ProtectHome hides (/home,
+// /root and /run/user, as named): a home on another disk, /var/home/<user>, a home reached through a link. A unit hides each
+// with a tmpfs of its own. A home that is not there or is the root has nothing to hide; one that cannot be written in a unit
+// property (a colon or a character SafePath refuses) makes the confiner unavailable rather than leave it visible.
+func outsideHomes(homes ...string) ([]string, error) {
+	var out []string
+	for _, h := range homes {
+		if h == "" || !filepath.IsAbs(h) {
+			continue
+		}
+		rh, err := filepath.EvalSymlinks(h)
+		if err != nil || rh == "/" || within(rh, "/home") || within(rh, "/root") || within(rh, "/run/user") || slices.Contains(out, rh) {
+			continue
+		}
+		if err := SafePath(rh); err != nil {
+			return nil, unavailable(MissingProperty, "the home folder lies outside /home and cannot be hidden in a unit: %v", err)
+		}
+		if strings.Contains(rh, ":") {
+			return nil, unavailable(MissingProperty, "the home folder %s lies outside /home and cannot be hidden in a unit: a tmpfs path holds no colon", rh)
+		}
+		out = append(out, rh)
+	}
+	return out, nil
+}
+
 func firstLine(s string, err error) string {
 	s = strings.TrimSpace(s)
 	if s == "" && err != nil {
@@ -209,7 +244,7 @@ func firstLine(s string, err error) string {
 // probe runs one unit with the full property list and reads back the caps the manager applied: a controller that is not
 // delegated leaves a cap silently unapplied, which is the one thing a property list cannot show.
 func (c *Confiner) probe(ctx context.Context) error {
-	spec := Spec{Work: c.cfg.ScratchBase, Lim: probeLimits(), Caps: c.caps, PrivatePIDs: c.privatePIDs}
+	spec := Spec{Work: c.cfg.ScratchBase, Lim: probeLimits(), Caps: c.caps, PrivatePIDs: c.privatePIDs, Homes: c.homes}
 	unit := c.unitName(c.sys.newID())
 	defer c.release(unit)()
 	script := `c=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo memory=$(cat $c/memory.max); echo pids=$(cat $c/pids.max); echo cpu=$(cat $c/cpu.max)`
@@ -313,7 +348,7 @@ func (c *Confiner) SelfTest(ctx context.Context) error {
 }
 
 func (c *Confiner) proofKey() string {
-	list := Properties(Spec{Work: c.cfg.ScratchBase, Lim: probeLimits(), Caps: c.caps, PrivatePIDs: c.privatePIDs})
+	list := Properties(Spec{Work: c.cfg.ScratchBase, Lim: probeLimits(), Caps: c.caps, PrivatePIDs: c.privatePIDs, Homes: c.homes})
 	sum := sha256.Sum256([]byte(strings.Join(list, "\n") + "|" + strconv.Itoa(c.version)))
 	return hex.EncodeToString(sum[:])
 }

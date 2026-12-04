@@ -36,6 +36,12 @@ var coderCommandDocs = []cmdDoc{
 		Examples: []string{"monoagentcli --profile work coder host stop"},
 	},
 	{
+		Name:     "coder host restart",
+		Short:    "Stop the host and start a new one so it reads the saved settings (the operator only); running turns keep going. An open-ended run whose turns run in a process group (as on macOS) cannot be taken over by the new host and is stopped.",
+		Usage:    "monoagentcli [--profile P] coder host restart",
+		Examples: []string{"monoagentcli --profile work coder host restart --json"},
+	},
+	{
 		Name:     "coder sessions",
 		Short:    "Coder sessions the host carries on: list, send, stop, pause, resume, spawn, status, command, settings",
 		Usage:    "monoagentcli [--profile P] coder sessions list|send|stop|pause|resume|spawn|status|command|settings",

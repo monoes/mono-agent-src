@@ -54,12 +54,28 @@ type Spec struct {
 	// ReadOnly are the folders bound read-only for the criterion's program (programs.go: its install folder and, for go, the
 	// module cache); empty for a program the root already shows.
 	ReadOnly []string
+	// ReadOnlyAt are files bound read-only at another path, source then target (programs.go: rustup at its proxies' paths).
+	ReadOnlyAt [][2]string
+	// Homes are the home folders that lie outside /home, /root and /run/user (resolved), which ProtectHome does not hide: each is
+	// an empty read-only tmpfs in the unit too. They have passed SafePath and hold no colon.
+	Homes []string
 }
 
 func (s Spec) readOnly() []string {
 	var p []string
 	for _, r := range s.ReadOnly {
 		p = append(p, "BindReadOnlyPaths="+quoteUnit(r))
+	}
+	for _, r := range s.ReadOnlyAt {
+		p = append(p, "BindReadOnlyPaths="+quoteUnit(r[0])+":"+quoteUnit(r[1]))
+	}
+	return p
+}
+
+func (s Spec) homes() []string {
+	var p []string
+	for _, h := range s.Homes {
+		p = append(p, "TemporaryFileSystem="+quoteUnit(h)+":ro")
 	}
 	return p
 }
@@ -87,7 +103,7 @@ func Properties(s Spec) []string {
 		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes", "ProtectClock=yes",
 		"BindPaths=" + quoteUnit(s.Work),
 	}
-	p = append(p, s.readOnly()...)
+	p = append(append(p, s.homes()...), s.readOnly()...)
 	// processes and users
 	p = append(p, "PrivateUsers=yes")
 	if s.PrivatePIDs {
@@ -131,7 +147,7 @@ func required(s Spec) []string {
 	if s.PrivatePIDs {
 		r = append(r, "PrivatePIDs=yes")
 	}
-	return append(r, s.readOnly()...)
+	return append(append(r, s.homes()...), s.readOnly()...)
 }
 
 // CheckProperties refuses a list that is not exactly the required one for s: a property missing or changed (named), or one

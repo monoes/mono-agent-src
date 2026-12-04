@@ -403,7 +403,7 @@ describe('the lists of the form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a rubric criterion' }))
     type('Criterion 1 rubric', 'it works')
     fireEvent.click(screen.getByLabelText('Unlimited (no ceiling of its own)'))
-    fireEvent.click(screen.getByLabelText('Let the boss approve small asks by itself'))
+    expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(openStartApi.render).toHaveBeenCalled())
     const charter = openStartApi.render.mock.calls[0][0]
@@ -414,7 +414,7 @@ describe('the lists of the form', () => {
   it('make the per-ask limits lists', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
     await screen.findByLabelText('Goal')
-    fireEvent.click(screen.getByLabelText('Let the boss approve small asks by itself'))
+    expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     for (const l of ['Per-ask spend (USD)', 'Per-ask tasks', 'Per-ask depth', 'Run cap spend (USD)', 'Run cap tasks']) expect(screen.getByLabelText(l).tagName).toBe('SELECT')
   })
   it('fill the lists from the installed runtimes\' own model lists when the roster holds no validated model', async () => {

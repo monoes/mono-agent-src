@@ -67,7 +67,26 @@ const (
 	pursuitWaitingVerifierPin = "verifier-pin"
 	pursuitWaitingVerifier    = "verifier-failing"
 	pursuitWaitingCannotCheck = "cannot-check"
+	// pursuitWaitingChecksUsed: the work is settled and the lead free, the goal is not met, and the checks of the away window or of
+	// the mission are used up: no check and no wake-up can come until the person acts.
+	pursuitWaitingChecksUsed = "checks-used"
+	// pursuitWaitingParkRounds: the latest check did not pass and the engine has opened its most finish-park epochs, so no wake-up
+	// comes for it.
+	pursuitWaitingParkRounds = "park-rounds-used"
 )
+
+// checkRetryAfter is the wait before the same project is checked again after a check the host could not complete (abandoned, or
+// blocked because the reviewer could not be used); it grows with each such check in a row.
+const checkRetryAfter = 15 * time.Minute
+
+// checkRetryDue says whether the latest check was one the host could not complete and the wait for checking the same project again
+// is over.
+func checkRetryDue(f missionpursuit.CheckFacts, now time.Time) bool {
+	if !f.HaveLatest || f.LatestStarted.IsZero() || !missionpursuit.RetryableCheck(f.LatestOutcome, f.LatestReason) {
+		return false
+	}
+	return now.Sub(f.LatestStarted) >= checkRetryAfter*time.Duration(max(f.BadReviewer, 1))
+}
 
 // verifierReady: the loop is ready and the goal checks are set up. ready() does not look at the verifier.
 func (d *PursuitDeps) verifierReady() bool { return d.ready() && d.Verifier.ready() }
@@ -161,6 +180,8 @@ func (h *Host) pursuitCheckStep(ctx context.Context, rd *inputs.Reader, m pursui
 	case !h.Store.checkMergesDone(m.ID), h.checkLeadBusy(m) != "":
 		return
 	}
+	// A check the host could not complete is no reason to wait for a changed project: the same one is checked again after a wait.
+	again := acted || checkRetryDue(f, h.Store.now())
 	if !h.checkSlot.CompareAndSwap(false, true) {
 		return
 	}
@@ -168,7 +189,7 @@ func (h *Host) pursuitCheckStep(ctx context.Context, rd *inputs.Reader, m pursui
 	go func() {
 		defer h.checkWG.Done()
 		defer h.checkSlot.Store(false)
-		h.prepareCheck(ctx, rd, m, f, acted)
+		h.prepareCheck(ctx, rd, m, f, again)
 	}()
 }
 
@@ -228,7 +249,7 @@ func (h *Host) backoffMission(session int64) {
 
 // prepareCheck is the goroutine: it waits for a quiet tree, takes its digest, reads everything again, records the check as
 // running and runs it. A panic is logged and backs the mission off; a row already begun is ended abandoned.
-func (h *Host) prepareCheck(ctx context.Context, rd *inputs.Reader, m pursuitMission, f missionpursuit.CheckFacts, acted bool) {
+func (h *Host) prepareCheck(ctx context.Context, rd *inputs.Reader, m pursuitMission, f missionpursuit.CheckFacts, again bool) {
 	id := int64(0)
 	defer func() {
 		if r := recover(); r != nil {
@@ -250,7 +271,7 @@ func (h *Host) prepareCheck(ctx context.Context, rd *inputs.Reader, m pursuitMis
 	}
 	// The cheap signal first: a tree whose stat manifest is the one at the last full digest has not changed, so it is not read
 	// again (a check that did not pass would otherwise re-digest an unchanged project every 30 seconds while holding the slot).
-	if f.HaveLatest && !acted && h.checkSeenSum(m.ID, now) == sum {
+	if f.HaveLatest && !again && h.checkSeenSum(m.ID, now) == sum {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, preDigestTimeout)
@@ -262,8 +283,8 @@ func (h *Host) prepareCheck(ctx context.Context, rd *inputs.Reader, m pursuitMis
 		}
 		return
 	}
-	// the same subject twice is not checked again unless the person acted since
-	if f.HaveLatest && f.LatestDigest != "" && f.LatestDigest == tree.Digest && !acted {
+	// the same subject twice is not checked again unless the person acted since, or the host could not complete the latest check
+	if f.HaveLatest && f.LatestDigest != "" && f.LatestDigest == tree.Digest && !again {
 		h.setSeenSum(m.ID, sum, now)
 		return
 	}

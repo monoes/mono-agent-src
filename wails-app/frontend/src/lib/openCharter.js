@@ -5,10 +5,13 @@ export const LINES = ['spending', 'destructive_local', 'secrets_vault', 'outboun
 // The "everything" preset never ticks the platform caps: they are ticked by name only.
 export const EVERYTHING_LINES = LINES.filter(l => l !== 'platform_caps')
 
-// The limits the charter fills in when they are left out (internal/cli/doomsday/charter.go), and a careful preset.
+// MAX_LIVE_PER_TREE is the coder host's own limit of live sessions below one root (coderhost.MaxLiveSessionsPerTree): a
+// charter may only lower it, so the form offers no more (#1815).
+export const MAX_LIVE_PER_TREE = 12
+// The standard preset is the charter's defaults (internal/cli/doomsday/charter.go) held to MAX_LIVE_PER_TREE, and a careful preset.
 export const LIMIT_PRESETS = {
   careful: { tree_depth: 2, live_per_tree: 5, max_concurrent: 5, spawn_rate: 3, open_sessions: 10, max_total: 20 },
-  standard: { tree_depth: 4, live_per_tree: 30, max_concurrent: 30, spawn_rate: 6, open_sessions: 50, max_total: 100 },
+  standard: { tree_depth: 4, live_per_tree: MAX_LIVE_PER_TREE, max_concurrent: MAX_LIVE_PER_TREE, spawn_rate: 6, open_sessions: 50, max_total: 100 },
 }
 export const LIMIT_KEYS = Object.keys(LIMIT_PRESETS.standard)
 // An app start takes goal, criteria and pins of at most MAX_TEXT characters and without a character a person cannot see
@@ -25,7 +28,8 @@ export const ASK_ACCESS = ['scoped', 'coding', 'workspace'] // never full
 const emptyPin = () => ({ provider: '', model: '', version: '' })
 
 // The judging policy is a name the charter pins; "default" is the one the app offers. PER_ASK_DEFAULTS is the careful
-// start of the per-ask limits and PER_ASK_CHOICES the values the form offers in its lists.
+// start of the per-ask limits and PER_ASK_CHOICES the values the form offers in its lists. The per-ask limits are on by
+// default (#1814): the boss approves small plans and budget requests within them, and larger ones wait for the person.
 export const JUDGING_POLICIES = ['default']
 export const PER_ASK_DEFAULTS = { spendUsd: '1', tasks: '5', depth: '2', runSpendUsd: '10', runTasks: '50' }
 export const PER_ASK_CHOICES = {
@@ -45,7 +49,7 @@ export const emptyForm = () => ({
   budget: { choice: '', usd: '' },
   lines: [],
   pins: { boss: emptyPin(), verifier: emptyPin(), judging: JUDGING_POLICIES[0] },
-  perAsk: { enabled: false, ...PER_ASK_DEFAULTS, access: 'coding' },
+  perAsk: { enabled: true, ...PER_ASK_DEFAULTS, access: 'coding' },
 })
 
 // modelChoices turns the validated roster (`agent roster`: {runtimes: [{runtime, version, models: [{model, state}]}]}) into
@@ -168,6 +172,7 @@ export function buildCharter(form) {
     limits[k] = n
   }
   if (!errors.limits && (limits.tree_depth > MAX_TREE_DEPTH)) errors.limits = `tree_depth is at most ${MAX_TREE_DEPTH}`
+  if (!errors.limits && limits.live_per_tree > MAX_LIVE_PER_TREE) errors.limits = `live per tree is at most ${MAX_LIVE_PER_TREE}: the host runs no more`
   if (!errors.limits && limits.max_concurrent > limits.live_per_tree) errors.limits = 'max concurrent is above live per tree: lower it'
   if (!errors.limits && limits.max_total < limits.live_per_tree) errors.limits = 'max total is below live per tree: raise it'
   const texts = [form.goal, form.pins.judging, ...[form.pins.boss, form.pins.verifier].flatMap(p => [p.provider, p.model, p.version]),

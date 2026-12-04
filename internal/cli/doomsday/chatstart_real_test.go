@@ -37,6 +37,15 @@ func newRealChat(t *testing.T) *realChat {
 	t.Helper()
 	w, db := newWire(t, func() error { return nil }, fakeKernel{}, nil)
 	w.w.DB = db.DB
+	e := w.w.Engine()
+	w.deps.Engine = func() Engine { return e }
+	return chatStartOn(t, w, db)
+}
+
+// chatStartOn gives the rig w (its engine already set) an open chat of profile p1 and the start from that chat over the
+// real database.
+func chatStartOn(t *testing.T, w *wireRig, db *storage.Database) *realChat {
+	t.Helper()
 	was := coderhost.OpenModeAvailability
 	coderhost.OpenModeAvailability = func() (bool, string) { return true, "" }
 	t.Cleanup(func() { coderhost.OpenModeAvailability = was })
@@ -55,8 +64,6 @@ func newRealChat(t *testing.T) *realChat {
 		t.Fatal(err)
 	}
 	r := &realChat{wireRig: w, db: db.DB, sdb: db, chat: c.ID, lock: filepath.Join(t.TempDir(), "start.lock")}
-	e := w.w.Engine()
-	w.deps.Engine = func() Engine { return e }
 	w.deps.JSONOutput = func() bool { return true }
 	w.deps.ChatStart = func() ChatStarter {
 		return DBChatStart{Open: func() (*sql.DB, func(), error) { return db.DB, func() {}, nil }, Profile: func() string { return "p1" },

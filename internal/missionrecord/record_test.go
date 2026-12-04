@@ -102,3 +102,47 @@ func TestTheLongestStallEndsAtNowOrAtTheClose(t *testing.T) {
 		t.Fatalf("stopped: %+v %v", rec, err)
 	}
 }
+
+// An open-ended run's boss session stays open after the run stopped or began its finish: the record ends the run at its
+// stop, and its goal is reached only when its finish committed (the operator verified every criterion).
+func TestAnOpenEndedRunEndsAtItsStopAndReachesItsGoalWhenItsFinishCommits(t *testing.T) {
+	db := testdb.Open(t)
+	st := tasks.NewStore(db.DB)
+	start := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return start })
+	boss, err := st.CreateSession(bg, "default", tasks.SessionInput{Title: "boss", Goal: "ship it", Kind: tasks.SessionKindMission}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`UPDATE task_sessions SET doomsday_charter_id = 'c1', doomsday_generation = 1, state = 'running' WHERE id = ?`, boss.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO doomsday_runs (profile, generation, charter_id, state, mac) VALUES ('default', 1, 'c1', 'running', x'00')`); err != nil {
+		t.Fatal(err)
+	}
+	later := start.Add(time.Hour)
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.GoalReached || rec.LongestStallSeconds != 3600 {
+		t.Fatalf("a running run: %+v %v", rec, err)
+	}
+	// the boss's finish.begin stops the run 30 seconds in; the session itself stays running
+	if _, err := db.DB.Exec(`UPDATE doomsday_runs SET state = 'stop-requested', intent_at = ?, cause = 'finish' WHERE profile = 'default' AND generation = 1`,
+		start.Add(30*time.Second).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.GoalReached || rec.LongestStallSeconds != 30 {
+		t.Fatalf("a run that stopped, its finish not committed: %+v %v", rec, err)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO doomsday_audit (profile, generation, seq, kind, payload, prev, mac) VALUES ('default', 1, 9, 'finish.commit', '{}', x'00', x'00')`); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || !rec.GoalReached || rec.LongestStallSeconds != 30 {
+		t.Fatalf("a finished run: %+v %v", rec, err)
+	}
+	// the commit of another generation is not this run's
+	if _, err := db.DB.Exec(`UPDATE task_sessions SET doomsday_generation = 2 WHERE id = ?`, boss.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.GoalReached {
+		t.Fatalf("another generation's commit: %+v %v", rec, err)
+	}
+}

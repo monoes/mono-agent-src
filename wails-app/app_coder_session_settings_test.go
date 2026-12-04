@@ -216,6 +216,7 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 		"SetChatMode":             "fixed",    // --chat-mode=MODE; chosen before the first message, locked after (CLI-validated)
 		"SetCoderSessionSettings": "filtered", // checkSettingsPatch: the pane's keys only; widening ones also need the native dialog
 		"SetAgentApproval":        "gated",    // operator gate + native dialog
+		"SetLeadSpendLimit":       "person",   // a typed amount (#1836): operator gate + the person's native dialog, no patch
 	}
 	scan := func(f srcFile) (writers []string, bad []string) {
 		for _, d := range f.file.Decls {
@@ -253,7 +254,7 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 		}
 	}
 	sort.Strings(all)
-	if strings.Join(all, ",") != "SetAgentApproval,SetChatMissionToggle,SetChatMode,SetCoderSessionSettings" {
+	if strings.Join(all, ",") != "SetAgentApproval,SetChatMissionToggle,SetChatMode,SetCoderSessionSettings,SetLeadSpendLimit" {
 		t.Fatalf("settings writers: %v", all)
 	}
 	for _, f := range nonTestSources(t) {
@@ -282,6 +283,11 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 				if g, c := first("Refusal"), first("authorityConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
 					t.Errorf("%s must pass the operator gate and the native dialog before the CLI", fd.Name.Name)
 				}
+			case "person":
+				if g, c := first("Refusal"), first("personConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
+					t.Errorf("%s must pass the operator gate and the person's native dialog before the CLI", fd.Name.Name)
+				}
+				fallthrough
 			case "fixed":
 				ast.Inspect(fd, func(n ast.Node) bool {
 					if s, ok := strLit(n); ok && strings.HasPrefix(s, "--patch") {

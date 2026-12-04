@@ -44,7 +44,16 @@ type readinessItem struct {
 	Fix    string `json:"fix,omitempty"` // the exact command or setting, only when missing
 	// CoveredBy names another missing item with the same cause and fix, so a list of what is missing shows one line.
 	CoveredBy string `json:"covered_by,omitempty"`
+	// Action is the fix the app can make itself, with the person's confirmation (one of the Fix* values), only when missing.
+	Action string `json:"action,omitempty"`
 }
+
+// The fixes the app offers beside a missing item (readinessItem.Action). Every other fix is the terminal's.
+const (
+	FixChooseJudge = "choose_judge" // save a judge model (coder host pursuit judge set), then restart the coder host
+	FixRestartHost = "restart_host" // restart the coder host so it reads the saved settings (coder host restart)
+	FixSetLeadCap  = "set_lead_cap" // give the lead's chat a spend limit (coder sessions settings set --budget-usd)
+)
 
 // readinessPursuit is the pursuit block: only the host-written facts the existing status already reports.
 type readinessPursuit struct {
@@ -54,6 +63,11 @@ type readinessPursuit struct {
 	Why     string `json:"why,omitempty"`
 	Needs   string `json:"needs,omitempty"`
 	Next    string `json:"next,omitempty"`
+	// NextAction is Next as an id (missionpursuit.NextAction): Next names terminal commands, the app words the id itself.
+	NextAction string `json:"next_action,omitempty"`
+	// Progress is what the loop last recorded: wake-ups, parked questions and spend since the person last acted against their
+	// limits, the last judge round and when it was read (as `pursuit status` shows it).
+	Progress *missionpursuit.Progress `json:"progress,omitempty"`
 }
 
 // readinessDoc is the `pursuit readiness --json` document.
@@ -97,6 +111,7 @@ func buildReadiness(in readinessInput) readinessDoc {
 		fix = "ask the operator to restart the coder host (`monoagentcli coder host stop`, then start it) with MONOAGENT_PURSUIT_JUDGE=<runtime/model> and MONOAGENT_PURSUIT_WAKE_CAP_USD, if set, in range: what it published is not a value it would have accepted"
 	}
 	add(ItemHostLoop, hostOff || invalid, "a running coder host has the pursuit loop on", hostLoopWhy(in, invalid), fix)
+	doc.Items[len(doc.Items)-1].Action = fixAction(doc.Items[len(doc.Items)-1], hostLoopAction(in, invalid))
 	pinMissing := hostOff || blocked(missionpursuit.BlockJudgePin)
 	pinText := "the judge model " + c.Facts.JudgePin + " differs from the lead's"
 	pinMiss, pinFix := missionpursuit.BlockReasons[missionpursuit.BlockJudgePin], judgeSetFix
@@ -108,6 +123,9 @@ func buildReadiness(in readinessInput) readinessDoc {
 		pinMiss = c.Facts.PinWhy
 	}
 	add(ItemJudgePin, pinMissing, pinText, pinMiss, pinFix)
+	if pinFix == judgeSetFix {
+		doc.Items[len(doc.Items)-1].Action = fixAction(doc.Items[len(doc.Items)-1], FixChooseJudge)
+	}
 	// A host idle only for want of a judge model: both items say it, with one fix.
 	if host, judge := &doc.Items[len(doc.Items)-2], doc.Items[len(doc.Items)-1]; host.Fix == judgeSetFix && judge.Fix == judgeSetFix {
 		host.CoveredBy = judge.ID
@@ -134,6 +152,9 @@ func buildReadiness(in readinessInput) readinessDoc {
 		fmt.Sprintf("ask the operator to run `monoagentcli task session budget %d --usd N`", in.Session))
 	add(ItemLeadCap, blocked(missionpursuit.BlockLeadUncapped), "the lead's chat has a spend cap", missionpursuit.BlockReasons[missionpursuit.BlockLeadUncapped],
 		fmt.Sprintf("ask the operator to run `monoagentcli coder sessions settings set %s --budget-usd N`", in.View.Chat))
+	if in.View.Chat != "" {
+		doc.Items[len(doc.Items)-1].Action = fixAction(doc.Items[len(doc.Items)-1], FixSetLeadCap)
+	}
 	add(ItemChat, blocked(missionpursuit.BlockNoChat), "the mission has a chat to wake", missionpursuit.BlockReasons[missionpursuit.BlockNoChat],
 		"run the work from a mission chat (a mission session with no chat cannot be pursued)")
 	started := in.View.Pursuit != nil
@@ -151,9 +172,32 @@ func buildReadiness(in readinessInput) readinessDoc {
 		runs := hostRuns(in.Host, in.HostFound, in.HostAlive)
 		pu, pr := *in.View.Pursuit, in.Progress
 		doc.Pursuit = readinessPursuit{Started: true, State: missionpursuit.StateOf(pu.Paused(), pr.Waiting, runs), Waiting: pr.Waiting, Why: pr.Why,
-			Needs: missionpursuit.NeedsOf(pu.Paused(), pr.Waiting, pr.Seen, runs), Next: missionpursuit.NextLine(pu.Paused(), pr.Waiting, pr.Seen, runs)}
+			Needs: missionpursuit.NeedsOf(pu.Paused(), pr.Waiting, pr.Seen, runs), Next: missionpursuit.NextLine(pu.Paused(), pr.Waiting, pr.Seen, runs),
+			NextAction: missionpursuit.NextAction(pu.Paused(), pr.Waiting, pr.Seen, runs), Progress: &pr}
 	}
 	return doc
+}
+
+// fixAction is action for a missing item, "" for one that is ok.
+func fixAction(it readinessItem, action string) string {
+	if it.Status != itemMissing {
+		return ""
+	}
+	return action
+}
+
+// hostLoopAction is the app's fix of a host that does not run the loop: choose a judge when that is all it lacks, restart it
+// when none runs or it published values it would not accept. A loop the operator turned off is the terminal's.
+func hostLoopAction(in readinessInput, invalid bool) string {
+	switch {
+	case invalid, !in.HostFound, !in.HostAlive:
+		return FixRestartHost
+	case in.Host.OperatorOff:
+		return ""
+	case in.Host.Missing == coderhost.PursuitMissingJudgePin:
+		return FixChooseJudge
+	}
+	return FixRestartHost
 }
 
 func locker(p *missionpursuit.Pursuit) string {
@@ -229,8 +273,10 @@ criterion, the goal checker (only when the goal has command checks), the mission
 consent. The blockers are the ones "pursuit preview" and "pursuit begin" refuse for, from the same function. Once the pursuit has begun
 the document also carries its state, why it waits and who has to act, as "pursuit status" does.
 
---json gives {schema_version, profile, session_id, ready, blockers[], items[{id, status, detail, fix?, covered_by?}], pursuit{started, state?, waiting?, why?, needs?, next?}}.
-covered_by names another missing item with the same cause and fix (a host idle only for want of a judge model).
+--json gives {schema_version, profile, session_id, ready, blockers[], items[{id, status, detail, fix?, covered_by?, action?}], pursuit{started, state?, waiting?, why?, needs?, next?, next_action?, progress?}}.
+covered_by names another missing item with the same cause and fix (a host idle only for want of a judge model). action is the fix the
+app makes itself with your confirmation: choose_judge, restart_host or set_lead_cap. next_action is next as an id, and progress the
+counters "pursuit status" shows (wake-ups, parked questions and spend since you last acted, against their limits).
 "ready" is true when every item but consent is ok. Keys are added, never renamed or removed, within one schema_version.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return d.withPursuit(cmd, args, func(ctx context.Context, ps *missionpursuit.Store, p tasks.Profile, session int64) error {

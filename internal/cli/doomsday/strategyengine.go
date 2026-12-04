@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
@@ -18,6 +19,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/judge"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/sstore"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
+	"github.com/monoes/mono-agent/internal/missionpursuit"
 	"github.com/monoes/mono-agent/internal/missionpursuit/judgecost"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/tasks"
@@ -98,9 +100,53 @@ type StrategyExtras struct {
 	Clock     epoch.Clock
 	// JudgeStopPoll is how often a judge call in flight looks whether its run is still running (0: judgeStopPoll).
 	JudgeStopPoll time.Duration
-	// Similar is the memory and knowledge lookup of the novelty gate. Nil is the production default today: the corpus is
-	// then unreachable and the gate accepts at most one unchecked proposal per epoch (Q4), still ledgered.
+	// Similar is the memory and knowledge lookup of the novelty gate. Nil is the production default today: no source is set up,
+	// and the gate accepts at most types.MaxUncheckedNoSource unchecked proposals per epoch (#1818), still ledgered; the run's
+	// own ledger and directions still refuse a repeated key.
 	Similar SimilarFunc
+}
+
+// evidenceGap is the most often a growth of the run's evidence can start an epoch: agents can add artifact rows at will.
+const evidenceGap = 30 * time.Minute
+
+// bossEvidence is the new-evidence source of the strategy engine (#1818): the highest artifact id of the tasks of the run's boss
+// session and the sessions below it, a change signal the host reads from its own rows. A growth is shown at most once per
+// evidenceGap, the first sight is the baseline and a drop never lowers it; a run with no boss has none.
+type bossEvidence struct {
+	db      *sql.DB
+	profile string
+	runs    StrategyRunSource
+	clock   epoch.Clock
+
+	mu      sync.Mutex
+	shown   int64
+	shownAt time.Time
+	seen    bool
+}
+
+func (b *bossEvidence) seq(ctx context.Context) (int64, error) {
+	run, ok, err := b.runs.Current(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var actual int64
+	if ok && run.HasBoss {
+		f, err := missionpursuit.ReadWorkFacts(ctx, b.db, b.profile, run.Boss)
+		if err != nil {
+			return 0, err
+		}
+		actual = f.EvidenceSeq
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock.Now()
+	switch {
+	case !b.seen:
+		b.shown, b.shownAt, b.seen = actual, now, true
+	case actual > b.shown && now.Sub(b.shownAt) >= evidenceGap:
+		b.shown, b.shownAt = actual, now
+	}
+	return b.shown, nil
 }
 
 // StrategyDeps builds the dependencies of the strategy host over the wiring: the witnessed sequence, the store's strategy
@@ -122,9 +168,10 @@ func (w Wiring) StrategyHostDeps(ctx context.Context, x StrategyExtras) (Strateg
 	if clock == nil {
 		clock = epoch.RealClock{}
 	}
+	runs := StoreRunSource{Profile: w.Profile, Runs: w.Store, Bosses: BossSource{Wiring: w}, DB: w.DB}
 	d := StrategyHostDeps{
 		DB: w.DB, Keys: w.Witness.Keys, Audit: NewStoreTxAppender(w.Store), Seq: WitnessSequencer(seq), Profile: w.Profile,
-		Runs:  StoreRunSource{Profile: w.Profile, Runs: w.Store, Bosses: BossSource{Wiring: w}, DB: w.DB},
+		Runs:  runs,
 		Clock: clock, Timeout: 3 * time.Minute,
 		ModelFor: func(run StrategyRun) judge.Model {
 			if run.Judge.String() == "" {
@@ -141,6 +188,7 @@ func (w Wiring) StrategyHostDeps(ctx context.Context, x StrategyExtras) (Strateg
 		},
 		SubjectChangedAt: w.subjectChangedAt,
 		Similar:          x.Similar,
+		Evidence:         (&bossEvidence{db: w.DB, profile: w.Profile, runs: runs, clock: clock}).seq,
 	}
 	return d, nil
 }

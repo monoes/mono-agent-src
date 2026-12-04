@@ -13,7 +13,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
 )
 
-var bossToolNames = []string{"session_boss_answer_ask", "session_boss_approve_plan", "session_boss_grant_budget", "session_boss_finish_begin", "session_boss_strategy_propose", "session_boss_strategy_report", "session_boss_finish_ready", "session_boss_set_model"}
+var bossToolNames = []string{"session_boss_answer_ask", "session_boss_approve_plan", "session_boss_grant_budget", "session_boss_finish_begin", "session_boss_strategy_propose", "session_boss_strategy_report", "session_boss_finish_ready", "session_boss_set_model", "session_boss_pending"}
 
 // bossCharters, bossLedger and bossSink are the fakes under the real enforcer: the charter the run holds, the
 // cumulative counters, and the audit and person-item sinks.
@@ -227,4 +227,34 @@ func (b bossTree) RootOf(ctx context.Context, profile string, session int64) (in
 		session = parent
 	}
 	return 0, sql.ErrNoRows
+}
+
+// The boss reads the draft plans of its children with the rev and digest the approval takes (#1814), through its own
+// token; a lead that is not the parent does not see them.
+func TestBossPendingListsTheChildsDraftPlanWithItsDigest(t *testing.T) {
+	m, mid := newAskFixture(t)
+	installBossRoute(t, &bossCharters{live: true})
+	t.Setenv(agenttokens.EnvMissionToken, "")
+	out, err := m.as(t, m.tokOther, "session_boss_pending", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Plans []struct {
+			Session int64  `json:"session"`
+			Rev     int64  `json:"rev"`
+			Digest  string `json:"digest"`
+		} `json:"plans"`
+		Budget []any `json:"budgetRequests"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if len(got.Plans) != 1 || got.Plans[0].Session != mid.ID || got.Plans[0].Rev == 0 || len(got.Plans[0].Digest) != 64 || got.Budget == nil {
+		t.Fatalf("pending = %s", out)
+	}
+	t.Setenv(agenttokens.EnvMissionToken, "")
+	if out, err := m.as(t, m.tokA, "session_boss_pending", map[string]any{}); err == nil && strings.Contains(out, `"digest"`) {
+		t.Fatalf("a lead that is not the parent read the plan: %s", out)
+	}
 }

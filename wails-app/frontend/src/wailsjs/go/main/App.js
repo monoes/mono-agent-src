@@ -282,6 +282,10 @@ export function CoderEnable() {
   return window['go']['main']['App']['CoderEnable']();
 }
 
+export function CoderHostRestart() {
+  return window['go']['main']['App']['CoderHostRestart']();
+}
+
 export function CoderSet(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['CoderSet'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
@@ -476,6 +480,14 @@ export function DoomsdayProbe() {
 
 export function DoomsdayRender(arg1, arg2, arg3) {
   return window['go']['main']['App']['DoomsdayRender'](arg1, arg2, arg3);
+}
+
+export function DoomsdayRubricDecide(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DoomsdayRubricDecide'](arg1, arg2, arg3, arg4);
+}
+
+export function DoomsdayRubrics() {
+  return window['go']['main']['App']['DoomsdayRubrics']();
 }
 
 export function DoomsdayStart(arg1, arg2, arg3, arg4) {
@@ -1298,6 +1310,14 @@ export function PauseOrgAutonomy(arg1, arg2) {
   return window['go']['main']['App']['PauseOrgAutonomy'](arg1, arg2);
 }
 
+export function PersonGoalAnswer(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['PersonGoalAnswer'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function PersonGoalCheck(arg1) {
+  return window['go']['main']['App']['PersonGoalCheck'](arg1);
+}
+
 export function PersonItemAnswerAsk(arg1, arg2) {
   return window['go']['main']['App']['PersonItemAnswerAsk'](arg1, arg2);
 }
@@ -1332,6 +1352,14 @@ export function PlatformNames() {
 
 export function PromoteRoleToRoot(arg1, arg2) {
   return window['go']['main']['App']['PromoteRoleToRoot'](arg1, arg2);
+}
+
+export function PursuitResume(arg1) {
+  return window['go']['main']['App']['PursuitResume'](arg1);
+}
+
+export function PursuitSetJudge(arg1) {
+  return window['go']['main']['App']['PursuitSetJudge'](arg1);
 }
 
 export function PursuitStart(arg1, arg2, arg3, arg4) {
@@ -1604,6 +1632,10 @@ export function SetChatOrgMode(arg1, arg2) {
 
 export function SetCoderSessionSettings(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetCoderSessionSettings'](arg1, arg2, arg3);
+}
+
+export function SetLeadSpendLimit(arg1, arg2) {
+  return window['go']['main']['App']['SetLeadSpendLimit'](arg1, arg2);
 }
 
 export function SetOAuthCredentials(arg1, arg2, arg3) {

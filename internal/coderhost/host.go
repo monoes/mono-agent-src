@@ -421,6 +421,7 @@ func (h *Host) Tick() error {
 					h.Store.DropTurnCap(c.ProfileID, c.ConversationID, c.TurnID)
 				}
 				h.settle(x)
+				heldNow[k] = [2]string{c.ProfileID, c.ConversationID} // waiting for capacity: kept past MaxCheckinAge (busyChats)
 				blocked[k] = true
 				continue
 			}
@@ -868,8 +869,10 @@ func (h *Host) issuerStillAllowed(c Command, x Session) (ok bool, hold bool, rea
 
 // busyChats are the chats whose own turn runs in this host, or did on the pass before: a master's send to one of
 // them waits for work that is going on, so ExpireSendsExcept spares it. The pass before counts because a turn that
-// ended since then frees the chat for the send that waited behind it, which this pass runs. A send the
-// max_concurrent cap holds is not spared: it waits for other chats' turns, and expires as documented.
+// ended since then frees the chat for the send that waited behind it, which this pass runs. A chat whose send waited
+// for capacity on the pass before (the max_concurrent cap, or the open run's governor) is spared too: its send is not
+// abandoned, it waits for a slot, so a spawned session's first message is not lost while its siblings run. MaxSendAge
+// still bounds every send.
 func (h *Host) busyChats() [][2]string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -885,6 +888,11 @@ func (h *Host) busyChats() [][2]string {
 	}
 	for p := range h.busyLast {
 		if !now[p] {
+			out = append(out, p)
+		}
+	}
+	for _, p := range h.capHeld {
+		if !now[p] && !h.busyLast[p] {
 			out = append(out, p)
 		}
 	}

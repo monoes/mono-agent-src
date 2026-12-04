@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/doomsday/finish"
+	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
 	"github.com/monoes/mono-agent/internal/missionpursuit"
 	"github.com/monoes/mono-agent/internal/missionpursuit/inputs"
 	"github.com/monoes/mono-agent/internal/missionpursuit/verifier"
@@ -31,7 +32,7 @@ func checkSettled(t inputs.TaskCounts) bool {
 // without them is exactly the loop of S5b. A running check and a check that waits for the person's answers stop everything that
 // spends (no epoch, no judge call, no wake-up); so does a reviewer that failed three checks in a row, a pin that is not
 // independent and a project folder that cannot be used (once the mission is settled and a check would be next).
-func (h *Host) pursuitCheckWaiting(ctx context.Context, m pursuitMission, st pursuitState, snap inputs.Snapshot) string {
+func (h *Host) pursuitCheckWaiting(ctx context.Context, m pursuitMission, st pursuitState, snap inputs.Snapshot, selfWakes int) string {
 	if !h.verifierReady() {
 		return ""
 	}
@@ -57,6 +58,37 @@ func (h *Host) pursuitCheckWaiting(ctx context.Context, m pursuitMission, st pur
 	}
 	if _, why := h.checkSubject(m); why != "" {
 		return pursuitWaitingCannotCheck
+	}
+	return h.pursuitChecksSpent(ctx, m, st, snap, f, selfWakes)
+}
+
+// pursuitChecksSpent says why a settled mission whose lead is free cannot move again without the person, or "": the goal is not
+// met, no wake-up for a check that did not pass is owed, and either the engine has opened its most finish-park epochs while the
+// latest check is one more park and the person has not acted since it (park-rounds-used), or the checks of the away window or of the mission are used up (checks-used).
+// Without it the pursuit would sit idle while it says it is working. A read that fails says nothing: the gate reads again.
+func (h *Host) pursuitChecksSpent(ctx context.Context, m pursuitMission, st pursuitState, snap inputs.Snapshot, f missionpursuit.CheckFacts, selfWakes int) string {
+	if f.Running || h.checkLeadBusy(m) != "" {
+		return ""
+	}
+	gc, err := missionpursuit.NewStore(h.Store.db).GoalChecks(ctx, m.Profile, m.ID)
+	if err != nil || gc.Satisfied {
+		return ""
+	}
+	parks, err := missionpursuit.FinishParks(ctx, h.Store.db, m.ID)
+	if err != nil || h.parkWakeOwed(m, snap.Epochs, gc, parks, selfWakes) {
+		return ""
+	}
+	// The person's action since the latest check lifts it, as it lifts a failing reviewer: the counts it reads never go down.
+	if ep := snap.Epochs; latestIsPark(gc) && parks > ep.ParkedFinishRounds && ep.ParkedFinishRounds >= types.MaxParkedFinishRounds &&
+		!st.PersonAt.After(f.LatestStarted) {
+		return pursuitWaitingParkRounds
+	}
+	win, err := missionpursuit.CheckSpendAfter(ctx, h.Store.db, m.ID, st.BaseCheckID)
+	if err != nil {
+		return ""
+	}
+	if checkWindowFull(win.Count) || f.SinceVerdict >= missionpursuit.MaxChecksPerMissionLifetime {
+		return pursuitWaitingChecksUsed
 	}
 	return ""
 }
