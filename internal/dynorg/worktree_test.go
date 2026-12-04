@@ -40,7 +40,12 @@ func gitT(t *testing.T, dir string, args ...string) string {
 func newRepo(t *testing.T) string {
 	t.Helper()
 	needGit(t)
-	dir := t.TempDir()
+	// the real path: git names a repository by it (show-toplevel, includeIf gitdir), and on macOS the temp folder is under a
+	// symlink (/var -> /private/var), so a test comparing paths would compare two names of one folder
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	gitT(t, dir, "init", "--quiet")
 	gitT(t, dir, "config", "user.name", "Test")
 	gitT(t, dir, "config", "user.email", "test@example.com")

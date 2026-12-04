@@ -3,6 +3,7 @@ package dynorg
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -55,6 +56,15 @@ func (k *fkKernel) OpenCgroup(string) (stop.Cgroup, error) {
 	return k.cg, nil
 }
 
+// linuxUnitOnly skips a test of what a cgroup2 unit proves: stop proves a unit only on the platform of its kind, so on any
+// other the proof is "not proven" whatever the fake kernel says.
+func linuxUnitOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("a cgroup2 unit is proven on Linux only")
+	}
+}
+
 const fkNonce = "0123456789abcdef0123456789abcdef"
 
 func goneRig(t *testing.T, gen int64) (*fkKernel, stop.RunDir, store.Member) {
@@ -72,6 +82,7 @@ func goneRig(t *testing.T, gen int64) (*fkKernel, stop.RunDir, store.Member) {
 // The process question is answered by the containment proof, and "not proven" is never "gone". Nothing is ever
 // signalled by it.
 func TestContainmentGoneProvesOnlyWhatTheUnitProofProves(t *testing.T) {
+	linuxUnitOnly(t)
 	cases := []struct {
 		name  string
 		mod   func(*fkKernel)
@@ -115,6 +126,7 @@ func TestContainmentGoneWithoutARecordedUnitIsNotGone(t *testing.T) {
 // The same function drives recovery: a populated unit keeps the member live with zero git, an empty one lets the
 // repository be judged and the member released.
 func TestRecoveryUsesTheContainmentProofAsItsGoneFunction(t *testing.T) {
+	linuxUnitOnly(t)
 	k, dir, _ := goneRig(t, 1)
 	s := repoScene(t)
 	s.seed(2, true)
