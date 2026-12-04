@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/storage"
+	"github.com/monoes/mono-agent/internal/testdb"
 )
 
 // These tests run the real publication paths in a second process and stop it at a named point.
@@ -38,6 +39,7 @@ func openRigStore(t testing.TB, root string, migrate bool) (*HybridWorkflowStore
 		if err := db.ApplyMigrations(); err != nil {
 			t.Fatal(err)
 		}
+		testdb.AddDefaultProfile(t, db.DB) // the profile 'default' the rig's workflows belong to
 	}
 	files, err := NewWorkflowFileStore(filepath.Join(root, "workflows"))
 	if err != nil {
