@@ -6995,9 +6995,10 @@
       "openStep": "Finish this: {{name}}"
     },
     "runAgain": {
-      "label": "First-run setup",
-      "hint": "Walk through the setup steps again. What is already done stays done.",
-      "action": "Run setup again"
+      "sectionTitle": "Onboarding",
+      "label": "Rerun onboarding",
+      "hint": "Walk through the onboarding again. What is already done stays done.",
+      "action": "Rerun onboarding"
     }
   }
 }

@@ -6995,9 +6995,10 @@
       "openStep": "Terminar esto: {{name}}"
     },
     "runAgain": {
-      "label": "Configuración inicial",
-      "hint": "Recorre de nuevo los pasos de configuración. Lo que ya está hecho sigue hecho.",
-      "action": "Volver a configurar"
+      "sectionTitle": "Bienvenida",
+      "label": "Repetir la bienvenida",
+      "hint": "Recorre de nuevo la bienvenida. Lo que ya está hecho sigue hecho.",
+      "action": "Repetir la bienvenida"
     }
   }
 }

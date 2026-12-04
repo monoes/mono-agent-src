@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings > Application Info > Run setup again: restart, then open the onboarding.
+// Settings > Onboarding > Rerun onboarding: restart, then open the onboarding.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
@@ -31,7 +31,7 @@ describe('Run setup again', () => {
     await readSetupState() // the dashboard card read once this session
     expect(setupSnapshot().fresh).toBe(true)
     show()
-    fireEvent.click(screen.getByRole('button', { name: 'Run setup again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rerun onboarding' }))
     await waitFor(() => expect(openOnboarding).toHaveBeenCalledTimes(1))
     expect(go.RestartOnboarding).toHaveBeenCalledTimes(1)
     expect(go.RestartOnboarding.mock.invocationCallOrder[0]).toBeLessThan(openOnboarding.mock.invocationCallOrder[0])
@@ -43,9 +43,9 @@ describe('Run setup again', () => {
   it('a failed restart says why and opens nothing', async () => {
     go.RestartOnboarding.mockRejectedValue('gui state: permission denied')
     show()
-    fireEvent.click(screen.getByRole('button', { name: 'Run setup again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rerun onboarding' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('gui state: permission denied'))
     expect(openOnboarding).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Run setup again' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Rerun onboarding' })).toBeEnabled()
   })
 })

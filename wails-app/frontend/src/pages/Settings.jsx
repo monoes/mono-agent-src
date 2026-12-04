@@ -327,7 +327,7 @@ function LanguageSection() {
 export default function Settings({ onNavigate, navData, isActive = true }) {
   const { t } = useTranslation()
   // Deep links (the dashboard's "health" and "Jev" rows) scroll to a section.
-  const sectionRefs = { health: useRef(null), jev: useRef(null), version: useRef(null), extension: useRef(null), api: useRef(null), coder: useRef(null) }
+  const sectionRefs = { health: useRef(null), jev: useRef(null), version: useRef(null), extension: useRef(null), api: useRef(null), coder: useRef(null), onboarding: useRef(null) }
   const section = navData?.section
   useEffect(() => {
     const el = section && sectionRefs[section]?.current
@@ -403,6 +403,22 @@ export default function Settings({ onNavigate, navData, isActive = true }) {
               description={t('settings.aiAgentsDesc')}
               onClick={() => onNavigate?.('ai')}
             />
+          </div>
+
+          {/* Onboarding (Rerun onboarding) */}
+          <div ref={sectionRefs.onboarding} data-section="onboarding" style={headingStyle}>
+            <span style={headingText}>{t('onboarding.runAgain.sectionTitle')}</span>
+            <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+          </div>
+
+          <div style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '16px 20px',
+            marginBottom: 28,
+          }}>
+            <RunSetupAgainRow />
           </div>
 
           {/* System health (monoagentcli doctor) */}
@@ -543,7 +559,6 @@ export default function Settings({ onNavigate, navData, isActive = true }) {
 
             {/* App version + update */}
             <VersionRow />
-            <RunSetupAgainRow />
           </div>
         </ScopeGroup>
 

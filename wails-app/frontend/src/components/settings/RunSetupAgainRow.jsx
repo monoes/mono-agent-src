@@ -1,4 +1,4 @@
-// "Run setup again" (Settings > Application Info): clears the onboarding's
+// "Rerun onboarding" (Settings > Onboarding): clears the onboarding's
 // completed mark and skips (RestartOnboarding; what was really done stays
 // done), then the gate opens the onboarding at the step it reads next.
 import { useContext, useState } from 'react'

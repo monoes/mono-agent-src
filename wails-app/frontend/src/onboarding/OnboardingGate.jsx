@@ -19,7 +19,7 @@
 // state; the onboarding offers "Back to MonoAgent" (and Escape), and finishing
 // navigates the mounted app (navRequest) instead of remounting it. On a first
 // run (and the late switch, which is one) the app is not mounted, as before.
-// After "Run setup again" (restart clears completed) a relaunch mid-way shows
+// After "Rerun onboarding" (restart clears completed) a relaunch mid-way shows
 // the onboarding first-run style; within the session the app stays underneath.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'

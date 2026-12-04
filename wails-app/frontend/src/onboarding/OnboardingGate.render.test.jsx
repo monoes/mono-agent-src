@@ -297,7 +297,7 @@ describe('the short setup for a later profile, after the reload', () => {
   })
 })
 
-// Reopened from inside the app (the Finish setup card, "Run setup again", the
+// Reopened from inside the app (the Finish setup card, "Rerun onboarding", the
 // short setup): the app stays mounted underneath and keeps its state.
 describe('the onboarding over the running app', () => {
   let offStale
