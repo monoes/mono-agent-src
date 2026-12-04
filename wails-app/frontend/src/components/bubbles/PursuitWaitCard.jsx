@@ -2,14 +2,28 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BellRing, ExternalLink } from 'lucide-react'
 import { personItemsApi } from '../../services/personItems.js'
+import { NEXT_ACTIONS } from './mission/PursuitPanel.jsx'
 import './personitem.css'
 
 // A mission pursuit that waits for the person (item kind pursuit_waiting, #1833): the mission's title, why it waits and what they
 // can do, as the CLI wrote them. When the goal check's rubric criteria wait for their answers (waiting goal-answer with a checkId)
 // the card shows the check: the rubric criteria in the person's own words, what the host measured, the checker's verdict and the
 // notice of a check that ran unconfined. Each yes or no is one call per criterion, bound to the dossier hash shown; the binding
-// asks the person in a native dialog before the CLI records it.
+// asks the person in a native dialog before the CLI records it. The next step is worded here from the CLI's nextAction id, as the
+// pursuit panel words it (its terminal line only for an older CLI that sends no id).
 const s = (v, n = 400) => { const x = typeof v === 'string' ? v : ''; return x.length > n ? x.slice(0, n - 1) + '…' : x }
+// NOTE_MAX_BYTES is the CLI's cap on a note (UTF-8 bytes); capBytes keeps the longest run of whole characters that fits.
+const NOTE_MAX_BYTES = 500
+const enc = new TextEncoder()
+const capBytes = (v, max) => {
+  let out = '', n = 0
+  for (const ch of v) {
+    n += enc.encode(ch).length
+    if (n > max) break
+    out += ch
+  }
+  return out
+}
 
 function GoalCheck({ item, api, onAnswered }) {
   const { t } = useTranslation()
@@ -62,7 +76,7 @@ function GoalCheck({ item, api, onAnswered }) {
       ))}</ol>
       <label className="pi-field">
         <span>{t('personItem.goalNote')}</span>
-        <input type="text" maxLength={500} value={note} disabled={busy} onChange={e => setNote(e.target.value)} />
+        <input type="text" maxLength={500} value={note} disabled={busy} onChange={e => setNote(capBytes(e.target.value, NOTE_MAX_BYTES))} />
       </label>
       {error && <div className="pi-error" role="alert">{t('personItem.failed', { error })}</div>}
     </div>
@@ -80,11 +94,13 @@ export function PursuitWaitCard({ item, onOpenAgent = null, onAnswered = null, a
       </header>
       <h3 className="pi-title">{title}</h3>
       {item.waitingWhy && <p className="pi-goal" data-testid="pursuit-wait-why">{s(item.waitingWhy, 600)}</p>}
-      {item.next && <p className="pi-task-line" data-testid="pursuit-wait-next">{t('personItem.next', { next: s(item.next, 600) })}</p>}
+      {NEXT_ACTIONS.includes(item.nextAction)
+        ? <p className="pi-task-line" data-testid="pursuit-wait-next">{t(`pursuitPanel.next.${item.nextAction}`)}</p>
+        : item.next && <p className="pi-task-line" data-testid="pursuit-wait-next">{t('personItem.next', { next: s(item.next, 600) })}</p>}
       {item.waiting === 'goal-answer' && item.checkId > 0 && item.sessionId > 0 && <GoalCheck item={item} api={api} onAnswered={onAnswered} />}
-      {onOpenAgent && item.conversationId && (
+      {onOpenAgent && (item.conversationId || item.leadConversationId) && (
         <div className="pi-actions">
-          <button type="button" className="btn btn-ghost btn-sm pi-open" onClick={() => onOpenAgent(item)}>
+          <button type="button" className="btn btn-ghost btn-sm pi-open" onClick={() => onOpenAgent({ ...item, conversationId: item.conversationId || item.leadConversationId })}>
             <ExternalLink size={11} aria-hidden="true" /> {t('personItem.openAgent')}
           </button>
         </div>
