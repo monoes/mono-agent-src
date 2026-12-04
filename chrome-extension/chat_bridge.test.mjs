@@ -479,6 +479,34 @@ test("chat_ui_journal asks for unseen turns and keeps each event's turn and time
   assert.deepEqual([r.ok, r.turns[0].events[0].turn, r.turns[0].events[0].at], [true, "system-uisurface-a", "2026-01-01T00:00:00Z"]);
 });
 
+test("the chat messages are taken from the side panel only", async () => {
+  const t = setup({ methods: ["chat.send", "chat.stop", "chat.events"], reply: () => ({}) });
+  const msgs = [
+    { type: "chat_ready" },
+    { type: "chat_page_context" },
+    { type: "chat_send", tag: "x", profile: "p-work", message: "hi" },
+    { type: "chat_stop", profile: "p-work", conversation: "c-1" },
+    { type: "chat_events", profile: "p-work", conversation: "c-1" },
+  ];
+  const own = "chrome-extension://ext/";
+  const senders = {
+    "no sender": undefined,
+    "an empty sender": {},
+    "a content script": { id: "ext", url: "https://evil.example/page", origin: "https://evil.example", tab: { id: 4 }, frameId: 0 },
+    "another extension": { id: "other", url: `${own}sidepanel.html` },
+    "another page of ours": { id: "ext", url: `${own}signin.html` },
+  };
+  for (const msg of msgs) {
+    for (const [name, sender] of Object.entries(senders)) {
+      let answered = false;
+      assert.equal(t.listener()(msg, sender, () => (answered = true)), false, `${msg.type} from ${name}`);
+      assert.equal(answered, false);
+    }
+  }
+  await new Promise((r) => setImmediate(r));
+  assert.equal(t.calls.length, 0, "nothing reached the bridge");
+});
+
 test("the surface messages are taken from the side panel only", async () => {
   const t = setup({ methods: ["chat.ui_action", "chat.ui_sync", "chat.ui_journal"], reply: () => ({}) });
   const action = { version: "1.0", action: { name: "hil.approve", surfaceId: "hil-1", sourceComponentId: "b", context: { id: "1" } } };
