@@ -73,6 +73,7 @@ export function OpenStartReview({ charter, preview, getChat, onChat, onStarted, 
       {unknown && <p role="alert" data-testid="open-unknown" style={{ ...small, color: 'var(--red)' }}>{unknown}</p>}
       {started && <p data-testid="open-started" style={small}>{t('openStart.started')} {runWords(started.output, t)}</p>}
       {started && firstTurnFailed(started.output) && <p role="alert" data-testid="open-no-first-turn" style={{ ...small, color: 'var(--red)' }}>{t('openStart.noFirstTurn')}</p>}
+      {started?.boss_tools_missing === true && <p role="alert" data-testid="open-boss-tools" style={{ ...small, color: 'var(--red)' }}>{t('openStart.bossNoTools')}</p>}
     </section>
   )
 }

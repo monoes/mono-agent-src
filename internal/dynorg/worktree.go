@@ -253,9 +253,15 @@ func (c *Conductor) addWorktree(w *worker) {
 	}
 	path := filepath.Join(c.iso.turnDir, w.id)
 	branch := branchName(c.iso.turn, w.id)
+	// A mission task's later run starts from the branch its earlier run left unmerged, not from HEAD, so a run that
+	// was cut or refused is not redone from scratch (#1823).
+	from, start := c.retryBranch(w), "HEAD"
+	if from != "" {
+		start = "refs/heads/" + from
+	}
 	err := refuseProgramConfig(c.ctx, c.iso.cwd)
 	if err == nil {
-		_, err = gitRun(c.ctx, c.iso.cwd, "worktree", "add", "--quiet", "-b", branch, path, "HEAD")
+		_, err = gitRun(c.ctx, c.iso.cwd, "worktree", "add", "--quiet", "-b", branch, path, start)
 	}
 	if isConfigRefusal(err) {
 		c.cfg.Emit.Emit(chatevents.EventNotice, chatevents.NoticePayload{
@@ -271,8 +277,10 @@ func (c *Conductor) addWorktree(w *worker) {
 		})
 		return
 	}
+	base, _ := gitRun(c.ctx, path, "rev-parse", "--verify", "HEAD^{commit}")
 	c.mu.Lock()
 	w.worktree, w.branch = path, branch
+	w.treeBase, w.treeFrom = strings.TrimSpace(base), from
 	w.workDir = filepath.Join(path, filepath.FromSlash(c.iso.prefix))
 	c.mu.Unlock()
 }
@@ -294,9 +302,18 @@ func (c *Conductor) worktreeRule(w *worker) string {
 	if w.branch == "" {
 		return ""
 	}
-	return "- You work alone in your own git worktree on branch " + w.branch + ", cut from the last commit. " +
-		"Edit files only there, stay on that branch, and don't push. Your changes are committed for you when you " +
-		"finish, and the lead merges your branch.\n"
+	cut := "cut from the last commit"
+	if w.treeFrom != "" {
+		cut = "cut from " + w.treeFrom + ", which holds what an earlier run of your task left: build on it, don't start over"
+	}
+	rule := "- You work alone in your own git worktree on branch " + w.branch + ", " + cut + ". " +
+		"Edit files only there, stay on that branch, and don't push. Your changes are committed on it for you when " +
+		"your run ends (also when it is cut short), and the lead merges your branch.\n"
+	if w.task != nil && !w.task.verifier {
+		rule += "- That commit is attached to your task as its evidence for you: you need not commit or attach it, and you " +
+			"don't finish the task yourself. Your last message is your report; the task goes to review with it.\n"
+	}
+	return rule
 }
 
 // commitWorktree commits whatever w changed in its worktree during its

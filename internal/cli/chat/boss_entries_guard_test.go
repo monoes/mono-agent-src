@@ -85,6 +85,7 @@ var turnEntryTable = map[string]map[string]string{
 		"internal/coderhost/sessionspawn.go":        "a lead's first message to a spawned session: a host channel",
 		"internal/coderhost/send_bounded.go":        "the bounded insert: it refuses anything but a person's send",
 		"internal/coderhost/store.go":               "the queue itself",
+		"internal/cli/doomsday/finishcheck.go":      "a failed finish check told to the boss: a check-in (checkin- turn id, no issuer), run only as the host launches it, after the run state and the run's budget are read again (bossWakeStillAllowed)",
 		"internal/doomsday/ops/approval.go":         "the open-ended run's approvals (a different Kind)",
 		"internal/doomsday/ops/types.go":            "the open-ended run's operation kinds (a different Kind)",
 	},
@@ -115,14 +116,16 @@ func TestEveryEntryThatCanStartATurnIsInTheTable(t *testing.T) {
 
 // Who may call the bounded send: only enqueueBounded calls EnqueueSendBounded, only queueBossTurn calls enqueueBounded (it also writes
 // the operator's confirmation), and queueBossTurn is called only by the steer and the first turn, each of which asks requireUser (the
-// user's own gate) in the same function.
+// user's own gate) in the same function, and by the steer's retry of a failed first turn, which only the steer calls, after its
+// requireUser.
 func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 	files := treeFiles(t)
 	fset := token.NewFileSet()
-	callers := map[string]map[string]bool{"EnqueueSendBounded": {}, "enqueueBounded": {}, "queueBossTurn": {}}
+	callers := map[string]map[string]bool{"EnqueueSendBounded": {}, "enqueueBounded": {}, "queueBossTurn": {}, "retryBossFirstTurn": {}}
 	asksUser := map[string]bool{}
 	for name, src := range files {
-		if !strings.Contains(src, "EnqueueSendBounded") && !strings.Contains(src, "enqueueBounded") && !strings.Contains(src, "queueBossTurn") {
+		if !strings.Contains(src, "EnqueueSendBounded") && !strings.Contains(src, "enqueueBounded") && !strings.Contains(src, "queueBossTurn") &&
+			!strings.Contains(src, "retryBossFirstTurn") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, src, 0)
@@ -148,7 +151,7 @@ func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 				}
 				return true
 			})
-			for _, fnName := range []string{"EnqueueSendBounded", "enqueueBounded", "queueBossTurn"} {
+			for _, fnName := range []string{"EnqueueSendBounded", "enqueueBounded", "queueBossTurn", "retryBossFirstTurn"} {
 				if has[fnName] && !(fd.Name.Name == fnName) && name != "internal/coderhost/send_bounded.go" {
 					callers[fnName][name+":"+fd.Name.Name] = true
 					if has["requireUser"] {
@@ -165,8 +168,12 @@ func TestBoundedSendIsCalledOnlyByTheUsersOwnVerbs(t *testing.T) {
 		t.Errorf("enqueueBounded is called by %v", got)
 	}
 	want := []string{"internal/cli/chat/coder_boss_first.go:QueueBossFirstTurn", "internal/cli/chat/coder_sessions_steer.go:newCoderSessionsSteerCmd"}
-	if got := keys(callers["queueBossTurn"]); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("queueBossTurn is called by %v, want %v", got, want)
+	retry := "internal/cli/chat/coder_sessions_steer.go:retryBossFirstTurn"
+	if got := keys(callers["queueBossTurn"]); strings.Join(got, ",") != strings.Join(append(append([]string{}, want...), retry), ",") {
+		t.Errorf("queueBossTurn is called by %v, want %v and %s", got, want, retry)
+	}
+	if got := keys(callers["retryBossFirstTurn"]); strings.Join(got, ",") != "internal/cli/chat/coder_sessions_steer.go:newCoderSessionsSteerCmd" {
+		t.Errorf("retryBossFirstTurn is called by %v, want only the steer (which asks requireUser)", got)
 	}
 	for _, c := range want {
 		if !asksUser[c] {

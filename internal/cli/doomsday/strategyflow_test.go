@@ -3,6 +3,7 @@ package doomsday
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/epoch"
+	"github.com/monoes/mono-agent/internal/doomsday/strategy/novelty"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/sstore"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
 )
@@ -108,6 +110,33 @@ func TestHostParkedFinishWaitsForANewJudgment(t *testing.T) {
 	}
 }
 
+// A failed finish check is a finish round that did not go through, as a park is (#1861): it opens a finish-parked epoch and
+// the judge's evidence counts it. A check the host could not run is not the boss's round and counts for nothing.
+func TestHostCountsAFailedFinishCheckAsARoundThatDidNotGoThrough(t *testing.T) {
+	e := newFenv(t, nil)
+	e.model.set(types.CritPlausiblyMet)
+	e.tickAfter(t, 31*time.Minute)
+	if _, err := e.core.AppendAudit(bg, e.prof, e.gen, KindFinishChecked, "round=1 fault: the check could not run: no kernel"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.host.finishRounds(bg, e.gen); err != nil || n != 0 {
+		t.Fatalf("a check that could not run counts as %d round(s) (%v), want 0", n, err)
+	}
+	if tk := e.tickAfter(t, 6*time.Minute); tk.Epoch != nil && tk.Epoch.Trigger == types.TriggerFinishParked {
+		t.Fatalf("a check that could not run opened a finish-parked epoch: %+v", tk.Epoch)
+	}
+	if _, err := e.core.AppendAudit(bg, e.prof, e.gen, KindFinishChecked, "round=1 fail: c1: fail (exit 1)"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.host.finishRounds(bg, e.gen); err != nil || n != 1 {
+		t.Fatalf("a failed check counts as %d round(s) (%v), want 1", n, err)
+	}
+	tk := e.tickAfter(t, 6*time.Minute)
+	if tk.Epoch == nil || tk.Epoch.Trigger != types.TriggerFinishParked {
+		t.Fatalf("the failed check did not open an epoch: %+v", tk.Epoch)
+	}
+}
+
 // A6: after any Stop the host starts no epoch, calls no judge and writes no marker, whatever the clock says.
 func TestHostIsInertAfterStop(t *testing.T) {
 	e := newFenv(t, nil)
@@ -145,16 +174,26 @@ func TestSinkProposeStoresRefusesDuplicatesAndChains(t *testing.T) {
 	}
 }
 
-// Q4: with no similarity source at most one proposal per epoch is accepted unchecked.
-func TestSinkUncheckedAllowanceIsOnePerEpoch(t *testing.T) {
+// Q4 as #1818 relaxed it: with no similarity source set up at most types.MaxUncheckedNoSource proposals per epoch are accepted
+// unchecked (the run's own ledger still refuses a repeat); a source that is set up and fails keeps the allowance of one.
+func TestSinkUncheckedAllowancePerEpoch(t *testing.T) {
 	e := newFenv(t, func(d *StrategyHostDeps) { d.Similar = nil })
-	a := e.propose(t, "first idea")
-	b := e.propose(t, "second idea")
-	if a.Outcome != types.NoveltyAcceptedUnchecked || !a.Accepted {
+	for i := 0; i < types.MaxUncheckedNoSource; i++ {
+		if a := e.propose(t, fmt.Sprintf("idea number %d", i)); a.Outcome != types.NoveltyAcceptedUnchecked || !a.Accepted {
+			t.Fatalf("proposal %d: %+v", i, a)
+		}
+	}
+	if b := e.propose(t, "one idea too many"); b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
+		t.Fatalf("over the allowance: %+v", b)
+	}
+	failing := newFenv(t, func(d *StrategyHostDeps) {
+		d.Similar = func(context.Context, string) ([]novelty.Hit, error) { return nil, errors.New("down") }
+	})
+	if a := failing.propose(t, "first idea"); !a.Accepted {
 		t.Fatalf("%+v", a)
 	}
-	if b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
-		t.Fatalf("%+v", b)
+	if b := failing.propose(t, "second idea"); b.Accepted || b.Outcome != types.NoveltyRefusedCorpus {
+		t.Fatalf("a failing source let a second unchecked proposal through: %+v", b)
 	}
 }
 

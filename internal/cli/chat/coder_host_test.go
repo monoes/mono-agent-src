@@ -155,6 +155,8 @@ func TestExecLauncherStartsADetachedTurnAndStopsItsGroup(t *testing.T) {
 		got, _ := os.ReadFile(promptLog)
 		return string(got) == secret
 	})
+	// The stop must not land before the script has started its child and written the child's pid.
+	waitUntil(t, "the turn to record its child's pid", func() bool { return readPID(filepath.Join(dir, "child.pid")) > 1 })
 	done := make(chan struct{})
 	go func() { _ = turn.Wait(); close(done) }()
 	turn.Stop()
@@ -201,6 +203,17 @@ func TestExecLauncherReportsARefusedTurn(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "owned by another instance") {
 		t.Fatalf("Start = %v, want the refusal", err)
 	}
+}
+
+// readPID is the pid a test script wrote to path, or 0 until it has written one: the shell creates the file (the redirect) before it
+// writes the number, so a file that exists can still be empty.
+func readPID(path string) int {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid
 }
 
 func waitUntil(t *testing.T, what string, f func() bool) {

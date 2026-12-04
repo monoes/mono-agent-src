@@ -112,7 +112,7 @@ func TestABlockedTaskItemDoesNotHoldTheRestart(t *testing.T) {
 // Items that wait only for the person do not hold a restart; the ones the host is working on do.
 func TestWhichPersonItemsHoldARestart(t *testing.T) {
 	for kind, holds := range map[string]bool{
-		coderhost.ItemStalledMission: false, coderhost.ItemBlockedTask: false, coderhost.ItemBossPaused: false,
+		coderhost.ItemStalledMission: false, coderhost.ItemBlockedTask: false, coderhost.ItemBossPaused: false, coderhost.ItemPursuitWaiting: false, coderhost.ItemFinishDecide: false,
 		coderhost.ItemParkedQuestion: true, coderhost.ItemPlanApproval: true, coderhost.ItemBudgetRequest: true, coderhost.ItemAncestorQuestion: true,
 	} {
 		if got := itemHoldsRestart(kind); got != holds {

@@ -62,6 +62,10 @@ func (g governedLauncher) start(profileID, conversationID, turnID string, mk fun
 		cancel()
 		return mk()
 	}
+	if g.w.Hold != nil && g.w.Hold(ctx) { // the run's finish is being checked: the send waits (#1816)
+		cancel()
+		return nil, fmt.Errorf("%w: the run is held while its finish is checked", coderhost.ErrDeferred)
+	}
 	member := memberID(conversationID, turnID)
 	provider := ""
 	if g.w.ProviderOf != nil {

@@ -26,8 +26,8 @@ func scanDirection(session int64, sc interface{ Scan(...any) error }) (types.Dir
 }
 
 // AcceptProposal stores an accepted proposal: the direction (state proposed) and its novelty row, in one transaction. A
-// direction whose key already exists in the session is refused with *DuplicateKeyError. At most types.MaxUncheckedPerEpoch
-// accepted-unchecked rows are allowed per epoch.
+// direction whose key already exists in the session is refused with *DuplicateKeyError. At most types.MaxUncheckedNoSource
+// accepted-unchecked rows are allowed per epoch (the gate holds a failing source to types.MaxUncheckedPerEpoch).
 func (s *Store) AcceptProposal(ctx context.Context, d types.Direction, n types.NoveltyRow) error {
 	session, err := sessionOf(d.Profile, d.Generation)
 	if err != nil {
@@ -50,7 +50,7 @@ func (s *Store) AcceptProposal(ctx context.Context, d types.Direction, n types.N
 				session, n.EpochSeq).Scan(&c); err != nil {
 				return err
 			}
-			if c >= types.MaxUncheckedPerEpoch {
+			if c >= max(types.MaxUncheckedPerEpoch, types.MaxUncheckedNoSource) {
 				return ErrUncheckedLimit
 			}
 		}

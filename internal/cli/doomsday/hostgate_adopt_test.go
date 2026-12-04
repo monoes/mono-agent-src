@@ -73,10 +73,10 @@ func (s *holdSpy) got() []uint64 {
 
 func adoptGate(t *testing.T) (*HostGate, *wireRig, *holdSpy) {
 	t.Helper()
-	w, _ := newWire(t, func() error { return nil }, fakeKernel{}, nil)
+	w, db := newWire(t, func() error { return nil }, fakeKernel{}, nil)
 	spy := &holdSpy{}
 	g := &HostGate{Store: w.w.Chained(), Fresh: w.w.Fresh(), Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel,
-		ReleaseHolds: spy.release, HoldPoll: 5 * time.Millisecond}
+		ReleaseHolds: spy.release, HoldPoll: 5 * time.Millisecond, ForeignOpenRuns: OpenRunCount(db.DB)}
 	t.Cleanup(g.ReleaseAllHolds)
 	return g, w, spy
 }
@@ -142,7 +142,8 @@ func TestAdoptIsANoOpForAPlacementThatPlacesAtBirth(t *testing.T) {
 	}
 }
 
-// With a run open and a unit that cannot be reached, or another profile, the adoption fails closed (the launcher ends the child).
+// With a run open and a unit that cannot be reached, the adoption fails closed (the launcher ends the child); another profile's
+// turn (one with no open run of its own) is not adopted and not refused.
 func TestAdoptFailsClosed(t *testing.T) {
 	g, w, _ := adoptGate(t)
 	w.start(t)
@@ -151,8 +152,8 @@ func TestAdoptFailsClosed(t *testing.T) {
 		t.Fatalf("an unreachable unit: held=%v err=%v", held, err)
 	}
 	withPlacement(t, &adopterPlace{unit: 9}, nil)
-	if _, err := g.Adopt("other", "c1", 123, "1.000001"); err == nil {
-		t.Fatal("another profile was adopted")
+	if held, err := g.Adopt("other", "c1", 123, "1.000001"); held || err != nil {
+		t.Fatalf("another profile: held=%v err=%v", held, err)
 	}
 }
 

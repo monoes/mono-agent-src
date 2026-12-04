@@ -48,7 +48,8 @@ func recordsVerdict(m Model, readAccess bool) bool {
 }
 
 // VerifierFor picks the model that verifies a task: a ready model other than the
-// executor's when the roster has one (a second opinion), else the executor's own, which
+// executor's when the roster has one (a second opinion, the one nearest the executor's
+// price by secondOpinion), else the executor's own, which
 // the result says, unless the operator's review set leaves that out too (an
 // error, never a model the set forbids). An unknown executor (a worker of an earlier turn) counts as the lead's.
 // Only a model that can take the verdict tool where the verifier runs (recordsVerdict, with
@@ -64,13 +65,17 @@ func VerifierFor(s *Staffer, executor Model, readAccess bool) (m Model, same boo
 	if executor.Runtime == "" {
 		executor = s.Lead
 	}
+	var others []Model
 	for _, c := range s.Roster {
 		if c.Stale || (c.Runtime == executor.Runtime && monomind.SameModel(c.Runtime, c.Model, executor.Model)) || !s.permits(all, verifierPurpose, c) || !recordsVerdict(c, readAccess) {
 			continue
 		}
 		if c.FullAccess || c.Read || c.ReadOnlySandbox {
-			return c, false, nil
+			others = append(others, c)
 		}
+	}
+	if c, ok := secondOpinion(s.Roster, others, executor); ok {
+		return c, false, nil
 	}
 	if !s.permits(all, verifierPurpose, executor) {
 		return Model{}, true, fmt.Errorf("no model the operator allows for the %s purpose can verify this task (the executor's %s is not one either); the task stays in review: ask the operator to change the set with `agent purposes`", verifierPurpose, executor.Key())
@@ -79,6 +84,41 @@ func VerifierFor(s *Staffer, executor Model, readAccess bool) (m Model, same boo
 		return Model{}, true, fmt.Errorf("%w: a verifier records it with a caller tool, and neither another ready model nor the executor's %s takes caller tools as a read-only verifier", errNoVerdictModel, executor.Key())
 	}
 	return executor, true, nil
+}
+
+// secondOpinion picks the model that checks the author's work from the candidates: the cheapest one priced at or above the
+// author's model (a peer, else the next stronger), else the priciest one below it. The price is the validation turn's cost, as
+// in costTier, read from the author's roster entry (the lead's own Model carries none); with no price known for the author the
+// first candidate is picked, in roster order. So a cheap worker's task is not checked on the lead's priciest model while a model
+// nearer the worker's is ready, and a strong model's work is not checked by the smallest one.
+func secondOpinion(roster, cands []Model, author Model) (Model, bool) {
+	if len(cands) == 0 {
+		return Model{}, false
+	}
+	price := author.CostUSD
+	for _, m := range roster {
+		if price == 0 && m.Runtime == author.Runtime && monomind.SameModel(m.Runtime, m.Model, author.Model) {
+			price = m.CostUSD
+		}
+	}
+	if price == 0 {
+		return cands[0], true
+	}
+	var up, down *Model
+	for i := range cands {
+		c := &cands[i]
+		if c.CostUSD >= price {
+			if up == nil || c.CostUSD < up.CostUSD {
+				up = c
+			}
+		} else if down == nil || c.CostUSD > down.CostUSD {
+			down = c
+		}
+	}
+	if up != nil {
+		return *up, true
+	}
+	return *down, true
 }
 
 // executorOf is who handed the task to review and the model it ran on, when this

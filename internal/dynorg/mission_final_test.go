@@ -201,7 +201,9 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	it, _ := taskByTitle(t, r, integrationTitle)
-	// the writer that produced a has a branch the lead has not merged
+	r.next(r.c) // the lead takes the integration check
+	// the writer that produced a has a branch the lead has not merged, recorded once the check began (a dependent
+	// that has not begun waits for the merge: #1824)
 	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
 	var wid string
 	for _, art := range d.Artifacts {
@@ -214,7 +216,6 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 	w.branch = "monoagent/turn1-w1"
 	r.c.mu.Unlock()
 	r.c.recordBranch(tbg, r.mc, w) // what the worker's hand-back records for an isolated writer
-	r.next(r.c)
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: r.sid, Task: it.ID}
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "checks pass"}, lead); err != nil {
 		t.Fatal(err)
@@ -264,12 +265,20 @@ func TestMissionRunToolsAreOfferedToAConfirmedLeadWithASession(t *testing.T) {
 		t.Errorf("no session yet: %q", got)
 	}
 	c, _, _ := missionConductor(t, st, "c1", true, nil)
-	if _, err := call(t, c, ToolMissionPlan, goodPlan()); err != nil {
+	res, err := call(t, c, ToolMissionPlan, goodPlan())
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := "mission_next,mission_assign,mission_report,mission_task_finish,mission_verify,mission_finish,mission_evaluate,mission_reevaluate,mission_session_spawn"
+	want := "mission_next,mission_assign,mission_report,mission_task_finish,mission_verify,mission_finish,mission_evaluate,mission_reevaluate"
 	if got := names(conf); got != want {
-		t.Errorf("confirmed with a session: %q", got)
+		t.Errorf("confirmed with a draft session: %q", got)
+	}
+	// sessions of their own start only once the operator approved the plan (#1827)
+	if _, err := st.ApproveSession(context.Background(), missionProfile, int64(res["session_id"].(float64)), operator); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(conf); got != want+",mission_session_spawn" {
+		t.Errorf("confirmed with a running session: %q", got)
 	}
 	if got := names(&MissionConfig{Store: st, ProfileID: missionProfile, ConversationID: "c1", Access: "coding"}); got != "" {
 		t.Errorf("unconfirmed: %q", got)

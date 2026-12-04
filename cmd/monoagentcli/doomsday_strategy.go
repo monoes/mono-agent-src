@@ -80,6 +80,7 @@ func startStrategyLoop(cfg *globalConfig, db *sql.DB) {
 // newStrategyLoop is the loop of startStrategyLoop, not yet started.
 func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 	w := doomsdayWiring(cfg, db)
+	logFinish := finishLogger(func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
 	return &doomsdaycli.StrategyLoop{
 		// With no run open a tick is this one read-only count: no build (so no pinned connection and no watch), no key, no log.
 		Active: doomsdaycli.OpenRunPrecheck(db, cfg.ProfileID, processRunActivity(cfg.ProfileID), func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }),
@@ -87,8 +88,36 @@ func newStrategyLoop(cfg *globalConfig, db *sql.DB) *doomsdaycli.StrategyLoop {
 			return w.StrategyHost(ctx, doomsdaycli.StrategyExtras{})
 		},
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
-		// The resource governor pumps its queue and reports on this loop; with no running run it does nothing.
-		AfterStep: processGovernor(cfg, db).Tick,
+		// The resource governor pumps its queue and reports on this loop; with no running run it does nothing. The finish
+		// driver checks a boss's finish request and takes a checked finish as far as it goes (#1816); with no request in the
+		// newest run it is one count.
+		AfterStep: func(ctx context.Context) {
+			processGovernor(cfg, db).Tick(ctx)
+			line, err := w.FinishEngine().DriveFinish(ctx)
+			if err != nil && ctx.Err() != nil {
+				return
+			}
+			logFinish(line, err)
+		},
+	}
+}
+
+// finishLogger is the log of the finish driver's result on every tick: a line as it comes, a fault once until it changes
+// or a tick goes through without one, as the loop logs a tick's fault (StrategyLoop.Run).
+func finishLogger(logf func(format string, args ...any)) func(line string, err error) {
+	var last string
+	return func(line string, err error) {
+		if err != nil {
+			if msg := err.Error(); msg != last {
+				logf("doomsday finish: %v", err)
+				last = msg
+			}
+			return
+		}
+		last = ""
+		if line != "" {
+			logf("doomsday finish: %s", line)
+		}
 	}
 }
 

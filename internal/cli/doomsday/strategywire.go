@@ -16,6 +16,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/policy"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/sstore"
 	"github.com/monoes/mono-agent/internal/doomsday/strategy/types"
+	"github.com/monoes/mono-agent/internal/missionpursuit"
 )
 
 // StrategyCriterion is one charter criterion as the judge sees it. Text is the charter's own words.
@@ -362,8 +363,9 @@ func (in hostInputs) Snapshot(ctx context.Context) (epoch.Snapshot, error) {
 		return epoch.Snapshot{}, err
 	}
 	snap := epoch.Snapshot{FinishParks: rounds}
+	evidence := h.runEvidence(ctx, run, rounds)
 	for _, c := range run.Criteria {
-		snap.Criteria = append(snap.Criteria, judge.CriterionInput{ID: c.ID, Text: c.Text, LastStatus: last[c.ID]})
+		snap.Criteria = append(snap.Criteria, judge.CriterionInput{ID: c.ID, Text: c.Text, LastStatus: last[c.ID], Evidence: evidence})
 	}
 	if h.d.Activity != nil {
 		open, oerr := h.store.OpenDirections(ctx, h.d.Profile, run.Generation)
@@ -382,10 +384,25 @@ func (in hostInputs) Snapshot(ctx context.Context) (epoch.Snapshot, error) {
 	return snap, nil
 }
 
-// finishRounds is how many times the FINISH ENGINE's own record shows a finish that did not go through: parked rounds and
-// refused begin attempts of the boss, counted from the audit chain (read-only; nothing is asked of the engine).
+// runEvidence is what the host itself recorded about the run, for the judge to score each criterion on (#1818): the finish rounds
+// that did not go through, and the work of the boss session and the sessions below it in counts. Fixed words and numbers only,
+// never agent text. A work count that does not read is left out: the judge then sees less, never a guess.
+func (h *StrategyHost) runEvidence(ctx context.Context, run StrategyRun, rounds int) string {
+	ev := fmt.Sprintf("finish rounds that did not go through (host record): %d", rounds)
+	if !run.HasBoss || h.d.DB == nil {
+		return ev
+	}
+	if f, err := missionpursuit.ReadWorkFacts(ctx, h.d.DB, h.d.Profile, run.Boss); err == nil {
+		ev += "; " + f.Line()
+	}
+	return ev
+}
+
+// finishRounds is how many times the FINISH ENGINE's own record shows a finish that did not go through: parked rounds,
+// refused begin attempts of the boss and failed checks of its finish, counted from the audit chain (read-only; nothing is
+// asked of the engine). A check the host could not run is not the boss's round and is not counted.
 func (h *StrategyHost) finishRounds(ctx context.Context, gen int64) (int, error) {
-	return h.ready().auditCount(ctx, gen, `kind IN ('finish.park', ?)`, KindFinishDenied)
+	return h.ready().auditCount(ctx, gen, `(kind IN ('finish.park', ?) OR (`+checkFailedSQL+`))`, KindFinishDenied)
 }
 
 func (h *StrategyHost) ready() readyCalc {

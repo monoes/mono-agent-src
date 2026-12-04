@@ -113,7 +113,9 @@ func TestThePursuitLoopWritesOnlyItsOwnStateAndTheQueue(t *testing.T) {
 	// S5a: the judge ledger is written by two functions only, before a judge call (at the cap) and after it (settled once)
 	mayExec := map[string]bool{"insertPursuitState": true, "updateGateState": true, "recordJudgeRound": true, "setPursuitWaiting": true, "EnqueueWithPursuit": true, "reserveJudgeCall": true, "settleJudgeCall": true,
 		"EnqueueWithAccept": true,
-		"refundWake":        true} // refundWake: gives back one wake-up of the mission's own state row when its turn never started (pursuit_wake_failed.go); writes mission_pursuit_state only
+		"refundWake":        true, // refundWake: gives back one wake-up of the mission's own state row when its turn never started (pursuit_wake_failed.go); writes mission_pursuit_state only
+		// syncPursuitWaitItem: the person item of a wait (#1833), dropped and made in coder_session_person_items only, by pursuit_person_item.go
+		"syncPursuitWaitItem": true}
 	denied := map[string]bool{"SaveSettings": true, "UpdateSettings": true, "SetBudget": true, "SaveCheckin": true, "Enqueue": true,
 		"EnqueueWithCheckin": true, "IssueSessionToken": true, "ChargeChild": true, "RevokeSessionTokens": true,
 		"Confirm": true, "Pause": true, "Resume": true, "Start": true, "Propose": true, "Set": true}
@@ -125,6 +127,9 @@ func TestThePursuitLoopWritesOnlyItsOwnStateAndTheQueue(t *testing.T) {
 				return
 			}
 			for _, m := range target.FindAllStringSubmatch(s, -1) {
+				if m[1] == "coder_session_person_items" && name == "pursuit_person_item.go" {
+					continue // the person item of a wait: no text, no state of the mission (#1833)
+				}
 				if m[1] != "mission_pursuit_state" && m[1] != "mission_pursuit_spend" && !strings.EqualFold(m[1], "set") {
 					bad = append(bad, name+": "+strings.TrimSpace(s))
 				}
@@ -334,10 +339,16 @@ func TestThePursuitFilesNameOnlyListedExportsOfThePackagesThatCarryWriters(t *te
 			"MaxBadReviewerRuns": true, "Hash": true, "Criterion": true, "NewHostChecks": true, "HostChecks": true, "BeginCheck": true,
 			// the goal checks' wake-ups (S7c2): the agent-readable summary the wake text is written from, the finish-park count, and the
 			// outcomes that are the person's (constants)
-			"GoalChecks": true, "CheckSummary": true, "CriterionSummary": true, "FinishParks": true, "OutcomeAccepted": true, "OutcomeRejected": true},
+			"GoalChecks": true, "CheckSummary": true, "CriterionSummary": true, "FinishParks": true, "OutcomeAccepted": true, "OutcomeRejected": true,
+			// a check the host could not complete is retried on the same project (a read of two closed enums)
+			"RetryableCheck": true,
+			// which waiting reasons are the person's to clear, for the person item of a wait (a pure read)
+			"NeedsOf": true, "NeedsYou": true,
+			// the host-recorded evidence the judge is given per criterion (#1818): counts and closed enums, reads only
+			"ReadWorkFacts": true, "CheckEvidence": true},
 		"strategy":  {"NewStore": true, "Store": true},
 		"policy":    {"Proposer": true, "Rank": true, "AcceptsNewWork": true},
-		"novelty":   {"New": true, "Key": true, "Corpus": true, "Match": true, "Hit": true},
+		"novelty":   {"New": true, "Key": true, "Corpus": true, "Match": true, "Hit": true, "ErrNoSource": true},
 		"judgecost": {"PerCallCapUSD": true, "With": true},
 	}
 	// the strategy store's methods are not selectors on the package: they are listed by name, with the one file each may be in

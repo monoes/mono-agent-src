@@ -15,11 +15,11 @@ func TestABossTurnGetsTheBossPromptAndALeadTheMissionPrompt(t *testing.T) {
 	r := newSteerRig(t, true)
 	ctx := context.Background()
 	lead := &dynorg.MissionConfig{Store: tasks.NewStore(r.db), ProfileID: "default", ConversationID: r.front.ID, Access: "coding", Confirmed: true}
-	if got, want := missionSystemPrompt(ctx, r.db, "default", r.front.ID, lead), dynorg.MissionPrompt(lead); got != want || want == "" {
+	if got, want := missionSystemPrompt(ctx, r.db, "default", r.front.ID, lead, nil), dynorg.MissionPrompt(lead, nil); got != want || want == "" {
 		t.Fatalf("a mission lead's prompt changed (empty %v)", want == "")
 	}
 	boss := &dynorg.MissionConfig{Store: tasks.NewStore(r.db), ProfileID: "default", ConversationID: r.bossCon.ID, Access: "coding", Confirmed: true}
-	p := missionSystemPrompt(ctx, r.db, "default", r.bossCon.ID, boss)
+	p := missionSystemPrompt(ctx, r.db, "default", r.bossCon.ID, boss, nil)
 	for _, must := range []string{bossRole, "session_boss_approve_plan", "session_boss_grant_budget", "session_boss_answer_ask",
 		"mission_session_spawn", "session_boss_strategy_propose", "session_boss_finish_begin", "the host wakes you"} {
 		if !strings.Contains(p, must) {
@@ -38,13 +38,13 @@ func TestABossTurnGetsTheBossPromptAndALeadTheMissionPrompt(t *testing.T) {
 	// once its run is no longer running
 	u := newSteerRig(t, false)
 	um := &dynorg.MissionConfig{Store: tasks.NewStore(u.db), ProfileID: "default", ConversationID: u.bossCon.ID, Access: "coding", Confirmed: true}
-	if got := missionSystemPrompt(ctx, u.db, "default", u.bossCon.ID, um); got != dynorg.MissionPrompt(um) {
+	if got := missionSystemPrompt(ctx, u.db, "default", u.bossCon.ID, um, nil); got != dynorg.MissionPrompt(um, nil) {
 		t.Error("an unstamped boss conversation got the boss prompt")
 	}
 	if _, err := r.db.Exec(`UPDATE doomsday_runs SET state = 'stop-requested' WHERE profile = 'default'`); err != nil {
 		t.Fatal(err)
 	}
-	if got := missionSystemPrompt(ctx, r.db, "default", r.bossCon.ID, boss); got != dynorg.MissionPrompt(boss) {
+	if got := missionSystemPrompt(ctx, r.db, "default", r.bossCon.ID, boss, nil); got != dynorg.MissionPrompt(boss, nil) {
 		t.Error("the boss of a stopped run got the boss prompt")
 	}
 }

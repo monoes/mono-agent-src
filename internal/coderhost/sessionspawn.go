@@ -191,8 +191,10 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 		onCreated:  func(conv string) error { return s.setIntentChild(intent, conv) },
 		beforeMessage: func(conv string) error {
 			var err error
+			// The task session carries the carve as its budget, so its plan is judged on what it may spend, and a session the
+			// boss of an open-ended run spawns is held to the tasks the charter lets the boss approve by itself.
 			made, err = ts.CreateSession(ctx, profile, tasks.SessionInput{Title: title, Goal: req.Goal, ConversationID: conv, ParentSessionID: sid, Kind: req.Kind,
-				MaxTasks: min(MaxSpawnedSessionTasks, se.MaxTasks)},
+				MaxTasks: s.spawnMaxTasks(ctx, profile, c.ConversationID, sid, se.MaxTasks), CarvedUSD: budget},
 				leadActor(c.ConversationID, sid, conv))
 			if errors.Is(err, tasks.ErrLimit) {
 				// The direction cap (mission_directions) is held by CreateSession, in the insert transaction.
@@ -259,4 +261,56 @@ func (s *Store) spawnRoom(c Caller) (Settings, error) {
 		return ps, fmt.Errorf("%w (%w): this session is at the working depth of its tree; run this work here with workers of this turn instead of a session of its own", ErrLimit, ErrAtWorkingDepth)
 	}
 	return ps, err
+}
+
+// retireFinishedSpawns stops the child coder sessions whose task session a lead spawned (session_spawn) has ended: done,
+// stopped, failed or archived. Every child that is not stopped counts against its master's max_children, so a finished
+// direction or research session would otherwise hold its slot for good. Only a session that is idle with nothing queued
+// and with no child of its own still live is stopped (StopIfIdle's own write decides it), so a turn that runs, a message
+// that waits or a sub-session below it keeps it; such a session is retired on a later pass.
+func (h *Host) retireFinishedSpawns() {
+	rows, err := h.Store.db.Query(`SELECT c.profile_id, c.conversation_id FROM coder_sessions c
+		WHERE c.role = 'child' AND c.state = ? AND c.turn_id = ''
+		AND EXISTS (SELECT 1 FROM task_sessions t WHERE t.profile_id = c.profile_id AND t.conversation_id = c.conversation_id AND COALESCE(t.parent_session_id, 0) <> 0)
+		AND NOT EXISTS (SELECT 1 FROM task_sessions t WHERE t.profile_id = c.profile_id AND t.conversation_id = c.conversation_id
+			AND t.archived_at = '' AND t.state IN (?, ?, ?))
+		AND NOT EXISTS (SELECT 1 FROM coder_sessions k WHERE k.profile_id = c.profile_id AND k.parent_conversation_id = c.conversation_id AND k.state <> ?)`,
+		string(StateIdle), string(tasks.SessionDraft), string(tasks.SessionRunning), string(tasks.SessionPaused), string(StateStopped))
+	if err != nil {
+		h.logf("coder host: finished sessions: %v", err)
+		return
+	}
+	var ended [][2]string
+	for rows.Next() {
+		var p [2]string
+		if err := rows.Scan(&p[0], &p[1]); err != nil {
+			rows.Close()
+			h.logf("coder host: finished sessions: %v", err)
+			return
+		}
+		ended = append(ended, p)
+	}
+	rows.Close()
+	for _, p := range ended {
+		h.retireIdle(p[0], p[1])
+	}
+}
+
+// spawnMaxTasks is the task cap of a session a lead spawns: at most MaxSpawnedSessionTasks and the lead's own. When the lead is
+// the boss of the profile's running open-ended run and its charter lets the boss approve plans by itself, it is also held to
+// the charter's per-ask task limit, so a plan the boss's child writes can be approved by the boss and cannot grow past it.
+func (s *Store) spawnMaxTasks(ctx context.Context, profile, conv string, sid int64, leadMax int) int {
+	n := min(MaxSpawnedSessionTasks, leadMax)
+	r := s.doomsdayFor(ctx, profile)
+	if r == nil || r.Enforcer == nil || r.Enforcer.Charters == nil {
+		return n
+	}
+	if boss, isBoss, err := s.bossOf(profile, conv); err != nil || !isBoss || boss != sid {
+		return n
+	}
+	act, ok, err := r.Enforcer.Charters.Active(ctx, profile)
+	if err != nil || !ok || act.Constraints.PlanApprove == nil || act.Constraints.PlanApprove.Tasks <= 0 {
+		return n
+	}
+	return min(n, act.Constraints.PlanApprove.Tasks)
 }

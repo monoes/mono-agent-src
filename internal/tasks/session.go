@@ -251,6 +251,9 @@ func (s *Store) CreateSession(ctx context.Context, profileID string, in SessionI
 	if !validAccess(level) {
 		return Session{}, invalid("unknown access level %q (use %s)", echo(level), strings.Join(AccessLevels, ", "))
 	}
+	if !finite(in.CarvedUSD) || in.CarvedUSD < 0 || in.CarvedUSD > MaxBudgetUSD {
+		return Session{}, invalid("the carved budget is an amount in dollars, 0 to %.0f", MaxBudgetUSD)
+	}
 	if !finite(in.BudgetUSD) || in.BudgetUSD < 0 || in.BudgetUSD > MaxBudgetUSD {
 		return Session{}, invalid("the budget is an amount in dollars, 0 to %.0f", MaxBudgetUSD)
 	}
@@ -323,6 +326,9 @@ func (s *Store) CreateSession(ctx context.Context, profileID string, in SessionI
 			}
 		}
 		budget := in.BudgetUSD
+		if in.CarvedUSD > 0 {
+			budget = in.CarvedUSD
+		}
 		var parent any
 		if in.ParentSessionID != 0 {
 			par, err := s.checkParent(ctx, x, profileID, in.ParentSessionID, actor)

@@ -68,6 +68,8 @@ If the host switch is off, a started pursuit does nothing and the lead's check-i
 | `goal-answer` | a goal check passed and the criteria that are yours wait for your answers (section 7) |
 | `verifier-pin` | the goal checker's model name equals the judge's or the lead's, or the lead's model is not known (section 7) |
 | `verifier-failing` | the goal checker could not be used by 3 checks in a row |
+| `checks-used` | the work is settled, the goal is not met and the goal checks are used up (2 since you last acted, or 6 since your last yes or no on a check); acting lets two more run, after 6 only you decide |
+| `park-rounds-used` | the latest goal check did not pass and the lead was already woken for 5 that did not pass |
 | `cannot-check` | the goal cannot be checked here: the project folder cannot be used, or the checker could not be built |
 | `meter-unreadable` | the judge ledger or turn journals could not be read; clears when they read again |
 | `limits` | the away limits are out of range |
@@ -75,7 +77,7 @@ If the host switch is off, a started pursuit does nothing and the lead's check-i
 
 The loop also stays quiet, with no waiting reason shown, once every task is done, verified or blocked and the lead has been woken once to close the mission; you close the mission yourself if it does not. Any task change earns one more such wake, archiving a task included. A mission whose only open tasks are blocked is never woken: it waits for you.
 
-Any waiting reason clears when you act (answer, start again, raise a limit). Right after the last allowed wake-up there may be a few seconds with no reason before `wakes` shows.
+Every reason that waits for you (all but `goal-check` and `meter-unreadable`; a blocked task has its own item) is also a person item, `pursuit_waiting`, in `task session person inbox` and the app's inbox, with the reason and the next step; a new reason is a new item, so the app tells you again. Any waiting reason clears when you act (answer, start again, raise a limit). Right after the last allowed wake-up there may be a few seconds with no reason before `wakes` shows.
 
 ## 3. What it can cost (worst case, defaults: X = $2, judge asked to stay under $0.50)
 

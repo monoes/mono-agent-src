@@ -32,3 +32,15 @@ func (s *Server) listedTools() []tool {
 	}
 	return out
 }
+
+// BossToolNames are the names of the boss tools a boss's turn is served (the session_boss_* tools), for the test that holds
+// the boss's prompt to tools its turn really has.
+func BossToolNames() []string {
+	var out []string
+	for _, t := range allTools() {
+		if isBossTool(t.name) {
+			out = append(out, t.name)
+		}
+	}
+	return out
+}

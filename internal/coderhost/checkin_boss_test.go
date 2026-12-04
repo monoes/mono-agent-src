@@ -140,7 +140,7 @@ func TestTheBossIsWokenWhenARequestWaitsForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := r.wake(t, t0.Add(2*time.Minute))
-	want := fmt.Sprintf("the plan of session #%d waits for your approval (session_boss_approve_plan)", dir.ID)
+	want := fmt.Sprintf("the plan of session #%d waits for your approval (read it with session_boss_pending, then session_boss_approve_plan)", dir.ID)
 	if c.ID == 0 || !strings.Contains(c.Message, "Boss wake-up ("+want+")") {
 		t.Fatalf("plan wake = %+v", c)
 	}
@@ -159,7 +159,7 @@ func TestTheBossIsWokenWhenARequestWaitsForIt(t *testing.T) {
 	}
 	ask, _ := res.LastInsertId()
 	c = r.wake(t, t0.Add(5*time.Minute))
-	for _, w := range []string{fmt.Sprintf("budget request #%d waits for you (session_boss_grant_budget)", req), fmt.Sprintf("ask #%d waits for your answer (session_boss_answer_ask)", ask)} {
+	for _, w := range []string{fmt.Sprintf("budget request #%d waits for you (read it with session_boss_pending, then session_boss_grant_budget)", req), fmt.Sprintf("ask #%d waits for your answer (session_boss_answer_ask)", ask)} {
 		if c.ID == 0 || !strings.Contains(c.Message, w) {
 			t.Fatalf("request wake lacks %q: %+v", w, c)
 		}

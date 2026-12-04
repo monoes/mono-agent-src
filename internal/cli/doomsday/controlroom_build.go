@@ -81,6 +81,7 @@ func BuildOverview(v store.View, now int64) Overview {
 	if v.Chain.Verified { // a consistent chain, anchored or not: the badge says which
 		o.Tree, o.Spend = buildTree(v.Members), buildSpend(v)
 	}
+	o.NeedsAttention = needsAttention(o)
 	return o
 }
 

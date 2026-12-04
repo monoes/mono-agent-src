@@ -87,6 +87,23 @@ func (h *Harness) Dossiers(ctx context.Context) ([]Dossier, error) {
 	return out, nil
 }
 
+// WaitingRubrics is the ids of the rubric criteria of the current round that wait for the person's decision, in charter
+// order; none unless the finish is verifying. It reads the facts only.
+func (f Facts) WaitingRubrics() []string {
+	if f.State != StateVerifying {
+		return nil
+	}
+	var out []string
+	for _, c := range f.Charter.Criteria {
+		if c.Rubric {
+			if a, r := f.decisionsFor(c); !a && !r {
+				out = append(out, c.ID)
+			}
+		}
+	}
+	return out
+}
+
 // Decide records the person's decision on one rubric. dossierHash must be the hash (or an 8-or-more hex prefix of it) of
 // the dossier as it is NOW: a decision made on a dossier that has changed is refused. The subject is re-digested before
 // the row is written; a changed subject parks the finish instead. A second decision for the same rubric is refused. A

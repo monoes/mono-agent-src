@@ -217,6 +217,28 @@ func (m *missionFact) open() bool {
 	return m != nil && !m.Pursuing && m.State == string(tasks.SessionRunning) && m.Open > 0
 }
 
+// movedSince says whether the mission moved forward since the look was: more tasks done, verified, or handed back to
+// review (done and review together, so a task closing from review is no step back). A first look (was nil) is not.
+func (m *missionFact) movedSince(was *missionFact) bool {
+	if m == nil || was == nil {
+		return false
+	}
+	return m.Done > was.Done || m.Verified > was.Verified || m.Done+m.Review > was.Done+was.Review
+}
+
+// lastTurnCompleted says whether the session's newest turn completed (not failed, interrupted or cancelled).
+func (h *Host) lastTurnCompleted(m Session) bool {
+	_, status := h.Store.LastTurn(m.ProfileID, m.ConversationID)
+	return status == "completed"
+}
+
+// turnFits says whether the budget lets the session's next turn start: a turn it would refuse (or a budget that does
+// not read) is not queued early.
+func (h *Host) turnFits(m Session) bool {
+	_, _, err := h.Store.TurnCap(m.ProfileID, m.ConversationID)
+	return err == nil
+}
+
 // leadWithOpenWork is the rule that lets a session without children be checked in on: its
 // conversation is bound to a RUNNING task session (not draft, not paused) that has open work. A draft
 // session waits for the person's plan approval and a paused one for the person to resume it; neither is

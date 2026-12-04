@@ -59,6 +59,14 @@ type personItemView struct {
 	TaskTitle    string              `json:"taskTitle,omitempty"`
 	BlockedWhy   string              `json:"blockedWhy,omitempty"`
 	DropProposal *tasks.DropProposal `json:"dropProposal,omitempty"`
+	// A pursuit_waiting item (session_person_pursuit.go): why the mission's pursuit waits for the person and what they can do,
+	// host-written; CheckID is the goal check whose criteria wait for their answers (goal-answer only). NextAction is Next as an
+	// id (missionpursuit.NextAction): Next names terminal commands, the app words the id itself.
+	Waiting    string `json:"waiting,omitempty"`
+	WaitingWhy string `json:"waitingWhy,omitempty"`
+	Next       string `json:"next,omitempty"`
+	NextAction string `json:"nextAction,omitempty"`
+	CheckID    int64  `json:"checkId,omitempty"`
 }
 
 // personTaskView is one task of the plan; long notes and acceptance are cut for the card.
@@ -139,6 +147,8 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 						fillAskView(&v, cs, p.ID, it)
 					case coderhost.ItemBlockedTask:
 						fillBlockedView(ctx, &v, store, db.DB, p.ID, it, actor)
+					case coderhost.ItemPursuitWaiting:
+						fillPursuitWaitView(ctx, &v, db.DB, p.ID, it)
 					}
 					views = append(views, v)
 				}
@@ -156,6 +166,14 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 					}
 					if v.Kind == coderhost.ItemBlockedTask {
 						writeBlockedLine(w, v)
+						continue
+					}
+					if v.Kind == coderhost.ItemPursuitWaiting {
+						writePursuitWaitLine(w, v)
+						continue
+					}
+					if v.Kind == coderhost.ItemFinishDecide {
+						fmt.Fprintf(w, "%s  item %d  the host's check did not settle the boss's finish: `doomsday finish --begin` finishes the run, or it goes on\n", v.Kind, v.ID)
 						continue
 					}
 					if v.SessionID == 0 {

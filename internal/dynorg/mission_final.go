@@ -61,15 +61,22 @@ func missionRunTools() []monomind.ToolSpec {
 // MissionRunToolSpecs are the lead's execution tools of a mission: mission_next,
 // mission_assign, mission_report, mission_verify, mission_finish and mission_session_spawn. They are offered only
 // to a lead whose mission the user confirmed and whose conversation already has a session
-// (the plan is written, so there is something to run).
+// (the plan is written, so there is something to run). mission_session_spawn is offered only once
+// the operator approved the plan (state running): the host refuses it before, and research before
+// the approval is the lead's own read-only workers (#1827).
 func MissionRunToolSpecs(ctx context.Context, m *MissionConfig) []monomind.ToolSpec {
 	if !m.Planning() {
 		return nil
 	}
-	if se, err := m.latest(ctx); err != nil || se == nil {
+	se, err := m.latest(ctx)
+	if err != nil || se == nil {
 		return nil
 	}
-	return append(append(append(missionExecToolSpecs(), missionTaskFinishSpec()), missionRunToolSpecs()...), missionSessionSpawnSpec())
+	specs := append(append(missionExecToolSpecs(), missionTaskFinishSpec()), missionRunToolSpecs()...)
+	if se.State == tasks.SessionRunning && !se.Archived {
+		specs = append(specs, missionSessionSpawnSpec())
+	}
+	return specs
 }
 
 // Unfinished is a task that stops the mission from closing.

@@ -151,6 +151,13 @@ func reviewerUnusable(reason string) bool {
 	return false
 }
 
+// RetryableCheck says whether a finished check did not measure the project for a reason of the host's, not of the work: it was
+// abandoned (cancelled, ended by a restart) or blocked because the reviewer could not be used. The same project may then be checked
+// again after a wait; a check the reviewer blocked on its verdict, or one that failed, needs a changed project.
+func RetryableCheck(outcome, reason string) bool {
+	return outcome == "abandoned" || outcome == "blocked" && reviewerUnusable(reason)
+}
+
 // CheckStatus is the goal-check line of `pursuit status`: the same readers the host's gate and check step use, so what the
 // status shows is what the limits count.
 type CheckStatus struct {

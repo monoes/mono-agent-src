@@ -215,18 +215,16 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	})
 	cond.AddVeterans(journal.veterans())
 	cond.ReserveWorkerIDs(storedIDs) // every stored id, not only the latest ones a turn loads
-	opts.Tools = dynorg.ToolSpecs(settings.appAccess())
+	// The mission prompt is built from the same tool list, so it names only tools this turn has (#1827).
+	opts.Tools = dynorg.LeadToolSpecs(ctx, settings.appAccess(), cond.Mission(), cond.Isolated())
 	opts.OnToolCall = cond.Handle
 	opts.ToolTimeout = dynorg.ToolTimeout
+	opts.Env = dynorg.LeadToolEnv(opts.Env)
 	// The profile context is already in the lead's prompt (coderLeadSystemPrompt).
 	opts.SystemPrompt += dynorg.LeadPrompt(limits, settings.appAccess()) + dynorg.LeadExtras(settings.OrgRouter)
-	opts.Tools = append(opts.Tools, dynorg.MissionPlanToolSpecs(cond.Mission())...)
-	opts.Tools = append(opts.Tools, dynorg.MissionRunToolSpecs(ctx, cond.Mission())...)
-	opts.SystemPrompt += missionSystemPrompt(ctx, db.DB, cfg.ProfileID(), journal.conversationID, cond.Mission())
-	opts.Tools = append(opts.Tools, dynorg.UIToolSpecs()...)
+	opts.SystemPrompt += missionSystemPrompt(ctx, db.DB, cfg.ProfileID(), journal.conversationID, cond.Mission(), opts.Tools)
 	opts.SystemPrompt += a2ui.PromptSnippet()
 	if cond.Isolated() {
-		opts.Tools = append(opts.Tools, dynorg.MergeToolSpec())
 		opts.SystemPrompt += dynorg.IsolatedLeadPrompt
 	}
 	// `chat turn stop --agent` reaches this turn's workers through its

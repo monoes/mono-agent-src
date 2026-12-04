@@ -143,6 +143,8 @@ type SpawnRequest struct {
 	// verify makes the worker the verifier of TaskID (a task in Review): bound to verify
 	// that task and nothing else; set by mission_verify, never by the lead's JSON.
 	verify bool
+	// child: the task runs in a coder session of its own (mission_child.go), not in a worker of this turn.
+	child bool
 }
 
 // Skill is one skill given to a worker: its name and the text put in its

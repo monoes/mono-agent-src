@@ -124,7 +124,7 @@ func TestDynamicOrgTurnSpawnsAndJournalsWorkers(t *testing.T) {
 			workerLine = l
 		}
 	}
-	for _, want := range []string{"--access full", "--tools stdio", "--tools-file", "--tool-timeout 130s"} {
+	for _, want := range []string{"--access full", "--tools stdio", "--tools-file", "--tool-timeout 930s"} {
 		if !strings.Contains(leadLine, want) {
 			t.Errorf("lead argv lacks %q: %s", want, leadLine)
 		}

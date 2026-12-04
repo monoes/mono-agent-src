@@ -139,6 +139,59 @@ func TestABlockedTaskOfAPausedMissionIsNotListed(t *testing.T) {
 	}
 }
 
+// #1862: a task blocked again after the person unblocked it (the start limit of #1825) gets a new item, with a new id, so
+// the app tells the person again; a pass with no new block keeps the item as it is.
+func TestATaskBlockedAgainRaisesANewItem(t *testing.T) {
+	_, _, st := newHost(t)
+	family(t, st, 1)
+	se, ts := missionOfMaster(t, st, true)
+	plan, err := ts.PlanOfSession(context.Background(), "p", se.ID, opActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := plan.Tasks[0].ID
+	block := func(at string) {
+		t.Helper()
+		if _, err := st.db.Exec(`UPDATE tasks SET status = 'review', blocked = 1 WHERE id = ?`, a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO task_events (task_id, at, actor, kind, from_status, to_status, note) VALUES (?, ?, 'host', 'blocked', 'review', 'review', '')`, a, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := func(look string) PersonItem {
+		t.Helper()
+		if err := st.RaiseBlockedTaskItems(); err != nil {
+			t.Fatal(err)
+		}
+		items, err := st.OpenPersonItems("p")
+		if err != nil || len(items) != 1 || items[0].Kind != ItemBlockedTask || items[0].RefID != a {
+			t.Fatalf("%s: items = %+v %v", look, items, err)
+		}
+		return items[0]
+	}
+	block("2026-12-01T10:00:00Z")
+	first := item("first block")
+	if again := item("a second pass"); again.ID != first.ID || again.CreatedAt != first.CreatedAt {
+		t.Fatalf("a pass with no new block replaced the item: %+v then %+v", first, again)
+	}
+	if _, err := st.db.Exec(`UPDATE tasks SET blocked = 0 WHERE id = ?`, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RaiseBlockedTaskItems(); err != nil {
+		t.Fatal(err)
+	}
+	block("2026-12-01T11:00:00Z")
+	second := item("blocked again")
+	if second.ID == first.ID || second.CreatedAt != "2026-12-01T11:00:00Z" {
+		t.Fatalf("the task blocked again kept its old item: %+v then %+v", first, second)
+	}
+	var rows int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM coder_session_person_items WHERE kind = ?`, ItemBlockedTask).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("stored items = %d %v", rows, err)
+	}
+}
+
 func tasksInput(title string, deps ...int64) tasks.SessionTaskInput {
 	return tasks.SessionTaskInput{Title: title, Acceptance: "it works", DependsOn: deps}
 }

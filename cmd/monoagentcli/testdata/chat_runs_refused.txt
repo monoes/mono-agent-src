@@ -169,6 +169,7 @@ coder host pursuit judge set
 coder host pursuit off
 coder host pursuit on
 coder host pursuit status
+coder host restart
 coder host run
 coder host status
 coder host stop

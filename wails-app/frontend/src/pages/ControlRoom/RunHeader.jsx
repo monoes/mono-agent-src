@@ -17,7 +17,8 @@ export function IntegrityBadge({ integrity }) {
   )
 }
 
-export default function RunHeader({ run, integrity }) {
+// finishing: the run ended into a finish that is not done; it reads as such, never as merely ended (#1835).
+export default function RunHeader({ run, integrity, finishing = false }) {
   const { t } = useTranslation()
   if (!run) return (
     <div className="cr-header"><IntegrityBadge integrity={integrity} /></div>
@@ -25,8 +26,8 @@ export default function RunHeader({ run, integrity }) {
   const state = clip(run.state, 32)
   return (
     <div className="cr-header" data-testid="cr-run-header">
-      <span className={`cr-badge cr-state-${run.stopping ? 'stopping' : run.active ? 'running' : 'ended'}`} data-testid="cr-run-state">
-        {run.stopping && run.active ? t('controlRoom.run.stopping') : run.active ? t('controlRoom.run.active') : t('controlRoom.run.ended')}
+      <span className={`cr-badge cr-state-${run.stopping ? 'stopping' : run.active ? 'running' : finishing ? 'stopping' : 'ended'}`} data-testid="cr-run-state">
+        {run.stopping && run.active ? t('controlRoom.run.stopping') : run.active ? t('controlRoom.run.active') : finishing ? t('controlRoom.run.finishing') : t('controlRoom.run.ended')}
         <span className="cr-mono"> ({state})</span>
       </span>
       <span className="cr-meta">{t('controlRoom.run.generation', { n: num(run.generation) })}</span>

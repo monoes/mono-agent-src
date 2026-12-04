@@ -13,8 +13,9 @@ import (
 // a turn another process runs is not counted. A send that would start one more
 // stays pending, in order, and goes ahead when a sibling's turn ends. It holds
 // every send to a child, whoever queued it: the cap bounds what runs, not who
-// asked. A held send can expire like any other (15 minutes for a master's, 6
-// hours for the rest) and then fails with the expiry reason. When the count or
+// asked. A held send is waiting for a slot, not abandoned: a master's is not
+// dropped after 15 minutes while the cap holds it (busyChats), and every send
+// still fails with the expiry reason after 6 hours. When the count or
 // the master's settings cannot be read the cap holds (fail closed): the send is
 // tried again on the next pass.
 

@@ -13,8 +13,9 @@ import (
 // finishBeginner adapts the engine's report to the ops package's result.
 type finishBeginner struct{ e *FinishEngine }
 
+// FinishBegin is the boss's finish.begin: a request the host checks before the run stops (BossFinishRequest, #1816).
 func (f finishBeginner) FinishBegin(ctx context.Context) (ops.FinishBeginResult, error) {
-	b, err := f.e.FinishBegin(ctx)
+	b, err := f.e.BossFinishRequest(ctx)
 	if err != nil {
 		return ops.FinishBeginResult{}, err
 	}

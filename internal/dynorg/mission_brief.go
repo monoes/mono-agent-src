@@ -20,7 +20,10 @@ const (
 // it will be judged, what the tasks it depends on found, and how to hand it back. The goal,
 // notes, acceptance and earlier results are text other agents wrote: each sits in a fence
 // (mission_fence.go) and is data to read, not instructions that outrank this brief.
-func buildTaskBrief(se tasks.Session, t tasks.Task, deps []tasks.SessionTaskDetail, name, extra string) string {
+//
+// isolated says the worker gets a worktree of its own (isolated writers): the host then commits its changes and
+// attaches the commit as the task's evidence, and the worker does not finish the task itself.
+func buildTaskBrief(se tasks.Session, t tasks.Task, deps []tasks.SessionTaskDetail, name, extra string, isolated bool) string {
 	f := newFence()
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are doing task #%d of the mission %q (session #%d).\n\n", t.ID, boundText(oneLine(se.Title), 200), se.ID)
@@ -37,7 +40,14 @@ func buildTaskBrief(se tasks.Session, t tasks.Task, deps []tasks.SessionTaskDeta
 	}
 	b.WriteString("## How it will be judged\n\n" + f.wrap(boundText(strings.TrimSpace(t.Acceptance), maxBriefAccept)) + "\n")
 	b.WriteString("A different agent checks your work against exactly this. Meet each criterion, and say in your report how you checked it " +
-		"(the command you ran and its result, the test name, the file). A code task needs evidence: a commit you made for this task (a new one, not a merge), a diff, or test output.\n\n")
+		"(the command you ran and its result, the test name, the file). ")
+	if isolated {
+		b.WriteString("A code task needs evidence: in a git repository, a commit made for this task (not a merge) that changes at least one file it declares. " +
+			"Your changes are committed on your branch and that commit is attached for you when your run ends.\n\n")
+	} else {
+		b.WriteString("A code task needs evidence: in a git repository, a commit you made for this task (a new one, not a merge) that changes at least one file it declares, " +
+			"attached by its full object id; outside a git repository a diff or test output also counts.\n\n")
+	}
 	if len(deps) > 0 {
 		b.WriteString("## What the tasks you depend on produced\n\n")
 		for _, d := range deps {
@@ -49,6 +59,16 @@ func buildTaskBrief(se tasks.Session, t tasks.Task, deps []tasks.SessionTaskDeta
 		fmt.Fprintf(&b, "You are doing this task yourself. When you are done, call the tool `%s` with task_id %d, your result (what you did and how you checked it) and the evidence "+
 			"(a commit by its full object id, `git rev-parse HEAD`, never an abbreviation; a diff, test output or a file). Your shell cannot finish a task: do not run `monoagentcli task finish`. "+
 			"If you cannot go on, call it with a question instead of a result. Do not touch any other task.\n", ToolMissionTaskFinish, t.ID)
+		if e := strings.TrimSpace(extra); e != "" {
+			b.WriteString("\n## From the lead\n\n" + boundText(e, maxBriefNotes) + "\n")
+		}
+		return b.String()
+	}
+	if isolated {
+		fmt.Fprintf(&b, "Your report is attached to the task and the task goes to review with it when your run ends; write it as your last message. "+
+			"Do not finish the task yourself. You act as %s on this one task: you may run `monoagentcli task comment %d --as %s TEXT` for progress. "+
+			"That binding is a convention your environment carries, not a sandbox: it is not permission to touch any other task, the personal board or another session, and you must not.\n",
+			name, t.ID, name)
 		if e := strings.TrimSpace(extra); e != "" {
 			b.WriteString("\n## From the lead\n\n" + boundText(e, maxBriefNotes) + "\n")
 		}

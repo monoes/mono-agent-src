@@ -115,11 +115,12 @@ func (p policyRun) Running(ctx context.Context, profile string, gen int64) (bool
 }
 
 // SimilarFunc looks memory and knowledge up for text close to the normalised title. It is supplied by the host's
-// embedder; nil means the corpus is unreachable (the novelty gate then accepts at most one unchecked proposal per epoch).
+// embedder; nil means no source is set up (the novelty gate then accepts at most types.MaxUncheckedNoSource unchecked
+// proposals per epoch; a source that is set up and fails gets types.MaxUncheckedPerEpoch).
 type SimilarFunc func(ctx context.Context, normalised string) ([]novelty.Hit, error)
 
 // ErrCorpusUnreachable is the answer of a corpus with no similarity source.
-var ErrCorpusUnreachable = errors.New("strategy: memory and knowledge are not reachable")
+var ErrCorpusUnreachable = fmt.Errorf("strategy: memory and knowledge are not reachable: %w", novelty.ErrNoSource)
 
 // ledgerCorpus is novelty.Corpus over the strategy store.
 type ledgerCorpus struct {

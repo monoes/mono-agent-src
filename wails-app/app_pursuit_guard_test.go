@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -118,7 +119,9 @@ func beginViolations(f srcFile) []string {
 	add := func(pos token.Pos, why string) { out = append(out, f.fset.Position(pos).String()+": "+why) }
 	literalGroups(f, func(g []string, pos token.Pos, in string) {
 		if has(g, "pursuit", "goal") {
-			if has(g, "confirm", "start", "set", "propose", "lock") {
+			// the one reviewed write that is no begin: the judge pick of the readiness checklist (#1836), after the native dialog
+			judgeSet := in == "PursuitSetJudge" && strings.Join(g, " ") == "coder host pursuit judge set"
+			if has(g, "confirm", "start", "set", "propose", "lock") && !judgeSet {
 				add(pos, "a goal or pursuit verb that writes (confirm/start/set/propose)")
 			}
 			if has(g, "begin") && in != "pursuitBeginArgv" {
@@ -227,13 +230,23 @@ func other() { _ = []string{"task", "session", "pursuit", "begin", "5"} }`)))) =
 func other() { _ = []string{"task", "session", "goal", "confirm", "5"} }`)))) == 0 {
 		t.Error("the scan does not see a goal confirm")
 	}
+	if len(beginViolations(parseSource(t, "mutant.go", []byte(`package main
+func other() { _ = []string{"coder", "host", "pursuit", "judge", "set", "x"} }`)))) == 0 {
+		t.Error("the judge pick is let through outside PursuitSetJudge")
+	}
+	if len(beginViolations(parseSource(t, "mutant.go", []byte(`package main
+func (a *App) PursuitSetJudge() { _ = []string{"task", "session", "pursuit", "set", "5"} }`)))) == 0 {
+		t.Error("PursuitSetJudge may build another pursuit write")
+	}
 }
 
 // The pursuit verbs the app may run are an allow-list: preview (the start file) and the reads and the person's pause and resume.
 func TestPursuitReadBindingsUseAnAllowList(t *testing.T) {
 	allowed := map[string]bool{"task": true, "session": true, "pursuit": true, "preview": true, "status": true, "list": true, "pause": true, "resume": true, "show": true, "begin": true,
 		// the read of what is missing, and the host switch's read-only status (`coder host pursuit status`; its writes are not bound here)
-		"readiness": true, "coder": true, "host": true}
+		"readiness": true, "coder": true, "host": true,
+		// the readiness checklist's judge fix (#1836): `coder host pursuit judge set PIN`, after the person's native confirmation
+		"judge": true, "set": true}
 	check := func(f srcFile) (bad []string) {
 		literalGroups(f, func(g []string, pos token.Pos, in string) {
 			if !has(g, "pursuit") {
@@ -259,9 +272,42 @@ func other() { _ = []string{"task", "session", "pursuit", "stop", "5"} }`)))) ==
 }
 
 // The pursuit dialog goes through the one seam (askNativeTitled -> confirmNative -> showDialog): the pursuit files name neither
-// the Wails dialog nor showDialog nor the real confirm, and only the start function asks.
+// the Wails dialog nor showDialog nor the real confirm, and only the start function asks directly. The other asks of the pursuit
+// files go through personConfirm (which calls askNativeTitled): only the four fixes call it, once each, with their own title and
+// before any verb runs (personConfirmViolations).
 func TestPursuitDialogGoesThroughTheSharedSeam(t *testing.T) {
 	fs := nonTestSources(t)
+	var pursuit []srcFile
+	for _, f := range fs {
+		if strings.HasPrefix(filepath.Base(f.path), "app_pursuit_") {
+			pursuit = append(pursuit, f)
+		}
+	}
+	for _, v := range personConfirmViolations(pursuit) {
+		t.Error(v)
+	}
+	mutant := func(src string) []string {
+		return personConfirmViolations([]srcFile{parseSource(t, "app_pursuit_mutant.go", []byte("package main\n"+src))})
+	}
+	fixes := `func (a *App) PursuitResume() string { if bad := personConfirm(a, resumeDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) PursuitSetJudge() string { if bad := personConfirm(a, judgeDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) CoderHostRestart() string { if bad := personConfirm(a, hostRestartDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+func (a *App) SetLeadSpendLimit() string { if bad := personConfirm(a, leadCapDialogTitle, ""); bad != "" { return bad }; return a.jsonResult("x") }
+`
+	if v := mutant(fixes); len(v) != 0 {
+		t.Fatalf("the scan refuses the reviewed shape: %v", v)
+	}
+	for what, src := range map[string]string{
+		"another function asks":       fixes + `func (a *App) PursuitPause() string { _ = personConfirm(a, resumeDialogTitle, ""); return "" }`,
+		"a verb runs before the ask":  strings.Replace(fixes, `{ if bad := personConfirm(a, resumeDialogTitle`, `{ a.jsonResult("y"); if bad := personConfirm(a, resumeDialogTitle`, 1),
+		"another dialog's title":      strings.Replace(fixes, "personConfirm(a, leadCapDialogTitle", "personConfirm(a, authorityDialogTitle", 1),
+		"a fix that does not ask":     strings.Replace(fixes, `if bad := personConfirm(a, hostRestartDialogTitle, ""); bad != "" { return bad }; `, "", 1),
+		"personConfirm used as value": fixes + `var ask = personConfirm`,
+	} {
+		if len(mutant(src)) == 0 {
+			t.Errorf("the scan does not see %s", what)
+		}
+	}
 	for _, f := range fs {
 		base := filepath.Base(f.path)
 		ast.Inspect(f.file, func(n ast.Node) bool {
@@ -289,8 +335,61 @@ func TestPursuitDialogGoesThroughTheSharedSeam(t *testing.T) {
 	}
 }
 
+// personConfirmViolations are the places in the pursuit files fs where personConfirm is called other than once by each of the four
+// fixes (PursuitResume, PursuitSetJudge, CoderHostRestart, SetLeadSpendLimit) with its own dialog title before its first
+// jsonResult, or used as a value.
+func personConfirmViolations(fs []srcFile) []string {
+	titles := map[string]string{"PursuitResume": "resumeDialogTitle", "PursuitSetJudge": "judgeDialogTitle",
+		"CoderHostRestart": "hostRestartDialogTitle", "SetLeadSpendLimit": "leadCapDialogTitle"}
+	var out []string
+	seen := map[string]int{}
+	for _, f := range fs {
+		calls, uses := callsOf(f.file, "personConfirm")
+		if uses != len(calls) {
+			out = append(out, f.path+": personConfirm used as a value")
+		}
+		for _, d := range f.file.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			cs, _ := callsOf(fd, "personConfirm")
+			if len(cs) == 0 {
+				continue
+			}
+			want, fix := titles[fd.Name.Name]
+			if !fix {
+				out = append(out, f.fset.Position(cs[0]).String()+": "+fd.Name.Name+" asks through personConfirm")
+				continue
+			}
+			seen[fd.Name.Name] += len(cs)
+			var call *ast.CallExpr
+			ast.Inspect(fd, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok && c.Pos() == cs[0] {
+					call = c
+				}
+				return call == nil
+			})
+			if len(call.Args) < 2 || !mentions(call.Args[1], want) {
+				out = append(out, f.fset.Position(cs[0]).String()+": "+fd.Name.Name+" must ask with "+want)
+			}
+			if verbs, _ := callsOf(fd, "jsonResult"); len(verbs) > 0 && verbs[0] < cs[0] {
+				out = append(out, f.fset.Position(verbs[0]).String()+": "+fd.Name.Name+" runs a verb before it asks")
+			}
+		}
+	}
+	for name := range titles {
+		if seen[name] != 1 {
+			out = append(out, fmt.Sprintf("%s calls personConfirm %d times, want once", name, seen[name]))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Both bindings are for the page only: no Go code of the app calls them, none names them as a string (reflection), and the
-// App has no other Pursuit binding than these (a new one must come with its own guard).
+// App has no other Pursuit binding than these (a new one must come with its own guard). PursuitResume and PursuitSetJudge
+// (#1831, #1836) are guarded by TestPursuitFixesAskThePersonThenRunTheirVerbs and TestPursuitFixesRunNothingWhenDeclinedOrRefused.
 func TestPursuitBindingsAreFrontendOnly(t *testing.T) {
 	for _, f := range nonTestSources(t) {
 		ast.Inspect(f.file, func(n ast.Node) bool {
@@ -313,7 +412,7 @@ func TestPursuitBindingsAreFrontendOnly(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	if strings.Join(got, ",") != "PursuitHostStatus,PursuitPause,PursuitReadiness,PursuitStart,PursuitStartPreview" {
+	if strings.Join(got, ",") != "PursuitHostStatus,PursuitPause,PursuitReadiness,PursuitResume,PursuitSetJudge,PursuitStart,PursuitStartPreview" {
 		t.Fatalf("Pursuit bindings: %v", got)
 	}
 }

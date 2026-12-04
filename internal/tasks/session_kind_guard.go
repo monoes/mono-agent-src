@@ -36,6 +36,13 @@ func IsMissionSession(se Session) bool {
 	return se.Kind == SessionKindMission || (se.Kind == SessionKindBoard && se.CreatedBy == MissionPlannerName)
 }
 
+// IsLeadSession says whether a session is one a chat leads: a mission session (IsMissionSession) or a direction, research or
+// task session a lead spawned for the chat. It is coderhost.LeadSessionSQL in Go: the chat's lead plans into it, works it and
+// is charged for its own turns against it.
+func IsLeadSession(se Session) bool {
+	return IsMissionSession(se) || se.Kind == SessionKindDirection || se.Kind == SessionKindResearch || se.Kind == SessionKindTask
+}
+
 // dedupeFits says whether an agent's client id may answer with the session it names: that session is
 // in the agent's own subtree (when it works in a session) and was started as this call asks, below the
 // same parent and of the same kind. Anything else is a key another caller used. The mission planner is

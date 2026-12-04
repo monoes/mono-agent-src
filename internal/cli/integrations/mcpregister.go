@@ -181,6 +181,18 @@ func AgentsMCPRegistration() (found, registered bool, where string) {
 	return found, found && registered, strings.Join(parts, "; ")
 }
 
+// MCPRegisteredFor says whether the coding-agent runtime runtimeID has monoagent's MCP server in its own settings
+// (registered), and whether that could be told at all (known: the runtime is one doctor registers with, and it is
+// installed). A registration made for one project only is not seen here.
+func MCPRegisteredFor(runtimeID string) (registered, known bool) {
+	for _, st := range mcpRuntimeStates() {
+		if st.ID == runtimeID && st.Installed && st.Err == nil {
+			return st.Registered, true
+		}
+	}
+	return false, false
+}
+
 // RegisterAgentsMCP registers (or re-registers) the MCP server with every
 // installed runtime whose registration is missing or outdated. A runtime
 // that is not installed is never touched.

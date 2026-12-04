@@ -354,6 +354,15 @@ describe('the chat of the start and the boss\'s first turn', () => {
     await toStart()
     await screen.findByTestId('open-started')
     expect(screen.queryByTestId('open-no-first-turn')).toBeNull()
+    expect(screen.queryByTestId('open-boss-tools')).toBeNull()
+  })
+  // #1863: the start's warning that the boss's runtime has no monoagent MCP server (stderr under --json) is shown in words.
+  it('says the boss may find none of its tools when the start warned so, never naming a terminal command', async () => {
+    openStartApi.start.mockResolvedValue({ ok: true, started: true, output: '{"run_id":"p/1","first_turn":"queued"}', detail: '', code: '', boss_tools_missing: true })
+    await toStart()
+    await screen.findByTestId('open-started')
+    expect(screen.getByTestId('open-boss-tools')).toHaveTextContent('none of its tools')
+    expect(screen.getByTestId('open-boss-tools')).not.toHaveTextContent('monoagentcli')
   })
 })
 
@@ -403,7 +412,7 @@ describe('the lists of the form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a rubric criterion' }))
     type('Criterion 1 rubric', 'it works')
     fireEvent.click(screen.getByLabelText('Unlimited (no ceiling of its own)'))
-    fireEvent.click(screen.getByLabelText('Let the boss approve small asks by itself'))
+    expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(openStartApi.render).toHaveBeenCalled())
     const charter = openStartApi.render.mock.calls[0][0]
@@ -414,7 +423,7 @@ describe('the lists of the form', () => {
   it('make the per-ask limits lists', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
     await screen.findByLabelText('Goal')
-    fireEvent.click(screen.getByLabelText('Let the boss approve small asks by itself'))
+    expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     for (const l of ['Per-ask spend (USD)', 'Per-ask tasks', 'Per-ask depth', 'Run cap spend (USD)', 'Run cap tasks']) expect(screen.getByLabelText(l).tagName).toBe('SELECT')
   })
   it('fill the lists from the installed runtimes\' own model lists when the roster holds no validated model', async () => {

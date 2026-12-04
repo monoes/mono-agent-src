@@ -502,9 +502,9 @@ func TestASpawnedSessionIsNotGiantByDefault(t *testing.T) {
 	if err != nil || d.BudgetUSD != 2 {
 		t.Fatalf("default share = %+v, %v", d, err)
 	}
-	// the share is the host's carve for the conversation; the task session gets no budget, which only the operator sets
-	if se, _ := f.ts.GetSession(context.Background(), "p", d.TaskSessionID, opActor); se.BudgetUSD != 0 {
-		t.Fatalf("task session budget = %v: a lead names no budget of a task session", se.BudgetUSD)
+	// the share is the host's carve for the conversation, and the task session carries that carve as its budget (never more)
+	if se, _ := f.ts.GetSession(context.Background(), "p", d.TaskSessionID, opActor); se.BudgetUSD != 2 {
+		t.Fatalf("task session budget = %v, want the $2 carve", se.BudgetUSD)
 	}
 	over := req("C", f.bigScope())
 	over.BudgetUSD = 4.5

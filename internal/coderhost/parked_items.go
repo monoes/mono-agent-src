@@ -41,6 +41,8 @@ var itemKinds = map[string]itemKind{
 	ItemBlockedTask:      {open: (*Store).openBlockedTaskItems},
 	ItemStalledMission:   {open: (*Store).openStalledItems},
 	ItemBossPaused:       {open: (*Store).openBossPausedItems},
+	ItemPursuitWaiting:   {open: (*Store).openPursuitWaitItems},
+	ItemFinishDecide:     {open: (*Store).openFinishDecideItems},
 }
 
 // PersonItem is a request waiting for the person.

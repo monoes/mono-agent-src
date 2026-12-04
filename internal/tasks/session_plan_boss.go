@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"fmt"
 	"math"
 )
 
@@ -48,6 +49,66 @@ func (s *Store) PlanFactsForBoss(ctx context.Context, profileID string, id int64
 	})
 	return out, err
 }
+
+// BossPlan is a draft's plan as the boss reads it to approve it: the session, its revision and digest (the two
+// session_boss_approve_plan takes) and its tasks, read in one snapshot so they describe the same plan.
+type BossPlan struct {
+	Session Session
+	View    PlanView
+}
+
+// PendingPlansForBoss reads the draft plans the boss may approve: the drafts, not archived, whose parent is the actor's
+// own session, each checked as for any agent approval (leadOfParent). The operator's digest read (PlanOf) stays the
+// operator's; this read is the boss's own, so it can approve a plan as read (#1814).
+func (s *Store) PendingPlansForBoss(ctx context.Context, profileID string, actor Actor) ([]BossPlan, error) {
+	if actor.Session == 0 {
+		return nil, bindingRefused("only the lead of a session reads the plans waiting below it")
+	}
+	var out []BossPlan
+	err := s.snapshot(ctx, func(x dbx) error {
+		rows, err := x.QueryContext(ctx, `SELECT id FROM task_sessions WHERE profile_id = ? AND parent_session_id = ? AND state = ? AND archived_at = '' ORDER BY id LIMIT ?`,
+			profileID, actor.Session, string(SessionDraft), MaxBossPendingPlans)
+		if err != nil {
+			return fmt.Errorf("tasks: reading the plans waiting below session #%d: %w", actor.Session, err)
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			se, err := s.sessionTx(ctx, x, profileID, id)
+			if err != nil {
+				return err
+			}
+			parent, _, err := s.approvalChain(ctx, x, profileID, se)
+			if err != nil {
+				return err
+			}
+			if err := leadOfParent(se, actor, parent); err != nil {
+				return err
+			}
+			v, err := s.planViewTx(ctx, x, se)
+			if err != nil {
+				return err
+			}
+			out = append(out, BossPlan{Session: se, View: v})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// MaxBossPendingPlans bounds the plans one read returns.
+const MaxBossPendingPlans = 50
 
 func bossFacts(se, parent Session, v PlanView) BossPlanFacts {
 	n := max(se.Counts.Stored(), se.MaxTasks, v.TaskCount)

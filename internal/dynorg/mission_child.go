@@ -124,7 +124,7 @@ func (c *Conductor) childDecide(ctx context.Context, mc *MissionRun, sid int64, 
 	switch f.Row {
 	case "ended", "failed", "gone", "released":
 		if (f.Mode != ChildModeAll || !ChildAutoRetry(f.EndReason)) && !f.Exhausted {
-			d.wait = fmt.Sprintf("its own session ended (%s): mark it again (mission_child_mark) to try another, or do it yourself", orDash(f.EndReason))
+			d.wait = fmt.Sprintf("its own session ended (%s): do it yourself, or add a task that replaces it with own_session ("+ToolMissionAddTasks+") to try another session", orDash(f.EndReason))
 		}
 	}
 	if d.wait == "" && f.Exhausted {
@@ -179,7 +179,7 @@ func (c *Conductor) startChild(ctx context.Context, sid int64, t tasks.Task, st 
 	if err != nil {
 		return st, err
 	}
-	b, req, err := c.missionPrepare(ctx, SpawnRequest{TaskID: t.ID, executor: ExecWorker}, nil)
+	b, req, err := c.missionPrepare(ctx, SpawnRequest{TaskID: t.ID, executor: ExecWorker, child: true}, nil)
 	if err != nil {
 		return st, err
 	}

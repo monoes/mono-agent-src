@@ -235,15 +235,17 @@ func TestUncheckedProposalCapPerEpoch(t *testing.T) {
 	e := newEnv(t)
 	e.s.InsertEpoch(ctx, e.epoch(1, types.TriggerTimer))
 	un := types.NoveltyRow{EpochSeq: 1, Outcome: types.NoveltyAcceptedUnchecked}
-	if err := e.s.AcceptProposal(ctx, e.dir("d1", "a"), un); err != nil {
-		t.Fatal(err)
+	for i, title := range []string{"a", "b", "c"}[:types.MaxUncheckedNoSource] { // the most an epoch takes, with no similarity source set up
+		if err := e.s.AcceptProposal(ctx, e.dir("d"+string(rune('1'+i)), title), un); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := e.s.AcceptProposal(ctx, e.dir("d2", "b"), un); !errors.Is(err, ErrUncheckedLimit) {
-		t.Fatalf("second unchecked: %v", err)
+	if err := e.s.AcceptProposal(ctx, e.dir("d8", "x"), un); !errors.Is(err, ErrUncheckedLimit) {
+		t.Fatalf("one unchecked over the limit: %v", err)
 	}
 	e.s.InsertEpoch(ctx, e.epoch(2, types.TriggerTimer))
 	un.EpochSeq = 2
-	if err := e.s.AcceptProposal(ctx, e.dir("d3", "c"), un); err != nil {
+	if err := e.s.AcceptProposal(ctx, e.dir("d9", "y"), un); err != nil {
 		t.Fatalf("next epoch: %v", err)
 	}
 }
