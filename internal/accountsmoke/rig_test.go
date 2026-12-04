@@ -29,6 +29,7 @@ import (
 	"github.com/monoes/mono-agent/internal/account/accounttest"
 	"github.com/monoes/mono-agent/internal/library/libraryfake"
 	"github.com/monoes/mono-agent/internal/operator"
+	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/testhome"
 )
 
@@ -251,6 +252,7 @@ type rigOptions struct {
 	ttl     time.Duration // how long the fake's access tokens live (default: its own, an hour)
 	enforce time.Time     // the date the binary enforces from, in its environment; zero leaves the variable unset
 	sharing *rig          // another install of the same account: this rig uses that rig's monoes.me, in a HOME of its own
+	noDB    bool          // no database in HOME (a machine where nothing was ever written); seedDB makes it later
 }
 
 // A rig is one throwaway HOME, one fake monoes.me with its edge, one fake monomind and the CLI
@@ -273,6 +275,9 @@ func newRig(t *testing.T, o rigOptions) *rig {
 	r := &rig{t: t, bin: cli(t), dir: t.TempDir(), enforce: o.enforce, ports: map[string]int{}, files: new(int)}
 	r.home = filepath.Join(r.dir, "home")
 	must(t, os.Mkdir(r.home, 0o700))
+	if !o.noDB {
+		r.seedDB()
+	}
 	if o.sharing != nil {
 		r.fake, r.edge = o.sharing.fake, o.sharing.edge
 	} else {
@@ -288,6 +293,18 @@ func newRig(t *testing.T, o rigOptions) *rig {
 	must(t, os.WriteFile(filepath.Join(r.dir, "passphrase"), []byte("smoke-passphrase\n"), 0o600))
 	must(t, os.WriteFile(filepath.Join(r.dir, "monomind"), []byte(fakeMonomind), 0o755))
 	return r
+}
+
+// dbPath is the CLI's database in the rig's HOME.
+func (r *rig) dbPath() string { return filepath.Join(r.home, ".monoagent", "monoagent.db") }
+
+// seedDB is a TEST FIXTURE: the smoke's commands name the profile 'default' (onProfile), which a
+// new real database does not have (internal/storage/no_seed_profile_migration_test.go), so the
+// rig's database is made migrated with it. newRig calls it unless rigOptions.noDB.
+func (r *rig) seedDB() {
+	r.t.Helper()
+	must(r.t, os.MkdirAll(filepath.Join(r.home, ".monoagent"), 0o700))
+	testdb.MustSeed(r.dbPath())
 }
 
 // sub is the rig as a subtest sees it: a failure inside must fail the subtest, not its parent.
@@ -342,7 +359,7 @@ type result struct {
 	stdout, stderr string
 }
 
-// onProfile is args acting on the Default profile, which every machine has. The smoke tests are about
+// onProfile is args acting on the profile 'default', which newRig seeds. The smoke tests are about
 // the account gate; the profile gate refuses a scoped command that does not name its profile, and
 // a flag after the subcommand is read as well as one before it.
 func onProfile(args []string) []string {

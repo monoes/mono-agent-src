@@ -15,7 +15,7 @@ import (
 // of a machine that never signed in (A25); an open command still works. Signing in opens the
 // machine, and logging out closes it again. (The doors are Task 4's.)
 func TestNoSessionAfterTheDateIsRefusedAndNothingIsWritten(t *testing.T) {
-	r := newRig(t, rigOptions{enforce: past})
+	r := newRig(t, rigOptions{enforce: past, noDB: true})
 
 	// A command that would write (it creates the database and a workflow) is refused first: exit 4,
 	// the fixed first line, the JSON error, and nothing in HOME but the two files of the record: no
@@ -48,6 +48,7 @@ func TestNoSessionAfterTheDateIsRefusedAndNothingIsWritten(t *testing.T) {
 	}
 	r.assertOnlyTheClockGuardRecord(from, time.Now())
 
+	r.seedDB() // from here on the machine signs in and uses its profile
 	r.signIn()
 	mustExit(t, r.run("workflow", "list"), 0)
 	mustExit(t, r.run("account", "logout"), 0)
