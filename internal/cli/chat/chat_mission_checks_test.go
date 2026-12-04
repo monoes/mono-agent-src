@@ -234,13 +234,17 @@ func TestASelfTestFailureAndAStaleCopyAreRetries(t *testing.T) {
 		return staleConfiner{FakeConfiner: &verifier.FakeConfiner{}, root: root}, nil
 	}
 	_, err = tc2.Run(context.Background(), root, []string{"cat a.txt"})
-	if err != nil && strings.Contains(err.Error(), "no-network-block") {
+	if err != nil && strings.Contains(err.Error(), noNetworkBlock) {
 		t.Skip("no network block here: commands are not started")
 	}
 	if !errors.Is(err, dynorg.ErrChecksRetry) || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("a stale copy: %v, want a retry", err)
 	}
 }
+
+// noNetworkBlock is what a run's error says on a platform where the checks' network cannot be blocked (macOS, Windows):
+// the commands are not started there, so a test of what they do skips.
+var noNetworkBlock = verifier.Message(verifier.OutcomeCannotCheck, verifier.ReasonNoNetworkBlock)
 
 // placedProgram refuses every placement and keeps the program it was asked to start: nothing runs.
 type placedProgram struct {
@@ -269,7 +273,7 @@ func TestATurnLooksTheProgramUpOnTheAppsPath(t *testing.T) {
 	pc := &placedProgram{FakeConfiner: &verifier.FakeConfiner{}}
 	tc.build = func(context.Context, string) (verifier.Confiner, error) { return pc, nil }
 	_, err := tc.Run(context.Background(), t.TempDir(), []string{"monoagent-test-tool"})
-	if err != nil && strings.Contains(err.Error(), "no-network-block") {
+	if err != nil && strings.Contains(err.Error(), noNetworkBlock) {
 		t.Skip("no network block here: commands are not started")
 	}
 	if err != nil {
