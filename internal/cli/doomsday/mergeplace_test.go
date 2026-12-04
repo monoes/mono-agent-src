@@ -37,7 +37,7 @@ func TestRecoveryPlacementFollowsTheOpenRun(t *testing.T) {
 }
 
 // The launcher placement hook: with no open run the command is untouched; with a run open and a unit that cannot
-// be placed in, it is refused (the launcher must not start it); a foreign profile is refused.
+// be placed in, it is refused (the launcher must not start it); another profile's turn is left alone.
 func TestPlaceCmdFollowsTheOpenRunAndFailsClosed(t *testing.T) {
 	w, _ := newWire(t, func() error { return nil }, fakeKernel{}, nil)
 	g := &HostGate{Store: w.w.Chained(), Fresh: w.w.Fresh(), Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel}
@@ -50,8 +50,8 @@ func TestPlaceCmdFollowsTheOpenRunAndFailsClosed(t *testing.T) {
 	if err := g.PlaceCmd(cmd, "p1", "c1"); err == nil || cmd.SysProcAttr != nil {
 		t.Fatalf("run open, fake unit: %v, %+v", err, cmd.SysProcAttr)
 	}
-	if err := g.PlaceCmd(exec.Command("true"), "other", "c1"); err == nil {
-		t.Fatal("a foreign profile was placed")
+	if cmd := exec.Command("true"); g.PlaceCmd(cmd, "other", "c1") != nil || cmd.SysProcAttr != nil {
+		t.Fatal("another profile's turn was refused or placed in p1's run")
 	}
 	g.Kernel = nil
 	if err := g.PlaceCmd(exec.Command("true"), "p1", "c1"); err == nil {

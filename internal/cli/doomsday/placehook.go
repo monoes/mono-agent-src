@@ -64,8 +64,8 @@ func (g *HostGate) placer(profile, conv string) (stop.Placement, error) {
 
 // placerRun is placer with the generation of the run it belongs to.
 func (g *HostGate) placerRun(profile, conv string) (stop.Placement, int64, error) {
-	if profile != g.Profile {
-		return nil, 0, fmt.Errorf("the open-ended mode is wired for profile %q, not %q (conversation %s): nothing was started", g.Profile, profile, conv)
+	if !g.Governs(profile) {
+		return nil, 0, nil // another profile's turn starts plainly (hostgate_foreign.go)
 	}
 	runs, err := g.Store.OpenRuns(context.Background(), g.Profile)
 	if g.activity().failOpen(runs, err, g.RunDir, g.Store, g.Profile) {

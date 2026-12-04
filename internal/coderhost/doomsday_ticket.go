@@ -45,13 +45,25 @@ type DispatchGate interface {
 	Start(p DispatchPoint, create func() (StartedProc, error)) error
 }
 
+// ProfileGate is a DispatchGate that governs the dispatches of some profiles only. A dispatch of a profile it does not
+// govern is made plainly, as with no gate: the host serves every profile, and a gate never refuses another profile's work.
+type ProfileGate interface {
+	Governs(profile string) bool
+}
+
+// governs says whether g takes a ticket for a dispatch of profile; a gate that is not a ProfileGate governs them all.
+func governs(g DispatchGate, profile string) bool {
+	pg, ok := g.(ProfileGate)
+	return !ok || pg.Governs(profile)
+}
+
 // SetDispatchGate installs (or with nil removes) the gate of the store's own dispatches (spawn, token mint).
 func (s *Store) SetDispatchGate(g DispatchGate) { s.dispatch = g }
 
-// gated runs fn under a ticket of p when a gate is installed, and plainly otherwise.
-func (s *Store) gated(p DispatchPoint, fn func() error) error {
+// gated runs fn under a ticket of p when a gate that governs profile is installed, and plainly otherwise.
+func (s *Store) gated(p DispatchPoint, profile string, fn func() error) error {
 	g := s.dispatch
-	if g == nil {
+	if g == nil || !governs(g, profile) {
 		return fn()
 	}
 	return g.Hand(p, func(context.Context) error { return fn() })
@@ -83,7 +95,10 @@ type turnProc struct{ t Turn }
 func (p turnProc) Handle() string { return fmt.Sprintf("%d:%s", p.t.PID(), p.t.Stamp()) }
 func (p turnProc) Kill() error    { p.t.Stop(); return nil }
 
-func (w gatedLauncher) start(mk func() (Turn, error)) (Turn, error) {
+func (w gatedLauncher) start(profileID string, mk func() (Turn, error)) (Turn, error) {
+	if !governs(w.gate, profileID) {
+		return mk()
+	}
 	var t Turn
 	err := w.gate.Start(PointTurnStart, func() (StartedProc, error) {
 		var e error
@@ -99,13 +114,13 @@ func (w gatedLauncher) start(mk func() (Turn, error)) (Turn, error) {
 }
 
 func (w gatedLauncher) Start(profileID, conversationID, turnID, message string, attachments []string, missionToken string) (Turn, error) {
-	return w.start(func() (Turn, error) {
+	return w.start(profileID, func() (Turn, error) {
 		return w.Launcher.Start(profileID, conversationID, turnID, message, attachments, missionToken)
 	})
 }
 
 func (w gatedBudgetLauncher) StartCapped(profileID, conversationID, turnID, message string, attachments []string, missionToken string, capUSD float64) (Turn, error) {
-	return w.start(func() (Turn, error) {
+	return w.start(profileID, func() (Turn, error) {
 		return w.Launcher.(BudgetLauncher).StartCapped(profileID, conversationID, turnID, message, attachments, missionToken, capUSD)
 	})
 }

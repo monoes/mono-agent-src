@@ -80,6 +80,7 @@ type HostGate struct {
 	merges   map[int64]*dynorg.DoomsdayMerge
 	hooked   bool                    // the launcher asks BeforeRelease: a turn's ticket is taken there, not around Start
 	released map[string]*releaseCall // turn ids that hold, or are taking, their ticket
+	warned   map[string]string       // another profile -> the open runs last named in its warning (hostgate_foreign.go)
 
 	holdMu    sync.Mutex
 	holdWatch map[uint64]context.CancelFunc // unit id -> stops the watch for its end (see adopt.go)
