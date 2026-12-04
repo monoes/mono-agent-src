@@ -871,7 +871,7 @@ jobs:
           echo "holds=${holds}" >> "$GITHUB_OUTPUT"
 
       - name: Create the release in the releases repository
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           repository: ${{ env.RELEASES_REPO }}
           token: ${{ secrets.RELEASES_REPO_TOKEN || github.token }}
