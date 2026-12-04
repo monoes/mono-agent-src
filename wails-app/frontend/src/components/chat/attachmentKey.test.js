@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { attachmentKey } from './ChatAttachments'
+import { attachmentKey } from './ChatAttachments.jsx'
 
 describe('attachmentKey', () => {
   it('does not change for the others when one entry is removed', () => {
