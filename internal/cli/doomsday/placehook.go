@@ -46,8 +46,9 @@ func (g *HostGate) PlaceRelease(cmd *exec.Cmd, profile, conv string) (release fu
 }
 
 // PlaceRequired says whether a turn must be placed: true while the profile has an open run, false with none. A launch that cannot be
-// placed (legacy) is refused only when it is true, so a host with no run starts its turns as it always did. An error (the run state
-// cannot be read, a foreign profile) must refuse the launch.
+// placed (legacy) is refused only when it is true, so a host with no run starts its turns as it always did. Another profile's turn
+// is never placed: false. An error (the run state cannot be read, another profile that has an open run or whose runs cannot be
+// counted) must refuse the launch.
 func (g *HostGate) PlaceRequired(profile, conv string) (bool, error) {
 	pl, err := g.placer(profile, conv)
 	return pl != nil, err
@@ -64,7 +65,11 @@ func (g *HostGate) placer(profile, conv string) (stop.Placement, error) {
 
 // placerRun is placer with the generation of the run it belongs to.
 func (g *HostGate) placerRun(profile, conv string) (stop.Placement, int64, error) {
-	if !g.Governs(profile) {
+	gov, err := g.Governs(profile)
+	if err != nil {
+		return nil, 0, err // another profile with an open run of its own (hostgate_foreign.go)
+	}
+	if !gov {
 		return nil, 0, nil // another profile's turn starts plainly (hostgate_foreign.go)
 	}
 	runs, err := g.Store.OpenRuns(context.Background(), g.Profile)

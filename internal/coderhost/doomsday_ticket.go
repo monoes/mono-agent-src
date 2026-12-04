@@ -46,24 +46,38 @@ type DispatchGate interface {
 }
 
 // ProfileGate is a DispatchGate that governs the dispatches of some profiles only. A dispatch of a profile it does not
-// govern is made plainly, as with no gate: the host serves every profile, and a gate never refuses another profile's work.
+// govern is made plainly, as with no gate, unless Governs returns an error (wrapping ErrDispatchRefused): then nothing is
+// dispatched. The host serves every profile, but a profile the gate cannot govern here may still be one that must not
+// dispatch (it has an open-ended run of its own).
 type ProfileGate interface {
-	Governs(profile string) bool
+	Governs(profile string) (bool, error)
 }
 
-// governs says whether g takes a ticket for a dispatch of profile; a gate that is not a ProfileGate governs them all.
-func governs(g DispatchGate, profile string) bool {
+// governs says whether g takes a ticket for a dispatch of profile; a gate that is not a ProfileGate governs them all. An
+// error refuses the dispatch.
+func governs(g DispatchGate, profile string) (bool, error) {
 	pg, ok := g.(ProfileGate)
-	return !ok || pg.Governs(profile)
+	if !ok {
+		return true, nil
+	}
+	return pg.Governs(profile)
 }
 
 // SetDispatchGate installs (or with nil removes) the gate of the store's own dispatches (spawn, token mint).
 func (s *Store) SetDispatchGate(g DispatchGate) { s.dispatch = g }
 
-// gated runs fn under a ticket of p when a gate that governs profile is installed, and plainly otherwise.
+// gated runs fn under a ticket of p when a gate that governs profile is installed, and plainly otherwise. A gate that
+// refuses the profile returns its error and fn is not called.
 func (s *Store) gated(p DispatchPoint, profile string, fn func() error) error {
 	g := s.dispatch
-	if g == nil || !governs(g, profile) {
+	if g == nil {
+		return fn()
+	}
+	gov, err := governs(g, profile)
+	if err != nil {
+		return err
+	}
+	if !gov {
 		return fn()
 	}
 	return g.Hand(p, func(context.Context) error { return fn() })
@@ -96,11 +110,15 @@ func (p turnProc) Handle() string { return fmt.Sprintf("%d:%s", p.t.PID(), p.t.S
 func (p turnProc) Kill() error    { p.t.Stop(); return nil }
 
 func (w gatedLauncher) start(profileID string, mk func() (Turn, error)) (Turn, error) {
-	if !governs(w.gate, profileID) {
+	gov, err := governs(w.gate, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if !gov {
 		return mk()
 	}
 	var t Turn
-	err := w.gate.Start(PointTurnStart, func() (StartedProc, error) {
+	err = w.gate.Start(PointTurnStart, func() (StartedProc, error) {
 		var e error
 		if t, e = mk(); e != nil {
 			return nil, e

@@ -74,13 +74,19 @@ type HostGate struct {
 	// strategy loop. Nil is a private one.
 	Activity *RunActivity
 
+	// ForeignOpenRuns counts the open-ended runs of a profile the gate does not govern (OpenRunCount in production: a
+	// keyless count, since that profile's rows verify under its own key). Nil cannot count, so every turn of another
+	// profile is refused (hostgate_foreign.go).
+	ForeignOpenRuns func(ctx context.Context, profile string) (int, error)
+	// DBFlag is the --db-path flag (with its trailing space) the commands in a refusal need, "" for the default database.
+	DBFlag string
+
 	mu       sync.Mutex
 	lockHeld bool
 	gates    map[int64]*stop.Gate
 	merges   map[int64]*dynorg.DoomsdayMerge
 	hooked   bool                    // the launcher asks BeforeRelease: a turn's ticket is taken there, not around Start
 	released map[string]*releaseCall // turn ids that hold, or are taking, their ticket
-	warned   map[string]string       // another profile -> the open runs last named in its warning (hostgate_foreign.go)
 
 	holdMu    sync.Mutex
 	holdWatch map[uint64]context.CancelFunc // unit id -> stops the watch for its end (see adopt.go)

@@ -15,10 +15,10 @@ import (
 // returns a release to call; with a run open whose unit cannot be placed in, it refuses (the launcher starts nothing)
 // and leaves no cgroup fd on the command. Mutant tried: Install without Place: the hook is nil and the test is red.
 func TestInstallGivesTheLauncherAPlaceHookThatFollowsTheOpenRun(t *testing.T) {
-	w, _ := newWire(t, func() error { return nil }, fakeKernel{}, nil)
+	w, db := newWire(t, func() error { return nil }, fakeKernel{}, nil)
 	var got Hooks
 	h := &coderhost.Host{Store: w.host, L: &fakeLauncher{}}
-	g := &HostGate{Store: w.w.Store, Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel,
+	g := &HostGate{Store: w.w.Store, Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel, ForeignOpenRuns: OpenRunCount(db.DB),
 		InstallHooks: func(_ *coderhost.Store, _ *coderhost.Host, hk Hooks) error { got = hk; return nil }}
 	if err := g.Install(w.host, h); err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestInstallGivesTheLauncherAPlaceHookThatFollowsTheOpenRun(t *testing.T) {
 	if got.Place == nil || got.PlaceRequired == nil {
 		t.Fatal("Install did not give the launcher a Place hook and its PlaceRequired check")
 	}
-	// PlaceRequired follows the open run: false with none (a legacy launch is allowed), true with one (it is refused); another profile's turn is never placed nor refused.
+	// PlaceRequired follows the open run: false with none (a legacy launch is allowed), true with one (it is refused); another profile's turn (with no open run of its own) is never placed nor refused.
 	if need, err := got.PlaceRequired("p1", "c1"); need || err != nil {
 		t.Fatalf("no run open: need=%v err=%v", need, err)
 	}

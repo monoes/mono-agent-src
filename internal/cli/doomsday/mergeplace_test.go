@@ -37,10 +37,10 @@ func TestRecoveryPlacementFollowsTheOpenRun(t *testing.T) {
 }
 
 // The launcher placement hook: with no open run the command is untouched; with a run open and a unit that cannot
-// be placed in, it is refused (the launcher must not start it); another profile's turn is left alone.
+// be placed in, it is refused (the launcher must not start it); another profile's turn (with no open run of its own) is left alone.
 func TestPlaceCmdFollowsTheOpenRunAndFailsClosed(t *testing.T) {
-	w, _ := newWire(t, func() error { return nil }, fakeKernel{}, nil)
-	g := &HostGate{Store: w.w.Chained(), Fresh: w.w.Fresh(), Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel}
+	w, db := newWire(t, func() error { return nil }, fakeKernel{}, nil)
+	g := &HostGate{Store: w.w.Chained(), Fresh: w.w.Fresh(), Profile: "p1", RunDir: w.w.RunDir, Kernel: w.w.Kernel, ForeignOpenRuns: OpenRunCount(db.DB)}
 	cmd := exec.Command("true")
 	if err := g.PlaceCmd(cmd, "p1", "c1"); err != nil || cmd.SysProcAttr != nil {
 		t.Fatalf("no run open: %v, %+v", err, cmd.SysProcAttr)
