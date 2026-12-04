@@ -14,7 +14,8 @@ import './mission.css'
 // A started pursuit shows its state, why it waits, who has to act, its counters and the next step (worded here from the CLI's
 // next_action id, never a terminal command), and Pause or Resume by its state. A missing item the app can fix carries the CLI's
 // action id and gets its control (choose the judge, restart the coder host, set the lead's limit); each binding asks the person in
-// a native dialog. The panel reads again on the session's pulse (pulse) and after a start (startedAt).
+// a native dialog. The panel reads everything again after a start (startedAt) and after a write; the session's pulse (pulse) reads
+// only the readiness, the one document a mission's change moves (each read is a CLI process).
 
 const seenKey = id => `monoagent-pursuit-notice-seen:${id}`
 const seen = id => { try { return localStorage.getItem(seenKey(id)) === '1' } catch { return false } }
@@ -114,19 +115,29 @@ function Panel({ sessionId, conversationId, pulse = 0, startedAt = 0 }) {
   const [note, setNote] = useState('')
   const [done, setDone] = useState('')
   const req = useRef(0)
+  const rreq = useRef(0) // the readiness alone: a pulse reads it again without dropping a full read's other documents
+  const lastPulse = useRef(pulse)
 
   useEffect(() => { setHidden(seen(sessionId)) }, [sessionId])
   // load: the answer of an older request (the session or chat changed since, or the panel is gone) is ignored
   const load = useCallback(async () => {
-    const mine = ++req.current
+    const mine = ++req.current, mineR = ++rreq.current
     const r = await Promise.all([api.hostStatus(), api.readiness(sessionId), api.childrenState(), api.chatSettings(conversationId)]).catch(() => [null, null, null, null])
     if (mine !== req.current) return
     const [s, rd, k, c] = r
-    setStatus(s); setReady(rd); setKids(k)
+    setStatus(s); setKids(k)
+    if (mineR === rreq.current) setReady(rd)
     const a = obj(obj(c).settings).agent_approval ?? obj(c).agent_approval
     setApproval(typeof a === 'string' ? a : null)
   }, [sessionId, conversationId])
-  useEffect(() => { load(); return () => { req.current++ } }, [load, pulse, startedAt])
+  useEffect(() => { load(); return () => { req.current++; rreq.current++ } }, [load, startedAt])
+  useEffect(() => {
+    if (lastPulse.current === pulse) return undefined
+    lastPulse.current = pulse
+    const mine = ++rreq.current
+    api.readiness(sessionId).catch(() => null).then(rd => { if (mine === rreq.current) setReady(rd) })
+    return undefined
+  }, [pulse, sessionId])
 
   const act = async (fn, ok = '') => {
     setBusy(true); setNote(''); setDone('')
