@@ -198,7 +198,7 @@ func TestAProcessThatCannotBeRecordedIsKilledEvenWhenItIgnoresTerm(t *testing.T)
 		tokens: func(string, string, string) (string, error) { return "mst-x", nil }, revoke: func(string, string) error { return nil },
 		onProcess: func(_, _, _ string, pid int, _ string, _ bool) error {
 			for i := 0; i < 200; i++ { // the script writes its pid before it is the process the test looks at: wait for the trap to be set
-				if _, err := os.Stat(filepath.Join(dir, "pid")); err == nil {
+				if readPID(filepath.Join(dir, "pid")) > 0 { // the number, not just the file: the failed record kills the script at once
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
@@ -213,8 +213,7 @@ func TestAProcessThatCannotBeRecordedIsKilledEvenWhenItIgnoresTerm(t *testing.T)
 	if time.Since(start) > 10*time.Second {
 		t.Errorf("the start waited %v for a process that ignores SIGTERM", time.Since(start))
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, "pid"))
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	pid := readPID(filepath.Join(dir, "pid"))
 	if pid == 0 {
 		t.Fatal("the script never wrote its pid")
 	}
@@ -329,7 +328,7 @@ func TestABoundTurnWhoseHoldFailsIsKilledWithItsGroup(t *testing.T) {
 	holdLeader = func(int) bool { // fails only once the script has forked its child, so the group has a member to kill
 		d, _ := dir.Load().(string)
 		for i := 0; i < 500; i++ {
-			if _, err := os.Stat(filepath.Join(d, "child")); err == nil {
+			if readPID(filepath.Join(d, "child")) > 0 { // the number, not just the file: failing the hold kills the group
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
