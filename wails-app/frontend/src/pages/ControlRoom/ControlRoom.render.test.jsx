@@ -12,6 +12,7 @@ import ControlRoom from './ControlRoom.jsx'
 import StopPanel from './StopPanel.jsx'
 import SpendMeter from './SpendMeter.jsx'
 import TreeClusters from './TreeClusters.jsx'
+import FinishPanel from './FinishPanel.jsx'
 
 // The documents are the CLI's golden files: the page is tested against the contract, not a copy of it.
 const here = dirname(fileURLToPath(import.meta.url))
@@ -174,6 +175,33 @@ describe('states of the page', () => {
     await show(waiting, 'cr-finish')
     fireEvent.click(await screen.findByTestId('cr-rubric-reject'))
     expect(await screen.findByRole('alert')).toHaveTextContent('declined')
+  })
+  // #1863: a new round that waits on the same ids reads the rubrics again (their dossier changed), shows none of the old
+  // round's meanwhile, and an older read that answers late is dropped.
+  it('a new round on the same ids reads the rubrics again; a late answer of an older read is dropped', async () => {
+    const fin = round => ({ state: 'verifying', round, rubrics_waiting: ['c1'], next: 'answer_rubrics' })
+    let late
+    const rapi = { rubrics: vi.fn()
+      .mockReturnValueOnce(new Promise(r => { late = r }))
+      .mockResolvedValueOnce([{ id: 'c1', statement: 's', dossier: 'ROUND TWO', hash: 'bbbbbbbbbbbbbbbb' }]) }
+    const { rerender } = render(<FinishPanel finish={fin(1)} api={rapi} />)
+    await waitFor(() => expect(rapi.rubrics).toHaveBeenCalledTimes(1))
+    rerender(<FinishPanel finish={fin(2)} api={rapi} />)
+    await waitFor(() => expect(rapi.rubrics).toHaveBeenCalledTimes(2))
+    expect(await screen.findByTestId('cr-rubric-dossier')).toHaveTextContent('ROUND TWO')
+    await act(async () => { late([{ id: 'c1', statement: 's', dossier: 'ROUND ONE', hash: 'aaaaaaaaaaaaaaaa' }]) })
+    expect(screen.getByTestId('cr-rubric-dossier')).toHaveTextContent('ROUND TWO')
+  })
+  it('the old round\'s rubrics are not offered while the new round is read', async () => {
+    const fin = round => ({ state: 'verifying', round, rubrics_waiting: ['c1'], next: 'answer_rubrics' })
+    const rapi = { rubrics: vi.fn()
+      .mockResolvedValueOnce([{ id: 'c1', statement: 's', dossier: 'ROUND ONE', hash: 'aaaaaaaaaaaaaaaa' }])
+      .mockReturnValueOnce(new Promise(() => {})) }
+    const { rerender } = render(<FinishPanel finish={fin(1)} api={rapi} />)
+    expect(await screen.findByTestId('cr-rubric-dossier')).toHaveTextContent('ROUND ONE')
+    rerender(<FinishPanel finish={fin(2)} api={rapi} />)
+    await waitFor(() => expect(rapi.rubrics).toHaveBeenCalledTimes(2))
+    expect(screen.queryByTestId('cr-rubric-approve')).toBeNull()
   })
   // #1834: the model turns of the run's sessions are shown apart from the asks and grants, and the goal with its progress.
   it('shows the model turns and the goal with the judge\'s progress', async () => {
