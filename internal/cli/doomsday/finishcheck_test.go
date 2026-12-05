@@ -117,17 +117,21 @@ func TestAFailedFinishCheckGoesBackToTheBossUpToThreeTimes(t *testing.T) {
 	}
 }
 
-// While the finish is checked a turn start waits (deferred, not failed), and starts once the check is done.
+// While the finish is checked a turn start of the held conversation waits (deferred, not failed), and starts once the check
+// is done; the hold is asked per conversation, so a turn the hold does not name starts at once.
 func TestATurnWaitsWhileTheFinishIsChecked(t *testing.T) {
 	r := newGovRig(t, "")
 	r.start(t)
 	held := true
-	r.gw.Hold = func(context.Context) bool { return held }
+	r.gw.Hold = func(_ context.Context, conv string) bool { return held && conv == "conv-a" }
 	if _, err := r.startTurn("a"); !errors.Is(err, coderhost.ErrDeferred) {
 		t.Fatalf("a start while the finish is checked: %v, want deferred", err)
 	}
 	if r.l.count() != 0 || r.liveSlots(t) != 0 {
 		t.Fatalf("a held start started %d turn(s), %d slot(s)", r.l.count(), r.liveSlots(t))
+	}
+	if _, err := r.startTurn("b"); err != nil || r.l.count() != 1 {
+		t.Fatalf("a turn the hold does not name: %v (%d started)", err, r.l.count())
 	}
 	held = false
 	if _, err := r.startTurn("a"); err != nil {
@@ -204,6 +208,44 @@ func TestAFinishStopsTheRunsSessionsAndTellsTheChat(t *testing.T) {
 				t.Fatalf("chat messages: %q", notes)
 			}
 		})
+	}
+}
+
+// The finish hold is the run's tree's (#1861): while the boss's request waits for its check, the turns of the boss's chat and
+// of the sessions below it wait, and another chat of the same profile does not. Once the check is done nothing is held.
+func TestTheFinishHoldsOnlyTheRunsTree(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	operator := tasks.Actor{Kind: tasks.Human, Name: "operator"}
+	ts := tasks.NewStore(r.w.DB)
+	if _, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{Title: "dir", Goal: "g", ConversationID: "conv-dir", ParentSessionID: top,
+		Kind: tasks.SessionKindDirection, MaxTasks: 1}, operator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{Title: "other", Goal: "g", ConversationID: "conv-other", Kind: tasks.SessionKindMission}, operator); err != nil {
+		t.Fatal(err)
+	}
+	holds := func() map[string]bool {
+		out := map[string]bool{}
+		for _, c := range []string{"conv-boss", "conv-dir", "conv-other", "conv-none", ""} {
+			out[c] = r.w.FinishHolds(ctx, c)
+		}
+		return out
+	}
+	if got := holds(); got["conv-boss"] || got["conv-dir"] || got["conv-other"] || got["conv-none"] || got[""] {
+		t.Fatalf("held before any request: %v", got)
+	}
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := holds(); !got["conv-boss"] || !got["conv-dir"] || got["conv-other"] || got["conv-none"] || !got[""] {
+		t.Fatalf("while the check waits: %v, want the run's tree (and a turn with no chat) held, the other chats not", got)
+	}
+	if _, err := r.fe.DriveFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := holds(); got["conv-boss"] || got["conv-dir"] || got[""] {
+		t.Fatalf("after the check: %v", got)
 	}
 }
 

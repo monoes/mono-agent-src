@@ -17,6 +17,7 @@ import (
 	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/doomsday/ops"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
+	"github.com/monoes/mono-agent/internal/tasks"
 )
 
 // The boss's finish is checked before the run stops (#1816; note 13.6 section 7, as changed by the owner on 2026-11-29). The
@@ -132,15 +133,37 @@ func finishFaultStreak(ctx context.Context, db *sql.DB, profile string, gen int6
 // FinishHeld says whether the profile's running run is held for the check of its finish: an open request younger than
 // finishHoldMax. A read that fails holds nothing (the gate and the governor still apply).
 func (w Wiring) FinishHeld(ctx context.Context) bool {
+	_, held := w.finishHeldGen(ctx)
+	return held
+}
+
+// finishHeldGen is FinishHeld with the generation of the held run.
+func (w Wiring) finishHeldGen(ctx context.Context) (int64, bool) {
 	if w.DB == nil {
-		return false
+		return 0, false
 	}
 	var gen int64
 	if err := w.DB.QueryRowContext(ctx, `SELECT generation FROM doomsday_runs WHERE profile = ? AND state = 'running' ORDER BY generation DESC LIMIT 1`, w.Profile).Scan(&gen); err != nil {
-		return false
+		return 0, false
 	}
 	r, ok, err := openFinishRequest(ctx, w.DB, w.Profile, gen)
-	return err == nil && ok && w.clock().Now().Sub(time.Unix(r.At, 0)) < finishHoldMax
+	return gen, err == nil && ok && w.clock().Now().Sub(time.Unix(r.At, 0)) < finishHoldMax
+}
+
+// FinishHolds says whether a turn of conversation conv waits for the check of the run's finish (#1861): the run is held
+// (FinishHeld) and the conversation has a session in the run's tree (the boss's session and every session below it, the
+// tree the run's budget counts: tasks.RunBudgetOfConversation). Another chat of the profile is not held. A tree that cannot
+// be read, or a turn with no conversation, is held, as every turn of the profile was before.
+func (w Wiring) FinishHolds(ctx context.Context, conv string) bool {
+	gen, held := w.finishHeldGen(ctx)
+	if !held {
+		return false
+	}
+	if conv == "" {
+		return true
+	}
+	rb, ok, err := tasks.NewStore(w.DB).RunBudgetOfConversation(ctx, w.Profile, conv)
+	return err != nil || (ok && rb.Generation == gen)
 }
 
 // bossFolder is the boss's task session, its conversation and its working folder: what the check verifies when no subject
