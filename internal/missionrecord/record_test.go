@@ -2,6 +2,7 @@ package missionrecord
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -144,5 +145,49 @@ func TestAnOpenEndedRunEndsAtItsStopAndReachesItsGoalWhenItsFinishCommits(t *tes
 	}
 	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.GoalReached {
 		t.Fatalf("another generation's commit: %+v %v", rec, err)
+	}
+}
+
+// The boss's request for the host's finish check (#1816) is a change of the run: the turn that made it is not idle, though
+// the run's stop comes with the check, after the turn. A request of another generation is not this run's.
+func TestAFinishRequestIsAChangeOfTheRun(t *testing.T) {
+	db := testdb.Open(t)
+	st := tasks.NewStore(db.DB)
+	start := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return start })
+	boss, err := st.CreateSession(bg, "default", tasks.SessionInput{Title: "boss", Goal: "ship it", Kind: tasks.SessionKindMission}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO ai_chat_conversations (id, profile_id, backend, created_at, updated_at) VALUES ('conv-boss', 'default', 'x', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`UPDATE task_sessions SET doomsday_charter_id = 'c1', doomsday_generation = 1, state = 'running', conversation_id = 'conv-boss' WHERE id = ?`, boss.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO doomsday_runs (profile, generation, charter_id, state, mac) VALUES ('default', 1, 'c1', 'running', x'00')`); err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
+	if _, err := db.DB.Exec(`INSERT INTO ai_chat_turns (id, conversation_id, profile_id, prompt, status, created_at, updated_at) VALUES ('t1', 'conv-boss', 'default', 'wake', 'completed', ?, ?)`,
+		stamp(10*time.Second), stamp(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	request := func(gen, seq int64) {
+		t.Helper()
+		payload := fmt.Sprintf("round=1 at=%d subject=/work", start.Add(15*time.Second).Unix())
+		if _, err := db.DB.Exec(`INSERT INTO doomsday_audit (profile, generation, seq, kind, payload, prev, mac) VALUES ('default', ?, ?, 'finish-check-request', ?, x'00', x'00')`,
+			gen, seq, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := start.Add(time.Hour)
+	request(2, 1)
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.Turns != 1 || rec.IdleWakes != 1 {
+		t.Fatalf("another generation's request: %+v %v", rec, err)
+	}
+	request(1, 1)
+	if rec, err := Build(bg, db.DB, "default", boss.ID, later); err != nil || rec.Turns != 1 || rec.IdleWakes != 0 {
+		t.Fatalf("the turn that asked for the finish: %+v %v", rec, err)
 	}
 }

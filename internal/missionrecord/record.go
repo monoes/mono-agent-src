@@ -80,6 +80,16 @@ func Build(ctx context.Context, q Queryer, profileID string, session int64, now 
 			return rec, err
 		}
 		rec.GoalReached = rec.GoalReached || run.finished
+		// The boss's request for the host's finish check is a change of the run: the stop comes with the check, after
+		// the turn that asked for it.
+		asked, err := readFinishRequests(ctx, q, profileID, generation)
+		if err != nil {
+			return rec, err
+		}
+		if len(asked) > 0 {
+			changes = append(changes, asked...)
+			sort.Slice(changes, func(i, j int) bool { return changes[i].Before(changes[j]) })
+		}
 		if run.ended {
 			// The boss's session stays open after its run stopped or began its finish; the run is over all the same, and
 			// the stop is a change of the run (the boss's finish.begin, or the operator's stop).
@@ -131,6 +141,36 @@ func readRun(ctx context.Context, q Queryer, profileID, charter string, generati
 	}
 	out.finished = commits > 0
 	return out, nil
+}
+
+// FinishRequestKind is the audit row of a boss's request for the host's finish check (doomsday.KindFinishRequest): payload
+// "round=N at=UNIX subject=PATH".
+const FinishRequestKind = "finish-check-request"
+
+// readFinishRequests reads when the boss of the run asked for the host's finish check, from the requests' own times.
+func readFinishRequests(ctx context.Context, q Queryer, profileID string, generation int64) ([]time.Time, error) {
+	rows, err := q.QueryContext(ctx, `SELECT payload FROM doomsday_audit WHERE profile = ? AND generation = ? AND kind = ?`,
+		profileID, generation, FinishRequestKind)
+	if err != nil {
+		return nil, fmt.Errorf("missionrecord: the run's finish requests: %w", err)
+	}
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		for _, f := range strings.Fields(payload) {
+			if v, ok := strings.CutPrefix(f, "at="); ok {
+				if at, err := strconv.ParseInt(v, 10, 64); err == nil && at > 0 {
+					out = append(out, time.Unix(at, 0).UTC())
+				}
+				break
+			}
+		}
+	}
+	return out, rows.Err()
 }
 
 // readSpend sums the spend events of the tree by role.
