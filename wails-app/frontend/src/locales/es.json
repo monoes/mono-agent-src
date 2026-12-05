@@ -2965,8 +2965,10 @@
       "reason": "Motivo: {{reason}}.",
       "waiting": "Esperan tu respuesta: {{ids}}",
       "next": {
-        "run_finish": "Siguiente: impulsa el cierre desde tu terminal (doomsday finish; la primera llamada nombra la carpeta a verificar con --subject).",
-        "answer_rubrics": "Siguiente: responde las rúbricas de abajo. Cada respuesta se registra una vez; luego impulsa el cierre de nuevo desde tu terminal (doomsday finish).",
+        "run_finish": "Siguiente: nada que hacer ahora. La aplicación sigue con el cierre por sí sola y muestra aquí lo que necesite de ti.",
+        "answer_rubrics": "Siguiente: responde las rúbricas de abajo. Cada respuesta se registra una vez; cuando estén todas respondidas, la aplicación sigue con el cierre por sí sola.",
+        "run_finish_terminal": "Siguiente: empezaste este cierre desde tu terminal, así que impúlsalo allí (doomsday finish; la primera llamada nombra la carpeta a verificar con --subject).",
+        "answer_rubrics_terminal": "Siguiente: responde las rúbricas de abajo. Cada respuesta se registra una vez; luego impulsa el cierre de nuevo desde tu terminal, donde lo empezaste (doomsday finish).",
         "reverify_or_stop": "Siguiente: empieza otra ronda desde tu terminal (doomsday finish --reverify), o detén la ejecución.",
         "read_status": "Siguiente: lee el estado de la ejecución desde tu terminal (doomsday status)."
       },
