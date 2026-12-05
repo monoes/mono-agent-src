@@ -58,6 +58,27 @@ type hostInfo struct {
 	// Acceptance is the host's probe of the sandbox for mission acceptance commands (chat_mission_checks.go): a hint for
 	// turns, never a confinement.
 	Acceptance *acceptanceSandbox `json:"acceptanceSandbox,omitempty"`
+	// Profile is the id of the profile the host was started for (its --profile), whose open-ended runs its gate governs (#1878):
+	// `doomsday start` for another profile restarts the host for that one (ForeignHostReason). Empty when the flag names no one
+	// profile, and in a host built before.
+	Profile string `json:"profile,omitempty"`
+}
+
+// hostProfile is the profile the host governs, as an id: the --profile it was started with, resolved as the open-ended gate
+// resolves it. "" when it names no one profile.
+func hostProfile(cfg *Deps, db *sql.DB) string {
+	if cfg.ProfileID == nil {
+		return ""
+	}
+	p := cfg.ProfileID()
+	if p == "" || cfg.ResolveProfileID == nil {
+		return p
+	}
+	id, err := cfg.ResolveProfileID(db, p)
+	if err != nil {
+		return ""
+	}
+	return id
 }
 
 // lockHostProcessAtStart is the host's own access list at the start of `coder host run`. A variable only so a test can
@@ -375,6 +396,7 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 			self, _ := os.Executable() // "" when unknown; see monoagentInvocation
 			h.SteerCommand = func(profileID string) string { return monoagentInvocation(self, profileID, cfg.DBPath()) }
 			info.Pursuit = &pursuitInfo
+			info.Profile = hostProfile(cfg, db.DB)
 			sandbox := startAcceptanceProbe(cmd.Context(), acceptanceScratch(cfg), logf)
 			info.Acceptance = sandbox.status()
 			if pursuitInfo.Reason != "" {
@@ -604,11 +626,14 @@ func newCoderHostRestartCmd(cfg *Deps) *cobra.Command {
 		Short: "Stop the host and start a new one in the background, so it reads the saved settings (you only)",
 		Long: "Stops the running coder host, if any, and starts a new one in the background, so it reads the saved settings again " +
 			"(the pursuit loop's judge and switch are read once, when the host starts). Running turns keep going and the new host " +
-			"picks them up. An open-ended run whose turns run in a process group (as on macOS) cannot be taken over by the new host and is stopped. Refused inside a coder session or a mission task. --json gives {stopped, pid?, forced?, started, running}.",
+			"picks them up. Refused while an open-ended run is open whose turns run in a process group (as on macOS): the new host could not take them over, so the restart would stop the run; stop the run first. Refused inside a coder session or a mission task. --json gives {stopped, pid?, forced?, started, running}.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireMissionOperator(cfg, "restart the coder host"); err != nil {
 				return err
+			}
+			if why := restartWouldStopARun(cfg); why != "" {
+				return clicore.InvalidInput("the coder host was not restarted: %s", why)
 			}
 			res, err := stopRunningHost(cfg, cmd)
 			if err != nil {

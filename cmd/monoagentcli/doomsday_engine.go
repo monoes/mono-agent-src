@@ -346,6 +346,15 @@ func doomsdayWiringReal(cfg *globalConfig, db *sql.DB) doomsdaycli.Wiring {
 				if why := chatcli.StaleHostReason(cfg.DBPath, chatcli.StaleThenStart); why != "" {
 					return false, doomsdaycli.StaleHost("no run without a current coder host: " + why) // read-only: the start restarts an idle one (StaleHostRestart), the availability only reports
 				}
+				// A host started for another profile governs that profile's runs, not this one's, and would refuse every turn of the run
+				// (#1876): the start restarts it for this profile when it is idle, as it does a stale host (#1878).
+				profile := cfg.ProfileID
+				if id, err := resolveProfileID(db, profile); err == nil {
+					profile = id
+				}
+				if why := chatcli.ForeignHostReason(cfg.DBPath, profile, chatcli.StaleThenStart); why != "" {
+					return false, doomsdaycli.StaleHost("no run on a coder host that governs another profile: " + why)
+				}
 			}
 			return st.On, nil
 		},

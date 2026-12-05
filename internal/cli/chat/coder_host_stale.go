@@ -76,18 +76,66 @@ func ensureCurrentHostExcept(cfg *Deps, exceptQuestion int64) error {
 }
 
 // EnsureCurrentHostForStart is ensureCurrentHost for `doomsday start`: the same safety rule and the same stop (hostBusy, the
-// restart lock, the identity checks), with the refusal worded for the start. The start calls it only after its read-only
-// binding check found a stale host; the app's availability never does (it only reports).
-func EnsureCurrentHostForStart(cfg *Deps) error { return ensureCurrentHostThen(cfg, 0, StaleThenStart) }
+// restart lock, the identity checks), with the refusal worded for the start. A host that governs another profile's runs is
+// restarted too (#1878): the new one is started for the profile of the start. The start calls it only after its read-only
+// binding check found such a host; the app's availability never does (it only reports).
+func EnsureCurrentHostForStart(cfg *Deps) error {
+	profile := startProfile(cfg)
+	return ensureHostThen(cfg, 0, func() string {
+		if why := StaleHostReason(cfg.DBPath(), StaleThenStart); why != "" {
+			return why
+		}
+		return ForeignHostReason(cfg.DBPath(), profile, StaleThenStart)
+	})
+}
+
+// startProfile is the profile of the start as an id ("" when it names no one profile, then no host is called foreign).
+func startProfile(cfg *Deps) string {
+	if cfg.OpenDB == nil {
+		return ""
+	}
+	db, err := cfg.OpenDB()
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+	return hostProfile(cfg, db.DB)
+}
+
+// ForeignHostReason is "" unless a coder host is running whose info file shows it governs the open-ended runs of another profile
+// than profileID (#1878). Its gate does not govern profileID's runs and refuses every turn of one, so `doomsday start` restarts it
+// for profileID. A host that recorded no profile (one built before) is not called foreign, nor is one whose file is left over from
+// a host that is gone. It only reads, as StaleHostReason does.
+func ForeignHostReason(dbPath, profileID, then string) string {
+	if profileID == "" || !HostRunningAt(dbPath) {
+		return ""
+	}
+	info, ok := readHostInfo(&Deps{DBPath: func() string { return dbPath }})
+	if !ok || info.Profile == "" || info.Profile == profileID {
+		return ""
+	}
+	if info.Stamp != "" && stampOf(info.PID) != info.Stamp {
+		return ""
+	}
+	return "the running coder host governs the open-ended runs of profile " + info.Profile + ", not of profile " + profileID +
+		", and would refuse every turn of this run: stop it with `" + hostStopCommand(dbPath) + "` (running coder turns keep running), then " +
+		then + ": a host for this profile starts by itself"
+}
 
 func ensureCurrentHostThen(cfg *Deps, exceptQuestion int64, then string) error {
-	why := StaleHostReason(cfg.DBPath(), then)
+	return ensureHostThen(cfg, exceptQuestion, func() string { return StaleHostReason(cfg.DBPath(), then) })
+}
+
+// ensureHostThen stops the running host when reason says it must go ("" when it may stay) and nothing depends on it (hostBusy);
+// the caller's ensureHost then starts a new one. Otherwise the refusal says why and what to do.
+func ensureHostThen(cfg *Deps, exceptQuestion int64, reason func() string) error {
+	why := reason()
 	if why == "" {
 		return nil
 	}
 	busy := hostBusy(cfg, exceptQuestion)
 	if busy == "" {
-		err := stopStaleHost(cfg, exceptQuestion)
+		err := stopStaleHost(cfg, exceptQuestion, reason)
 		if err == nil {
 			return nil
 		}
@@ -193,7 +241,7 @@ var restartLockWait = 10 * time.Second
 // it everything is read again: a CLI that lost the race finds the host already current (or busy) and signals nothing, so it can
 // never end the current host another CLI just started. The pid must be a process running `coder host run`, not just whatever
 // host.json names. The check of busyness stays a read of the database (see hostBusy).
-func stopStaleHost(cfg *Deps, exceptQuestion int64) error {
+func stopStaleHost(cfg *Deps, exceptQuestion int64, reason func() string) error {
 	if err := os.MkdirAll(hostDir(cfg), 0o700); err != nil {
 		return err
 	}
@@ -213,7 +261,7 @@ func stopStaleHost(cfg *Deps, exceptQuestion int64) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	defer release()
-	if StaleHostReason(cfg.DBPath(), StaleThenSend) == "" { // only emptiness matters here, not the text
+	if reason() == "" { // only emptiness matters here, not the text
 		return nil // another CLI restarted it (or it ended) while this one waited
 	}
 	if busy := hostBusy(cfg, exceptQuestion); busy != "" {
