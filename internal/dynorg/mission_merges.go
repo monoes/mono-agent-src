@@ -12,7 +12,7 @@ import (
 // Writer branches a mission has not merged yet are kept in the task store, not in the
 // Conductor: when an isolated writer's run leaves commits on its branch, or hands its task to
 // review, a "branch" artifact (ref = the branch) is attached to the task, and org_merge attaches a "merge" artifact with the same ref
-// once the branch is in. mission_finish's merges_remaining is computed from them, so a
+// once the branch is in. A run that did not hand its task back leaves an "attempt" artifact instead (#1862). mission_finish's merges_remaining is computed from them, so a
 // restarted lead lists the same branches. Only the operator's process writes either kind (the
 // store refuses an agent), so a worker cannot mark its own branch merged.
 
@@ -20,7 +20,9 @@ import (
 // branch, whatever the run's outcome (#1823): the branch, so the work outlives a run that failed, was cut or was
 // refused for want of evidence (a later run starts from it), and the run's new commits (treeBase..branch, the newest
 // few) as commit artifacts, the evidence the gate asks of a code task. A run that handed its task back records its
-// branch even with no new commit, as before.
+// branch even with no new commit, as before. The branch of a run that did not hand its task back is recorded as an
+// attempt, not as a branch to merge: a dependent and mission_finish wait for it only while its task is not settled
+// (#1862).
 func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *worker, handedBack bool) {
 	b := w.task
 	c.mu.Lock()
@@ -44,8 +46,13 @@ func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *wor
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the work of %s on %s could not be recorded: %v", b.task.ID, w.id, branch, err), chatevents.SeverityWarning)
 		return
 	}
-	if a := unmergedBranch(d); a == nil || a.Ref != branch {
-		c.recordBranch(ctx, mc, w)
+	kind := tasks.ArtifactAttempt
+	if handedBack {
+		kind = tasks.ArtifactBranch
+	}
+	// a follow-up run on the same branch that succeeds after one that did not records it again, as a branch
+	if a := unmergedBranch(d); a == nil || a.Ref != branch || a.Kind != kind {
+		c.recordBranch(ctx, mc, w, kind)
 	}
 	held := map[string]bool{}
 	for _, a := range d.Artifacts {
@@ -58,7 +65,7 @@ func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *wor
 			continue
 		}
 		art := tasks.ArtifactInput{Kind: tasks.ArtifactCommit, Ref: id, Note: fmt.Sprintf("committed on %s for worker %s", branch, w.id)}
-		if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
+		if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, hostActor()); err != nil {
 			c.notice("mission.artifact", fmt.Sprintf("Task #%d: the commit %s of %s could not be attached: %v", b.task.ID, boundText(id, 12), w.id, err), chatevents.SeverityWarning)
 		}
 	}
@@ -68,7 +75,8 @@ func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *wor
 // newest five of a task).
 const maxCheckpointCommits = 5
 
-func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker) {
+// recordBranch records w's branch as an artifact of kind (tasks.ArtifactBranch or tasks.ArtifactAttempt).
+func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker, kind string) {
 	b := w.task
 	c.mu.Lock()
 	branch, tree := w.branch, w.worktree
@@ -76,8 +84,8 @@ func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker)
 	if b == nil || b.verifier || branch == "" {
 		return
 	}
-	art := tasks.ArtifactInput{Kind: tasks.ArtifactBranch, Ref: branch, Note: fmt.Sprintf("worker %s, worktree %s", w.id, tree)}
-	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
+	art := tasks.ArtifactInput{Kind: kind, Ref: branch, Note: fmt.Sprintf("worker %s, worktree %s", w.id, tree)}
+	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, hostActor()); err != nil {
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the branch %s of %s could not be recorded: %v", b.task.ID, branch, w.id, err), chatevents.SeverityWarning)
 	}
 }
@@ -146,7 +154,7 @@ func (c *Conductor) recordMerge(ctx context.Context, w *worker, stored *pendingB
 		_, _ = mc.Store.SessionComment(ctx, mc.ProfileID, session, t.ID, "A writer branch was merged after this integration check started: run and verify the checks again on the merged tree.", missionActor())
 	}
 	art := tasks.ArtifactInput{Kind: tasks.ArtifactMerge, Ref: branch, Note: "merged by org_merge from " + from}
-	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, session, task, art, operatorActor()); err != nil {
+	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, session, task, art, hostActor()); err != nil {
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the merge of %s could not be recorded: %v", task, branch, err), chatevents.SeverityWarning)
 	}
 }

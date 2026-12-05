@@ -350,12 +350,12 @@ func TestRefTasksNamesEveryErrorCodeTheCLIAnswers(t *testing.T) {
 
 func TestRefTasksStatesTheNameRulesOfTheStore(t *testing.T) {
 	refStates(t, "the length of an agent's name", `1 to (\d+) characters of letters`, fmt.Sprint(tasks.MaxNameLen))
-	for _, want := range []string{"characters of letters, digits and ._#@:-", "the labels you, agent, capture, chrome and os are reserved"} {
+	for _, want := range []string{"characters of letters, digits and ._#@:-", "the labels you, host, agent, capture, chrome and os are reserved"} {
 		if !strings.Contains(refSection("WHO MAY DO WHAT"), want) {
 			t.Errorf("the WHO MAY DO WHAT section of `ref tasks` does not say %q", want)
 		}
 	}
-	for _, label := range []string{"you", "agent", "capture", "chrome", "os"} {
+	for _, label := range []string{"you", "host", "agent", "capture", "chrome", "os"} {
 		if tasks.CheckAgentName(label) == nil || tasks.CheckAgentName(strings.ToUpper(label)) == nil {
 			t.Errorf("the text calls %q reserved, in any case, but the store takes it as a name", label)
 		}

@@ -217,6 +217,10 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 	cond.ReserveWorkerIDs(storedIDs) // every stored id, not only the latest ones a turn loads
 	// The mission prompt is built from the same tool list, so it names only tools this turn has (#1827).
 	opts.Tools = dynorg.LeadToolSpecs(ctx, settings.appAccess(), cond.Mission(), cond.Isolated())
+	if cond.StoredMergeOffered(ctx) {
+		// a branch an earlier turn's isolated writer left unmerged holds back its dependents: only org_merge brings it in (#1862)
+		opts.Tools = append(opts.Tools, dynorg.StoredMergeToolSpec())
+	}
 	opts.OnToolCall = cond.Handle
 	opts.ToolTimeout = dynorg.ToolTimeout
 	opts.Env = dynorg.LeadToolEnv(opts.Env)

@@ -378,6 +378,10 @@ func (s *Store) verifyRetry(ctx context.Context, x dbx, profileID string, cur Ta
 const (
 	ArtifactBranch = "branch"
 	ArtifactMerge  = "merge"
+	// ArtifactAttempt is the branch of a writer's run that did not succeed (it failed, timed out or was stopped): the
+	// task's next run starts from it, but it is not work to merge, so once the task is settled without it nothing waits
+	// for it (#1862). Ref and note are a branch artifact's.
+	ArtifactAttempt = "attempt"
 	// FinalReportRef is the reference of a mission's final report (kind report): only the
 	// operator's process writes it, so that its presence is the operator's own record.
 	FinalReportRef = "final-report"
@@ -386,7 +390,7 @@ const (
 	ArtifactBase = "base"
 )
 
-var artifactKinds = map[string]bool{"commit": true, "file": true, "report": true, "test": true, "diff": true, "log": true, "url": true, "other": true, ArtifactBranch: true, ArtifactMerge: true, ArtifactBase: true}
+var artifactKinds = map[string]bool{"commit": true, "file": true, "report": true, "test": true, "diff": true, "log": true, "url": true, "other": true, ArtifactBranch: true, ArtifactMerge: true, ArtifactBase: true, ArtifactAttempt: true}
 
 // artifactRefRunes bounds an artifact's reference.
 const artifactRefRunes = 2048
@@ -403,7 +407,7 @@ func (s *Store) AddArtifact(ctx context.Context, profileID string, sessionID, id
 	if !artifactKindRE.MatchString(in.Kind) || !artifactKinds[in.Kind] {
 		return Artifact{}, invalid("unknown artifact kind %q (use commit, file, report, test, diff, log, url or other)", echo(in.Kind))
 	}
-	if (in.Kind == ArtifactBranch || in.Kind == ArtifactMerge || in.Kind == ArtifactBase) && actor.Kind != Human {
+	if (in.Kind == ArtifactBranch || in.Kind == ArtifactMerge || in.Kind == ArtifactBase || in.Kind == ArtifactAttempt) && actor.Kind != Human {
 		return Artifact{}, operatorOnly("record a " + in.Kind + " artifact: the scheduler's records of writer branches are the operator's process's")
 	}
 	ref := cutRunes(oneLine(in.Ref), artifactRefRunes)

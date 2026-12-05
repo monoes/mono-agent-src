@@ -449,21 +449,28 @@ func (h *Host) pursuitGate(ctx context.Context, rd *inputs.Reader, m pursuitMiss
 	if h.pursuitEngineParked(m.ID) {
 		waiting = pursuitWaitingEngine
 	}
-	moved := waiting != st.Waiting
-	if moved {
+	// Only a gate that decides on no wake-up of its own (selfWakes 0, the host's loop and the steps it runs) records the
+	// reason and keeps the person's item in step. The run-time recheck of a queued wake-up does not count that wake-up, so
+	// at a limit its reason can differ from the loop's; recording it would switch the reason back and forth and tell the
+	// person again each time (#1862). The recheck still answers with its own reason.
+	record := selfWakes == 0
+	if record && waiting != st.Waiting {
 		st.Waiting, changed = waiting, true
 	}
 	if !found {
 		err = h.Store.insertPursuitState(st, h.Pursuit.clock().Now())
 	} else if changed {
-		err = h.Store.updateGateState(st, reset, h.Pursuit.clock().Now())
+		err = h.Store.updateGateState(st, reset, record, h.Pursuit.clock().Now())
 	}
 	if err != nil {
 		h.logf("coder host: pursuit of session %d: %v", m.ID, err)
 		return g, false
 	}
-	h.syncPursuitWaitItem(m, st.Waiting, moved)
+	if record {
+		h.syncPursuitWaitItem(m, st.Waiting)
+	}
 	g.st = st
+	g.st.Waiting = waiting
 	g.snap, g.goal = snap, goal
 	g.delivered = h.Store.wakeDelivered(m, snap.Epochs, st.WokenEpoch)
 	if t := snap.Tasks; t.Workable == 0 && t.Blocked == 0 && t.Total-t.Archived >= 1 {

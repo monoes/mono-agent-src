@@ -1,6 +1,7 @@
 package coderhost
 
 import (
+	"context"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/missionpursuit"
@@ -104,5 +105,87 @@ func TestAPausedPursuitsWaitIsNotAnItem(t *testing.T) {
 	w.pause()
 	if got := w.waitItems(); len(got) != 0 {
 		t.Fatalf("a paused pursuit's wait is still open: %+v", got)
+	}
+}
+
+// An item is listed only for the reason it was raised for (#1862). When the recorded reason changes and the old item stays
+// (its delete failed, or another writer recorded the reason), the old item is not shown under the new reason; the next gate
+// drops it and raises the item of the new reason, which tells the person.
+func TestAnItemIsListedOnlyForTheReasonItWasRaisedFor(t *testing.T) {
+	w := awake(t)
+	w.hostCheck(verifier.OutcomePassedMachine, "", false)
+	w.pass()
+	w.wait()
+	first := w.waitItems()
+	if len(first) != 1 || w.waiting() != pursuitWaitingAnswer {
+		t.Fatalf("items %+v, waiting %q", first, w.waiting())
+	}
+	// the reason changed, and the old item was not dropped
+	w.exec(`UPDATE mission_pursuit_state SET waiting = ? WHERE session_id = 77`, pursuitWaitingChecksUsed)
+	if got := w.waitItems(); len(got) != 0 {
+		t.Fatalf("the item of the old reason is listed under the new one: %+v", got)
+	}
+	w.exec(`UPDATE task_sessions SET budget_usd = 0 WHERE id = 77`) // the gate now records a reason of its own
+	w.pass()
+	w.wait()
+	if got := w.waiting(); got != pursuitWaitingBudget {
+		t.Fatalf("waiting = %q", got)
+	}
+	second := w.waitItems()
+	if len(second) != 1 || second[0].ID == first[0].ID {
+		t.Fatalf("the gate did not replace the item of the old reason: %+v then %+v", first, second)
+	}
+}
+
+// The reason the person is told is the host loop's (#1862). The run-time recheck of a queued wake-up does not count that
+// wake-up against itself, so at the wake limit it reads one wake-up fewer; its answer is its own and replaces neither the
+// recorded reason nor the item, so the person is not told again.
+func TestTheRecheckOfAQueuedWakeKeepsTheReasonThePersonWasTold(t *testing.T) {
+	w := awake(t)
+	w.exec(`UPDATE mission_pursuit_state SET wakes_since = ? WHERE session_id = 77`, missionpursuit.DefaultWakesMax)
+	w.pass()
+	w.wait()
+	first := w.waitItems()
+	if got := w.waiting(); got != pursuitWaitingWakes || len(first) != 1 {
+		t.Fatalf("waiting %q, items %+v", got, first)
+	}
+	if why := w.h.pursuitWakeStillAllowed(Session{ProfileID: "p", ConversationID: "m"}, PursuitTurnPrefix+"x"); why == missionpursuit.WaitingWhy(pursuitWaitingWakes) {
+		t.Fatalf("the recheck counted the wake-up it decides on against itself: %q", why)
+	}
+	if got := w.waiting(); got != pursuitWaitingWakes {
+		t.Fatalf("the recheck replaced the recorded reason with %q", got)
+	}
+	w.pass()
+	w.wait()
+	if again := w.waitItems(); len(again) != 1 || again[0].ID != first[0].ID {
+		t.Fatalf("the person was told again of the same wait: %+v then %+v", first, again)
+	}
+}
+
+// A host whose pursuit loop is off runs no gate, so it drops the pursuit's items when it starts: they do not outlive it.
+// The loop makes them again when it runs (#1862).
+func TestAHostWithThePursuitLoopOffDropsThePursuitsItems(t *testing.T) {
+	w := awake(t)
+	w.hostCheck(verifier.OutcomePassedMachine, "", false)
+	w.pass()
+	w.wait()
+	if len(w.waitItems()) != 1 {
+		t.Fatal("no item")
+	}
+	loop := w.h.Pursuit
+	w.h.Pursuit = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.h.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.waitItems(); len(got) != 0 {
+		t.Fatalf("the items of a pursuit outlive a host whose loop is off: %+v", got)
+	}
+	w.h.Pursuit = loop
+	w.pass()
+	w.wait()
+	if len(w.waitItems()) != 1 {
+		t.Fatal("the loop did not raise the item again")
 	}
 }

@@ -78,8 +78,8 @@ const (
 
 // Actor is who does something to a board. A Capture's Name is its surface:
 // empty, "chrome" or "os". An Agent's Name is the name it holds claims under; it
-// may not be a label the store writes for others (you, agent, capture, chrome,
-// os), in any case.
+// may not be a label the store writes for others (you, host, agent, capture,
+// chrome, os), in any case.
 //
 // Session, when not 0, binds the actor to one task session (a worker's token
 // carries it): it may act on that session's tasks and on nothing else, not on
@@ -110,11 +110,16 @@ type Actor struct {
 	// WrapUp marks the in-process mission lead handing back a task under its mission's wrap-up allowance (set only
 	// by trusted code): the store still checks that the allowance applies and lasts (session_wrapup.go).
 	WrapUp bool
+	// Host, with Kind Human, marks the operator's own process writing a record the host made, not the person (set only by
+	// trusted code): a writer's branch and commits, a merge. It acts with the operator's rights and is written as "host".
+	Host bool
 }
 
 // Label is how the actor is written in an event and in a claim.
 func (a Actor) Label() string {
 	switch {
+	case a.Kind == Human && a.Host:
+		return "host"
 	case a.Kind == Human:
 		return "you"
 	case a.Name != "":

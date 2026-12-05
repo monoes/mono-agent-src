@@ -62,8 +62,9 @@ func ToolSpecs(appAccess bool) []monomind.ToolSpec {
 }
 
 // LeadToolSpecs are every tool of a dynamic-org lead's turn: the org tools, the mission tools its conversation has
-// now (mission_plan.go, mission_final.go), the UI tool, and org_merge when writers are isolated. The lead's mission
-// prompt is built from this same list (MissionPrompt), so it never names a tool the turn does not have.
+// now (mission_plan.go, mission_final.go), the UI tool, and org_merge when writers are isolated. A turn without them
+// whose mission has a stored branch to merge adds StoredMergeToolSpec (Conductor.StoredMergeOffered). The lead's
+// mission prompt is built from this same list (MissionPrompt), so it never names a tool the turn does not have.
 func LeadToolSpecs(ctx context.Context, appAccess bool, m *MissionConfig, isolated bool) []monomind.ToolSpec {
 	specs := ToolSpecs(appAccess)
 	specs = append(specs, MissionPlanToolSpecs(m)...)

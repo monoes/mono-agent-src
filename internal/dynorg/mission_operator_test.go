@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-// operatorSites are the functions that may act as the operator (operatorActor), by
-// "file: function". Each is a write the store reserves for the operator. Adding one needs a
-// reason here, in review.
+// operatorSites are the functions that may act as the operator (operatorActor, or hostActor,
+// which is the operator's process under the label "host"), by "file: function". Each is a write
+// the store reserves for the operator. Adding one needs a reason here, in review.
 var operatorSites = map[string]string{
 	"mission_close.go: proposeClose":             "attaches the final report to the integration task (report artifacts of a done task are the operator's); the session is never closed here",
 	"mission_base.go: recordBase":                "the store reserves base (start point) artifacts for the operator's process",
@@ -25,8 +25,9 @@ var operatorSites = map[string]string{
 	"mission_merges.go: recordMerge":             "the store reserves merge artifacts for the operator's process",
 }
 
-// No code of this package builds a Human actor or calls operatorActor outside operatorSites:
-// a worker-facing path that acts as the operator could pass its own work or close a session.
+// No code of this package builds a Human actor or calls operatorActor or hostActor outside
+// operatorSites: a worker-facing path that acts as the operator could pass its own work or close
+// a session.
 func TestOperatorActorOnlyAtItsAllowlistedSites(t *testing.T) {
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")
@@ -56,7 +57,7 @@ func TestOperatorActorOnlyAtItsAllowlistedSites(t *testing.T) {
 						t.Errorf("%s: tasks.Human outside mission_operator.go; use operatorActor at an allowlisted site", key)
 					}
 				case *ast.CallExpr:
-					if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "operatorActor" {
+					if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "operatorActor" || id.Name == "hostActor") {
 						seen[key] = true
 					}
 				}

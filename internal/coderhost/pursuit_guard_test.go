@@ -115,7 +115,9 @@ func TestThePursuitLoopWritesOnlyItsOwnStateAndTheQueue(t *testing.T) {
 		"EnqueueWithAccept": true,
 		"refundWake":        true, // refundWake: gives back one wake-up of the mission's own state row when its turn never started (pursuit_wake_failed.go); writes mission_pursuit_state only
 		// syncPursuitWaitItem: the person item of a wait (#1833), dropped and made in coder_session_person_items only, by pursuit_person_item.go
-		"syncPursuitWaitItem": true}
+		"syncPursuitWaitItem": true,
+		// dropPursuitWaitItems: a host that starts with the loop off drops those person items, in coder_session_person_items only (#1862)
+		"dropPursuitWaitItems": true}
 	denied := map[string]bool{"SaveSettings": true, "UpdateSettings": true, "SetBudget": true, "SaveCheckin": true, "Enqueue": true,
 		"EnqueueWithCheckin": true, "IssueSessionToken": true, "ChargeChild": true, "RevokeSessionTokens": true,
 		"Confirm": true, "Pause": true, "Resume": true, "Start": true, "Propose": true, "Set": true}

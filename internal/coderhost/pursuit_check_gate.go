@@ -137,13 +137,15 @@ func (h *Host) checkSubject(m pursuitMission) (root, why string) {
 }
 
 // checkMergesDone says whether every settled non-epic task's latest writer branch has been merged (the mission close refuses
-// on the same list, dynorg's mergesRemaining; this is its SQL form over the same artifacts: the newest branch of a task, and a
-// merge of that ref recorded after it). An unreadable answer is "not done": nothing is spent on a guess.
+// on the same list, dynorg's mergesRemaining; this is its SQL form over the same artifacts: the newest branch or attempt of a
+// task, which counts only when it is a branch, and a merge of that ref recorded after it). The branch of a run that did not
+// succeed (an attempt) is not waited for once its task is settled (#1862). An unreadable answer is "not done": nothing is
+// spent on a guess.
 func (s *Store) checkMergesDone(session int64) bool {
 	var n int
-	err := s.db.QueryRow(`WITH lb AS (SELECT task_id, MAX(id) AS id FROM task_artifacts WHERE kind = 'branch' GROUP BY task_id)
+	err := s.db.QueryRow(`WITH lb AS (SELECT task_id, MAX(id) AS id FROM task_artifacts WHERE kind IN ('branch', 'attempt') GROUP BY task_id)
 		SELECT COUNT(*) FROM tasks t JOIN lb ON lb.task_id = t.id JOIN task_artifacts b ON b.id = lb.id
-		WHERE t.session_id = ? AND t.kind <> 'epic' AND (t.status = 'done' OR (t.status = 'review' AND t.verified = 1))
+		WHERE t.session_id = ? AND t.kind <> 'epic' AND b.kind = 'branch' AND (t.status = 'done' OR (t.status = 'review' AND t.verified = 1))
 		AND NOT EXISTS (SELECT 1 FROM task_artifacts mg WHERE mg.task_id = t.id AND mg.kind = 'merge' AND mg.ref = b.ref AND mg.id > b.id)`, session).Scan(&n)
 	return err == nil && n == 0
 }

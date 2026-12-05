@@ -89,7 +89,8 @@ const (
 	NoticeCheckpointFailed = "org_checkpoint_failed"
 )
 
-// ToolMerge is the lead's merge tool, given only with isolated writers.
+// ToolMerge is the lead's merge tool, given with isolated writers, and in a turn without them while a
+// branch an earlier turn's isolated writer handed back is unmerged (StoredMergeOffered).
 const ToolMerge = "org_merge"
 
 // gitTimeout bounds one git command.
@@ -121,6 +122,31 @@ func MergeToolSpec() monomind.ToolSpec {
 			"repository's hooks, so run its checks after merging.",
 		Schema: obj(map[string]any{"agent_id": str("The writing worker.")}, "agent_id"),
 	}
+}
+
+// StoredMergeToolSpec is org_merge's spec in a turn without isolated writers (StoredMergeOffered): it merges only a
+// branch an earlier turn's isolated writer left unmerged. Its description is what tells MissionPrompt that this turn's
+// writers are not isolated (mergeIsolated).
+func StoredMergeToolSpec() monomind.ToolSpec {
+	return monomind.ToolSpec{
+		Name: ToolMerge,
+		Description: "Merge into your working tree a writer branch an earlier turn left unmerged (writers are not isolated " +
+			"this turn): give the branch mission_next or mission_finish names, or the worker id that made it. On a conflict " +
+			"the merge is aborted, your tree is left as it was, and the error lists the conflicting files. The writer's " +
+			"commits skipped the repository's hooks, so run its checks after merging.",
+		Schema: obj(map[string]any{"agent_id": str("The branch, or the worker that made it.")}, "agent_id"),
+	}
+}
+
+// mergeIsolated says whether the turn's tools give org_merge for isolated writers (MergeToolSpec), not only for
+// branches an earlier turn left (StoredMergeToolSpec).
+func mergeIsolated(tools []monomind.ToolSpec) bool {
+	for _, t := range tools {
+		if t.Name == ToolMerge {
+			return t.Description == MergeToolSpec().Description
+		}
+	}
+	return false
 }
 
 // IsolatedLeadPrompt is added to the lead's prompt when its writers are
@@ -355,15 +381,23 @@ type MergeResult struct {
 // Merge merges a finished writer's branch into the chat folder. A conflict
 // aborts the merge (the tree is left as it was) and is returned as an
 // error listing the conflicting files. Merges run one at a time, and a
-// worker being merged can't take a follow-up.
+// worker being merged can't take a follow-up. In a turn without isolated writers only a branch the
+// mission's store holds is merged (StoredMergeOffered), by its branch or the worker id that made it.
 func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr error) {
-	if c.iso == nil {
-		return MergeResult{}, errors.New("writers are not isolated this turn, so there is nothing to merge: they edit the chat folder directly")
+	iso := c.iso
+	if iso == nil {
+		var err error
+		if iso, err = c.storedMergeRepo(ctx); err != nil {
+			return MergeResult{}, err
+		}
 	}
 	c.mergeMu.Lock()
 	defer c.mergeMu.Unlock()
 	c.mu.Lock()
-	w := c.workers[id]
+	var w *worker
+	if c.iso != nil { // a worker of a turn without isolated writers has no branch of its own
+		w = c.workers[id]
+	}
 	var stored *pendingBranch
 	if w == nil {
 		// A new Conductor (a later turn) has no worker in memory: the mission's store
@@ -416,7 +450,7 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 	}()
 	// Under a run's gate the merge is a begun operation of four steps (doomsday_merge.go); a merge
 	// that has not begun is refused here, before the write lease or any git command.
-	mo, err := c.beginMerge(ctx, repoTop(c.iso), branch, id)
+	mo, err := c.beginMerge(ctx, repoTop(iso), branch, id)
 	if err != nil {
 		return MergeResult{}, err
 	}
@@ -438,7 +472,7 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 	res := MergeResult{AgentID: id, Branch: branch}
 	if err := mo.run(MergeStepCheckpoint, func() error {
 		if stored != nil {
-			if _, err := gitRun(ctx, c.iso.cwd, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+			if _, err := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 				return fmt.Errorf("the branch %s of %s no longer exists in the repository, so nothing was merged", branch, id)
 			}
 		} else if err := c.commitWorktreeIn(ctx, w); err != nil {
@@ -451,34 +485,34 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 	var before, target string
 	target = "refs/heads/" + branch
 	if err := mo.run(MergeStepPin, func() error {
-		if err := refuseProgramConfig(ctx, c.iso.cwd); err != nil {
+		if err := refuseProgramConfig(ctx, iso.cwd); err != nil {
 			return fmt.Errorf("%s was not merged: %v", branch, err)
 		}
-		before, _ = gitRun(ctx, c.iso.cwd, "rev-parse", "HEAD")
+		before, _ = gitRun(ctx, iso.cwd, "rev-parse", "HEAD")
 		if mo == nil {
 			return nil
 		}
-		tip, err := gitRun(ctx, c.iso.cwd, "rev-parse", "--verify", "refs/heads/"+branch)
+		tip, err := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "refs/heads/"+branch)
 		if err != nil {
 			return fmt.Errorf("the branch %s could not be pinned, so nothing was merged: %v", branch, err)
 		}
 		target = strings.TrimSpace(tip) // the pinned tip, not the branch name
-		return mo.pin(ctx, strings.TrimSpace(before), target, branch, repoFingerprint(ctx, repoTop(c.iso)))
+		return mo.pin(ctx, strings.TrimSpace(before), target, branch, repoFingerprint(ctx, repoTop(iso)))
 	}); err != nil {
 		return res, err
 	}
 	msg := fmt.Sprintf("Merge %s (%s)", branch, id)
 	if err := mo.run(MergeStepMerge, func() error {
-		_, err := gitRun(ctx, c.iso.cwd, withIdentity(ctx, c.iso.cwd, "-c", "commit.gpgsign=false", "-c", "merge.verifySignatures=false", "merge", "--no-ff", "--no-edit", "-m", msg, target)...)
+		_, err := gitRun(ctx, iso.cwd, withIdentity(ctx, iso.cwd, "-c", "commit.gpgsign=false", "-c", "merge.verifySignatures=false", "merge", "--no-ff", "--no-edit", "-m", msg, target)...)
 		if err == nil {
 			return nil
 		}
-		out, _ := gitRun(ctx, c.iso.cwd, "diff", "--name-only", "--diff-filter=U")
+		out, _ := gitRun(ctx, iso.cwd, "diff", "--name-only", "--diff-filter=U")
 		conflicts := strings.Fields(out)
-		if _, merging := gitRun(ctx, c.iso.cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging == nil {
-			aerr := refuseProgramConfig(ctx, c.iso.cwd)
+		if _, merging := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging == nil {
+			aerr := refuseProgramConfig(ctx, iso.cwd)
 			if aerr == nil {
-				_, aerr = gitRun(ctx, c.iso.cwd, "merge", "--abort") // the step's own undo: never a new step
+				_, aerr = gitRun(ctx, iso.cwd, "merge", "--abort") // the step's own undo: never a new step
 			}
 			mo.aborted(aerr == nil)
 			if aerr != nil {
@@ -494,7 +528,7 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 		return res, err
 	}
 	err = mo.run(MergeStepRecord, func() error {
-		after, _ := gitRun(ctx, c.iso.cwd, "rev-parse", "HEAD")
+		after, _ := gitRun(ctx, iso.cwd, "rev-parse", "HEAD")
 		res.Merged = true
 		if stored != nil {
 			c.recordMerge(ctx, nil, stored, id)
@@ -509,7 +543,7 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 			return nil
 		}
 		res.Commit = strings.TrimSpace(after)
-		files, _ := gitRun(ctx, c.iso.cwd, "diff", "--name-only", strings.TrimSpace(before), res.Commit)
+		files, _ := gitRun(ctx, iso.cwd, "diff", "--name-only", strings.TrimSpace(before), res.Commit)
 		res.Files = strings.Fields(files)
 		res.Note = "the worker's commits skipped the repository's hooks; run the project's checks"
 		return nil

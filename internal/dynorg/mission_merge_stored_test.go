@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,52 @@ func TestOrgMergeInANewTurnMergesTheBranchTheStoreRecorded(t *testing.T) {
 	}
 	if st := gitT(t, repo, "status", "--porcelain"); st != "" {
 		t.Fatalf("tree not clean:\n%s", st)
+	}
+}
+
+// A turn without isolated writers still gets org_merge while a branch an earlier turn's isolated writer handed back is
+// unmerged: that branch holds back a dependent (#1824), and only org_merge brings it into the chat folder (#1862).
+func TestOrgMergeInATurnWithoutIsolatedWritersMergesTheStoredBranch(t *testing.T) {
+	repo := newRepo(t)
+	r := newRig(t, rigOpts{})
+	a := r.add(spec{title: "a", files: "a.go"})
+	b := r.add(spec{title: "b", deps: []int64{a.ID}})
+	r.approve()
+	r.verdicts(func(int64) (bool, string) { return true, "ok" })
+	branchWith(t, repo, "monoagent/t1/w1", "one.txt", "from the writer\n")
+	r.isolatedWriter(a, "monoagent/t1/w1")
+	if _, err := r.verify(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.verified(a.ID)
+
+	shared := New(tbg, Config{Cwd: repo, Limits: Limits{MaxAgents: 20, MaxConcurrent: 5}, Staffer: &Staffer{Roster: []Model{tooled(opus)}, Lead: tooled(opus)},
+		ReadAccess: true, Exec: r.ex.exec, Emit: r.em, Missions: r.mc, TurnID: "t2"})
+	t.Cleanup(shared.Close)
+	if shared.Isolated() || !shared.StoredMergeOffered(tbg) {
+		t.Fatalf("a turn without isolated writers is not offered org_merge for the stored branch (isolated %v)", shared.Isolated())
+	}
+	if res := r.next(shared); slices.Contains(r.startedIDs(res), b.ID) || !strings.Contains(r.waitingReason(res, b.ID), "org_merge") {
+		t.Fatalf("b did not wait for the merge: %+v", res)
+	}
+	res, err := r.mergeTool(shared, "monoagent/t1/w1") // the gate names the branch
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Merged || res.Branch != "monoagent/t1/w1" {
+		t.Fatalf("merge %+v", res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "one.txt")); string(got) != "from the writer\n" {
+		t.Fatalf("one.txt = %q", got)
+	}
+	if n := r.mergeArtifacts(a.ID); n != 1 {
+		t.Fatalf("merge artifacts %d", n)
+	}
+	if shared.StoredMergeOffered(tbg) {
+		t.Fatal("org_merge is still offered with nothing left to merge")
+	}
+	if res := r.next(shared); !slices.Contains(r.startedIDs(res), b.ID) {
+		t.Fatalf("b did not start after the merge: %+v", res)
 	}
 }
 

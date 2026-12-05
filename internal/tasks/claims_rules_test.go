@@ -27,7 +27,7 @@ func claimsAgentVerbs(s *Store) []claimsVerb {
 	}
 }
 
-// Spec 5.1: the labels you, agent, capture, chrome and os are reserved, in any case, and a name is 1-64
+// Spec 5.1: the labels you, host, agent, capture, chrome and os are reserved, in any case, and a name is 1-64
 // characters of letters, digits and . _ # @ : -. Every verb refuses an agent that has no usable name,
 // whatever profile and task it names (who is asking is looked at first), and writes nothing.
 func TestEveryAgentVerbRefusesAnAgentWithoutAUsableName(t *testing.T) {

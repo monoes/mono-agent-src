@@ -215,7 +215,7 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 	w := r.c.workers[wid]
 	w.branch = "monoagent/turn1-w1"
 	r.c.mu.Unlock()
-	r.c.recordBranch(tbg, r.mc, w) // what the worker's hand-back records for an isolated writer
+	r.c.recordBranch(tbg, r.mc, w, tasks.ArtifactBranch) // what the worker's hand-back records for an isolated writer
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: r.sid, Task: it.ID}
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "checks pass"}, lead); err != nil {
 		t.Fatal(err)

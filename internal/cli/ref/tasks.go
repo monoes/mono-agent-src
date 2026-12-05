@@ -170,7 +170,7 @@ WHO MAY DO WHAT
   isolated) is kept, and mission_plan and mission_status writers show the mode in effect.
   An agent names itself with --as NAME (or MONOAGENT_ACTOR), the same name for the
   whole task. A name is 1 to 64 characters of letters, digits and ._#@:-;
-  the labels you, agent, capture, chrome and os are reserved (in any case). A name
+  the labels you, host, agent, capture, chrome and os are reserved (in any case). A name
   is a label, not a credential. next --claim, claim, comment, finish and release
   need one; an agent without a name can still add, list, show and look with next.
   A comment is the operator's only when nothing marks the caller as an agent: under

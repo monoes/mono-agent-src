@@ -8,17 +8,20 @@ import (
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
-// pendingBranch is a writer branch the store holds a "branch" artifact for and no later
-// "merge" artifact.
+// pendingBranch is a writer branch the store holds a "branch" (or "attempt") artifact for and
+// no later "merge" artifact.
 type pendingBranch struct {
-	task   int64
-	branch string
-	worker string // the worker id the artifact's note names
+	task    int64
+	branch  string
+	worker  string // the worker id the artifact's note names
+	attempt bool   // the branch of a run that did not succeed (an attempt artifact)
 }
 
 // pendingBranches lists the unmerged writer branches of a session, read from the store (so
 // any Conductor sees the same list). Only the newest branch of a task counts. With
-// settledOnly it skips tasks that are not done or verified.
+// settledOnly it skips tasks that are not done or verified. The branch of a run that did not
+// succeed (an attempt) counts only while its task is not settled: a task done or verified
+// after it was finished without it (#1862).
 func (c *Conductor) pendingBranches(ctx context.Context, mc *MissionRun, sid int64, all []tasks.Task, settledOnly bool) []pendingBranch {
 	var out []pendingBranch
 	for _, t := range all {
@@ -29,26 +32,42 @@ func (c *Conductor) pendingBranches(ctx context.Context, mc *MissionRun, sid int
 		if err != nil {
 			continue
 		}
-		var branch *tasks.Artifact
-		for i := len(d.Artifacts) - 1; i >= 0 && branch == nil; i-- {
-			if d.Artifacts[i].Kind == tasks.ArtifactBranch {
-				branch = &d.Artifacts[i]
-			}
-		}
-		if branch == nil {
+		branch := unmergedBranch(d)
+		if branch == nil || (branch.Kind == tasks.ArtifactAttempt && settled(d.Task)) {
 			continue
 		}
-		merged := false
-		for _, a := range d.Artifacts {
-			if a.Kind == tasks.ArtifactMerge && a.Ref == branch.Ref && a.ID > branch.ID {
-				merged = true
-			}
-		}
-		if !merged {
-			out = append(out, pendingBranch{task: t.ID, branch: branch.Ref, worker: branchWorker(branch.Note)})
-		}
+		out = append(out, pendingBranch{task: t.ID, branch: branch.Ref, worker: branchWorker(branch.Note), attempt: branch.Kind == tasks.ArtifactAttempt})
 	}
 	return out
+}
+
+// StoredMergeOffered says whether a turn without isolated writers still gets org_merge: a writer branch an earlier turn
+// handed back is unmerged. Such a branch holds back the tasks that depend on its task (#1824) and keeps mission_finish
+// open, and only org_merge brings it into the chat folder, so the lead gets the tool for it (#1862). An attempt never
+// needs it: it holds nothing back once its task is settled. It is read once, when the turn's tools are made; a turn
+// without isolated writers records no new branch.
+func (c *Conductor) StoredMergeOffered(ctx context.Context) bool {
+	if c.iso != nil {
+		return false // the turn has org_merge already
+	}
+	mc, err := c.missions()
+	if err != nil {
+		return false
+	}
+	sid, err := c.sessionOf(ctx, mc, 0)
+	if err != nil {
+		return false
+	}
+	plan, err := mc.Store.PlanOfSession(ctx, mc.ProfileID, sid, missionActor())
+	if err != nil {
+		return false
+	}
+	for _, p := range c.pendingBranches(ctx, mc, sid, plan.Tasks, false) {
+		if !p.attempt {
+			return true
+		}
+	}
+	return false
 }
 
 // storedBranch finds the unmerged branch org_merge's agent_id names, for a Conductor that
@@ -84,6 +103,20 @@ func (c *Conductor) storedBranch(ctx context.Context, id string) (*pendingBranch
 		names = append(names, p.branch)
 	}
 	return nil, fmt.Errorf("%q matches several unmerged branches (%s): give the branch as agent_id", id, strings.Join(names, ", "))
+}
+
+// storedMergeRepo is where org_merge merges in a turn without isolated writers: the chat folder and its place in
+// the repository, which is all Merge reads of an isolation (no worktree folder, no turn lock). Only a mission has
+// stored branches to merge.
+func (c *Conductor) storedMergeRepo(ctx context.Context) (*isolation, error) {
+	if _, err := c.missions(); err != nil {
+		return nil, fmt.Errorf("writers are not isolated this turn, so there is nothing to merge: they edit the chat folder directly")
+	}
+	prefix, err := gitRun(ctx, c.cfg.Cwd, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, fmt.Errorf("the chat folder is not in a git repository, so there is nothing to merge")
+	}
+	return &isolation{cwd: c.cfg.Cwd, prefix: strings.TrimSpace(prefix)}, nil
 }
 
 // hasTaskWorkerLocked is taskWorker for a caller that holds c.mu.

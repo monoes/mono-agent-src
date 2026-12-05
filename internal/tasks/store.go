@@ -353,8 +353,8 @@ func storedTime(what, text string) (time.Time, error) {
 }
 
 // reservedNames are the labels the store writes for someone other than an agent:
-// the operator's, an unnamed agent's and the capture surfaces'.
-var reservedNames = []string{"you", "agent", "capture", SourceChrome, SourceOS}
+// the operator's, the host's, an unnamed agent's and the capture surfaces'.
+var reservedNames = []string{"you", "host", "agent", "capture", SourceChrome, SourceOS}
 
 // CheckAgentName refuses a name an agent may not act under: one outside the
 // alphabet and the length of a name (1 to MaxNameLen characters of letters,
@@ -373,7 +373,7 @@ func CheckAgentName(name string) error {
 	}
 	for _, r := range reservedNames {
 		if strings.EqualFold(name, r) {
-			return invalid("an agent may not be named %q: you, agent, capture, chrome and os are reserved", name)
+			return invalid("an agent may not be named %q: you, host, agent, capture, chrome and os are reserved", name)
 		}
 	}
 	return nil
