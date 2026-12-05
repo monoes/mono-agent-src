@@ -8,8 +8,8 @@ import (
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
-// pendingBranch is a writer branch the store holds a "branch" artifact for and no later
-// "merge" artifact.
+// pendingBranch is a writer branch the store holds a "branch" (or "attempt") artifact for and
+// no later "merge" artifact.
 type pendingBranch struct {
 	task   int64
 	branch string
@@ -18,7 +18,9 @@ type pendingBranch struct {
 
 // pendingBranches lists the unmerged writer branches of a session, read from the store (so
 // any Conductor sees the same list). Only the newest branch of a task counts. With
-// settledOnly it skips tasks that are not done or verified.
+// settledOnly it skips tasks that are not done or verified. The branch of a run that did not
+// succeed (an attempt) counts only while its task is not settled: a task done or verified
+// after it was finished without it (#1862).
 func (c *Conductor) pendingBranches(ctx context.Context, mc *MissionRun, sid int64, all []tasks.Task, settledOnly bool) []pendingBranch {
 	var out []pendingBranch
 	for _, t := range all {
@@ -29,24 +31,11 @@ func (c *Conductor) pendingBranches(ctx context.Context, mc *MissionRun, sid int
 		if err != nil {
 			continue
 		}
-		var branch *tasks.Artifact
-		for i := len(d.Artifacts) - 1; i >= 0 && branch == nil; i-- {
-			if d.Artifacts[i].Kind == tasks.ArtifactBranch {
-				branch = &d.Artifacts[i]
-			}
-		}
-		if branch == nil {
+		branch := unmergedBranch(d)
+		if branch == nil || (branch.Kind == tasks.ArtifactAttempt && settled(d.Task)) {
 			continue
 		}
-		merged := false
-		for _, a := range d.Artifacts {
-			if a.Kind == tasks.ArtifactMerge && a.Ref == branch.Ref && a.ID > branch.ID {
-				merged = true
-			}
-		}
-		if !merged {
-			out = append(out, pendingBranch{task: t.ID, branch: branch.Ref, worker: branchWorker(branch.Note)})
-		}
+		out = append(out, pendingBranch{task: t.ID, branch: branch.Ref, worker: branchWorker(branch.Note)})
 	}
 	return out
 }

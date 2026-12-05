@@ -24,12 +24,12 @@ var branchRef = regexp.MustCompile(`^monoagent/[A-Za-z0-9_][A-Za-z0-9_-]{0,127}/
 // validBranch says whether ref may be used as a writer branch.
 func validBranch(ref string) bool { return branchRef.MatchString(ref) }
 
-// unmergedBranch is the newest branch artifact of a task that no later merge artifact
-// settled, or nil.
+// unmergedBranch is the newest branch or attempt artifact of a task (the branch of its latest
+// writer run, whether it succeeded or not) that no later merge artifact settled, or nil.
 func unmergedBranch(d tasks.SessionTaskDetail) *tasks.Artifact {
 	var branch *tasks.Artifact
 	for i := len(d.Artifacts) - 1; i >= 0 && branch == nil; i-- {
-		if d.Artifacts[i].Kind == tasks.ArtifactBranch {
+		if k := d.Artifacts[i].Kind; k == tasks.ArtifactBranch || k == tasks.ArtifactAttempt {
 			branch = &d.Artifacts[i]
 		}
 	}

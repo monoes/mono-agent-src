@@ -232,4 +232,42 @@ func TestMissionIsolatedWritersCutRunKeepsItsWorkForTheNextRun(t *testing.T) {
 	if last == nil || last.Ref == first.Ref || gitT(t, repo, "merge-base", "--is-ancestor", "refs/heads/"+first.Ref, "refs/heads/"+last.Ref) != "" {
 		t.Fatalf("the retry's branch %+v does not hold the first run's %s", last, first.Ref)
 	}
+	if first.Kind != tasks.ArtifactAttempt || last.Kind != tasks.ArtifactBranch {
+		t.Fatalf("the failed run's branch is a %s and the handed-back run's a %s: want attempt, then branch", first.Kind, last.Kind)
+	}
+}
+
+// The branch of a run that did not succeed is kept for the task's next run (#1823), but under a kind of its own: once the
+// task is done without it, it holds back no dependent and is no merge mission_finish waits for (#1862).
+func TestMissionAFailedRunsBranchDoesNotGateOnceTheTaskIsDoneWithoutIt(t *testing.T) {
+	repo := newRepo(t)
+	r := newRig(t, rigOpts{})
+	r.store.SetEvidenceChecker(gitevidence.Checker(repo))
+	a := r.add(spec{title: "a", files: "a.txt", noEvidence: true})
+	b := r.add(spec{title: "b", deps: []int64{a.ID}})
+	r.approve()
+	c := r.isolatedConductor(repo, "t1")
+	r.writeInWorktree(c, a.ID, "a.txt", func(n int) string { return fmt.Sprintf("run %d\n", n) })
+	r.ex.fail[a.ID] = 1 // the run fails after it wrote
+	r.next(c)
+	eventually(t, "the run to end", func() bool { return c.taskWorker(a.ID) == nil })
+	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+	if att := unmergedBranch(d); att == nil || att.Kind != tasks.ArtifactAttempt || att.Actor != "host" {
+		t.Fatalf("the failed run's branch is not recorded as an attempt by the host: %+v", d.Artifacts)
+	}
+	if slices.ContainsFunc(d.Artifacts, func(art tasks.Artifact) bool { return art.Kind == tasks.ArtifactBranch }) {
+		t.Fatalf("the failed run's branch is recorded as one to merge: %+v", d.Artifacts)
+	}
+	r.reclaim(c, a.ID)
+	// the operator finishes the task without the failed run's work
+	if _, err := r.store.Move(tbg, "default", a.ID, tasks.StatusDone, tasks.Placement{}, operator); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := r.store.PlanOfSession(tbg, "default", r.sid, operator)
+	if got := c.mergesRemaining(tbg, r.mc, r.sid, plan.Tasks); len(got) != 0 {
+		t.Fatalf("mission_finish waits for the failed run's branch: %v", got)
+	}
+	if res := r.next(c); !slices.Contains(r.startedIDs(res), b.ID) {
+		t.Fatalf("b waits for the failed run's branch: %q", r.waitingReason(res, b.ID))
+	}
 }

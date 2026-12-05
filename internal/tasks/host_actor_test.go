@@ -28,7 +28,7 @@ func TestTheHostActorWritesTheOperatorsKindsUnderItsOwnLabel(t *testing.T) {
 	if err := db.QueryRow(`SELECT actor FROM task_events WHERE task_id = ? AND kind = 'artifact'`, tk.ID).Scan(&actor); err != nil || actor != "host" {
 		t.Fatalf("the history names %q (%v), want host", actor, err)
 	}
-	for _, kind := range []string{ArtifactBranch, ArtifactMerge} {
+	for _, kind := range []string{ArtifactBranch, ArtifactAttempt, ArtifactMerge} {
 		if _, err := s.AddArtifact(bg, "default", se.ID, tk.ID, ArtifactInput{Kind: kind, Ref: "monoagent/t1/w1"}, bot("w1")); !errors.Is(err, ErrOperatorOnly) {
 			t.Errorf("an agent recorded a %s artifact: %v", kind, err)
 		}
