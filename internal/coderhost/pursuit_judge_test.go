@@ -186,7 +186,7 @@ func TestStateWritesDoNotUndoEachOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.Parked = 2 // the gate writes from its earlier read
-	if err := w.st.updateGateState(stale, false, w.clk.Now()); err != nil {
+	if err := w.st.updateGateState(stale, false, true, w.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if s := w.state(); s.BadRounds != 2 || s.WakesSince != 4 || s.WokenEpoch != 9 || s.Parked != 2 || s.LastRound != "invalid" {

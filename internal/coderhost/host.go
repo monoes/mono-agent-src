@@ -561,6 +561,9 @@ func (h *Host) Run(ctx context.Context) error {
 	if err := h.Recover(); err != nil {
 		return err
 	}
+	if !h.Pursuit.ready() {
+		h.dropPursuitWaitItems() // no loop keeps them in step with the pursuits (#1862)
+	}
 	h.pursuitCheckStart(ctx)
 	defer h.pursuitCheckStop() // after the pass below has ended: the goal checks end before the database is closed
 	defer h.pursuitWG.Wait()   // a pursuit pass ends before the database is closed

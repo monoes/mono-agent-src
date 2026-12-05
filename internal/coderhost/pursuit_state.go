@@ -94,17 +94,17 @@ func (s *Store) insertPursuitState(st pursuitState, now time.Time) error {
 
 // updateGateState writes what the gate measured: why the pursuit waits and the numbers the status shows. When the person has
 // acted (reset) it also starts the counters again; otherwise it leaves wakes_since, bad_rounds, last_round and woken_epoch alone,
-// which other writers move.
-func (s *Store) updateGateState(st pursuitState, reset bool, now time.Time) error {
+// which other writers move. Without recordWaiting it leaves the recorded reason as it is (the run-time recheck's gate, #1862).
+func (s *Store) updateGateState(st pursuitState, reset, recordWaiting bool, now time.Time) error {
 	var err error
 	if reset {
 		_, err = s.db.Exec(`UPDATE mission_pursuit_state SET person_at = ?, base_spent_micro = ?, base_judge_id = ?, base_lead_micro = ?, base_check_id = ?, wakes_since = 0, bad_rounds = 0, last_round = '' WHERE session_id = ?`,
 			fmtTime(st.PersonAt), st.BaseSpentMicro, st.BaseJudgeID, st.BaseLeadMicro, st.BaseCheckID, st.SessionID)
 	}
 	if err == nil {
-		_, err = s.db.Exec(`UPDATE mission_pursuit_state SET waiting = ?, parked = ?, spent_away_micro = ?, budget_micro = ?, hour_wakes = ?, hour_frees_at = ?,
+		_, err = s.db.Exec(`UPDATE mission_pursuit_state SET waiting = CASE WHEN ? THEN ? ELSE waiting END, parked = ?, spent_away_micro = ?, budget_micro = ?, hour_wakes = ?, hour_frees_at = ?,
 			judge_micro = ?, lead_micro = ?, judge_calls = ?, hour_judges = ?, updated_at = ? WHERE session_id = ?`,
-			st.Waiting, st.Parked, st.SpentAway, st.BudgetMicro, st.HourWakes, st.HourFreesAt, st.JudgeMicro, st.LeadMicro, st.JudgeCalls, st.HourJudges, fmtTime(now), st.SessionID)
+			recordWaiting, st.Waiting, st.Parked, st.SpentAway, st.BudgetMicro, st.HourWakes, st.HourFreesAt, st.JudgeMicro, st.LeadMicro, st.JudgeCalls, st.HourJudges, fmtTime(now), st.SessionID)
 	}
 	if err != nil {
 		return fmt.Errorf("saving the pursuit state: %w", err)
