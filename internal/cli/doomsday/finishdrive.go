@@ -27,6 +27,9 @@ type FinishEngine struct {
 	// RoundTimeout is T_finish: the whole of one Advance. Default 30 minutes. At the deadline the finish parks with the
 	// reason `deadline`.
 	RoundTimeout time.Duration
+	// CheckTimeout bounds the whole of one check of a boss's finish request (the snapshot and every criterion). Default
+	// finishCheckMax; a check that overruns it is a check the host could not run.
+	CheckTimeout time.Duration
 	// Limits are the process limits and the scratch cap of a criterion (zero fields take the defaults of finish.Limits).
 	Limits finish.Limits
 	// RequireNetDeny parks a finish whose criteria run programs where the platform cannot deny the network.

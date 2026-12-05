@@ -26,7 +26,7 @@ import (
 // far as it goes (freeze, the criteria again on the frozen subject, the pinned verifier, the commit). A failure lifts the hold
 // and goes back to the boss as a message naming what failed, up to MaxFinishChecks rounds; after that the boss's finish.begin
 // is refused and the person decides. A check the host could not run lifts the hold too but does not count against the boss
-// (checkFault); after MaxFinishFaults of them in a row the boss's finish.begin is refused too, until the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
+// (checkFault; a check that overruns finishCheckMax is one); after MaxFinishFaults of them in a row the boss's finish.begin is refused too, until the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
 // operator's `doomsday finish --begin` stays the direct path (FinishBegin): the person may finish without the check.
 
 const (
@@ -48,7 +48,18 @@ const (
 	// finishHoldMax bounds the hold of one request: a request older than this holds no turn (a host that died mid-check
 	// does not keep the run held for good; the next host checks again).
 	finishHoldMax = 2 * time.Hour
+	// finishCheckMax bounds the whole of one check (the snapshot and every criterion), well below finishHoldMax: a check
+	// that overruns it ends as a check the host could not run, so the hold is lifted and the boss may ask again. The check
+	// runs on the strategy loop, so this also bounds how long it can delay the judge's next tick.
+	finishCheckMax = 30 * time.Minute
 )
+
+func (e *FinishEngine) checkTimeout() time.Duration {
+	if e.CheckTimeout > 0 {
+		return e.CheckTimeout
+	}
+	return finishCheckMax
+}
 
 // finishRequest is an open request: the newest request row of the generation with no check row after it.
 type finishRequest struct {
@@ -338,11 +349,18 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	if err != nil || !ok {
 		return "", err
 	}
-	res, err := e.checkCriteria(ctx, *run, req)
+	limit := e.checkTimeout()
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	res, err := e.checkCriteria(cctx, *run, req)
+	overran := cctx.Err() != nil
+	cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err() // the host is going down: the request stays open and the next host checks it
+	}
+	if overran { // a criterion killed at the deadline did not fail: the check did not finish
+		return e.checkFault(ctx, *run, req.Round, fmt.Sprintf("the check did not finish within %s", limit))
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err() // the host is going down: the request stays open and the next host checks it
-		}
 		return e.checkFault(ctx, *run, req.Round, cleanLine(err.Error()))
 	}
 	if !res.Passed {

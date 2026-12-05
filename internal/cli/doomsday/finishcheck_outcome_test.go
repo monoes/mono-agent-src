@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/coderhost"
@@ -224,5 +226,50 @@ func TestAfterTheLastFailedCheckThePersonIsTold(t *testing.T) {
 	}
 	if got := finishDecideItems(t, r); len(got) != 0 {
 		t.Fatalf("the item is still open after the run stopped: %+v", got)
+	}
+}
+
+const slowCharterJSON = `{"goal":"ship it","limits":{"budget_micro":5000000},
+"criteria":[{"kind":"command","command":"sleep 30","expected":"exit:0"},{"kind":"rubric","text":"the docs read well"}],
+"pins":{"boss":{"provider":"p","model":"m","version":"1"},"verifier":{"provider":"p","model":"v","version":"2"},"judging_policy":"j1"}}`
+
+// The check has a total deadline below the hold (#1861): a check that overruns it ends as a check the host could not run,
+// so the hold is lifted and none of the boss's checks is used up. A criterion killed at the deadline is not a failed one.
+func TestACheckThatOverrunsItsDeadlineIsAFault(t *testing.T) {
+	if finishCheckMax >= finishHoldMax {
+		t.Fatalf("the check's deadline %s is not below the hold %s", finishCheckMax, finishHoldMax)
+	}
+	r, top := checkRig(t, slowCharterJSON)
+	ctx := context.Background()
+	scratch := t.TempDir()
+	r.fe.SandboxFor = func(int64) func(context.Context, int64) (finish.Sandbox, func(), error) {
+		return func(context.Context, int64) (finish.Sandbox, func(), error) {
+			// the criterion's own limit is longer than the check's deadline
+			return finish.Sandbox{Scratch: scratch, Timeout: 5 * time.Second, Place: func(*exec.Cmd) (func(), error) { return func() {}, nil }}, func() {}, nil
+		}
+	}
+	r.fe.CheckTimeout = 300 * time.Millisecond
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	began := time.Now()
+	line, err := r.fe.DriveFinish(ctx)
+	if err != nil || !strings.Contains(line, "could not run") || !strings.Contains(line, "did not finish within") {
+		t.Fatalf("%q %v", line, err)
+	}
+	if took := time.Since(began); took > 4*time.Second {
+		t.Fatalf("the check took %s, past its deadline", took)
+	}
+	if r.w.FinishHeld(ctx) {
+		t.Fatal("the run is still held after a check that overran")
+	}
+	if n, err := failedFinishChecks(ctx, r.w.DB, "p1", 1); err != nil || n != 0 {
+		t.Fatalf("failed checks %d %v, want 0", n, err)
+	}
+	if n, err := finishFaultStreak(ctx, r.w.DB, "p1", 1); err != nil || n != 1 {
+		t.Fatalf("fault streak %d %v, want 1", n, err)
+	}
+	if run, _ := r.w.Store.GetRun(ctx, "p1", 1); run.State != store.StateRunning {
+		t.Fatalf("the run: %+v", run)
 	}
 }
