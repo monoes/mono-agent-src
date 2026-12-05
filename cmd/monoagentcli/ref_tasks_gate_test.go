@@ -103,7 +103,7 @@ func TestRefTasksSaysWhichCommandsTheGateRefusesAnAgent(t *testing.T) {
 	// The table covers the command tree, both ways: every command that is not a group has a row,
 	// and a row names such a command. A group has the rows of its commands and none of its own: a
 	// row named just os, marked as an agent's, would pass the check of WHO MAY DO WHAT below by
-	// "the labels you, agent, capture, chrome and os are reserved".
+	// "the labels you, host, agent, capture, chrome and os are reserved".
 	rows := map[string]bool{}
 	for _, r := range refTaskGate {
 		path := refGatePath(r.row)

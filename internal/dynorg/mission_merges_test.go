@@ -79,23 +79,35 @@ func TestMissionPendingMergesAreInTheStoreAndSurviveANewConductor(t *testing.T) 
 	}
 }
 
+// The host's records of a writer's branch and of its merge are the operator's process's, written under the label
+// "host": the task history does not say the person attached them (#1862). A worker still cannot record a merge.
 func TestMissionAWorkerCannotRecordItsOwnMerge(t *testing.T) {
 	r := newRig(t, rigOpts{})
 	a := r.add(spec{title: "a", files: "a.go"})
 	r.approve()
-	r.isolatedWriter(a, "monoagent/t1-w1")
+	w := r.isolatedWriter(a, "monoagent/t1-w1")
 	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
 	var branches int
 	for _, art := range d.Artifacts {
-		if art.Kind == tasks.ArtifactBranch && art.Ref == "monoagent/t1-w1" && art.Actor == "you" {
+		if art.Kind == tasks.ArtifactBranch && art.Ref == "monoagent/t1-w1" && art.Actor == "host" {
 			branches++
 		}
 	}
 	if branches != 1 {
-		t.Fatalf("the hand-back records one branch artifact, got %d: %+v", branches, d.Artifacts)
+		t.Fatalf("the hand-back records one branch artifact by the host, got %d: %+v", branches, d.Artifacts)
 	}
 	worker := tasks.Actor{Kind: tasks.Agent, Name: missionWorkerName(r.sid, a.ID), Session: r.sid, Task: a.ID}
 	if _, err := r.store.AddArtifact(tbg, "default", r.sid, a.ID, tasks.ArtifactInput{Kind: tasks.ArtifactMerge, Ref: "monoagent/t1-w1"}, worker); err == nil {
 		t.Fatal("an agent recorded a merge artifact")
+	}
+	r.c.recordMerge(tbg, w, nil, w.id)
+	d, _ = r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+	if !slices.ContainsFunc(d.Artifacts, func(art tasks.Artifact) bool { return art.Kind == tasks.ArtifactMerge && art.Actor == "host" }) {
+		t.Fatalf("the merge is not recorded by the host: %+v", d.Artifacts)
+	}
+	if slices.ContainsFunc(d.Events, func(e tasks.Event) bool {
+		return e.Kind == "artifact" && e.Actor == "you" && (strings.HasPrefix(e.Note, "branch ") || strings.HasPrefix(e.Note, "merge "))
+	}) {
+		t.Fatalf("the history says the person attached the host's records: %+v", d.Events)
 	}
 }

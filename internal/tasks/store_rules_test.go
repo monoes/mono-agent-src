@@ -202,14 +202,14 @@ func TestErrorsRepeatAtMostSixtyFourRunesOfWhatTheCallerSent(t *testing.T) {
 // one before it opens the database (the CLI before it runs a command, a server before it starts). It must
 // say what the store says, the same refusals (ErrInvalid) in the same words, and the test holds the store's
 // own callers to them (the verbs of an agent, and an add) so that the two cannot drift apart. A name is
-// 1-64 characters of letters, digits and . _ # @ : -, and the labels you, agent, capture, chrome and os are
+// 1-64 characters of letters, digits and . _ # @ : -, and the labels you, host, agent, capture, chrome and os are
 // reserved in any case (spec 5.1). An empty name is no name: the judge refuses it like any other name
 // outside the shape, and whether an agent may go without one is the caller's business, which the verbs and
 // an add decide before they ask: a verb says that the agent needs a name, an add lets it through as agent.
 func TestCheckAgentNameJudgesANameAsTheStoreDoes(t *testing.T) {
 	const shape = "invalid input: an agent name is 1-64 characters of letters, digits and . _ # @ : -"
 	reserved := func(name string) string {
-		return fmt.Sprintf("invalid input: an agent may not be named %q: you, agent, capture, chrome and os are reserved", name)
+		return fmt.Sprintf("invalid input: an agent may not be named %q: you, host, agent, capture, chrome and os are reserved", name)
 	}
 	s, db, _ := newTestStore(t)
 	for _, name := range []string{
@@ -247,7 +247,7 @@ func TestCheckAgentNameJudgesANameAsTheStoreDoes(t *testing.T) {
 		{"a bidi override", "a\U0000202eb", shape},
 	}
 	for _, name := range []string{
-		"you", "You", "YOU", "yOu", "agent", "Agent", "AGENT", "capture", "Capture", "CAPTURE", "chrome", "Chrome", "CHROME", "os", "Os", "oS", "OS",
+		"you", "You", "YOU", "yOu", "host", "Host", "HOST", "agent", "Agent", "AGENT", "capture", "Capture", "CAPTURE", "chrome", "Chrome", "CHROME", "os", "Os", "oS", "OS",
 	} {
 		refused = append(refused, refusal{"the reserved label " + name, name, reserved(name)})
 	}

@@ -58,7 +58,7 @@ func (c *Conductor) recordCheckpoint(ctx context.Context, mc *MissionRun, w *wor
 			continue
 		}
 		art := tasks.ArtifactInput{Kind: tasks.ArtifactCommit, Ref: id, Note: fmt.Sprintf("committed on %s for worker %s", branch, w.id)}
-		if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
+		if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, hostActor()); err != nil {
 			c.notice("mission.artifact", fmt.Sprintf("Task #%d: the commit %s of %s could not be attached: %v", b.task.ID, boundText(id, 12), w.id, err), chatevents.SeverityWarning)
 		}
 	}
@@ -77,7 +77,7 @@ func (c *Conductor) recordBranch(ctx context.Context, mc *MissionRun, w *worker)
 		return
 	}
 	art := tasks.ArtifactInput{Kind: tasks.ArtifactBranch, Ref: branch, Note: fmt.Sprintf("worker %s, worktree %s", w.id, tree)}
-	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, operatorActor()); err != nil {
+	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, b.session, b.task.ID, art, hostActor()); err != nil {
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the branch %s of %s could not be recorded: %v", b.task.ID, branch, w.id, err), chatevents.SeverityWarning)
 	}
 }
@@ -146,7 +146,7 @@ func (c *Conductor) recordMerge(ctx context.Context, w *worker, stored *pendingB
 		_, _ = mc.Store.SessionComment(ctx, mc.ProfileID, session, t.ID, "A writer branch was merged after this integration check started: run and verify the checks again on the merged tree.", missionActor())
 	}
 	art := tasks.ArtifactInput{Kind: tasks.ArtifactMerge, Ref: branch, Note: "merged by org_merge from " + from}
-	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, session, task, art, operatorActor()); err != nil {
+	if _, err := mc.Store.AddArtifact(ctx, mc.ProfileID, session, task, art, hostActor()); err != nil {
 		c.notice("mission.artifact", fmt.Sprintf("Task #%d: the merge of %s could not be recorded: %v", task, branch, err), chatevents.SeverityWarning)
 	}
 }
