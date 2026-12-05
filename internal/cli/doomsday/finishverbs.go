@@ -209,7 +209,7 @@ func (d Deps) newRubric() *cobra.Command {
 			if err := ops.RubricDecide(cmd.Context(), args[0], args[1] == "approve", dossier, note); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "%s: %s recorded. This does not finish by itself; run `doomsday finish`.\n", args[0], args[1])
+			fmt.Fprintf(out, "%s: %s recorded. An answer does not finish by itself: once every rubric is answered, the host carries a finish the boss asked for on, and a finish begun with `doomsday finish --begin` goes on with `doomsday finish`.\n", args[0], args[1])
 			return nil
 		},
 	}

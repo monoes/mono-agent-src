@@ -249,6 +249,38 @@ func TestTheFinishHoldsOnlyTheRunsTree(t *testing.T) {
 	}
 }
 
+// The overview tells a finish the host carries from one the person drives (#1863), so the app words the next step for it:
+// the boss's checked finish is the host's, a finish begun with `doomsday finish --begin` is the person's.
+func TestTheOverviewSaysWhetherTheHostCarriesTheFinish(t *testing.T) {
+	for _, byHost := range []bool{true, false} {
+		r, top := checkRig(t, finishCharterJSON)
+		ctx := context.Background()
+		if byHost {
+			if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if _, err := r.fe.DriveFinish(ctx); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if res, err := r.fe.FinishBegin(ctx); err != nil || !res.Accepted {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if _, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run, err := r.w.Store.GetRun(ctx, "p1", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, err := r.w.ReadEngine().FinishOf(ctx, run) // the engine of `doomsday overview`, which the app reads
+		if err != nil || fi == nil || fi.Next != FinishNextRubrics || fi.ByHost != byHost {
+			t.Fatalf("by host %v: %+v %v", byHost, fi, err)
+		}
+	}
+}
+
 // approveRubrics approves every rubric that waits, on the dossier shown, as the app does through `doomsday rubric`.
 func approveRubrics(t *testing.T, r *finRig) {
 	t.Helper()

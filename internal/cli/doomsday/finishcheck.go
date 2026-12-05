@@ -470,6 +470,13 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 	return fmt.Sprintf("the finish of generation %d is %s %s", run.Generation, r.State, strings.Join(r.Waiting, ", ")), nil
 }
 
+// hostCheckedFinish says whether generation gen's finish passed the host's check, so the host carries it on by itself
+// (advanceStoppedFinish); a finish the operator began has no passed check. A read that fails says no.
+func (w Wiring) hostCheckedFinish(ctx context.Context, gen int64) bool {
+	n, err := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, gen, checkPassedSQL)
+	return err == nil && n > 0
+}
+
 // hostAdvances says whether the host takes a finish it checked further: one not frozen yet, or a frozen one whose rubrics
 // are all answered and whose rest needs no person and calls no verifier again (only the live recheck and the commit are
 // left). The ledger's facts are read again on every step, so an answer recorded from the app is seen on the next one; a

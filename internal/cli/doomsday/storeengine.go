@@ -51,6 +51,9 @@ type StoreEngine struct {
 	Anchored func(ctx context.Context, generation int64) (bound bool, why string, err error)
 	// HeadAnchor compares the audit head the control room reads with the witness. Nil: the head is never anchored.
 	HeadAnchor HeadAnchorFunc
+	// HostChecked says whether the generation's finish passed the host's check, so the host carries it on by itself
+	// (Wiring.hostCheckedFinish). Nil: no finish reads as the host's.
+	HostChecked func(ctx context.Context, generation int64) bool
 	// Boss records which top-level lead mission is the run's boss (Wiring.DesignateBoss). Nil: no boss can be named.
 	Boss func(ctx context.Context, session int64, entry Entry) error
 	// BossCheck says whether a session may be named the run's boss, before the run exists (Wiring.checkBoss). Nil: no boss can be named.
