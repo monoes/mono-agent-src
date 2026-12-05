@@ -2965,8 +2965,10 @@
       "reason": "Reason: {{reason}}.",
       "waiting": "Waiting for your answer: {{ids}}",
       "next": {
-        "run_finish": "Next: drive the finish from your terminal (doomsday finish; the first call names the folder to verify with --subject).",
-        "answer_rubrics": "Next: answer the rubrics below. Each answer is recorded once; then drive the finish again from your terminal (doomsday finish).",
+        "run_finish": "Next: nothing to do now. The app carries the finish on by itself and shows here what it needs from you.",
+        "answer_rubrics": "Next: answer the rubrics below. Each answer is recorded once; once all are answered, the app carries the finish on by itself.",
+        "run_finish_terminal": "Next: you began this finish from your terminal, so drive it there (doomsday finish; the first call names the folder to verify with --subject).",
+        "answer_rubrics_terminal": "Next: answer the rubrics below. Each answer is recorded once; then drive the finish again from your terminal, where you began it (doomsday finish).",
         "reverify_or_stop": "Next: start another round from your terminal (doomsday finish --reverify), or stop the run.",
         "read_status": "Next: read the run's state from your terminal (doomsday status)."
       },

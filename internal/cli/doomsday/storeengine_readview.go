@@ -260,5 +260,5 @@ func (w Wiring) headAnchor() HeadAnchorFunc {
 // ReadEngine is the engine of the read verbs only: the store and the witness comparison. It builds no sequencer, so a
 // read opens no pinned connection and reads no secret store; every other verb of it refuses.
 func (w Wiring) ReadEngine() *StoreEngine {
-	return &StoreEngine{Store: w.Store, Profile: w.Profile, HeadAnchor: w.headAnchor()}
+	return &StoreEngine{Store: w.Store, Profile: w.Profile, HeadAnchor: w.headAnchor(), HostChecked: w.hostCheckedFinish}
 }

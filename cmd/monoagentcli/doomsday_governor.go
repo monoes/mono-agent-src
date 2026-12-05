@@ -66,8 +66,8 @@ func governLauncher(cfg *globalConfig, st *coderhost.Store, h *coderhost.Host, d
 		x, ok, err := st.GetSession(cfg.ProfileID, conv)
 		return err == nil && ok && x.TurnID == turn && x.TurnPID > 0 && h.L.Adopt(x.TurnPID, x.TurnStamp) != nil
 	}
-	// While the boss's finish is checked the run is held: a turn start waits (#1816).
-	g.Hold = doomsdayWiring(cfg, db).FinishHeld
+	// While the boss's finish is checked the run is held: a turn start of the run's tree waits (#1816, #1861).
+	g.Hold = doomsdayWiring(cfg, db).FinishHolds
 	h.L = g.GovernLauncher(h.L)
 }
 

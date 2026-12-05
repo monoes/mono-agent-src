@@ -419,9 +419,6 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 	if tid, _ := r.wake(t); tid != "" {
 		t.Fatalf("the boss of a finishing run was woken: %s", tid)
 	}
-	// The record reads changes at the second. The host's check comes a second after the turn that asked for it, so the
-	// run's stop never falls inside that turn.
-	time.Sleep(1100 * time.Millisecond)
 
 	// The host checks the criteria on a copy of the work, stops the run for its finish and takes the finish as far as it
 	// goes: frozen, verified, and waiting for the person on the rubric.
@@ -435,13 +432,17 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 		t.Fatalf("the finish was not driven: %+v %v", f, err)
 	}
 
-	// The person approves the rubric on the dossier shown, and the run finishes.
+	// The person approves the rubric on the dossier shown, and the host's next step finishes the run (#1861): the person
+	// runs nothing else. The operator's own `doomsday finish` then finds it finished.
 	list := r.mustDo(t, "rubric")
 	i := strings.Index(list, "dossier hash: ")
 	if i < 0 {
 		t.Fatalf("%s", list)
 	}
 	r.mustDo(t, "rubric", "c1", "approve", "--dossier", strings.Fields(list[i+len("dossier hash: "):])[0][:12], "--note", "ok")
+	if line, err := r.fe.DriveFinish(bg); err != nil || !strings.Contains(line, "is finished") {
+		t.Fatalf("the host's step after the answer: %q %v", line, err)
+	}
 	if out := r.mustDo(t, "finish"); !strings.HasPrefix(out, "finished (round 1)") {
 		t.Fatalf("%s", out)
 	}
@@ -461,11 +462,18 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 		c[missionrecord.RoleWorker] != 0 || c[missionrecord.RoleVerifier] != 0 {
 		t.Fatalf("cost by role %v", c)
 	}
-	// The run finished, so its goal is reached. Eight turns: the boss's four and two of each direction's lead. Two wakes
-	// changed nothing the record reads: the boss's look before the judgment, and the turn that asked for the finish (the
-	// request is held for the host's check, and the run's stop comes with the check, after the turn). The longest stall
-	// is the idle wakes' seconds.
-	if !rec.GoalReached || rec.Turns != 8 || rec.IdleWakes != 2 || rec.LongestStallSeconds < 1 || rec.Retries != 0 || len(rec.ToolErrors) != 0 {
+	// The run finished, so its goal is reached. Eight turns: the boss's four and two of each direction's lead. One wake
+	// changed nothing (the boss's look before the judgment), and the turn that asked for the finish is not idle: the
+	// request for the host's check is its change, though the run's stop comes with the check, after the turn. The longest
+	// stall is the idle wake's seconds.
+	if !rec.GoalReached || rec.Turns != 8 || rec.IdleWakes != 1 || rec.LongestStallSeconds < 1 || rec.Retries != 0 || len(rec.ToolErrors) != 0 {
 		t.Fatalf("record %s", b)
+	}
+}
+
+// The run record reads the boss's finish requests by the kind the finish engine writes them with.
+func TestTheRunRecordReadsTheFinishRequestRows(t *testing.T) {
+	if missionrecord.FinishRequestKind != KindFinishRequest {
+		t.Fatalf("the record reads %q, the engine writes %q", missionrecord.FinishRequestKind, KindFinishRequest)
 	}
 }

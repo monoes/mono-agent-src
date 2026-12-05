@@ -44,7 +44,11 @@ func (e *StoreEngine) FinishOf(ctx context.Context, run store.Run) (*FinishInfo,
 	if err != nil {
 		return unknown, err
 	}
-	return finishInfo(f), nil
+	fi := finishInfo(f)
+	if fi.Next != "" && e.HostChecked != nil {
+		fi.ByHost = hostCarries(f) && e.HostChecked(ctx, run.Generation)
+	}
+	return fi, nil
 }
 
 // finishInfo maps the finish facts to the overview's block, with the person's next step.

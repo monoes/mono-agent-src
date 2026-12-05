@@ -176,7 +176,7 @@ func TestAnotherProfilesTurnTakesNoSlotAndIsNotHeld(t *testing.T) {
 		}
 		go func() { _ = tn.Wait() }()
 	}
-	r.gw.Hold = func(context.Context) bool { return true }
+	r.gw.Hold = func(context.Context, string) bool { return true }
 	slots := r.liveSlots(t)
 	for _, id := range []string{"x", "y", "z"} {
 		if _, err := r.h.L.Start("p2", "conv-"+id, "t-"+id, "hi", nil, ""); err != nil {

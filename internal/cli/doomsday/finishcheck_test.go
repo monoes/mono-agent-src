@@ -8,6 +8,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/coderhost"
+	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -117,17 +118,21 @@ func TestAFailedFinishCheckGoesBackToTheBossUpToThreeTimes(t *testing.T) {
 	}
 }
 
-// While the finish is checked a turn start waits (deferred, not failed), and starts once the check is done.
+// While the finish is checked a turn start of the held conversation waits (deferred, not failed), and starts once the check
+// is done; the hold is asked per conversation, so a turn the hold does not name starts at once.
 func TestATurnWaitsWhileTheFinishIsChecked(t *testing.T) {
 	r := newGovRig(t, "")
 	r.start(t)
 	held := true
-	r.gw.Hold = func(context.Context) bool { return held }
+	r.gw.Hold = func(_ context.Context, conv string) bool { return held && conv == "conv-a" }
 	if _, err := r.startTurn("a"); !errors.Is(err, coderhost.ErrDeferred) {
 		t.Fatalf("a start while the finish is checked: %v, want deferred", err)
 	}
 	if r.l.count() != 0 || r.liveSlots(t) != 0 {
 		t.Fatalf("a held start started %d turn(s), %d slot(s)", r.l.count(), r.liveSlots(t))
+	}
+	if _, err := r.startTurn("b"); err != nil || r.l.count() != 1 {
+		t.Fatalf("a turn the hold does not name: %v (%d started)", err, r.l.count())
 	}
 	held = false
 	if _, err := r.startTurn("a"); err != nil {
@@ -204,5 +209,186 @@ func TestAFinishStopsTheRunsSessionsAndTellsTheChat(t *testing.T) {
 				t.Fatalf("chat messages: %q", notes)
 			}
 		})
+	}
+}
+
+// The finish hold is the run's tree's (#1861): while the boss's request waits for its check, the turns of the boss's chat and
+// of the sessions below it wait, and another chat of the same profile does not. Once the check is done nothing is held.
+func TestTheFinishHoldsOnlyTheRunsTree(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	operator := tasks.Actor{Kind: tasks.Human, Name: "operator"}
+	ts := tasks.NewStore(r.w.DB)
+	if _, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{Title: "dir", Goal: "g", ConversationID: "conv-dir", ParentSessionID: top,
+		Kind: tasks.SessionKindDirection, MaxTasks: 1}, operator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{Title: "other", Goal: "g", ConversationID: "conv-other", Kind: tasks.SessionKindMission}, operator); err != nil {
+		t.Fatal(err)
+	}
+	holds := func() map[string]bool {
+		out := map[string]bool{}
+		for _, c := range []string{"conv-boss", "conv-dir", "conv-other", "conv-none", ""} {
+			out[c] = r.w.FinishHolds(ctx, c)
+		}
+		return out
+	}
+	if got := holds(); got["conv-boss"] || got["conv-dir"] || got["conv-other"] || got["conv-none"] || got[""] {
+		t.Fatalf("held before any request: %v", got)
+	}
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := holds(); !got["conv-boss"] || !got["conv-dir"] || got["conv-other"] || got["conv-none"] || !got[""] {
+		t.Fatalf("while the check waits: %v, want the run's tree (and a turn with no chat) held, the other chats not", got)
+	}
+	if _, err := r.fe.DriveFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := holds(); got["conv-boss"] || got["conv-dir"] || got[""] {
+		t.Fatalf("after the check: %v", got)
+	}
+}
+
+// The overview tells a finish the host carries from one the person drives (#1863), so the app words the next step for it:
+// the boss's checked finish is the host's, a finish begun with `doomsday finish --begin` is the person's.
+func TestTheOverviewSaysWhetherTheHostCarriesTheFinish(t *testing.T) {
+	for _, byHost := range []bool{true, false} {
+		r, top := checkRig(t, finishCharterJSON)
+		ctx := context.Background()
+		if byHost {
+			if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if _, err := r.fe.DriveFinish(ctx); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if res, err := r.fe.FinishBegin(ctx); err != nil || !res.Accepted {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if _, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run, err := r.w.Store.GetRun(ctx, "p1", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, err := r.w.ReadEngine().FinishOf(ctx, run) // the engine of `doomsday overview`, which the app reads
+		if err != nil || fi == nil || fi.Next != FinishNextRubrics || fi.ByHost != byHost {
+			t.Fatalf("by host %v: %+v %v", byHost, fi, err)
+		}
+	}
+}
+
+// A verifying finish the host leaves alone (here its evidence is missing, as after a crash before it was recorded) is not said
+// to be carried by the host, so the app shows the person the terminal step instead of "nothing to do" (FinishOf sets ByHost from
+// hostCarries and the passed check). A finish that waits only for the rubric answers is. Revert proof: hostCarries true for every
+// finish turns the first check red.
+func TestAFinishTheHostLeavesAloneIsNotCarriedByTheHost(t *testing.T) {
+	pins := finish.Charter{Verifier: finish.Pin{Provider: "p", Model: "v", Version: "2", PolicyHash: "j"}, Boss: finish.Pin{Provider: "p", Model: "m", Version: "1", PolicyHash: "j"}}
+	stuck := finish.Facts{State: finish.StateVerifying, Charter: pins, Round: finish.Round{N: 1}}
+	stuck.Charter.Criteria = []finish.Criterion{{ID: "c1", Hash: "h"}}
+	if v := finish.Evaluate(stuck); v.Outcome != finish.Wait || v.Reason != finish.WaitEvidence {
+		t.Fatalf("setup: the finish is not one whose evidence is missing: %+v", v)
+	}
+	if hostAdvances(stuck) || hostCarries(stuck) {
+		t.Fatalf("a finish with its evidence missing is carried by the host: %+v", finish.Evaluate(stuck))
+	}
+	waiting := finish.Facts{State: finish.StateVerifying, Charter: pins, Round: finish.Round{N: 1}}
+	waiting.Charter.Criteria = []finish.Criterion{{ID: "r1", Hash: "h", Rubric: true}}
+	if len(waiting.WaitingRubrics()) == 0 || !hostCarries(waiting) {
+		t.Fatalf("a finish that waits only for the rubric answers is not carried by the host: waiting %v", waiting.WaitingRubrics())
+	}
+}
+
+// approveRubrics approves every rubric that waits, on the dossier shown, as the app does through `doomsday rubric`.
+func approveRubrics(t *testing.T, r *finRig) {
+	t.Helper()
+	ctx := context.Background()
+	items, err := r.fe.RubricList(ctx)
+	if err != nil || len(items) == 0 {
+		t.Fatalf("no rubric waits: %+v %v", items, err)
+	}
+	for _, it := range items {
+		if err := r.fe.RubricDecide(ctx, it.ID, true, it.Hash, "ok"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A finish the host checked and drove to the person's rubrics is taken on by the host once every rubric is answered
+// (#1861): the person does not have to run `doomsday finish` after answering in the app. The host advances it once; the
+// operator's own `doomsday finish` afterwards finds it finished and commits nothing more.
+func TestTheHostFinishesACheckedFinishOnceTheRubricsAreAnswered(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || !strings.Contains(line, "passed") {
+		t.Fatalf("%q %v", line, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a step while the rubric waits: %q %v", line, err)
+	}
+	approveRubrics(t, r)
+	line, err := r.fe.DriveFinish(ctx)
+	if err != nil || !strings.Contains(line, "is finished") {
+		t.Fatalf("the step after the answers: %q %v", line, err)
+	}
+	if f, err := r.w.Chained().FinishLedger("p1", 1).Facts(ctx); err != nil || f.State != "finished" {
+		t.Fatalf("the finish: %+v %v", f, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a step after the finish: %q %v", line, err)
+	}
+	if rep, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil || !rep.Done {
+		t.Fatalf("the operator's finish after the host's: %+v %v", rep, err)
+	}
+	if n := count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind = 'finish.commit'`); n != 1 {
+		t.Fatalf("%d commits, want 1", n)
+	}
+}
+
+// When the operator finishes first after the answers, the host's next step finds nothing to do.
+func TestTheHostLeavesAFinishTheOperatorAlreadyFinished(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := r.fe.DriveFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	approveRubrics(t, r)
+	if rep, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil || !rep.Done {
+		t.Fatalf("the operator's finish: %+v %v", rep, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("the host's step after the operator's finish: %q %v", line, err)
+	}
+	if n := count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind = 'finish.commit'`); n != 1 {
+		t.Fatalf("%d commits, want 1", n)
+	}
+}
+
+// A finish the operator began is the person's to drive, also once its rubrics are answered: the host does not take it on.
+func TestTheHostLeavesAnOperatorFinishAfterTheAnswers(t *testing.T) {
+	r, _ := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.fe.FinishBegin(ctx); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	approveRubrics(t, r)
+	if line, err := r.fe.advanceStoppedFinish(ctx); err != nil || line != "" {
+		t.Fatalf("the host drove a finish the operator began: %q %v", line, err)
+	}
+	if f, err := r.w.Chained().FinishLedger("p1", 1).Facts(ctx); err != nil || f.State != "verifying" {
+		t.Fatalf("the finish: %+v %v", f, err)
 	}
 }

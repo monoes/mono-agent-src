@@ -26,7 +26,7 @@ import (
 // far as it goes (freeze, the criteria again on the frozen subject, the pinned verifier, the commit). A failure lifts the hold
 // and goes back to the boss as a message naming what failed, up to MaxFinishChecks rounds; after that the boss's finish.begin
 // is refused and the person decides. A check the host could not run lifts the hold too but does not count against the boss
-// (checkFault); after MaxFinishFaults of them in a row the boss's finish.begin is refused too, until the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
+// (checkFault; a check that overruns finishCheckMax is one); after MaxFinishFaults of them in a row the boss's finish.begin is refused too, until the person decides. Rubrics are not checked here: the person still judges them in the finish itself. The
 // operator's `doomsday finish --begin` stays the direct path (FinishBegin): the person may finish without the check.
 
 const (
@@ -48,7 +48,18 @@ const (
 	// finishHoldMax bounds the hold of one request: a request older than this holds no turn (a host that died mid-check
 	// does not keep the run held for good; the next host checks again).
 	finishHoldMax = 2 * time.Hour
+	// finishCheckMax bounds the whole of one check (the snapshot and every criterion), well below finishHoldMax: a check
+	// that overruns it ends as a check the host could not run, so the hold is lifted and the boss may ask again. The check
+	// runs on the strategy loop, so this also bounds how long it can delay the judge's next tick.
+	finishCheckMax = 30 * time.Minute
 )
+
+func (e *FinishEngine) checkTimeout() time.Duration {
+	if e.CheckTimeout > 0 {
+		return e.CheckTimeout
+	}
+	return finishCheckMax
+}
 
 // finishRequest is an open request: the newest request row of the generation with no check row after it.
 type finishRequest struct {
@@ -121,15 +132,8 @@ func finishFaultStreak(ctx context.Context, db *sql.DB, profile string, gen int6
 // FinishHeld says whether the profile's running run is held for the check of its finish: an open request younger than
 // finishHoldMax. A read that fails holds nothing (the gate and the governor still apply).
 func (w Wiring) FinishHeld(ctx context.Context) bool {
-	if w.DB == nil {
-		return false
-	}
-	var gen int64
-	if err := w.DB.QueryRowContext(ctx, `SELECT generation FROM doomsday_runs WHERE profile = ? AND state = 'running' ORDER BY generation DESC LIMIT 1`, w.Profile).Scan(&gen); err != nil {
-		return false
-	}
-	r, ok, err := openFinishRequest(ctx, w.DB, w.Profile, gen)
-	return err == nil && ok && w.clock().Now().Sub(time.Unix(r.At, 0)) < finishHoldMax
+	_, held := w.finishHeldGen(ctx)
+	return held
 }
 
 // bossFolder is the boss's task session, its conversation and its working folder: what the check verifies when no subject
@@ -338,11 +342,18 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	if err != nil || !ok {
 		return "", err
 	}
-	res, err := e.checkCriteria(ctx, *run, req)
+	limit := e.checkTimeout()
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	res, err := e.checkCriteria(cctx, *run, req)
+	overran := cctx.Err() != nil
+	cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err() // the host is going down: the request stays open and the next host checks it
+	}
+	if overran { // a criterion killed at the deadline did not fail: the check did not finish
+		return e.checkFault(ctx, *run, req.Round, fmt.Sprintf("the check did not finish within %s", limit))
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err() // the host is going down: the request stays open and the next host checks it
-		}
 		return e.checkFault(ctx, *run, req.Round, cleanLine(err.Error()))
 	}
 	if !res.Passed {
@@ -398,9 +409,10 @@ func (e *FinishEngine) checkFault(ctx context.Context, run store.Run, round int6
 	return line, nil
 }
 
-// advanceStoppedFinish takes the newest generation's finish as far as it goes, once, when the run stopped for a finish the
-// host checked and is quiescent but not yet frozen. A finish that waits for the person (a rubric) or is parked is left to
-// the person's `doomsday finish` verbs.
+// advanceStoppedFinish takes the newest generation's finish as far as it goes when the run stopped for a finish the host
+// checked: once when it is quiescent but not yet frozen, and again once the person has answered every rubric it waited on
+// (hostAdvances). A finish that waits for the person (a rubric) or is parked is left to the person, and a finish the
+// operator began to the operator's `doomsday finish` verbs.
 func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error) {
 	w := e.W
 	run, _, err := e.latest(ctx)
@@ -415,8 +427,8 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 	if err == nil && f.State == string(store.StateQuiescent) && f.Round.N == 0 {
 		e.endFinishSessions(ctx, run) // a stop that was proven only after the check's own step (idempotent)
 	}
-	if err != nil || f.State != string(store.StateQuiescent) || f.Round.N != 0 {
-		return "", err // frozen already (or not readable): nothing more for the host to start
+	if err != nil || !hostAdvances(f) {
+		return "", err // waiting for the person, parked, done (or not readable): nothing for the host to do
 	}
 	r, err := e.FinishAdvance(ctx, FinishOptions{})
 	if err != nil {

@@ -14,15 +14,18 @@ still judges the items marked for them. This changes the finish order of section
 
 1. `finish.begin` checks the preconditions of 7.1 and records a **check request** (an audit row, round r of at most
    3); it does not stop the run.
-2. While the request is open the run is **held**: the resource governor defers every turn start (the send waits,
-   nothing fails); turns already running go on. A request older than 2 hours holds nothing.
+2. While the request is open the run is **held**: the resource governor defers every turn start of the run's tree
+   (the send waits, nothing fails; since #1861 a chat outside the run's tree is not held); turns already running go
+   on. A request older than 2 hours holds nothing, and the check itself ends after 30 minutes as a check the host
+   could not run (#1861).
 3. The coder host takes the request: it snapshots the subject (the recorded subject, else the boss's working folder,
    which is then recorded) and runs the charter's **machine** criteria on the snapshot, each process born in the
    run's own unit. Rubrics are not checked here.
 4. **Pass:** the Stop path with `cause=finish` runs as in 7.1, and the host then drives the finish of section 7
    itself (freeze, evidence on the frozen subject, the pinned verifier, the commit). The check's results are
    advisory in the sense of section 7: they never satisfy the commit, which needs the evidence of the frozen
-   round. A rubric still waits for the person's decision (section 10).
+   round. A rubric still waits for the person's decision (section 10); once every rubric is answered the host
+   takes the finish on again, to the recheck and the commit (#1861).
 5. **Fail:** a check row records what failed, the hold is lifted and the boss is told what failed as a host
    message. After 3 failed checks the boss's `finish.begin` is refused and the person decides.
 

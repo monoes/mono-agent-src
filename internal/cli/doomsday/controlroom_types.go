@@ -99,9 +99,11 @@ type Overview struct {
 
 // Values of FinishInfo.Next: what the person does next about a finish. The app words each one itself.
 const (
-	// FinishNextRun: drive the finish (`doomsday finish`, the first call names the subject with --subject DIR).
+	// FinishNextRun: the finish is to be driven: by the host when FinishInfo.ByHost, else by the person (`doomsday finish`,
+	// the first call names the subject with --subject DIR).
 	FinishNextRun = "run_finish"
-	// FinishNextRubrics: rubric criteria wait for the person's answer (`doomsday rubric`, or the app).
+	// FinishNextRubrics: rubric criteria wait for the person's answer (`doomsday rubric`, or the app). Once they are all
+	// answered the host finishes a finish it carries (ByHost); the person drives one they began.
 	FinishNextRubrics = "answer_rubrics"
 	// FinishNextParked: the finish is parked; start another round (`doomsday finish --reverify`) or stop the run.
 	FinishNextParked = "reverify_or_stop"
@@ -122,6 +124,10 @@ type FinishInfo struct {
 	Round          int64    `json:"round,omitempty"`
 	RubricsWaiting []string `json:"rubrics_waiting"`
 	Next           string   `json:"next,omitempty"`
+	// ByHost says the host carries this finish on by itself (the boss's finish passed the host's check, #1816): it freezes
+	// and verifies it, and finishes it once the rubrics are answered. False for a finish begun with `doomsday finish
+	// --begin`, which the person drives from the terminal.
+	ByHost bool `json:"by_host,omitempty"`
 }
 
 // GoalInfo is the charter's goal (the person's own words, cut to goalTextCap) and its criteria, and for each criterion

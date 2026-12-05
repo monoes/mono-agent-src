@@ -18,7 +18,8 @@ import (
 // `doomsday rubric` lists them (statement, dossier, dossier hash) and `doomsday rubric ID approve|reject --dossier HASH`
 // records one answer. The answer is asked again in a native dialog after the operator gate; the CLI checks the gate again and
 // refuses an answer whose dossier changed since it was shown. The argv is fixed here (doomsdayRubricArgv): nothing the page
-// sends becomes a flag. Driving the finish itself (`doomsday finish`) stays the terminal's.
+// sends becomes a flag. Once every rubric is answered the host carries a finish the boss asked for on by itself (#1861); a
+// finish begun in the terminal is driven there (`doomsday finish`).
 
 const doomsdayRubricNoteMax = 200 // the finish's own cap on a note
 

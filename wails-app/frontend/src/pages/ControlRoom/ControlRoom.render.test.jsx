@@ -192,6 +192,22 @@ describe('states of the page', () => {
     await act(async () => { late([{ id: 'c1', statement: 's', dossier: 'ROUND ONE', hash: 'aaaaaaaaaaaaaaaa' }]) })
     expect(screen.getByTestId('cr-rubric-dossier')).toHaveTextContent('ROUND TWO')
   })
+  // #1863 / #1861: the app carries the boss's checked finish on by itself, also after the rubric answers, so its next step
+  // names no terminal command; a finish begun in the terminal (or a CLI that does not say by_host) still points there.
+  it.each([
+    ['answer_rubrics', true, /the app carries the finish on by itself/i, /doomsday finish/],
+    ['run_finish', true, /the app carries the finish on by itself/i, /doomsday finish/],
+    ['answer_rubrics', false, /from your terminal, where you began it \(doomsday finish\)/, /carries the finish on/],
+    ['run_finish', undefined, /began this finish from your terminal/, /carries the finish on/],
+  ])('the next step %s with by_host %s is worded by who drives the finish', (next, byHost, says, not) => {
+    const f = { state: 'verifying', round: 1, rubrics_waiting: next === 'answer_rubrics' ? ['c1'] : [], next }
+    if (byHost !== undefined) f.by_host = byHost
+    render(<FinishPanel finish={f} api={{ rubrics: vi.fn().mockResolvedValue([]) }} />)
+    const p = screen.getByTestId('cr-finish-next')
+    expect(p).toHaveAttribute('data-next', next)
+    expect(p).toHaveTextContent(says)
+    expect(p).not.toHaveTextContent(not)
+  })
   it('the old round\'s rubrics are not offered while the new round is read', async () => {
     const fin = round => ({ state: 'verifying', round, rubrics_waiting: ['c1'], next: 'answer_rubrics' })
     const rapi = { rubrics: vi.fn()
