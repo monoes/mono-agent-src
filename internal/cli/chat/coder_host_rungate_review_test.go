@@ -88,12 +88,12 @@ func TestStopStaleHostRechecksBeforeItSignals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hostDir(cfg), hostInfoFile), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := stopStaleHost(cfg, 0); err != nil || *stopped != 0 {
+	if err := stopStaleHost(cfg, 0, func() string { return StaleHostReason(cfg.DBPath(), StaleThenSend) }); err != nil || *stopped != 0 {
 		t.Fatalf("a current host: err=%v stops=%d", err, *stopped)
 	}
 	writeStaleInfo(t, cfg, os.Getpid())
 	execOn(t, cfg, busyTurn)
-	if err := stopStaleHost(cfg, 0); err == nil || *stopped != 0 {
+	if err := stopStaleHost(cfg, 0, func() string { return StaleHostReason(cfg.DBPath(), StaleThenSend) }); err == nil || *stopped != 0 {
 		t.Fatalf("a host that became busy: err=%v stops=%d", err, *stopped)
 	}
 }
@@ -304,7 +304,7 @@ func TestOnlyALockTimeoutIsReportedAsAnotherRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = stopStaleHost(cfg, 0)
+	err = stopStaleHost(cfg, 0, func() string { return StaleHostReason(cfg.DBPath(), StaleThenSend) })
 	hold()
 	if err == nil || !strings.Contains(err.Error(), "another restart of the host is in progress") {
 		t.Fatalf("a held lock: %v", err)
@@ -313,7 +313,7 @@ func TestOnlyALockTimeoutIsReportedAsAnotherRestart(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(hostDir(cfg), "host-restart.lock"), 0o700); err != nil { // a directory cannot be locked
 		t.Fatal(err)
 	}
-	err = stopStaleHost(cfg, 0)
+	err = stopStaleHost(cfg, 0, func() string { return StaleHostReason(cfg.DBPath(), StaleThenSend) })
 	if err == nil || strings.Contains(err.Error(), "another restart") {
 		t.Fatalf("a lock that cannot be taken at all: %v", err)
 	}

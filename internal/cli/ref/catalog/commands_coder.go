@@ -37,7 +37,7 @@ var coderCommandDocs = []cmdDoc{
 	},
 	{
 		Name:     "coder host restart",
-		Short:    "Stop the host and start a new one so it reads the saved settings (the operator only); running turns keep going. An open-ended run whose turns run in a process group (as on macOS) cannot be taken over by the new host and is stopped.",
+		Short:    "Stop the host and start a new one so it reads the saved settings (the operator only); running turns keep going. Refused while an open-ended run is open whose turns run in a process group (as on macOS), which the new host could not take over: stop the run first.",
 		Usage:    "monoagentcli [--profile P] coder host restart",
 		Examples: []string{"monoagentcli --profile work coder host restart --json"},
 	},

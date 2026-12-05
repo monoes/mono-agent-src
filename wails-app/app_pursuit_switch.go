@@ -89,7 +89,7 @@ func (a *App) PursuitSetJudge(pin string) string {
 	if why := opgate.Refusal(); why != "" {
 		return taskRefusal("only the user can choose the pursuit's judge model: " + why + " (operator_only)")
 	}
-	if bad := personConfirm(a, judgeDialogTitle, "Use "+pin+" as the judge of mission pursuits, and restart the coder host so it takes effect? The judge is called while you are away (each call is capped), and running turns keep going across the restart. An open-ended run whose turns run in a process group (as on macOS) is stopped by the restart."); bad != "" {
+	if bad := personConfirm(a, judgeDialogTitle, "Use "+pin+" as the judge of mission pursuits, and restart the coder host so it takes effect? The judge is called while you are away (each call is capped), and running turns keep going across the restart. While an open-ended run is open whose turns run in a process group (as on macOS), the restart is refused: stop the run first."); bad != "" {
 		return bad
 	}
 	saved := a.jsonResult("coder", "host", "pursuit", "judge", "set", pin)
@@ -110,7 +110,7 @@ func (a *App) CoderHostRestart() string {
 	if why := opgate.Refusal(); why != "" {
 		return taskRefusal("only the user can restart the coder host: " + why + " (operator_only)")
 	}
-	if bad := personConfirm(a, hostRestartDialogTitle, "Restart the coder host so it reads the saved settings? Running turns keep going and the new host picks them up. An open-ended run whose turns run in a process group (as on macOS) is stopped by the restart."); bad != "" {
+	if bad := personConfirm(a, hostRestartDialogTitle, "Restart the coder host so it reads the saved settings? Running turns keep going and the new host picks them up. While an open-ended run is open whose turns run in a process group (as on macOS), the restart is refused: stop the run first."); bad != "" {
 		return bad
 	}
 	return a.jsonResult("coder", "host", "restart")
