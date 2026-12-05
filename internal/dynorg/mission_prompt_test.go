@@ -39,8 +39,12 @@ func leadAt(t *testing.T, mode, state string) *MissionConfig {
 }
 
 // leadPrompt is the dynamic-org part of a lead's system prompt and its tool list, as internal/cli/chat builds them.
-func leadPrompt(m *MissionConfig, isolated bool) (string, []string) {
+// stored is a turn without isolated writers that still gets org_merge for a branch an earlier turn left (#1862).
+func leadPrompt(m *MissionConfig, isolated, stored bool) (string, []string) {
 	tools := LeadToolSpecs(context.Background(), true, m, isolated)
+	if stored {
+		tools = append(tools, StoredMergeToolSpec())
+	}
 	p := LeadPrompt(Limits{MaxAgents: 4, MaxConcurrent: 2}, true) + LeadExtras("") + MissionPrompt(m, tools)
 	if isolated {
 		p += IsolatedLeadPrompt
@@ -66,13 +70,11 @@ func TestEveryToolTheLeadsPromptNamesIsInItsTurn(t *testing.T) {
 	}
 	for _, mode := range []string{"mission", "off"} {
 		for _, state := range []string{"fresh", "draft", "running"} {
-			for _, isolated := range []bool{false, true} {
+			for _, writers := range []string{"shared", "stored", "isolated"} {
+				isolated := writers == "isolated"
 				m := leadAt(t, mode, state)
-				p, tools := leadPrompt(m, isolated)
-				name := mode + "/" + state
-				if isolated {
-					name += "/isolated"
-				}
+				p, tools := leadPrompt(m, isolated, writers == "stored")
+				name := mode + "/" + state + "/" + writers
 				listed := map[string]bool{}
 				for _, n := range tools {
 					listed[n] = true
@@ -112,6 +114,9 @@ func TestEveryToolTheLeadsPromptNamesIsInItsTurn(t *testing.T) {
 					}
 					if got := strings.Contains(p, "git rev-parse HEAD"); got == isolated {
 						t.Errorf("%s: workers told to attach their commit = %v, want it only with shared writers", name, got)
+					}
+					if got := strings.Contains(p, "lists writer branches to org_merge"); got != (writers != "shared") {
+						t.Errorf("%s: the finish step names org_merge = %v, want it whenever the turn has it", name, got)
 					}
 				}
 				if got := strings.Contains(p, "\nDIRECT:"); got != (state == "running") {
