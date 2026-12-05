@@ -27,7 +27,8 @@ func TestPersonInboxShowsAPursuitThatWaitsForThePerson(t *testing.T) {
 	}
 	exec(`UPDATE task_sessions SET state = 'running' WHERE id = ?`, s)
 	exec(`INSERT INTO mission_pursuit_state (session_id, waiting, updated_at) VALUES (?, 'checks-used', '2026-12-01T00:00:00Z')`, s)
-	exec(`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at) VALUES ('default', 'conv-lead', 'pursuit_waiting', ?, '2026-12-01T00:00:00Z')`, s)
+	// raised for the reason recorded now, as the host raises it (#1862: an item is listed only for the reason it was raised for)
+	exec(`INSERT INTO coder_session_person_items (profile_id, conversation_id, kind, ref_id, created_at, reason) VALUES ('default', 'conv-lead', 'pursuit_waiting', ?, '2026-12-01T00:00:00Z', 'checks-used')`, s)
 
 	var l personList
 	mustTaskJSON(t, db, "default", &l, "", "session", "person", "inbox")
