@@ -5464,7 +5464,7 @@ If MCP is unavailable, run `npx -y monomind@latest doctor` and use `npx -y monom
 **The open-ended mode ships in every build** (the `doomsday` build tag is gone; `cmd/monoagentcli/doomsday_engine.go` wires it in each binary). It is off until
 the operator starts a run: that needs a charter and a bound mode (containment probe, peer-credential binding, typed phrase or `--yes-i-lift --hash`), and it
 refuses where containment is unavailable (no cgroup v2 delegation, macOS, Windows). `doomsday start`, `stop`, `finish` and `rubric` are operator-only verbs behind the
-operator gate (`stop` works signed out and offline); the read verbs (`status`, `render`, `overview`, `feed`, `strategy ...`) stay readable. `doomsday overview --json` carries `needs_attention` (the run is active, its finish is not done, or it cannot be verified: the app's "run active" badge and its chats' Stop follow it, so an ended run is not shown as active), `finish` (state, park reason, round, `rubrics_waiting` ids and `next`: `run_finish`, `answer_rubrics`, `reverify_or_stop`, `read_status`) and `goal` (the charter's goal and criteria, cut, with the judge's reported progress); the control room shows them beside the model turns of `model_spend`, and answers a waiting rubric through `doomsday rubric ID approve|reject --dossier HASH` after a native dialog. With no run the wiring is
+operator gate (`stop` works signed out and offline); the read verbs (`status`, `render`, `overview`, `feed`, `strategy ...`) stay readable. `doomsday overview --json` carries `needs_attention` (the run is active, its finish is not done, or it cannot be verified: the app's "run active" badge and its chats' Stop follow it, so an ended run is not shown as active), `finish` (state, park reason, round, `rubrics_waiting` ids and `next`: `run_finish`, `answer_rubrics`, `reverify_or_stop`, `read_status`; `by_host` when the host carries the finish on, so the app words `run_finish` and `answer_rubrics` without the terminal) and `goal` (the charter's goal and criteria, cut, with the judge's reported progress); the control room shows them beside the model turns of `model_spend`, and answers a waiting rubric through `doomsday rubric ID approve|reject --dossier HASH` after a native dialog. With no run the wiring is
 inert (see "No run, no mode" below). Limits: a finished run sticks, and the record that a profile ever opened a run lives in the same database as the run table.
 
 **Two refusals with a way out.** (1) A profile that never stored a secret has no vault key; `doomsday probe` and `doomsday start` say so in plain words
@@ -5501,10 +5501,15 @@ approval and no per-ask limit, only the top lead of the run (a lead below anothe
 `mcp.SetBossFinishBeginner` into the ops package's `BeginFinish` (live charter, verified caller) and then the
 finish engine's `BossFinishRequest` (#1816, `internal/cli/doomsday/finishcheck.go`): the same preconditions as `FinishBegin`,
 then a `finish-check-request` audit row (round r of `MaxFinishChecks` = 3; the subject is the recorded one, else the boss's
-working folder) instead of a Stop. While the request is open the run is held (`Wiring.FinishHeld`: the governor defers every
-turn start with `coderhost.ErrDeferred`; at most 2 hours). The coder host's strategy loop (`FinishEngine.DriveFinish`, on
-`AfterStep`) snapshots the subject and runs the machine criteria on it in the run's own unit: a pass stops the run with cause
-finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person); a failure writes
+working folder) instead of a Stop. While the request is open the run is held (`Wiring.FinishHeld`; at most 2 hours): the
+governor defers a turn start of the run's tree with `coderhost.ErrDeferred` (`Wiring.FinishHolds`: the conversation has a
+session in the tree `tasks.RunBudgetOfConversation` reads; a tree that cannot be read, or no conversation, is held too), and
+another chat of the profile starts as it would. The coder host's strategy loop (`FinishEngine.DriveFinish`, on
+`AfterStep`) snapshots the subject and runs the machine criteria on it in the run's own unit, within `finishCheckMax`
+(30 minutes; a check that overruns it is a `fault`): a pass stops the run with cause
+finish and then advances the finish once (freeze, criteria, verifier, commit; a rubric waits for the person), and again once
+every rubric is answered and only the live recheck and the commit are left (`hostAdvances`; the overview's finish says
+`by_host` for such a finish); a failure writes
 a `finish-check` row, lifts the hold and queues a host message to the boss naming what failed; after 3 failures the boss's
 finish.begin is refused and the person decides (a `coderhost.ItemFinishDecide` person item, which does not hold back
 `doomsday finish --begin`). A check the host could not run (no kernel, a snapshot or placement error) is a `fault` row: it lifts
