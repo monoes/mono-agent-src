@@ -8,6 +8,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/coderhost"
+	"github.com/monoes/mono-agent/internal/doomsday/finish"
 	"github.com/monoes/mono-agent/internal/doomsday/store"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
@@ -278,6 +279,27 @@ func TestTheOverviewSaysWhetherTheHostCarriesTheFinish(t *testing.T) {
 		if err != nil || fi == nil || fi.Next != FinishNextRubrics || fi.ByHost != byHost {
 			t.Fatalf("by host %v: %+v %v", byHost, fi, err)
 		}
+	}
+}
+
+// A verifying finish the host leaves alone (here its evidence is missing, as after a crash before it was recorded) is not said
+// to be carried by the host, so the app shows the person the terminal step instead of "nothing to do" (FinishOf sets ByHost from
+// hostCarries and the passed check). A finish that waits only for the rubric answers is. Revert proof: hostCarries true for every
+// finish turns the first check red.
+func TestAFinishTheHostLeavesAloneIsNotCarriedByTheHost(t *testing.T) {
+	pins := finish.Charter{Verifier: finish.Pin{Provider: "p", Model: "v", Version: "2", PolicyHash: "j"}, Boss: finish.Pin{Provider: "p", Model: "m", Version: "1", PolicyHash: "j"}}
+	stuck := finish.Facts{State: finish.StateVerifying, Charter: pins, Round: finish.Round{N: 1}}
+	stuck.Charter.Criteria = []finish.Criterion{{ID: "c1", Hash: "h"}}
+	if v := finish.Evaluate(stuck); v.Outcome != finish.Wait || v.Reason != finish.WaitEvidence {
+		t.Fatalf("setup: the finish is not one whose evidence is missing: %+v", v)
+	}
+	if hostAdvances(stuck) || hostCarries(stuck) {
+		t.Fatalf("a finish with its evidence missing is carried by the host: %+v", finish.Evaluate(stuck))
+	}
+	waiting := finish.Facts{State: finish.StateVerifying, Charter: pins, Round: finish.Round{N: 1}}
+	waiting.Charter.Criteria = []finish.Criterion{{ID: "r1", Hash: "h", Rubric: true}}
+	if len(waiting.WaitingRubrics()) == 0 || !hostCarries(waiting) {
+		t.Fatalf("a finish that waits only for the rubric answers is not carried by the host: waiting %v", waiting.WaitingRubrics())
 	}
 }
 

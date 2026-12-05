@@ -46,7 +46,7 @@ func (e *StoreEngine) FinishOf(ctx context.Context, run store.Run) (*FinishInfo,
 	}
 	fi := finishInfo(f)
 	if fi.Next != "" && e.HostChecked != nil {
-		fi.ByHost = e.HostChecked(ctx, run.Generation)
+		fi.ByHost = hostCarries(f) && e.HostChecked(ctx, run.Generation)
 	}
 	return fi, nil
 }

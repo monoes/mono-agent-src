@@ -48,6 +48,13 @@ func (w Wiring) hostCheckedFinish(ctx context.Context, gen int64) bool {
 	return err == nil && n > 0
 }
 
+// hostCarries says whether the host takes a finish it checked on by itself from here (FinishInfo.ByHost): it waits only for
+// the person's rubric answers, after which the host advances it, or the host advances it now (hostAdvances). A finish the host
+// leaves alone, such as one that crashed before its evidence or its review was complete, is the person's to drive.
+func hostCarries(f finish.Facts) bool {
+	return len(f.WaitingRubrics()) > 0 || hostAdvances(f)
+}
+
 // hostAdvances says whether the host takes a finish it checked further: one not frozen yet, or a frozen one whose rubrics
 // are all answered and whose rest needs no person and calls no verifier again (only the live recheck and the commit are
 // left). The ledger's facts are read again on every step, so an answer recorded from the app is seen on the next one; a
