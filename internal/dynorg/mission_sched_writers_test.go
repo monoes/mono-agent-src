@@ -237,6 +237,37 @@ func TestMissionIsolatedWritersCutRunKeepsItsWorkForTheNextRun(t *testing.T) {
 	}
 }
 
+// A run that finished but whose hand-back the evidence gate refused did not succeed either: its branch is recorded again as
+// an attempt, which the next run starts from and which holds nothing back once the task is settled without it (#1862).
+func TestMissionARunRefusedForWantOfEvidenceLeavesAnAttempt(t *testing.T) {
+	repo := newRepo(t)
+	r := newRig(t, rigOpts{})
+	r.store.SetEvidenceChecker(gitevidence.Checker(repo))
+	a := r.add(spec{title: "a", files: "a.txt", noEvidence: true})
+	r.approve()
+	c := r.isolatedConductor(repo, "t1")
+	r.writeInWorktree(c, a.ID, "other.txt", func(int) string { return "not the declared file\n" })
+	r.next(c)
+	eventually(t, "the run to start", func() bool { return r.ex.runCount(a.ID) > 0 })
+	r.ex.release(a.ID)
+	eventually(t, "the run to end", func() bool { return c.taskWorker(a.ID) == nil })
+	if got := r.task(a.ID); got.Status == tasks.StatusReview {
+		t.Fatalf("the hand-back without evidence was taken: %+v", got)
+	}
+	d, _ := r.store.SessionTask(tbg, "default", r.sid, a.ID, operator)
+	if att := unmergedBranch(d); att == nil || att.Kind != tasks.ArtifactAttempt {
+		t.Fatalf("the refused run's branch is not the newest record, as an attempt: %+v", d.Artifacts)
+	}
+	r.reclaim(c, a.ID)
+	if _, err := r.store.Move(tbg, "default", a.ID, tasks.StatusDone, tasks.Placement{}, operator); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := r.store.PlanOfSession(tbg, "default", r.sid, operator)
+	if got := c.mergesRemaining(tbg, r.mc, r.sid, plan.Tasks); len(got) != 0 {
+		t.Fatalf("mission_finish waits for the refused run's branch: %v", got)
+	}
+}
+
 // A writer whose worktree could not be made works in the chat folder under the write lease: its brief is the shared
 // folder's, which tells it to commit, attach and finish itself, not that the host does it on its branch (#1862).
 func TestMissionWriterWithoutItsWorktreeGetsTheSharedFolderBrief(t *testing.T) {

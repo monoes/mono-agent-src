@@ -345,6 +345,8 @@ func (c *Conductor) handBackReport(ctx context.Context, mc *MissionRun, w *worke
 			c.msched.failures[b.task.ID]++
 			c.msched.mu.Unlock()
 			c.releaseClaim(b.session, b.task.ID, b.name, "finished without evidence")
+			// the run did not succeed after all: its branch is an attempt, which the next run starts from (#1862)
+			c.recordBranch(ctx, mc, w, tasks.ArtifactAttempt)
 			c.notice("mission.evidence", fmt.Sprintf("Task #%d: %s finished a code task without the evidence it needs: the task is given back with the reason.", b.task.ID, w.id), chatevents.SeverityWarning)
 			return
 		}
