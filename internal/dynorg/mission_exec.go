@@ -135,11 +135,18 @@ func (c *Conductor) missionPrepare(ctx context.Context, req SpawnRequest, parent
 	if why := c.startRefusal(ctx, mc, se, t, own.Events, exec, req.Access); why != "" {
 		return nil, req, fmt.Errorf("task #%d does not start now: %s", t.ID, why)
 	}
-	req.Brief = buildTaskBrief(se, t, deps, name, req.Brief, c.iso != nil && exec == ExecWorker && !req.child)
+	b := &missionBind{session: se.ID, task: t, name: name, actor: actor, executor: exec}
+	extra := req.Brief
+	isolated := c.iso != nil && exec == ExecWorker && !req.child
+	req.Brief = buildTaskBrief(se, t, deps, name, extra, isolated)
+	if isolated {
+		// the worktree is made after this, and may fail: the worker then gets the shared folder's brief (sharedBrief)
+		b.sharedBrief = func() string { return buildTaskBrief(se, t, deps, name, extra, false) }
+	}
 	if len(req.Files) == 0 {
 		req.Files = TaskFiles(t.Notes)
 	}
-	return &missionBind{session: se.ID, task: t, name: name, actor: actor, executor: exec}, req, nil
+	return b, req, nil
 }
 
 // missionClaim takes the task for the bind's name; the claim is a lease the watcher renews.

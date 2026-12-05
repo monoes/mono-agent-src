@@ -139,6 +139,9 @@ type missionBind struct {
 	// verifyBranch is, for a verifier, the unmerged branch of the executor it checks
 	// (mission_verify_tree.go).
 	verifyBranch string
+	// sharedBrief, when set, builds the task's brief for a worker in the chat folder: the brief was written for an
+	// isolated writer before its worktree was made, and a worker whose worktree could not be made gets this one (#1862).
+	sharedBrief func() string
 
 	// spendMu serializes durable charges from streaming, watcher and finish
 	// callbacks. spent advances only after the corresponding write commits.

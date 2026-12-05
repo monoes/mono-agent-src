@@ -237,6 +237,37 @@ func TestMissionIsolatedWritersCutRunKeepsItsWorkForTheNextRun(t *testing.T) {
 	}
 }
 
+// A writer whose worktree could not be made works in the chat folder under the write lease: its brief is the shared
+// folder's, which tells it to commit, attach and finish itself, not that the host does it on its branch (#1862).
+func TestMissionWriterWithoutItsWorktreeGetsTheSharedFolderBrief(t *testing.T) {
+	repo := newRepo(t)
+	r := newRig(t, rigOpts{})
+	a := r.add(spec{title: "a", files: "a.txt", noEvidence: true})
+	r.approve()
+	c := r.isolatedConductor(repo, "t1")
+	gitT(t, repo, "branch", "monoagent/t1/w1") // the worker's branch name is taken, so its worktree cannot be made
+	if res := r.next(c); !slices.Contains(r.startedIDs(res), a.ID) {
+		t.Fatalf("a did not start: %+v", res)
+	}
+	eventually(t, "the run to start", func() bool { return r.ex.runCount(a.ID) > 0 })
+	w := c.taskWorker(a.ID)
+	c.mu.Lock()
+	branch, brief := w.branch, w.brief
+	c.mu.Unlock()
+	r.ex.mu.Lock()
+	prompt := r.ex.prompts[a.ID]
+	r.ex.mu.Unlock()
+	r.ex.release(a.ID)
+	if branch != "" {
+		t.Fatalf("the worker has a worktree on %s: the test's premise does not hold", branch)
+	}
+	for what, text := range map[string]string{"the run's prompt": prompt, "the worker's brief": brief} {
+		if strings.Contains(text, "attached for you") || !strings.Contains(text, "task finish") {
+			t.Errorf("%s says the host commits for a worker without a worktree:\n%s", what, text)
+		}
+	}
+}
+
 // The branch of a run that did not succeed is kept for the task's next run (#1823), but under a kind of its own: once the
 // task is done without it, it holds back no dependent and is no merge mission_finish waits for (#1862).
 func TestMissionAFailedRunsBranchDoesNotGateOnceTheTaskIsDoneWithoutIt(t *testing.T) {

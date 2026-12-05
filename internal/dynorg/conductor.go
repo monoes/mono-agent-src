@@ -410,6 +410,14 @@ func (c *Conductor) spawn(ctx context.Context, req SpawnRequest, parent *worker)
 	}
 
 	c.addWorktree(w)
+	if task != nil && task.sharedBrief != nil {
+		c.mu.Lock()
+		if w.branch == "" { // its worktree could not be made: it works in the chat folder, and its brief says so (#1862)
+			req.Brief = task.sharedBrief()
+			w.brief = req.Brief
+		}
+		c.mu.Unlock()
+	}
 	skills := make([]string, len(st.Skills))
 	for i, s := range st.Skills {
 		skills[i] = s.Name
