@@ -432,13 +432,17 @@ func TestOpenEndedRunFromStartToFinishWithScriptedTurns(t *testing.T) {
 		t.Fatalf("the finish was not driven: %+v %v", f, err)
 	}
 
-	// The person approves the rubric on the dossier shown, and the run finishes.
+	// The person approves the rubric on the dossier shown, and the host's next step finishes the run (#1861): the person
+	// runs nothing else. The operator's own `doomsday finish` then finds it finished.
 	list := r.mustDo(t, "rubric")
 	i := strings.Index(list, "dossier hash: ")
 	if i < 0 {
 		t.Fatalf("%s", list)
 	}
 	r.mustDo(t, "rubric", "c1", "approve", "--dossier", strings.Fields(list[i+len("dossier hash: "):])[0][:12], "--note", "ok")
+	if line, err := r.fe.DriveFinish(bg); err != nil || !strings.Contains(line, "is finished") {
+		t.Fatalf("the host's step after the answer: %q %v", line, err)
+	}
 	if out := r.mustDo(t, "finish"); !strings.HasPrefix(out, "finished (round 1)") {
 		t.Fatalf("%s", out)
 	}

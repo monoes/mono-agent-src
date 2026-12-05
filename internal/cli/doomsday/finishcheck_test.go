@@ -206,3 +206,93 @@ func TestAFinishStopsTheRunsSessionsAndTellsTheChat(t *testing.T) {
 		})
 	}
 }
+
+// approveRubrics approves every rubric that waits, on the dossier shown, as the app does through `doomsday rubric`.
+func approveRubrics(t *testing.T, r *finRig) {
+	t.Helper()
+	ctx := context.Background()
+	items, err := r.fe.RubricList(ctx)
+	if err != nil || len(items) == 0 {
+		t.Fatalf("no rubric waits: %+v %v", items, err)
+	}
+	for _, it := range items {
+		if err := r.fe.RubricDecide(ctx, it.ID, true, it.Hash, "ok"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A finish the host checked and drove to the person's rubrics is taken on by the host once every rubric is answered
+// (#1861): the person does not have to run `doomsday finish` after answering in the app. The host advances it once; the
+// operator's own `doomsday finish` afterwards finds it finished and commits nothing more.
+func TestTheHostFinishesACheckedFinishOnceTheRubricsAreAnswered(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || !strings.Contains(line, "passed") {
+		t.Fatalf("%q %v", line, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a step while the rubric waits: %q %v", line, err)
+	}
+	approveRubrics(t, r)
+	line, err := r.fe.DriveFinish(ctx)
+	if err != nil || !strings.Contains(line, "is finished") {
+		t.Fatalf("the step after the answers: %q %v", line, err)
+	}
+	if f, err := r.w.Chained().FinishLedger("p1", 1).Facts(ctx); err != nil || f.State != "finished" {
+		t.Fatalf("the finish: %+v %v", f, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("a step after the finish: %q %v", line, err)
+	}
+	if rep, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil || !rep.Done {
+		t.Fatalf("the operator's finish after the host's: %+v %v", rep, err)
+	}
+	if n := count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind = 'finish.commit'`); n != 1 {
+		t.Fatalf("%d commits, want 1", n)
+	}
+}
+
+// When the operator finishes first after the answers, the host's next step finds nothing to do.
+func TestTheHostLeavesAFinishTheOperatorAlreadyFinished(t *testing.T) {
+	r, top := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.w.BossFinishBegin(ctx, top); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := r.fe.DriveFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	approveRubrics(t, r)
+	if rep, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil || !rep.Done {
+		t.Fatalf("the operator's finish: %+v %v", rep, err)
+	}
+	if line, err := r.fe.DriveFinish(ctx); err != nil || line != "" {
+		t.Fatalf("the host's step after the operator's finish: %q %v", line, err)
+	}
+	if n := count2(t, r, `SELECT COUNT(*) FROM doomsday_audit WHERE kind = 'finish.commit'`); n != 1 {
+		t.Fatalf("%d commits, want 1", n)
+	}
+}
+
+// A finish the operator began is the person's to drive, also once its rubrics are answered: the host does not take it on.
+func TestTheHostLeavesAnOperatorFinishAfterTheAnswers(t *testing.T) {
+	r, _ := checkRig(t, finishCharterJSON)
+	ctx := context.Background()
+	if res, err := r.fe.FinishBegin(ctx); err != nil || !res.Accepted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := r.fe.FinishAdvance(ctx, FinishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	approveRubrics(t, r)
+	if line, err := r.fe.advanceStoppedFinish(ctx); err != nil || line != "" {
+		t.Fatalf("the host drove a finish the operator began: %q %v", line, err)
+	}
+	if f, err := r.w.Chained().FinishLedger("p1", 1).Facts(ctx); err != nil || f.State != "verifying" {
+		t.Fatalf("the finish: %+v %v", f, err)
+	}
+}

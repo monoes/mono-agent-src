@@ -416,9 +416,10 @@ func (e *FinishEngine) checkFault(ctx context.Context, run store.Run, round int6
 	return line, nil
 }
 
-// advanceStoppedFinish takes the newest generation's finish as far as it goes, once, when the run stopped for a finish the
-// host checked and is quiescent but not yet frozen. A finish that waits for the person (a rubric) or is parked is left to
-// the person's `doomsday finish` verbs.
+// advanceStoppedFinish takes the newest generation's finish as far as it goes when the run stopped for a finish the host
+// checked: once when it is quiescent but not yet frozen, and again once the person has answered every rubric it waited on
+// (hostAdvances). A finish that waits for the person (a rubric) or is parked is left to the person, and a finish the
+// operator began to the operator's `doomsday finish` verbs.
 func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error) {
 	w := e.W
 	run, _, err := e.latest(ctx)
@@ -433,8 +434,8 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 	if err == nil && f.State == string(store.StateQuiescent) && f.Round.N == 0 {
 		e.endFinishSessions(ctx, run) // a stop that was proven only after the check's own step (idempotent)
 	}
-	if err != nil || f.State != string(store.StateQuiescent) || f.Round.N != 0 {
-		return "", err // frozen already (or not readable): nothing more for the host to start
+	if err != nil || !hostAdvances(f) {
+		return "", err // waiting for the person, parked, done (or not readable): nothing for the host to do
 	}
 	r, err := e.FinishAdvance(ctx, FinishOptions{})
 	if err != nil {
@@ -444,6 +445,23 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 		return fmt.Sprintf("the finish of generation %d is finished", run.Generation), nil
 	}
 	return fmt.Sprintf("the finish of generation %d is %s %s", run.Generation, r.State, strings.Join(r.Waiting, ", ")), nil
+}
+
+// hostAdvances says whether the host takes a finish it checked further: one not frozen yet, or a frozen one whose rubrics
+// are all answered and whose rest needs no person and calls no verifier again (only the live recheck and the commit are
+// left). The ledger's facts are read again on every step, so an answer recorded from the app is seen on the next one; a
+// finish that crashed before its evidence or its review is complete, one that waits for a rubric, and a parked or finished
+// one are left alone, so a step never repeats work that failed. The commit is the ledger's conditional insert: a finish
+// the operator's own `doomsday finish` commits at the same time is committed once.
+func hostAdvances(f finish.Facts) bool {
+	if f.State == string(store.StateQuiescent) {
+		return f.Round.N == 0
+	}
+	if f.State != finish.StateVerifying || len(f.WaitingRubrics()) > 0 {
+		return false
+	}
+	v := finish.Evaluate(f)
+	return v.Outcome == finish.Commit || (v.Outcome == finish.Wait && v.Reason == finish.WaitRecheck)
 }
 
 // finishFailedMessage is what the boss is told when a check failed: what failed, how many checks are left.
