@@ -19,6 +19,11 @@ export const START_TIMEOUT_MS = 60000
 const workflowIds = new Map()
 export function forgetStarterWorkflows() { workflowIds.clear() } // tests
 
+// `workflow get` on a workflow that no longer exists fails with
+// `workflow "<id>" not found` (internal/cli/workflowmanage/manage.go), which
+// the binding passes on as its error. Only that answer means the copy is gone.
+const isGone = (message) => /\bworkflow "[^"]*" not found\b/.test(String(message || ''))
+
 // run: null, or { templateId, phase: 'preparing'|'starting'|'running'|'done'|'failed',
 //   nodes: [{ id, name, state }], result: [{ key, value }], error, reason: ''|'approval'|'agent'|'notStarted'|'lost'|'noText'|'partial', loginRequired }
 export function useStarterRun({ onSuccess } = {}) {
@@ -68,8 +73,10 @@ export function useStarterRun({ onSuccess } = {}) {
     if (!id && !(id = await create())) return
     let wf = await callStep(() => GoApp.GetWorkflow(id))
     if (!alive()) return
-    if (!wf.ok && reused && !wf.loginRequired) {
-      // the copy made earlier is gone (deleted meanwhile): make a new one
+    if (!wf.ok && reused && isGone(wf.message)) {
+      // the copy made earlier is gone (deleted meanwhile): make a new one.
+      // Any other failed read is shown, and Try again reads the same copy:
+      // a copy that could not be read is not taken for a missing one.
       workflowIds.delete(templateId)
       if (!(id = await create())) return
       wf = await callStep(() => GoApp.GetWorkflow(id))
