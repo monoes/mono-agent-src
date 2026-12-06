@@ -23,3 +23,7 @@ func (p *pidHandle) signal(sig signalNumber) error { return syscall.Kill(p.pid, 
 
 func (p *pidHandle) pinsPid() bool { return false }
 func (p *pidHandle) close()        {}
+
+// No group is held through pins here (a pidHandle holds only the number): nothing to read.
+func procViewOS(int) (procView, bool) { return procView{}, false }
+func groupCandidatesOS(int) []int     { return nil }

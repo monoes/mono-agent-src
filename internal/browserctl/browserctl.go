@@ -21,6 +21,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/cli/bridge"
 	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/hilsend"
 )
 
 // Sender is the bridge a Session talks to; *extension.RemoteSender is one.
@@ -100,6 +101,16 @@ type Options struct {
 	// only tightens: of it and the process's own caller (AgentCaller), the
 	// one the permissions hold stricter binds.
 	Caller *Caller
+	// StateKey, when set, names the session's state file (its remembered
+	// tab) in place of the caller's own (ContextKeyFor), so a workflow node
+	// never reuses or moves the tab another context, such as the in-app
+	// chat, remembers.
+	StateKey string
+	// RequestedBy, when set, is who started the work, as the "allow this
+	// site?" item the session raises (AskSite) records and shows it: a
+	// workflow node names its run's starter. nil reads it from this
+	// process's environment (RequestedBy).
+	RequestedBy *hilsend.PreparedBy
 	// Sender overrides finding the bridge (tests).
 	Sender Sender
 }
@@ -123,6 +134,10 @@ type Session struct {
 	pinOrigin string
 	// missedFirstLoad: see MissedFirstLoad.
 	missedFirstLoad bool
+	// opened: the tabs OpenTab created, the only ones CloseOpenedTab closes.
+	opened map[int]bool
+	// requestedBy: see Options.RequestedBy.
+	requestedBy *hilsend.PreparedBy
 }
 
 // Open finds the bridge and the browser, and unless o.NoTab the tab, which
@@ -150,12 +165,16 @@ func Open(o Options) (*Session, error) {
 		return nil, &BrowserOffError{Kind: policy.Kind, Declared: policy.Declared} // no command at all, a listing included
 	}
 	s := &Session{
-		sender:    sender,
-		policy:    policy,
-		db:        o.DB,
-		key:       ContextKeyFor(caller),
-		profile:   o.Profile,
-		pinOrigin: o.PinOrigin,
+		sender:      sender,
+		policy:      policy,
+		db:          o.DB,
+		key:         ContextKeyFor(caller),
+		profile:     o.Profile,
+		pinOrigin:   o.PinOrigin,
+		requestedBy: o.RequestedBy,
+	}
+	if o.StateKey != "" {
+		s.key = o.StateKey
 	}
 	s.state = LoadState(s.key)
 	s.base = cloneState(s.state)

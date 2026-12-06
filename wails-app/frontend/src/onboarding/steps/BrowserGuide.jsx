@@ -96,7 +96,9 @@ export function InstallSteps({ browser, info, installing, problem, onRetry, onRe
           )}
           {info?.path && !installing && !problem && (
             <span className="onb-hint">
-              {info.current ? t('onboarding.browser.install.reinstallWhy') : t('onboarding.browser.install.otherCopy')}{' '}
+              {info.updatedFrom
+                ? t('onboarding.browser.install.updated', { from: info.updatedFrom, to: info.version })
+                : info.current ? t('onboarding.browser.install.reinstallWhy') : t('onboarding.browser.install.otherCopy')}{' '}
               <button type="button" className="onb-btn sm ghost" onClick={onReinstall}>{t('onboarding.browser.install.reinstall')}</button>
             </span>
           )}

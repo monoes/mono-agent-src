@@ -69,7 +69,7 @@ var writeAllowlist = map[string]struct {
 	"internal/config/manager.go":                    {"generated selector configs: refuses a reserved name, then saves through the store", 2},
 	"internal/cli/configcli/config.go":              {"config set/delete: guardReserved asks the operator check first", 4},
 	"cmd/monoagentcli/sandbox.go":                   {"sandbox fallback --set: operator-only command", 2},
-	"internal/browserctl/permissions.go":            {"browser permissions/site: operator-only commands", 5},
+	"internal/browserctl/permissions_store.go":      {"browser permissions/site: operator-only commands", 5},
 	"internal/cli/chat/coder.go":                    {"coder enable/set: operator-only flags", 2},
 	"internal/cli/chat/coder_projects.go":           {"coder projects map/unmap: operator-only", 2},
 	"internal/coderhost/missionconfirm.go":          {"the coder host's signed per-send confirmations, written for the operator's own confirm", 5},

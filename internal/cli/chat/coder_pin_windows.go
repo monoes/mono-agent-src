@@ -14,3 +14,7 @@ type signalNumber = syscall.Signal
 func pinProcessOS(int) (pinnedProcess, error) {
 	return nil, fmt.Errorf("%w: not supported on Windows", errCannotPin)
 }
+
+// Nothing is pinned here: nothing to read.
+func procViewOS(int) (procView, bool) { return procView{}, false }
+func groupCandidatesOS(int) []int     { return nil }
