@@ -4,9 +4,10 @@
 // employer; the chosen help chips are one "Wants help with: …" line in about_me.
 //
 // The fields start from the profile's current Info (setup can run again on a
-// profile that has it), and only what the person changed is written. An empty
-// field is never written: SetProfileInfo with an empty value clears the field.
-// The exceptions are deliberate clears: last_name when the name became one
+// profile that has it), and only what the person changed is written.
+// SetProfileInfo with an empty value clears the field, so an empty value is
+// written only as a deliberate clear: a prefilled field the person emptied
+// clears the keys that held it, last_name is cleared when the name became one
 // word, and about_me when our line was all it held.
 // In about_me only our own line is replaced (in any UI language); the rest of
 // the text stays as the person wrote it. Then the mark.
@@ -101,23 +102,36 @@ function startFrom(forms, entries) {
     company: (v.employer || '').trim(),
     help: HELP.filter(id => help.has(id)),
     aboutMe: v.about_me || '',
+    // the keys that hold a value now: an emptied field clears only these
+    stored: new Set(Object.keys(v).filter(k => v[k].trim())),
   }
 }
 
-// The entries to write, in order: only fields that changed and are not empty;
-// about_me also when the chips changed to none (our line is then removed).
+// The entries to write, in order: the fields that changed; a field emptied
+// by the person clears the keys that held its old value (a never-filled empty
+// field writes nothing); about_me also when the chips changed to none (our
+// line is then removed).
 export function infoEntries(t, forms, start, { name, role, company, help }) {
   const out = []
+  const clear = (...keys) => { for (const k of keys) if (start.stored?.has(k)) out.push([k, '']) }
   const full = tidy(name)
   if (full && full !== start.name) {
     const [first, last] = splitName(full)
     out.push(['full_name', full], ['first_name', first])
-    // A one-word name clears a stored last name (the one deliberate empty
-    // write besides about_me), so the old one is not mixed with the new.
+    // A one-word name clears a stored last name, so the old one is not mixed
+    // with the new.
     if (last || start.last) out.push(['last_name', last])
+  } else if (!full && start.name) {
+    clear('full_name', 'first_name', 'last_name')
   }
-  if (role.trim() && role.trim() !== start.role) out.push(['job_title', role.trim()])
-  if (company.trim() && company.trim() !== start.company) out.push(['employer', company.trim()])
+  if (role.trim() !== start.role) {
+    if (role.trim()) out.push(['job_title', role.trim()])
+    else clear('job_title')
+  }
+  if (company.trim() !== start.company) {
+    if (company.trim()) out.push(['employer', company.trim()])
+    else clear('employer')
+  }
   const chosen = HELP.filter(id => help.includes(id))
   if (chosen.join() !== start.help.join()) {
     const line = chosen.length ? t('onboarding.about.helpLine', { list: chosen.map(id => helpLabel(t, id)).join(', ') }) : ''

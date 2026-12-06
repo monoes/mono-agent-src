@@ -82,7 +82,7 @@ function NotInstalled({ agent, name, install, onInstall }) {
   )
 }
 
-function TestArea({ agent, name, rr, models, picked, onPick, test, testBusy, onTest }) {
+function TestArea({ agent, name, rr, models, picked, onPick, test, testBusy, onTest, onStop }) {
   const { t } = useTranslation()
   const mine = test && test.runtime === agent.id ? test : null
   const hint = loginHintFor(rr) || agent.login_hint || ''
@@ -102,7 +102,13 @@ function TestArea({ agent, name, rr, models, picked, onPick, test, testBusy, onT
         </select>
         <p className="onb-hint">{t('onboarding.agents.testNote', { name })}</p>
         {mine?.phase === 'running' ? (
-          <span className="onb-ag-busy" role="status"><span className="onb-spinner" />{t('onboarding.agents.testing')}</span>
+          <div className="onb-ag-testing">
+            <span className="onb-ag-busy" role="status"><span className="onb-spinner" />{t('onboarding.agents.testing')}</span>
+            <button type="button" className="onb-btn sm ghost" disabled={!!mine.stopping} onClick={() => onStop()}
+              aria-label={t('onboarding.agents.stopTestName', { name })}>
+              {t('onboarding.agents.stopTest')}
+            </button>
+          </div>
         ) : (
           <div>
             <button type="button" className="onb-btn sm primary" disabled={testBusy || !picked} onClick={() => onTest(agent)}
@@ -121,6 +127,7 @@ function TestArea({ agent, name, rr, models, picked, onPick, test, testBusy, onT
       )}
       {picker}
       {mine?.phase === 'passed' && <p className="onb-ag-ok" role="status">{t('onboarding.agents.readyNote', { name })}</p>}
+      {mine?.phase === 'stopped' && <p className="onb-hint" role="status">{t('onboarding.agents.testStopped')}</p>}
       {mine?.phase === 'failed' && (
         <p className="onb-error" role="alert">
           {mine.loginRequired ? t('onboarding.shell.signIn') : t('onboarding.agents.testFailed', { message: mine.message || t('onboarding.agents.noResult') })}

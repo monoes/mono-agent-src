@@ -4,6 +4,7 @@ import { BrowserPermissions } from '../../wailsjs/go/main/App'
 import { onboarding } from '../../services/onboarding.js'
 import { callStep } from '../callStep.js'
 import { Problem } from './StepProblem.jsx'
+import OptionGroup from '../OptionGroup.jsx'
 
 // Step "What agents may do in your browser": one machine-wide choice among
 // three presets (`browser permissions preset`, ApplyBrowserPermissionPreset).
@@ -118,7 +119,7 @@ export default function Permissions({ mark, setCanContinue, setOnContinue }) {
       {loadErr && !loadErr.loginRequired && (
         <p><button type="button" className="onb-btn sm" onClick={load}>{t('onboarding.permissions.retry')}</button></p>
       )}
-      <div className="onb-rows" role="radiogroup" aria-label={t('onboarding.permissions.choices')}>
+      <OptionGroup className="onb-rows" aria-label={t('onboarding.permissions.choices')}>
         {PRESETS.map((id) => (
           <button key={id} type="button" role="radio" className="onb-opt" aria-checked={chosen === id} onClick={() => setChosen(id)}>
             <div><Choice id={id} /></div>
@@ -129,7 +130,7 @@ export default function Permissions({ mark, setCanContinue, setOnContinue }) {
             <div><b>{t('onboarding.permissions.keep.title')}</b><span>{t('onboarding.permissions.keep.desc')}</span></div>
           </button>
         )}
-      </div>
+      </OptionGroup>
       {custom && !chosen && <p className="onb-hint" role="status">{t('onboarding.permissions.custom')}</p>}
       {fromDefaults && chosen === 'ask' && <p className="onb-hint" role="status">{t('onboarding.permissions.widens')}</p>}
       <p className="onb-hint">{t('onboarding.permissions.machine')}</p>

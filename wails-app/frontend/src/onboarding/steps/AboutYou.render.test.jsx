@@ -199,6 +199,30 @@ describe('AboutYou', () => {
     ])
   })
 
+  it('emptying prefilled fields clears those Info entries', async () => {
+    go.GetProfileInfo.mockResolvedValue(info({
+      full_name: 'Ada Lovelace', first_name: 'Ada', last_name: 'Lovelace', job_title: 'Founder', employer: 'Analytical Engines',
+    }))
+    await show()
+    type('Your name', '  ')
+    type('Role', '')
+    type('Company or project', ' ')
+    await runContinue()
+    expect(go.SetProfileInfo.mock.calls).toEqual([
+      ['full_name', ''], ['first_name', ''], ['last_name', ''], ['job_title', ''], ['employer', ''],
+    ])
+    expect(props.mark).toHaveBeenCalledWith('about')
+  })
+
+  it('emptying a name read from first and last name clears only the keys that held it', async () => {
+    go.GetProfileInfo.mockResolvedValue(info({ first_name: 'Ada', last_name: 'Byron' }))
+    await show()
+    expect(screen.getByLabelText('Your name')).toHaveValue('Ada Byron')
+    type('Your name', '')
+    await runContinue()
+    expect(go.SetProfileInfo.mock.calls).toEqual([['first_name', ''], ['last_name', '']])
+  })
+
   it('a failed Info read shows why, keeps Continue off, and can be tried again', async () => {
     go.GetProfileInfo.mockRejectedValueOnce('Log in to monoes.me first: run monoagentcli login')
       .mockResolvedValueOnce(info({ job_title: 'Founder' }))
