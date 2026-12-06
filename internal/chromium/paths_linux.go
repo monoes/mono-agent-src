@@ -18,7 +18,9 @@ var binaryNames = map[string][]string{
 
 // candidatePaths are id's commands in every absolute PATH directory, in
 // PATH order: what exec.LookPath would search, spelled out so that Detect's
-// exists check decides (and a test can stand in for the disk).
+// exists check decides (and a test can stand in for the disk). Then come its
+// flatpak launchers (flatpakPaths), the system install's before the user's:
+// an executable script that runs the browser, so launchArgs runs it as is.
 func candidatePaths(id string) []string {
 	names, ok := binaryNames[id]
 	if !ok {
@@ -33,7 +35,8 @@ func candidatePaths(id string) []string {
 			paths = append(paths, filepath.Join(dir, name))
 		}
 	}
-	return paths
+	home, _ := os.UserHomeDir()
+	return append(paths, flatpakPaths(id, home, os.Getenv("XDG_DATA_HOME"))...)
 }
 
 // launchArgs runs the detected command by its absolute path, never a name
