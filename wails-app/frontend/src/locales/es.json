@@ -3745,7 +3745,9 @@
     "setSkipped": "Omitida: esta tarjeta queda fuera y sigue abierta.",
     "pickDropped": "Esta tarjeta cambió, así que se borró tu elección. Revísala de nuevo.",
     "typedDropped": "Esta tarjeta cambió: se borró lo que habías escrito en un campo que cambió.",
-    "tooLong": "Estas respuestas no caben en un mensaje del chat. Acórtalas y vuelve a enviar."
+    "tooLong": "Estas respuestas no caben en un mensaje del chat. Acórtalas y vuelve a enviar.",
+    "confirmMissionStop": "¿Detener esta misión? Su trabajo en curso termina y no empieza nada más.",
+    "confirmMissionClose": "¿Cerrar esta misión? Queda terminada para siempre."
   },
   "chatWarnings": {
     "fullAccess": "Acceso completo: este chat puede ejecutar cualquier comando y modificar cualquier archivo de este equipo con tu usuario.",

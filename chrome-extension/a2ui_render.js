@@ -49,6 +49,12 @@
   const WORKING = "Working. Do not press again: this can take a while.";
   const STILL = "Still in progress. Do not press again: this card shows how it ends.";
   const ANSWER_FIRST = "Answer every question first.";
+  // The host buttons asked about before they are sent (press again to send).
+  const CONFIRM = {
+    "mission.stop": "Press Stop again to stop this mission: its running work ends and nothing more starts.",
+    "mission.close": "Press Close mission again to close this mission for good.",
+  };
+  const ARM_MS = 8000;
   const PICK_DROPPED = "This card changed, so your pick was cleared. Look at it again.";
   const TYPED_DROPPED = "This card changed: what you typed into a changed field was cleared.";
   const SET_NOTES = {
@@ -116,6 +122,8 @@
     let skip = null; // leaves an agent's card out of the set
     let timer = null; // re-enables them after a press
     let held = false; // a press has not answered, or is still in progress
+    let armed = null; // a Stop or Close pressed once, waiting for the second press
+    let armTimer = null;
     let seen = { struct: -1, data: -1 };
     let count = 0;
     let visits = 0; // component references followed, whatever they led to
@@ -465,6 +473,21 @@
           if (e.getAttribute("aria-disabled") === "true") return;
           const env = envelope(c.action, id);
           if (!env) return;
+          // A host card's Stop and Close end a mission: the first press asks,
+          // a second one within ARM_MS sends. An agent's card is not asked about.
+          const ask = s.provenance === "system" && !grouped && Object.hasOwn(CONFIRM, env.action.name) ? CONFIRM[env.action.name] : "";
+          if (ask && armed !== e) {
+            armed = e;
+            if (status) status.textContent = ask;
+            clearT(armTimer);
+            armTimer = setT(() => {
+              armed = null;
+              if (status && status.textContent === ask) status.textContent = "";
+            }, ARM_MS);
+            return;
+          }
+          armed = null;
+          clearT(armTimer);
           if (!grouped) pressed(env);
           else if (!asks()) pick(picked === id && pickedOn === shownRev ? "" : id, false);
         });

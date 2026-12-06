@@ -588,3 +588,33 @@ test("a press in flight keeps the buttons locked until it answers, and for good 
   }
 });
 
+test("a host mission card's Stop is sent only on a second press; an agent's card is not asked about", () => {
+  const stopCard = [
+    { id: "root", component: "Column", children: ["stop"] },
+    { id: "sl", component: "Text", text: "Stop" },
+    { id: "stop", component: "Button", child: "sl", variant: "danger", action: { event: { name: "mission.stop", context: { sessionId: "17" } } } },
+  ];
+  for (const provenance of ["system", "agent"]) {
+    const { s } = surfaceOf(stopCard, {}, { provenance });
+    const sent = [];
+    const timers = [];
+    const m = R.mount(fakeDoc(), s, { onAction: (e) => sent.push(e), setTimeout: (fn, ms) => (timers.push({ fn, ms }), timers.length), clearTimeout: () => {} });
+    const btn = find(m.el, "button")[0];
+    btn.fire("click");
+    if (provenance === "agent") {
+      assert.equal(sent.length, 1, "an agent's card is sent at once");
+      continue;
+    }
+    assert.equal(sent.length, 0, "the first press only asks");
+    assert.match(m.el.textContent, /Press Stop again/);
+    // The question lapses: a later press asks again.
+    timers.find((t) => t.ms === 8000).fn();
+    assert.doesNotMatch(m.el.textContent, /Press Stop again/);
+    btn.fire("click");
+    assert.equal(sent.length, 0);
+    btn.fire("click");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].action.name, "mission.stop");
+  }
+});
+
