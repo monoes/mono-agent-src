@@ -26,7 +26,9 @@ func newChatHistoryTurnsCmd(cfg *Deps) *cobra.Command {
 		Long: "List a conversation's turns, newest first. The turns that only carry cards (a button press, approvals " +
 			"shown by `chat ui sync-hil`) are not turns of the chat and are left out; --cards lists those instead. " +
 			"With --cards, --events gives each one with its events in this one call, newest first up to a size limit " +
-			"(older ones are then left out), and --skip leaves out the turns the caller already has.",
+			"(older ones are then left out; the turns in --skip count toward it, so a later read returns only newer " +
+			"turns), and --skip leaves out the turns the caller already has. Every card turn of a card that still " +
+			"waits for the person is given however old it is, past the limit and past --limit.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			n, err := chatLimit(limit, 50, 200)
