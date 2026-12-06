@@ -6,8 +6,11 @@ package main
 // stored in each browser's extension.
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 )
 
 // BrowserRow mirrors one row of `extension browsers --json`.
@@ -55,10 +58,16 @@ func (a *App) GetBrowsers() (*BrowsersReport, error) {
 	return &r, nil
 }
 
+// assignCLITimeout bounds `extension assign`: it lists the browsers, asks
+// each browser whose profiles change to store them (at most 10 seconds each,
+// extension.SetBinding), and lists them again. A variable so tests can
+// shorten it.
+var assignCLITimeout = 60 * time.Second
+
 // AssignBrowser makes instance the only browser profileID runs in; an empty
 // instance removes the profile from every browser (the default browser
 // runs it again). Other profiles in that browser are left alone. The logic
-// lives in `extension assign`.
+// lives in `extension assign`, which is stopped after assignCLITimeout.
 func (a *App) AssignBrowser(profileID, instance string) (*AssignReport, error) {
 	if err := a.signedOut(); err != nil {
 		return nil, err
@@ -75,8 +84,21 @@ func (a *App) AssignBrowser(profileID, instance string) (*AssignReport, error) {
 	if instance != "" {
 		args = append(args, instance)
 	}
+	fullArgs, err := a.scopedArgs(args...)
+	if err != nil {
+		return nil, err
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, assignCLITimeout)
+	defer cancel()
 	var r AssignReport
-	if err := a.runMonoCLI("", &r, args...); err != nil {
+	if err := a.runCLIArgsCtx(ctx, "", &r, fullArgs); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("assigning the browser did not finish within %s and was stopped: check that the browser is open with the MonoAgent Bridge extension and that the bridge is running, then look at Settings → Browsers before trying again (a browser may already have changed)", assignCLITimeout)
+		}
 		return nil, err
 	}
 	if r.Changed == nil {

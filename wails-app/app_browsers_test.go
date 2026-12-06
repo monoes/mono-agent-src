@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fakeBrowsersCLI(t *testing.T) string {
@@ -90,5 +92,28 @@ func TestBrowserCallsRefuseFlagLikeArguments(t *testing.T) {
 	}
 	if log, _ := os.ReadFile(argsLog); strings.Contains(string(log), " -") {
 		t.Errorf("a flag-like argument reached the CLI:\n%s", log)
+	}
+}
+
+// A hung `extension assign` is cut off at assignCLITimeout, not the general
+// CLI bound, and says what happened instead of "signal: killed".
+func TestAssignBrowserHasItsOwnTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script CLI")
+	}
+	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, "exec sleep 5\n"))
+	old := assignCLITimeout
+	assignCLITimeout = 200 * time.Millisecond
+	defer func() { assignCLITimeout = old }()
+	a := newTestApp(t)
+	a.ctx = context.Background()
+	a.selectForTest("p-work")
+	start := time.Now()
+	_, err := a.AssignBrowser("p-home", "3f2a91c0-0000-4000-8000-000000000001")
+	if err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatalf("a hung assign: %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("a hung assign was not cut off at its timeout (%v)", time.Since(start))
 	}
 }

@@ -133,8 +133,9 @@ func (s *Session) forget(id int) {
 }
 
 // check applies the policy to rawURL; at level ask, a new site's refusal
-// becomes the HIL item asking the user (AskSite) when the session has a
-// database, or AskSite's own refusal (a recent no, too many items waiting).
+// becomes the HIL item asking the user (AskSite, naming Options.RequestedBy
+// as who asked) when the session has a database, or AskSite's own refusal
+// (a recent no, too many items waiting).
 func (s *Session) check(rawURL string) error {
 	if s.pinOrigin != "" && Origin(rawURL) != s.pinOrigin {
 		return &PinnedOriginError{Pinned: s.pinOrigin, Now: Origin(rawURL)}
@@ -142,7 +143,7 @@ func (s *Session) check(rawURL string) error {
 	err := s.policy.Check(rawURL)
 	var ask *SiteNeedsApprovalError
 	if errors.As(err, &ask) && s.db != nil {
-		id, aerr := AskSite(context.Background(), s.db, s.profile, ask.Kind, rawURL, nil)
+		id, aerr := AskSite(context.Background(), s.db, s.profile, ask.Kind, rawURL, s.requestedBy)
 		var rejected *SiteRejectedError
 		var full *SiteAsksFullError
 		if errors.As(aerr, &rejected) || errors.As(aerr, &full) {
