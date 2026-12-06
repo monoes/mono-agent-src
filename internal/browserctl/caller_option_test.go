@@ -208,3 +208,27 @@ func TestOpenCallerRefusals(t *testing.T) {
 		t.Fatalf("no browser: %v (calls %v)", err, f.Types())
 	}
 }
+
+// (e) A supplied caller's own Declared kind binds when it is the stricter
+// one: other at full declaring coder at dev is held at dev, with coder kept
+// as Declared, over an other shell at full and over the user's own process.
+// Compared by kind alone (other against other) it would tie and lose.
+func TestOpenSuppliedDeclaredWins(t *testing.T) {
+	perms := browserctl.DefaultPermissions()
+	for k, l := range map[string]string{browserctl.KindOther: browserctl.LevelFull, browserctl.KindCoder: browserctl.LevelDev} {
+		if err := perms.SetLevel(k, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	supplied := &browserctl.Caller{Kind: browserctl.KindOther, Declared: browserctl.KindCoder}
+	for _, name := range []string{"other", "user"} {
+		t.Run(name, func(t *testing.T) {
+			clearMarkers(t)
+			processes[name](t)
+			pol, err := open(perms, supplied, browserctltest.New())
+			if err != nil || !pol.Agent || pol.Kind != browserctl.KindOther || pol.Declared != browserctl.KindCoder || pol.Level != browserctl.LevelDev {
+				t.Fatalf("other/coder supplied over the %s process: %+v %v", name, pol, err)
+			}
+		})
+	}
+}
