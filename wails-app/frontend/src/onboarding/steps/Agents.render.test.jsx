@@ -14,6 +14,7 @@ const { go, events } = vi.hoisted(() => ({
     GetAgentRuntimeModels: vi.fn(),
     InstallAgentRuntime: vi.fn(),
     StartAgentValidation: vi.fn(),
+    StopAgentValidation: vi.fn(),
     AgentRoster: vi.fn(),
     RunHealthCheck: vi.fn(),
     RunHealthFix: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(async () => {
   )))
   go.AgentRoster.mockResolvedValue(NO_ROSTER)
   go.StartAgentValidation.mockResolvedValue('{"ok":true}')
+  go.StopAgentValidation.mockResolvedValue('{"ok":true}')
   go.InstallAgentRuntime.mockResolvedValue('{"ok":true}')
   props = {
     state: { profileId: 'work', steps: [] },
@@ -262,6 +264,20 @@ describe('Agents step', () => {
     expect(await tested()).toBeEnabled()
     expect(lastCanContinue()).toBe(false)
     expect(props.reload).not.toHaveBeenCalled()
+  })
+
+  it('Stop cancels the running test and returns to the test button without a failure', async () => {
+    render(<Agents {...props} />)
+    fireEvent.click(await tested())
+    await waitFor(() => expect(go.StartAgentValidation).toHaveBeenCalled())
+    fireEvent.click(await within(tile('claude')).findByRole('button', { name: 'Stop the test message to Claude Code' }))
+    await waitFor(() => expect(go.StopAgentValidation).toHaveBeenCalledTimes(1))
+    // Go ends a stopped run with its cancelled error
+    emit('agents:validateClosed', { ok: false, error: 'validation cancelled after 0 of 1 tests' })
+    expect(await tested()).toBeEnabled()
+    expect(within(tile('claude')).queryByRole('alert')).toBeNull()
+    expect(within(tile('claude')).getByRole('status')).toHaveTextContent('The test was stopped.')
+    await waitFor(() => expect(lastCanContinue()).toBe(false))
   })
 
   it('a test refused at once shows its error and re-enables the button', async () => {

@@ -268,13 +268,32 @@ describe('Your first run', () => {
     const first = renderStep([])
     await startPageRead()
     first.unmount()
-    go.GetWorkflow.mockRejectedValueOnce('workflow wf1 not found')
+    // `workflow get` on a deleted workflow (internal/cli/workflowmanage/manage.go)
+    go.GetWorkflow.mockRejectedValueOnce('workflow "wf1" not found')
     go.CreateWorkflowFromTemplate.mockResolvedValue({ id: 'wf2' })
     go.GetWorkflow.mockResolvedValue({ id: 'wf2', nodes: WF_NODES })
     renderStep([])
     fireEvent.click(screen.getByRole('button', { name: /Read a web page/ }))
     await waitFor(() => expect(go.RunWorkflow).toHaveBeenCalledWith('wf2'))
     expect(go.CreateWorkflowFromTemplate).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed read of the earlier copy shows the error and makes no second copy', async () => {
+    const first = renderStep([])
+    await startPageRead()
+    first.unmount()
+    go.GetWorkflow.mockRejectedValueOnce('open database: database is locked')
+    renderStep([])
+    fireEvent.click(screen.getByRole('button', { name: /Read a web page/ }))
+    await waitFor(() => expect(screen.getByText(/database is locked/)).toBeInTheDocument())
+    expect(go.CreateWorkflowFromTemplate).toHaveBeenCalledTimes(1)
+    expect(go.RunWorkflow).toHaveBeenCalledTimes(1)
+
+    // Try again reads the same copy once more and runs it
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(go.RunWorkflow).toHaveBeenCalledTimes(2))
+    expect(go.RunWorkflow).toHaveBeenLastCalledWith('wf1')
+    expect(go.CreateWorkflowFromTemplate).toHaveBeenCalledTimes(1)
   })
 
   it('stops listening when the step is left mid-run', async () => {

@@ -34,6 +34,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
 import * as Go from '../../wailsjs/go/main/App'
 import * as Runtime from '../../wailsjs/runtime/runtime'
 import Browser, { PairStep, PAIR_POLL_MS } from './Browser.jsx'
+import { stepWorkRunning } from '../stepWork.js'
 
 const B = (id, name, installed, url, side = 'right') => ({ id, name, installed, extensionsUrl: url, devModeSide: side })
 const DETECTED = [
@@ -162,6 +163,21 @@ describe('Connect your browser', () => {
     expect(await screen.findByText('The pairing page opened in your browser. Approve it there.')).toBeInTheDocument()
   })
 
+  it('pairing counts as step work while it runs, mounted or not (setup can close meanwhile)', async () => {
+    let answer
+    Go.PairExtension.mockReturnValue(new Promise(r => { answer = r }))
+    Go.GetExtensionStatus.mockResolvedValue(status({ running: true, bridge: { status: 'waiting' }, clientPairing: 'ok' }))
+    const view = show()
+    await toPair()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair extension' }))
+    await waitFor(() => expect(Go.PairExtension).toHaveBeenCalledTimes(1))
+    expect(stepWorkRunning()).toBe(true)
+    view.unmount()
+    expect(stepWorkRunning()).toBe(true)
+    await act(async () => { answer(JSON.stringify({ opened: true })) })
+    await waitFor(() => expect(stepWorkRunning()).toBe(false))
+  })
+
   it('one attached browser is confirmed with AssignBrowser(profileId, instance)', async () => {
     show()
     await toConfirm()
@@ -184,6 +200,34 @@ describe('Connect your browser', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Personal/ }))
     click('Use this browser')
     await waitFor(() => expect(Go.AssignBrowser).toHaveBeenCalledWith('p1', 'inst-bbbb2222'))
+  })
+
+  it('arrow keys select in the attached-browser list', async () => {
+    Go.GetBrowsers.mockResolvedValue({ running: true, browsers: [row('inst-aaaa1111', 'Work'), row('inst-bbbb2222', 'Personal')] })
+    show()
+    await toConfirm()
+    const work = await screen.findByRole('radio', { name: /Work/ })
+    expect(radios().filter(r => r.tabIndex === 0)).toEqual([work]) // none chosen: the first is the tab stop
+    work.focus()
+    fireEvent.keyDown(work, { key: 'ArrowDown' })
+    expect(screen.getByRole('radio', { name: /Personal/ })).toHaveFocus()
+    expect(screen.getByRole('radio', { name: /Personal/ })).toHaveAttribute('aria-checked', 'true')
+    click('Use this browser')
+    await waitFor(() => expect(Go.AssignBrowser).toHaveBeenCalledWith('p1', 'inst-bbbb2222'))
+  })
+
+  it('arrow keys in the browser list move focus only: picking moves on, so Enter or Space picks', async () => {
+    show()
+    const first = await screen.findByRole('radio', { name: /Google Chrome/ })
+    expect(radios().filter(r => r.tabIndex === 0)).toEqual([first])
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(radios()[1]).toHaveFocus()
+    expect(radios().filter(r => r.tabIndex === 0)).toEqual([radios()[1]])
+    fireEvent.keyDown(radios()[1], { key: 'End' })
+    expect(screen.getByRole('radio', { name: /Other Chromium browser/ })).toHaveFocus()
+    // still on the list: nothing was picked
+    expect(radios().every(r => r.getAttribute('aria-checked') === 'false')).toBe(true)
   })
 
   it('Continue stays disabled until a browser is assigned', async () => {

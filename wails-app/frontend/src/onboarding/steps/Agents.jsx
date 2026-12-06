@@ -13,6 +13,7 @@ import { callStep } from '../callStep.js'
 import { installRecipe, invalidateAgentScan, isMonomindNotFound } from '../../lib/agentRuntimes.js'
 import { installRuntime } from '../../lib/health.js'
 import { beginAgentTestRun, refusedAgentTestRun } from '../agentTestRuns.js'
+import { trackStepWork } from '../stepWork.js'
 import AgentTile, { rosterReady, runtimeName } from './AgentTile.jsx'
 import './Agents.css'
 
@@ -131,6 +132,8 @@ export default function Agents({ reload, goTo, setCanContinue }) {
           ended = true
           const r = resultRef.current
           if (r && works(r.status)) setTest({ ...cur, phase: 'passed' })
+          // A run the person stopped ends with Go's "validation cancelled…": not a failure.
+          else if (cur.stopping) setTest({ ...cur, phase: 'stopped' })
           else setTest({ ...cur, phase: 'failed', message: r ? (r.detail || r.status || '') : (res?.error || '') })
         }
       }
@@ -172,12 +175,24 @@ export default function Agents({ reload, goTo, setCanContinue }) {
     }
   }
 
+  // Stop kills the running validation (StopAgentValidation); its close event
+  // then ends the test. "no validation running" means it has already ended,
+  // and that close says how; any other refusal leaves the test running.
+  const onStop = async () => {
+    const cur = testRef.current
+    if (!cur || cur.phase !== 'running' || cur.stopping) return
+    const stopping = { ...cur, stopping: true }
+    setTest(stopping)
+    const r = await callStep(() => GoApp.StopAgentValidation())
+    if (!r.ok && !/no validation running/.test(r.message) && live.current && testRef.current === stopping) setTest(cur)
+  }
+
   const onInstall = async (agent) => {
     setInstall(agent.id, { running: true, lines: [], error: '', busy: false, loginRequired: false })
     ownInstalls.current.add(agent.id)
-    const res = await installRuntime(agent.id, false, (line) => {
+    const res = await trackStepWork(installRuntime(agent.id, false, (line) => {
       if (live.current) setInstalls(m => ({ ...m, [agent.id]: { ...m[agent.id], lines: [...(m[agent.id]?.lines || []), line].slice(-MAX_LINES) } }))
-    })
+    }))
     ownInstalls.current.delete(agent.id)
     if (!live.current) return
     if (res.ok) {
@@ -229,7 +244,7 @@ export default function Agents({ reload, goTo, setCanContinue }) {
           {ordered.map(a => (
             <AgentTile key={a.id} agent={a} rr={roster.find(x => x.runtime === a.id)} models={models[a.id]}
               picked={picked[a.id]} onPick={(id, v) => setPicked(p => ({ ...p, [id]: v }))}
-              test={test} testBusy={testBusy} onTest={onTest} install={installs[a.id]} onInstall={onInstall} />
+              test={test} testBusy={testBusy} onTest={onTest} onStop={onStop} install={installs[a.id]} onInstall={onInstall} />
           ))}
         </div>
       </>

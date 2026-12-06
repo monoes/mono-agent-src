@@ -334,15 +334,26 @@ func elsewhereNote(state hilsend.State, sendError string) (text, tone string) {
 
 // sendState is a send item's state, "" when it cannot be read.
 func (e *sysEnv) sendState(ctx context.Context, id string) (hilsend.State, string) {
-	out, err := e.run(ctx, "hil", "show", id)
-	var p struct {
-		State hilsend.State `json:"state"`
-		Error string        `json:"error"`
-	}
-	if err != nil || json.Unmarshal(out, &p) != nil {
-		return "", ""
-	}
+	p := e.showSend(ctx, id)
 	return p.State, p.Error
+}
+
+// shownSend is what `hil show` says of a send that a card follows.
+type shownSend struct {
+	State hilsend.State `json:"state"`
+	Error string        `json:"error"`
+	// AliveAt is when the process sending it last said so (state approved).
+	AliveAt string `json:"aliveAt"`
+}
+
+// showSend is `hil show <id>`, the zero value when it cannot be read.
+func (e *sysEnv) showSend(ctx context.Context, id string) shownSend {
+	out, err := e.run(ctx, "hil", "show", id)
+	var p shownSend
+	if err != nil || json.Unmarshal(out, &p) != nil {
+		return shownSend{}
+	}
+	return p
 }
 
 // unshowable is the note that takes the place of a card whose item changed into

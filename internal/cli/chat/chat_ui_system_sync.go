@@ -117,9 +117,10 @@ func runSyncHIL(ctx context.Context, cfg *Deps, conversationID string) (*SyncHIL
 	for _, id := range liveCardIDs(replay) {
 		if ref, at := refAndTime(evs, id); !pending[id] && slices.Contains([]string{refSending, refSendingElsewhere, refSendingUnknown}, ref.State) {
 			// An approved send's note stays until the item says how it ended.
-			state, sendError := e.sendState(ctx, ref.ID)
-			if state == hilsend.StateApproved && ref.State != refSendingUnknown && !at.IsZero() && time.Since(at) >= sendingUnknownAfter {
-				// The command that was sending has most likely died: say so, once.
+			shown := e.showSend(ctx, ref.ID)
+			state, sendError := shown.State, shown.Error
+			if state == hilsend.StateApproved && ref.State != refSendingUnknown && sendLost(shown.AliveAt, at) {
+				// The command that was sending has died: say so, once.
 				ref.State = refSendingUnknown
 				if msgs, err := surfaces.ResolvedNotice(id, unknownOutcomeNote, "warning"); err == nil && add(ref, msgs) {
 					res.Resolved = append(res.Resolved, id)
@@ -204,9 +205,25 @@ func runSyncHIL(ctx context.Context, cfg *Deps, conversationID string) (*SyncHIL
 // reads pending: the moment between the note and the command's claim.
 var sendingGrace = time.Minute
 
-// sendingUnknownAfter is how long a send may read as being sent before its card
-// says the outcome is unknown (commsync calls a send stale after the same).
+// sendingUnknownAfter is how long a send that says nothing of the process
+// sending it (no aliveAt) may read as being sent before its card says the
+// outcome is unknown (commsync calls a send stale after the same).
 var sendingUnknownAfter = commsync.StaleSendingAfter
+
+// sendingQuietAfter is how long the process performing a send may go without
+// marking it alive (it does every hilsend.BeatEvery) before its card says the
+// outcome is unknown: that process was killed or its machine stopped.
+var sendingQuietAfter = 4 * hilsend.BeatEvery
+
+// sendLost says a send that reads as being sent has nobody sending it any
+// more: its process went quiet, or, when the item does not say when it was
+// last alive, its note is older than sendingUnknownAfter.
+func sendLost(aliveAt string, noteAt time.Time) bool {
+	if alive, err := time.Parse(time.RFC3339, aliveAt); err == nil {
+		return time.Since(alive) >= sendingQuietAfter
+	}
+	return !noteAt.IsZero() && time.Since(noteAt) >= sendingUnknownAfter
+}
 
 // startingSend says a send's in-progress note was written so recently that its
 // command may not have claimed the item yet.

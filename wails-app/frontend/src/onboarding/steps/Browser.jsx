@@ -8,6 +8,8 @@ import { callStep } from '../callStep.js'
 import { statusesOf } from '../steps.js'
 import { Problem } from './StepProblem.jsx'
 import { InstallSteps, ProfileDiagram } from './BrowserGuide.jsx'
+import OptionGroup from '../OptionGroup.jsx'
+import { trackStepWork } from '../stepWork.js'
 import './Browser.css'
 
 // Step "Connect your browser", in five sub-steps: pick a Chromium browser
@@ -144,7 +146,8 @@ export default function Browser({ state, profileId, reload, setCanContinue }) {
           <p className="onb-browser-pick" id="onb-browser-pick">{t('onboarding.browser.pickLead')}</p>
           <Problem r={detectErr} />
           {browsers && (
-            <div className="onb-browser-choice" role="radiogroup" aria-labelledby="onb-browser-pick">
+            // Picking a browser moves on to the next part, so the arrows only move.
+            <OptionGroup className="onb-browser-choice" aria-labelledby="onb-browser-pick" selectOnMove={false}>
               {[...browsers, OTHER].map((b) => (
                 <button key={b.id} type="button" role="radio" className="onb-opt" aria-checked={choice?.id === b.id} onClick={() => choose(b)}>
                   <span className="onb-browser-mark" aria-hidden="true">{b.id === 'other' ? '?' : b.name[0]}</span>
@@ -156,7 +159,7 @@ export default function Browser({ state, profileId, reload, setCanContinue }) {
                   </div>
                 </button>
               ))}
-            </div>
+            </OptionGroup>
           )}
         </>
       )}
@@ -257,7 +260,7 @@ export function PairStep({ onNext }) {
     setLines([])
     setStartErr(null)
     const r = await callStep(async () => {
-      const res = await runFix(fix, (line) => { if (live.current) setLines((l) => [...l, line]) })
+      const res = await trackStepWork(runFix(fix, (line) => { if (live.current) setLines((l) => [...l, line]) }))
       if (!res.ok) throw new Error(res.message)
     })
     if (!live.current) return
@@ -269,7 +272,7 @@ export function PairStep({ onNext }) {
   const pair = async () => {
     setPairing(true)
     setPairRes(null)
-    const r = await callStep(async () => ({ pair: parsePairResult(await PairExtension()) }))
+    const r = await callStep(async () => ({ pair: parsePairResult(await trackStepWork(PairExtension())) }))
     if (!live.current) return
     setPairing(false)
     if (!r.ok) setPairRes({ fail: r })
@@ -414,13 +417,13 @@ function ConfirmStep({ profileId, profile, reload, assigned, onAssigned }) {
         <div className="onb-card"><b>{browserTitle(t, rows[0])}</b><UsedBy b={rows[0]} /></div>
       )}
       {rows.length > 1 && (
-        <div className="onb-rows" role="radiogroup" aria-label={t('onboarding.browser.confirm.listLabel')}>
+        <OptionGroup className="onb-rows" aria-label={t('onboarding.browser.confirm.listLabel')}>
           {rows.map((b) => (
             <button key={b.instance} type="button" role="radio" className="onb-opt" aria-checked={sel === b.instance} onClick={() => setSel(b.instance)}>
               <div><b>{browserTitle(t, b)}</b>{b.version && <span>{t('onboarding.browser.confirm.version', { version: b.version })}</span>}<UsedBy b={b} /></div>
             </button>
           ))}
-        </div>
+        </OptionGroup>
       )}
       <div className="onb-browser-actions">
         {rows.length > 0 && (

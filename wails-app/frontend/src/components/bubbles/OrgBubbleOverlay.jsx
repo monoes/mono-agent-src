@@ -14,6 +14,7 @@ import { OrgChatView } from './OrgChatView.jsx'
 import { useOrgBubble } from './useOrgBubble.js'
 import './bubbles.css'
 import { isModalOpenAbove } from './modalAbove.js'
+import { underOnboarding } from '../../lib/underOnboarding.js'
 import './asks.css'
 
 const mono = 'var(--font-mono)'
@@ -101,7 +102,7 @@ export function OrgBubbleOverlay({ bubble, store, originRect, onCollapse, onClos
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key !== 'Escape' || isModalOpen()) return
+      if (e.key !== 'Escape' || isModalOpen() || underOnboarding()) return
       e.stopImmediatePropagation()
       if (selectedRef.current) { setSelected(null); return }
       collapse()

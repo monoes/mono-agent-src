@@ -2692,7 +2692,11 @@ monoagentcli --profile work chat --mode coder --cwd ~/code/app -- "…"   # one 
 A claude coder lead caps its own agent launches: `MONOMIND_CODER_MAX_AGENTS`
 (default 40) and `MONOMIND_CODER_MAX_REVIEW_AGENTS` (default 12), with the
 subagent model pinned through `CLAUDE_CODE_SUBAGENT_MODEL`. Both caps pass
-through `FilteredEnviron`. A `result` event's `unexpected_models` and
+through `FilteredEnviron`, which also drops the provider-destination variables
+(base URLs, proxies, CA bundles; SECURITY.md "Where the monomind runner sends
+its traffic") for any process that is not the operator's own terminal; every
+new `os/exec` of the runner builds its environment through it or
+`monomind.ScrubDestinations`. A `result` event's `unexpected_models` and
 `context_warning` (monomind 2.24.4) appear as `coder.result` warnings in the
 turn journal. For a claude coder turn the context warning is not shown: the
 turn ends by compacting the session (`/compact` on the resumed session, which
@@ -4652,9 +4656,16 @@ forms in a message (those never reach this command).
 stdin) is the user's alone, like every approval from a chat: it refuses an
 agent, the chat's runs and a workflow's processes. `hil approve|reject
 --if-digest <d>` decides only while the item is still as `hil list --json`
-showed it (its `digest`). A chat offers no Approve for an item it cannot show
-whole, for a send with attachments, or for a browser-submit, site or pairing
-item.
+showed it (its `digest`); the write that decides checks it. A chat offers no
+Approve for an item it cannot show whole, for a send with attachments, or for a
+browser-submit, site or pairing item.
+
+The process performing an approved send marks it alive every 30 s
+(`hilsend.BeatEvery`; `hil show` gives `aliveAt` while it is being sent).
+`chat ui sync-hil` keeps such a card as sending while it is marked and says the
+outcome is unknown after two minutes without a mark; an item without `aliveAt`
+keeps the one-hour rule. A host mission card's Stop and Close ask before they
+are sent (the app's confirm dialog, a second press in the side panel).
 
 People staged for outreach (saved with category `pending_approval` and a
 drafted introduction) have their own queue, the one the app shows on Human

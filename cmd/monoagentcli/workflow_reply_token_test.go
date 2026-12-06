@@ -222,6 +222,25 @@ func TestAgentLogFilterHidesReplyTokensFromAnUnmarkedProcessInACoderTurn(t *test
 	}
 }
 
+// A verdict that panics while a log line is written fails closed: the write goes on, the line and the later
+// ones have their reply tokens hidden, and the verdict is not asked again.
+func TestAgentLogFilterHidesTheLineWhenTheVerdictPanics(t *testing.T) {
+	asOperatorProcess(t)
+	token := strings.Repeat("k", 43)
+	line := "node failed: GET http://127.0.0.1:19731/reply/" + token + "\n"
+	asked := 0
+	opgate.SetForTest(t, func(bool) string { asked++; panic("the registry cannot be read") })
+	f := agentLogFilter()
+	for i := 0; i < 2; i++ {
+		if got := f(line); strings.Contains(got, token) {
+			t.Fatalf("write %d: a verdict that panicked showed the reply token:\n%s", i, got)
+		}
+	}
+	if asked != 1 {
+		t.Errorf("the panicking verdict was asked %d times, want once", asked)
+	}
+}
+
 // The flag that lets the log filter keep its verdict is set after the gate is registered, never before, and a
 // verdict asked before registration is not kept.
 func TestLogFilterKeepsNoVerdictFromBeforeTheGateIsRegistered(t *testing.T) {
