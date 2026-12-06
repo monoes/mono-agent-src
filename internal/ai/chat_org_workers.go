@@ -48,6 +48,9 @@ type OrgWorker struct {
 	CostSession string                                `json:"cost_session,omitempty"`
 	CostUSD     float64                               `json:"cost_usd,omitempty"`
 	CostModels  map[string]chatevents.CoderModelUsage `json:"cost_models,omitempty"`
+	// SinceTurn is the turn the worker first ran in (migration 178): re-engaged in a later turn, it is still the
+	// author of the cards it made then. "" for a worker stored before it.
+	SinceTurn string `json:"since_turn,omitempty"`
 }
 
 // OrgWorkerRetired is the outcome of a worker the operator retired: its session is dropped and it
@@ -85,8 +88,8 @@ func (s *AIStore) SaveOrgWorker(profileID, conversationID string, w OrgWorker) e
 	_, err := s.db.Exec(`INSERT INTO ai_chat_org_workers
 		(profile_id, conversation_id, agent_id, parent_id, turn_id, role, agent_type, category, access, skills,
 		 runtime, model, effort, session_id, cwd, report, outcome, allow_spawn, builtin, purposes, updated_at, mission_session, mission_task, mission_claims,
-		 cost_session, cost_usd, cost_models)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 cost_session, cost_usd, cost_models, since_turn)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(conversation_id, agent_id) DO UPDATE SET
 		parent_id = excluded.parent_id, turn_id = excluded.turn_id, role = excluded.role, agent_type = excluded.agent_type,
 		category = excluded.category, access = excluded.access, skills = excluded.skills, runtime = excluded.runtime,
@@ -97,11 +100,11 @@ func (s *AIStore) SaveOrgWorker(profileID, conversationID string, w OrgWorker) e
 		outcome = CASE WHEN (ai_chat_org_workers.outcome = 'retired' AND excluded.mission_session = ai_chat_org_workers.mission_session AND excluded.mission_task = ai_chat_org_workers.mission_task AND excluded.mission_claims <= ai_chat_org_workers.mission_claims) THEN 'retired' ELSE excluded.outcome END,
 		allow_spawn = excluded.allow_spawn, builtin = excluded.builtin, purposes = excluded.purposes, updated_at = excluded.updated_at,
 		mission_session = excluded.mission_session, mission_task = excluded.mission_task, mission_claims = excluded.mission_claims,
-		cost_session = excluded.cost_session, cost_usd = excluded.cost_usd, cost_models = excluded.cost_models
+		cost_session = excluded.cost_session, cost_usd = excluded.cost_usd, cost_models = excluded.cost_models, since_turn = excluded.since_turn
 		WHERE profile_id = excluded.profile_id`,
 		profileID, conversationID, w.AgentID, w.ParentID, w.TurnID, w.Role, w.AgentType, w.Category, w.Access, string(skills),
 		w.Runtime, w.Model, w.Effort, w.SessionID, w.Cwd, w.Report, w.Outcome, allow, builtin, w.Purposes,
-		time.Now().UTC().Format(orgWorkerTime), w.MissionSession, w.MissionTask, w.MissionClaims, w.CostSession, w.CostUSD, costModels)
+		time.Now().UTC().Format(orgWorkerTime), w.MissionSession, w.MissionTask, w.MissionClaims, w.CostSession, w.CostUSD, costModels, w.SinceTurn)
 	if err != nil {
 		return fmt.Errorf("save org worker %s: %w", w.AgentID, err)
 	}
@@ -140,7 +143,7 @@ func (s *AIStore) ListOrgWorkers(profileID, conversationID string, limit int) ([
 	}
 	rows, err := s.db.Query(`SELECT agent_id, parent_id, turn_id, role, agent_type, category, access, skills,
 		runtime, model, effort, session_id, cwd, report, outcome, allow_spawn, builtin, purposes, updated_at, mission_session, mission_task, mission_claims,
-		cost_session, cost_usd, cost_models
+		cost_session, cost_usd, cost_models, since_turn
 		FROM ai_chat_org_workers WHERE profile_id = ? AND conversation_id = ?
 		ORDER BY updated_at DESC, agent_id DESC LIMIT ?`, profileID, conversationID, limit)
 	if err != nil {
@@ -154,7 +157,7 @@ func (s *AIStore) ListOrgWorkers(profileID, conversationID string, limit int) ([
 		var allow, builtin int
 		if err := rows.Scan(&w.AgentID, &w.ParentID, &w.TurnID, &w.Role, &w.AgentType, &w.Category, &w.Access, &skills,
 			&w.Runtime, &w.Model, &w.Effort, &w.SessionID, &w.Cwd, &w.Report, &w.Outcome, &allow, &builtin, &w.Purposes, &w.UpdatedAt, &w.MissionSession, &w.MissionTask, &w.MissionClaims,
-			&w.CostSession, &w.CostUSD, &models); err != nil {
+			&w.CostSession, &w.CostUSD, &models, &w.SinceTurn); err != nil {
 			return nil, fmt.Errorf("read org worker: %w", err)
 		}
 		_ = json.Unmarshal([]byte(skills), &w.Skills)

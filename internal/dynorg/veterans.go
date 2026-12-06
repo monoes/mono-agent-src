@@ -60,6 +60,9 @@ type Veteran struct {
 	// Retired: the operator retired this worker. It is not given back to the lead, but it still takes its id
 	// out of the sequence, so a new worker does not reuse it.
 	Retired bool
+	// SinceTurn is the turn the worker first ran in: it stays the author of the cards it made then. "" (a worker
+	// kept by an older build) owns only the cards of the turn it runs in.
+	SinceTurn string
 }
 
 // remember hands w to Config.Remember once a run of it ended: only a
@@ -79,6 +82,7 @@ func (c *Conductor) keep(w *worker, force bool) {
 		Session: w.session, Cwd: w.cwd, Report: w.report, Outcome: w.status, AllowSpawn: w.allowSpawn,
 		Builtin: w.staff.Builtin, Purposes: strings.Join(w.staff.sides, ","),
 		CostSession: w.billed.session, CostUSD: w.billed.totals.CostUSD, CostModels: w.billed.totals.Models,
+		SinceTurn: c.authorTurn(w),
 	}
 	var gen int
 	v.MissionSession, v.MissionTask, gen, _ = w.missionIdentity()
@@ -139,7 +143,7 @@ func (c *Conductor) AddVeterans(vets []Veteran) {
 		w := &worker{
 			id: v.ID, staff: st, model: st.Model, status: chatevents.AgentIdle, report: v.Report, session: v.Session,
 			changed: map[string]bool{}, started: c.cfg.Now(), parent: parent, allowSpawn: v.AllowSpawn && parent == nil,
-			mustConfine: parent != nil && parent.staff.Access == ProfileResearch, veteran: true, cwd: v.Cwd,
+			mustConfine: parent != nil && parent.staff.Access == ProfileResearch, veteran: true, cwd: v.Cwd, since: v.SinceTurn,
 			notReady: !ready, missionSession: v.MissionSession, missionTask: v.MissionTask, missionGen: int(v.MissionClaims),
 			billed: sessionCost{session: v.CostSession, totals: coderspend.Totals{CostUSD: v.CostUSD, Models: v.CostModels}},
 		}

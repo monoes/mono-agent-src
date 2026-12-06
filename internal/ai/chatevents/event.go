@@ -549,6 +549,11 @@ type UISurfacePayload struct {
 	Provenance string `json:"provenance"`
 	// AgentID is the dynamic-org worker that authored it; empty for the lead.
 	AgentID string `json:"agentId,omitempty"`
+	// AuthorTurn is the turn that worker first ran in, written by the host,
+	// never the agent: a worker kept and re-engaged in a later turn is the
+	// same author there and may change its earlier cards (#1792). Empty: the
+	// turn of the event itself, as before.
+	AuthorTurn string `json:"authorTurn,omitempty"`
 	// Ref ties a system surface to the record it was built from, such as
 	// {"kind":"hil","id":"482"} or {"kind":"mission","id":"17"}.
 	Ref *UIRef `json:"ref,omitempty"`

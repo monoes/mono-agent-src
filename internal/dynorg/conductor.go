@@ -185,6 +185,7 @@ type worker struct {
 	// the folder its session ran in (veterans.go).
 	veteran  bool
 	cwd      string
+	since    string // the turn it first ran in, kept with a veteran ("" = this turn)
 	notReady bool // a veteran whose model is no longer ready
 	treeDone bool // a veteran's worktree was tried (veteranWorktree)
 	// unconfined: a research worker whose read-only sandbox could not be
