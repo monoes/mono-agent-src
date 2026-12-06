@@ -1531,17 +1531,19 @@ export namespace main {
 	    installed: boolean;
 	    current: boolean;
 	    version: string;
-	
+	    updatable: boolean;
+
 	    static createFrom(source: any = {}) {
 	        return new ExtensionInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
 	        this.installed = source["installed"];
 	        this.current = source["current"];
 	        this.version = source["version"];
+	        this.updatable = source["updatable"];
 	    }
 	}
 	export class FitVerdictInfo {

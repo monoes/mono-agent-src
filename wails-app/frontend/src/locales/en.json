@@ -6859,6 +6859,7 @@
         "copyFolder": "Copy the folder",
         "copyFailed": "Could not copy. Select the text and copy it yourself.",
         "reinstallWhy": "The extension is already in this folder.",
+        "updated": "The extension in this folder was updated from {{from}} to {{to}}, the version this app ships. If your browser already has it, click Reload on it in the extensions page.",
         "reinstall": "Reinstall",
         "otherCopy": "This folder holds a copy of the extension other than the one this app ships: an older version, or one you installed yourself. Reinstall replaces it; then click Reload on the extension in your browser's extensions page."
       },

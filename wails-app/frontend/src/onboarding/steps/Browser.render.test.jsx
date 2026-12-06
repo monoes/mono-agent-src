@@ -235,6 +235,15 @@ describe('Connect your browser', () => {
     await waitFor(() => expect(Go.InstallExtension).toHaveBeenCalledTimes(1))
   })
 
+  it('an older copy this app unpacked and nobody changed (updatable) is updated by itself, with the Reload note', async () => {
+    Go.GetExtensionInfo.mockResolvedValue({ path: FOLDER, installed: true, current: false, version: '1.0.0', updatable: true })
+    show()
+    await toInstall(/Google Chrome/)
+    await waitFor(() => expect(Go.InstallExtension).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/updated from 1\.0\.0 to 1\.4\.0.*click Reload/)).toBeInTheDocument()
+    expect(screen.getByText(FOLDER)).toBeInTheDocument()
+  })
+
   it('a service that starts but leaves the bridge off shows the hint and Restart, not Start again', async () => {
     const hint = 'No bridge is running. Start one with `monoagentcli extension serve`.'
     Go.GetExtensionStatus.mockResolvedValue(status({ running: false, hint }))

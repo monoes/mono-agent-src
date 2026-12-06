@@ -87,23 +87,25 @@ export default function Browser({ state, profileId, reload, setCanContinue }) {
   }, [])
 
   // prepare reads where the extension is unpacked (GetExtensionInfo, read
-  // only) and unpacks it (InstallExtension) only when it is missing:
-  // unpacking replaces a folder the browser may have loaded. force
-  // (Reinstall) unpacks it anyway.
+  // only) and unpacks it (InstallExtension) only when it is missing or an
+  // older copy this app unpacked itself (updatable): unpacking replaces a
+  // folder the browser may have loaded. force (Reinstall) unpacks it anyway.
   const prepare = useCallback(async (force = false) => {
     setInstalling(true)
     setInstallErr(null)
+    let updatedFrom = ''
     if (!force) {
       const r = await callStep(() => GetExtensionInfo())
       if (!r.ok) { setInstalling(false); setInstallErr(r); return }
-      // Any copy already there is kept: an old one and a person's own (an
-      // `extension install --zip`) both read current: false, and only they
-      // can tell which it is, so replacing it waits for Reinstall.
-      if (r.value?.installed && r.value?.path) { setInstalling(false); setInfo(r.value); return }
+      // Any other copy already there is kept: a person's own (`extension
+      // install --zip`, or one they changed) reads current: false too, so
+      // replacing it waits for Reinstall.
+      if (r.value?.installed && r.value?.path && !r.value?.updatable) { setInstalling(false); setInfo(r.value); return }
+      if (r.value?.updatable) updatedFrom = r.value.version || '?'
     }
     const r = await callStep(() => InstallExtension())
     setInstalling(false)
-    if (r.ok) setInfo(r.value)
+    if (r.ok) setInfo(updatedFrom ? { ...r.value, updatedFrom } : r.value)
     else setInstallErr(r)
   }, [])
   // It runs when the install sub-step first opens; Try again runs it again

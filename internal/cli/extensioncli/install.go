@@ -102,8 +102,13 @@ func newExtensionInstallCmd(cfg *Deps) *cobra.Command {
 				if err := installExtensionZip(b, dir); err != nil {
 					return err
 				}
+				if err := forgetInstall(dir); err != nil {
+					return fmt.Errorf("installed, but removing the record of the previous install failed: %w", err)
+				}
 			} else if err := installExtensionFS(bundledExtension, dir); err != nil {
 				return err
+			} else {
+				recordBundledInstall(dir)
 			}
 			if cfg.JSONOutput() {
 				return writeExtensionInfoJSON(out, readExtensionInfo(dir))
@@ -125,6 +130,12 @@ type extensionInfo struct {
 	// file for file; false means run `extension install`.
 	Current bool   `json:"current"`
 	Version string `json:"version,omitempty"`
+	// Updatable is true when the folder holds an older copy that this CLI's
+	// own `extension install` unpacked and that nothing changed since
+	// (installRecord): replacing it loses nothing the user made, so the app
+	// updates it without asking. A copy from --zip, an edited copy, or one
+	// unpacked before the record existed is never updatable.
+	Updatable bool `json:"updatable"`
 }
 
 func newExtensionInfoCmd(cfg *Deps) *cobra.Command {
@@ -165,6 +176,7 @@ func readExtensionInfo(dir string) extensionInfo {
 		want, werr := extensionDigest(bundledExtension)
 		got, gerr := extensionDigest(os.DirFS(dir))
 		info.Current = werr == nil && gerr == nil && want == got
+		info.Updatable = gerr == nil && updatable(dir, info, got)
 	}
 	return info
 }

@@ -10,6 +10,9 @@ type ExtensionInfo struct {
 	Installed bool   `json:"installed"`
 	Current   bool   `json:"current"`
 	Version   string `json:"version"`
+	// Updatable: an older copy MonoAgent itself unpacked and nobody changed,
+	// which the onboarding replaces (InstallExtension) without asking.
+	Updatable bool `json:"updatable"`
 }
 
 // GetExtensionInfo says where the extension is unpacked and whether that
