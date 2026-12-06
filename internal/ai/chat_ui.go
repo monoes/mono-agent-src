@@ -74,10 +74,18 @@ func (s *AIStore) UIEvents(profileID, conversationID string) ([]chatevents.Event
 // turn of its own with no prompt, in one transaction. A running turn's
 // journal has a single writer (its process), so another process never
 // appends to it; like a system notice, this turn is never active and is
-// written whatever turn the conversation has.
-func (s *AIStore) RecordUIAction(profileID, conversationID string, p chatevents.UIActionPayload) (chatevents.Event, error) {
+// written whatever turn the conversation has. surfaces, all system ones, are
+// what the press changed on the cards (a notice in place of a decided card):
+// they are journaled in the same turn, before the press, so one press is one
+// turn however many cards it changed.
+func (s *AIStore) RecordUIAction(profileID, conversationID string, p chatevents.UIActionPayload, surfaces ...chatevents.UISurfacePayload) (chatevents.Event, error) {
 	if profileID == "" {
 		return chatevents.Event{}, ErrProfileRequired
+	}
+	for _, sp := range surfaces {
+		if sp.Provenance != "system" {
+			return chatevents.Event{}, fmt.Errorf("chat: a press journals system surfaces only, got %q for %s", sp.Provenance, sp.SurfaceID)
+		}
 	}
 	if _, err := s.GetConversation(conversationID, profileID); err != nil {
 		return chatevents.Event{}, err
@@ -95,6 +103,11 @@ func (s *AIStore) RecordUIAction(profileID, conversationID string, p chatevents.
 		if _, err := tx.Exec(`INSERT INTO ai_chat_turns (id, conversation_id, profile_id, owner_instance_id, prompt, status, reason, last_committed_seq, created_at, updated_at)
 			VALUES (?, ?, ?, '', '', ?, '', 0, ?, ?)`, turnID, conversationID, profileID, string(chatevents.StatusCompleted), stamp, stamp); err != nil {
 			return fmt.Errorf("create ui action turn: %w", err)
+		}
+		for _, sp := range surfaces {
+			if _, err := appendEventTx(tx, profileID, conversationID, turnID, chatevents.EventUISurface, sp, now); err != nil {
+				return err
+			}
 		}
 		var err error
 		if ev, err = appendEventTx(tx, profileID, conversationID, turnID, chatevents.EventUIAction, p, now); err != nil {

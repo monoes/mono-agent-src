@@ -27,12 +27,16 @@ import (
 // uiConv is what `chat ui action` tells a system handler about the press.
 type uiConv struct {
 	ID, Profile string
-	// out is set by a handler that wants the caller to send a next user
-	// message (mission.edit): `chat ui action` returns it as "message".
+	// out is what a handler hands back to `chat ui action`: a next user
+	// message (mission.edit), returned as "message", and the card changes
+	// the press made, journaled with the press in its one turn.
 	out *uiOut
 }
 
-type uiOut struct{ Message string }
+type uiOut struct {
+	Message  string
+	Surfaces []chatevents.UISurfacePayload
+}
 
 type uiConvKey struct{}
 
@@ -95,17 +99,43 @@ func refOfSurface(evs []chatevents.Event, surfaceID string) chatevents.UIRef {
 
 // recordMessages journals system messages of one record as surface events.
 func recordMessages(store *ai.AIStore, conv uiConv, ref chatevents.UIRef, msgs [][]byte) error {
+	ps, err := systemPayloads(ref, msgs)
+	if err != nil {
+		return err
+	}
+	_, err = store.RecordUISurfaces(conv.Profile, conv.ID, ps)
+	return err
+}
+
+// systemPayloads are the surface events of system messages of one record.
+func systemPayloads(ref chatevents.UIRef, msgs [][]byte) ([]chatevents.UISurfacePayload, error) {
 	ps := make([]chatevents.UISurfacePayload, 0, len(msgs))
 	for _, raw := range msgs {
 		m, err := a2ui.ParseMessage(raw, a2ui.DefaultLimits)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		r := ref
 		ps = append(ps, chatevents.UISurfacePayload{SurfaceID: m.SurfaceID, Provenance: string(a2ui.FromSystem), Ref: &r, Message: raw})
 	}
-	_, err := store.RecordUISurfaces(conv.Profile, conv.ID, ps)
-	return err
+	return ps, nil
+}
+
+// keep journals a press's change to a card: with the press, in its turn, when
+// the press is being made (conv.out), else at once as a turn of its own.
+func (e *sysEnv) keep(conv uiConv, ref chatevents.UIRef, msgs [][]byte) {
+	if conv.out != nil {
+		if ps, err := systemPayloads(ref, msgs); err == nil {
+			conv.out.Surfaces = append(conv.out.Surfaces, ps...)
+		}
+		return
+	}
+	store, _, closeDB, err := openChatHistory(e.cfg)
+	if err != nil {
+		return
+	}
+	defer closeDB()
+	_ = recordMessages(store, conv, ref, msgs)
 }
 
 // redact hides reply link tokens in text that goes into the journal.
@@ -118,19 +148,22 @@ func (e *sysEnv) redact(ctx context.Context, s string) string {
 	return workflow.NewReplyRedactor(ctx, db.DB).String(s)
 }
 
-// finish replaces the surface with a notice. It is best effort: the decision
-// is already made, and `chat ui sync-hil` settles a card this missed.
+// finish replaces the surface with a notice, journaled with the press (keep).
+// It is best effort: the decision is already made, and `chat ui sync-hil`
+// settles a card this missed.
 func (e *sysEnv) finish(conv uiConv, ref chatevents.UIRef, surfaceID, text, tone string) {
 	msgs, err := surfaces.ResolvedNotice(surfaceID, e.redact(context.Background(), text), tone)
 	if err != nil {
 		return
 	}
-	store, _, closeDB, err := openChatHistory(e.cfg)
-	if err != nil {
-		return
-	}
-	defer closeDB()
-	_ = recordMessages(store, conv, ref, msgs)
+	e.keep(conv, ref, msgs)
+}
+
+// finishNow is finish journaled at once, as a turn of its own: the note of a
+// send in progress, which must show while the send runs.
+func (e *sysEnv) finishNow(conv uiConv, ref chatevents.UIRef, surfaceID, text, tone string) {
+	conv.out = nil
+	e.finish(conv, ref, surfaceID, text, tone)
 }
 
 func (e *sysEnv) run(ctx context.Context, args ...string) ([]byte, error) {
@@ -204,7 +237,7 @@ func (e *sysEnv) hil(ctx context.Context, a a2ui.Action, _ *a2ui.Surface) error 
 		}
 		inProgress := ref
 		inProgress.State = refSending
-		e.finish(conv, inProgress, surfaceID, sendingNote, "info")
+		e.finishNow(conv, inProgress, surfaceID, sendingNote, "info")
 	}
 	// The command decides the item only while it is what the card showed.
 	out, err := e.run(ctx, append(args, "--if-digest", cmd.Digest)...)
@@ -341,12 +374,7 @@ func (e *sysEnv) redraw(conv uiConv, surfaceID string, it listedHIL) {
 	if err != nil {
 		return
 	}
-	store, _, closeDB, err := openChatHistory(e.cfg)
-	if err != nil {
-		return
-	}
-	defer closeDB()
-	_ = recordMessages(store, conv, ref, append(del, msgs...))
+	e.keep(conv, ref, append(del, msgs...))
 }
 
 // outcomeNote says what really happened to an item whose state is not the one

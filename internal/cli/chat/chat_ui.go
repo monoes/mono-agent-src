@@ -193,11 +193,16 @@ func runUIAction(ctx context.Context, cfg *Deps, sys *SystemActions, conversatio
 		return runUISet(store, profileID, conversationID, press, evs, replay)
 	}
 	act := press.Actions[0]
+	// The press and the card changes its handler made are one turn.
 	record := func(res *UIActionResult) (*UIActionResult, error) {
+		var changed []chatevents.UISurfacePayload
+		if conv, ok := uiConvOf(ctx); ok {
+			changed = conv.out.Surfaces
+		}
 		_, err := store.RecordUIAction(profileID, conversationID, chatevents.UIActionPayload{
 			SurfaceID: act.SurfaceID, Name: act.Name, SourceComponentID: act.SourceComponentID,
 			Context: act.Context, Outcome: res.Outcome, Reason: res.Reason,
-		})
+		}, changed...)
 		return res, err
 	}
 	surf, err := replay.Registry.CheckAction(act)
