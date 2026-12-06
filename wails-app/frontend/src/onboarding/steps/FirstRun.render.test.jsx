@@ -139,7 +139,7 @@ describe('Your first run', () => {
     expect(screen.getByText('This domain is for use in documentation examples.')).toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: 'Pick Title and First Paragraph: done' })).toBeInTheDocument()
     expect(props.mark).toHaveBeenCalledWith('firstRun')
-    expect(lastCanContinue()).toBe(true)
+    await waitFor(() => expect(lastCanContinue()).toBe(true)) // set in an effect after the render that shows the result
     // the run is over: the listeners are gone
     expect(events.offs.every(off => off.mock.calls.length > 0)).toBe(true)
   })
@@ -156,7 +156,7 @@ describe('Your first run', () => {
     await waitFor(() => expect(screen.getByText('dial tcp: lookup example.com: no such host')).toBeInTheDocument())
     expect(screen.getByRole('listitem', { name: 'Fetch Page: failed' })).toBeInTheDocument()
     expect(props.mark).not.toHaveBeenCalled()
-    expect(lastCanContinue()).toBe(true)
+    await waitFor(() => expect(lastCanContinue()).toBe(true)) // set in an effect after the render that shows the error
 
     // Try again runs the same workflow: no second copy
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
