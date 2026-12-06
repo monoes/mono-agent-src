@@ -4620,6 +4620,17 @@ monoagentcli chat ui show <conversation> --profile work       # a chat's open ca
 monoagentcli chat ui sync-hil <conversation> --profile work   # draw or close the approval cards of a chat
 ```
 
+`sync-hil` also brings the chat's mission plan cards up to date with their
+missions while no turn of the chat runs (`refreshed`; a running turn does it
+itself). A chat's card events are read through their own index (migration 177).
+A press and the card change it made are one card turn (an approved send adds
+its in-progress note). `chat history turns --cards --events` counts the
+`--skip` turns toward its 4 MB cap, so a later read returns only newer turns,
+and always returns every card turn of a card that still waits. A worker kept
+and re-engaged in a later turn is still the author of the cards it made then
+(`ui.surface`'s host-written `authorTurn`, the worker's `since_turn`,
+migration 178); a new worker given the same id is not.
+
 Cards that wait together are answered together (#1803). When the running
 turn has two or more open questions, or one turn made two or more agent cards
 with a button (or one of each), `chat ui action` rejects a press of one alone.
