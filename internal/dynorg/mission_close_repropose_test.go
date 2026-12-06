@@ -99,6 +99,8 @@ func TestMissionFinishReproposesReopenedWork(t *testing.T) {
 	if v := r.finish(); v.CloseProposed || len(v.Unfinished) != 1 || v.Unfinished[0].ID != it.ID {
 		t.Fatalf("the stale integration check must be requeued, not proposed: %+v", v)
 	}
+	// its first verifier may still be ending: mission_next does not give a task with a live worker to the lead
+	eventually(t, "the verifier to end", func() bool { return r.c.taskWorker(it.ID) == nil })
 	r.next(r.c)
 	lead := tasks.Actor{Kind: tasks.Agent, Name: missionLeadName, Session: r.sid, Task: it.ID}
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "all pass again"}, lead); err != nil {

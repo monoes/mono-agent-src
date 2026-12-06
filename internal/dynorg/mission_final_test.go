@@ -238,6 +238,9 @@ func TestMissionFinishListsWriterBranchesNotMerged(t *testing.T) {
 	if v := r.finish(); v.Finished || r.session().State != tasks.SessionRunning {
 		t.Fatalf("closed without checking the merged tree: %+v", v)
 	}
+	// the first check's verifier ends a moment after its verdict, and mission_next does not give a task with a live
+	// worker to the lead: wait for it, as toReview does, or the step starts nothing and the lead holds nothing
+	eventually(t, "the verifier to end", func() bool { return r.c.taskWorker(it.ID) == nil })
 	r.next(r.c)
 	if _, err := r.store.SessionFinish(tbg, "default", r.sid, it.ID, tasks.Outcome{Result: "merged-tree checks pass"}, lead); err != nil {
 		t.Fatal(err)
