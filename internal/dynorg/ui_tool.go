@@ -72,18 +72,21 @@ func (c *Conductor) uiRender(ctx context.Context, w *worker, args json.RawMessag
 	if err := json.Unmarshal(orEmpty(args), &a); err != nil {
 		return "", fmt.Errorf("bad arguments: %v", err)
 	}
-	author := ""
+	author, since := "", ""
 	if w != nil {
-		author = w.id
+		// A worker is one author from the turn it first ran in: a veteran
+		// re-engaged here owns the cards it made then (w.since is set once,
+		// when the veteran is loaded).
+		author, since = w.id, c.authorTurn(w)
 	}
-	owner := SurfaceAuthor(c.cfg.TurnID, author)
+	owner := SurfaceAuthor(since, author)
 	st := c.uiStateFor()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if err := c.uiSeed(st); err != nil {
 		return "", err
 	}
-	rendered, err := c.applyUI(st, owner, author, a.Messages)
+	rendered, err := c.applyUI(st, owner, author, since, a.Messages)
 	if err != nil {
 		st.failures[author]++
 		if st.failures[author] >= uiFailureLimit {
@@ -125,7 +128,7 @@ func (c *Conductor) uiSeed(st *uiState) error {
 // check is deleted (the deleteSurface is journaled too) so the user never sees
 // a half-built one. It returns the surfaces left live, or the error text the
 // model should read.
-func (c *Conductor) applyUI(st *uiState, owner, author string, msgs []json.RawMessage) ([]string, error) {
+func (c *Conductor) applyUI(st *uiState, owner, author, since string, msgs []json.RawMessage) ([]string, error) {
 	if len(msgs) == 0 {
 		return nil, errors.New("messages is empty")
 	}
@@ -141,7 +144,7 @@ func (c *Conductor) applyUI(st *uiState, owner, author string, msgs []json.RawMe
 			failure = fmt.Errorf("messages[%d]: %v", i, err)
 			break
 		}
-		c.emitUI(author, m.SurfaceID, raw)
+		c.emitUI(author, since, m.SurfaceID, raw)
 		if !seen[m.SurfaceID] {
 			seen[m.SurfaceID] = true
 			touched = append(touched, m.SurfaceID)
@@ -154,7 +157,7 @@ func (c *Conductor) applyUI(st *uiState, owner, author string, msgs []json.RawMe
 			continue
 		}
 		if err := s.Check(a2ui.DefaultLimits); err != nil {
-			c.dropSurface(st, owner, author, id)
+			c.dropSurface(st, owner, author, since, id)
 			if failure == nil {
 				failure = fmt.Errorf("surface %q was removed: %v", id, err)
 			}
@@ -169,16 +172,16 @@ func (c *Conductor) applyUI(st *uiState, owner, author string, msgs []json.RawMe
 }
 
 // dropSurface deletes a surface that failed its check, in the registry and the journal.
-func (c *Conductor) dropSurface(st *uiState, owner, author, id string) {
+func (c *Conductor) dropSurface(st *uiState, owner, author, since, id string) {
 	raw, _ := json.Marshal(map[string]any{"version": a2ui.Version, string(a2ui.KindDeleteSurface): map[string]any{"surfaceId": id}})
 	if _, err := st.reg.HandleFrom(raw, a2ui.FromAgent, owner); err == nil {
-		c.emitUI(author, id, raw)
+		c.emitUI(author, since, id, raw)
 	}
 }
 
-func (c *Conductor) emitUI(author, surfaceID string, raw json.RawMessage) {
+func (c *Conductor) emitUI(author, since, surfaceID string, raw json.RawMessage) {
 	c.cfg.Emit.Emit(chatevents.EventUISurface, chatevents.UISurfacePayload{
-		SurfaceID: surfaceID, Provenance: string(a2ui.FromAgent), AgentID: author, Message: append(json.RawMessage(nil), raw...),
+		SurfaceID: surfaceID, Provenance: string(a2ui.FromAgent), AgentID: author, AuthorTurn: since, Message: append(json.RawMessage(nil), raw...),
 	})
 }
 
@@ -190,6 +193,24 @@ func SurfaceAuthor(turnID, agentID string) string {
 		return ""
 	}
 	return turnID + "/" + agentID
+}
+
+// EventAuthor is SurfaceAuthor of a journaled surface event: the worker's
+// first turn when the host recorded it (AuthorTurn), else the event's turn.
+func EventAuthor(eventTurn string, p chatevents.UISurfacePayload) string {
+	if p.AuthorTurn != "" {
+		return SurfaceAuthor(p.AuthorTurn, p.AgentID)
+	}
+	return SurfaceAuthor(eventTurn, p.AgentID)
+}
+
+// authorTurn is the turn w first ran in: a veteran's own, kept with it, or
+// this turn for a worker hired in it (and for a veteran kept without one).
+func (c *Conductor) authorTurn(w *worker) string {
+	if w != nil && w.since != "" {
+		return w.since
+	}
+	return c.cfg.TurnID
 }
 
 // UIReplay is the state of a conversation's surfaces rebuilt from its journal.
@@ -237,7 +258,7 @@ func RebuildRegistry(events []chatevents.Event) *UIReplay {
 		if p.Provenance == string(a2ui.FromSystem) {
 			prov = a2ui.FromSystem
 		}
-		m, err := r.Registry.HandleFrom(p.Message, prov, SurfaceAuthor(ev.TurnID, p.AgentID))
+		m, err := r.Registry.HandleFrom(p.Message, prov, EventAuthor(ev.TurnID, p))
 		if err != nil {
 			continue
 		}

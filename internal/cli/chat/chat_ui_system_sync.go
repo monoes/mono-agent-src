@@ -12,6 +12,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/a2ui"
 	"github.com/monoes/mono-agent/internal/a2ui/surfaces"
+	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/commsync"
@@ -23,11 +24,13 @@ import (
 // surface ids ("hil-<id>", "send-<id>"). Skipped lists pending items that got
 // no surface and why (too large to show whole, or the conversation already
 // holds as many live surfaces as it may); they stay on the queue, and a later
-// sync tries them again.
+// sync tries them again. Refreshed lists the mission cards brought up to date
+// with their mission while no turn of the chat runs ("mission-<id>").
 type SyncHILResult struct {
-	Surfaced []string      `json:"surfaced"`
-	Resolved []string      `json:"resolved"`
-	Skipped  []SyncSkipped `json:"skipped,omitempty"`
+	Surfaced  []string      `json:"surfaced"`
+	Resolved  []string      `json:"resolved"`
+	Skipped   []SyncSkipped `json:"skipped,omitempty"`
+	Refreshed []string      `json:"refreshed,omitempty"`
 }
 
 // SyncSkipped is one pending item that was not surfaced.
@@ -44,7 +47,8 @@ func newChatUISyncHILCmd(cfg *Deps) *cobra.Command {
 			"system surface into the conversation for each one it has not surfaced yet (surface id hil-<id> or send-<id>), and " +
 			"a notice in place of each surface whose item is no longer pending. Running it again surfaces nothing new. " +
 			"Prints {\"surfaced\":[surface ids],\"resolved\":[surface ids]} (plus \"skipped\" when an item could not be shown) " +
-			"and exits 0. A conversation with no turn of its own yet gets no surface.",
+			"and exits 0. A conversation with no turn of its own yet gets no surface. While no turn of the conversation " +
+			"runs it also brings its mission plan cards up to date with their missions (\"refreshed\").",
 		Example: `  monoagentcli chat ui sync-hil c1 --profile work`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -182,6 +186,14 @@ func runSyncHIL(ctx context.Context, cfg *Deps, conversationID string) (*SyncHIL
 			continue
 		}
 		res.Surfaced = append(res.Surfaced, id)
+	}
+	// A running turn moves its mission cards itself; between turns this does.
+	if _, err := store.ActiveTurn(conversationID, profileID); errors.Is(err, ai.ErrTurnNotFound) {
+		for _, m := range e.missionCards(ctx, evs, replay, profileID) {
+			if add(m.ref, m.msgs) {
+				res.Refreshed = append(res.Refreshed, m.surface)
+			}
+		}
 	}
 	if _, err := store.RecordUISurfaces(profileID, conversationID, payloads); err != nil {
 		return nil, err

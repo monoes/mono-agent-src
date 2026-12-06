@@ -86,7 +86,7 @@ func surfaceHistory(events []chatevents.Event, surfaceID string) []*a2ui.Surface
 		if p.Provenance == string(a2ui.FromSystem) {
 			prov = a2ui.FromSystem
 		}
-		if _, err := reg.HandleFrom(p.Message, prov, dynorg.SurfaceAuthor(ev.TurnID, p.AgentID)); err != nil {
+		if _, err := reg.HandleFrom(p.Message, prov, dynorg.EventAuthor(ev.TurnID, p)); err != nil {
 			continue
 		}
 		if s := reg.Surface(surfaceID); s != nil {

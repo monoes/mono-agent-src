@@ -164,14 +164,7 @@ func (c *Conductor) missionProgressSurface(ctx context.Context, mc *MissionRun, 
 	if err != nil {
 		return
 	}
-	states := make(map[int64]string, len(plan.Tasks))
-	done := 0
-	for _, t := range plan.Tasks {
-		states[t.ID] = string(t.Status)
-		if t.Status == tasks.StatusDone {
-			done++
-		}
-	}
+	done, states := missionCounts(plan)
 	sig := fmt.Sprintf("%d/%d/%.4f/%.4f/%s", done, len(plan.Tasks), se.SpentUSD, se.BudgetUSD, stateSignature(states))
 	c.uiProgress.mu.Lock()
 	changed := sig != mark.sig
@@ -190,12 +183,72 @@ func (c *Conductor) missionProgressSurface(ctx context.Context, mc *MissionRun, 
 // missionRunningSurface replaces a plan card with the running mission's card,
 // built from what the plan card held.
 func (c *Conductor) missionRunningSurface(se tasks.Session, card *a2ui.Surface) {
+	if msgs, err := runningCard(se, card); err == nil {
+		c.emitSystemUI(missionRef(surfaces.RefMissionPlan, se.ID), msgs)
+	}
+}
+
+func runningCard(se tasks.Session, card *a2ui.Surface) ([][]byte, error) {
 	text := func(id string) string { s, _ := card.Components[id]["text"].(string); return s }
 	p := chatevents.MissionPlanPayload{SessionID: se.ID, Title: text("title"), Goal: text("goal"),
 		TaskCount: int(missionNumber(card, "total")), EstimatedBudgetUSD: estimateOf(card)}
-	if msgs, err := surfaces.MissionRunning(p, se.BudgetUSD); err == nil {
-		c.emitSystemUI(missionRef(surfaces.RefMissionPlan, se.ID), msgs)
+	return surfaces.MissionRunning(p, se.BudgetUSD)
+}
+
+// missionCounts are a plan's done tasks and each task's state.
+func missionCounts(plan tasks.SessionPlan) (int, map[int64]string) {
+	states := make(map[int64]string, len(plan.Tasks))
+	done := 0
+	for _, t := range plan.Tasks {
+		states[t.ID] = string(t.Status)
+		if t.Status == tasks.StatusDone {
+			done++
+		}
 	}
+	return done, states
+}
+
+// MissionCardRefresh brings a mission's plan card up to date with its session
+// when no turn runs to do it (`chat ui sync-hil`): the running card in place
+// of a plan card whose plan was approved, then the bars and summary when they
+// moved. It returns nothing when the card already shows the session as it is.
+func MissionCardRefresh(ctx context.Context, store *tasks.Store, profileID string, actor tasks.Actor, sessionID int64, card *a2ui.Surface) ([][]byte, error) {
+	plan, err := store.PlanOfSession(ctx, profileID, sessionID, actor)
+	if err != nil {
+		return nil, err
+	}
+	se := plan.Session
+	var msgs [][]byte
+	if se.State == tasks.SessionRunning && card.Components["btn-edit"] != nil {
+		if msgs, err = runningCard(se, card); err != nil {
+			return nil, err
+		}
+	}
+	done, states := missionCounts(plan)
+	upd, err := surfaces.MissionProgressUpdate(se.ID, done, len(plan.Tasks), se.SpentUSD, se.BudgetUSD, estimateOf(card), states)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 && sameMission(card, upd[0]) {
+		return nil, nil
+	}
+	return append(msgs, upd...), nil
+}
+
+// sameMission says the update would leave the card's /mission data as it is.
+func sameMission(card *a2ui.Surface, upd []byte) bool {
+	var u struct {
+		UpdateDataModel struct {
+			Value any `json:"value"`
+		} `json:"updateDataModel"`
+	}
+	data, _ := card.Data.(map[string]any)
+	if json.Unmarshal(upd, &u) != nil || data == nil {
+		return false
+	}
+	now, err1 := json.Marshal(data["mission"])
+	next, err2 := json.Marshal(u.UpdateDataModel.Value)
+	return err1 == nil && err2 == nil && string(now) == string(next)
 }
 
 // missionNumber reads /mission/<key> of a mission card's data; 0 when absent.

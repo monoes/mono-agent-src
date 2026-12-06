@@ -193,11 +193,16 @@ func runUIAction(ctx context.Context, cfg *Deps, sys *SystemActions, conversatio
 		return runUISet(store, profileID, conversationID, press, evs, replay)
 	}
 	act := press.Actions[0]
+	// The press and the card changes its handler made are one turn.
 	record := func(res *UIActionResult) (*UIActionResult, error) {
+		var changed []chatevents.UISurfacePayload
+		if conv, ok := uiConvOf(ctx); ok {
+			changed = conv.out.Surfaces
+		}
 		_, err := store.RecordUIAction(profileID, conversationID, chatevents.UIActionPayload{
 			SurfaceID: act.SurfaceID, Name: act.Name, SourceComponentID: act.SourceComponentID,
 			Context: act.Context, Outcome: res.Outcome, Reason: res.Reason,
-		})
+		}, changed...)
 		return res, err
 	}
 	surf, err := replay.Registry.CheckAction(act)
@@ -221,7 +226,7 @@ func runUIAction(ctx context.Context, cfg *Deps, sys *SystemActions, conversatio
 	if prefix := prefixOf(act.Name); surf.Prov == a2ui.FromSystem || prefix != "" {
 		return systemAction(ctx, sys, act, surf, prefix, record)
 	}
-	return agentAction(store, profileID, conversationID, act, actionMessage(act, surf, surfaceHistory(evs, act.SurfaceID)), replay.Authors[act.SurfaceID], replay.Turns[act.SurfaceID], record)
+	return agentAction(store, profileID, conversationID, act, actionMessage(act, surf, surfaceHistory(evs, act.SurfaceID)), replay.Authors[act.SurfaceID], replay.Turns[act.SurfaceID], replay.Revisions[act.SurfaceID], record)
 }
 
 // systemAction never runs the action: it hands it to the prefix's handler. The
@@ -249,15 +254,17 @@ func systemAction(ctx context.Context, sys *SystemActions, act a2ui.Action, surf
 // (the turn passes the answer on within a second), otherwise the next user
 // message, which the caller sends (this process cannot write a running turn's
 // journal, and a finished conversation has nothing waiting).
-func agentAction(store *ai.AIStore, profileID, conversationID string, act a2ui.Action, text, author, cardTurn string, record func(*UIActionResult) (*UIActionResult, error)) (*UIActionResult, error) {
+func agentAction(store *ai.AIStore, profileID, conversationID string, act a2ui.Action, text, author, cardTurn, revision string, record func(*UIActionResult) (*UIActionResult, error)) (*UIActionResult, error) {
 	res := &UIActionResult{Outcome: outcomeAccepted, Delivered: "next_turn", Message: text, AgentID: author}
 	if author != "" {
 		turnID, qid, err := openQuestionOf(store, profileID, conversationID, author)
 		if err != nil {
 			return nil, err
 		}
-		// Only the card's own turn: a later turn may reuse the worker id.
-		if qid != "" && turnID == cardTurn {
+		// Only the turn the card is of: the one that made it, or one in which
+		// its worker, re-engaged, changed it last (only its author can). A
+		// later turn may give the worker id to another worker.
+		if qid != "" && (turnID == cardTurn || strings.HasPrefix(revision, turnID+":")) {
 			if err := store.AddAnswer(profileID, conversationID, turnID, author, qid, text); err == nil {
 				res.Delivered, res.Message = "answer", ""
 			}

@@ -20,7 +20,7 @@ func (j *turnJournal) rememberWorker(v dynorg.Veteran) {
 		Cwd: v.Cwd, Report: v.Report, Outcome: v.Outcome, AllowSpawn: v.AllowSpawn,
 		Builtin: v.Builtin, Purposes: v.Purposes,
 		CostSession: v.CostSession, CostUSD: v.CostUSD, CostModels: v.CostModels,
-		MissionSession: v.MissionSession, MissionTask: v.MissionTask, MissionClaims: v.MissionClaims,
+		MissionSession: v.MissionSession, MissionTask: v.MissionTask, MissionClaims: v.MissionClaims, SinceTurn: v.SinceTurn,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: keeping worker %s for later turns: %v\n", v.ID, err)
@@ -47,7 +47,7 @@ func (j *turnJournal) veterans() []dynorg.Veteran {
 			Cwd: w.Cwd, Report: w.Report, Outcome: w.Outcome, AllowSpawn: w.AllowSpawn,
 			Builtin: w.Builtin, Purposes: w.Purposes,
 			CostSession: w.CostSession, CostUSD: w.CostUSD, CostModels: w.CostModels,
-			MissionSession: w.MissionSession, MissionTask: w.MissionTask, MissionClaims: w.MissionClaims,
+			MissionSession: w.MissionSession, MissionTask: w.MissionTask, MissionClaims: w.MissionClaims, SinceTurn: w.SinceTurn,
 		})
 	}
 	return out
