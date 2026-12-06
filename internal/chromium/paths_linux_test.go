@@ -1,12 +1,16 @@
 package chromium
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/monoes/mono-agent/internal/testhome"
+)
 
 // A browser installed only as a flatpak (system-wide or the user's own) is
 // detected, after PATH, and opened through its exported launcher.
 func TestDetect_FlatpakBrowsers(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
-	t.Setenv("HOME", "/home/u")
+	testhome.SetHome(t, "/home/u")
 	t.Setenv("XDG_DATA_HOME", "")
 	for _, tc := range []struct{ id, launcher string }{
 		{"chrome", "/var/lib/flatpak/exports/bin/com.google.Chrome"},
