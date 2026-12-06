@@ -131,6 +131,8 @@ export default function Agents({ reload, goTo, setCanContinue }) {
           ended = true
           const r = resultRef.current
           if (r && works(r.status)) setTest({ ...cur, phase: 'passed' })
+          // A run the person stopped ends with Go's "validation cancelled…": not a failure.
+          else if (cur.stopping) setTest({ ...cur, phase: 'stopped' })
           else setTest({ ...cur, phase: 'failed', message: r ? (r.detail || r.status || '') : (res?.error || '') })
         }
       }
@@ -170,6 +172,18 @@ export default function Agents({ reload, goTo, setCanContinue }) {
     if (!r.ok && live.current && testRef.current === run) {
       setTest({ ...run, phase: 'failed', message: r.message, loginRequired: r.loginRequired })
     }
+  }
+
+  // Stop kills the running validation (StopAgentValidation); its close event
+  // then ends the test. "no validation running" means it has already ended,
+  // and that close says how; any other refusal leaves the test running.
+  const onStop = async () => {
+    const cur = testRef.current
+    if (!cur || cur.phase !== 'running' || cur.stopping) return
+    const stopping = { ...cur, stopping: true }
+    setTest(stopping)
+    const r = await callStep(() => GoApp.StopAgentValidation())
+    if (!r.ok && !/no validation running/.test(r.message) && live.current && testRef.current === stopping) setTest(cur)
   }
 
   const onInstall = async (agent) => {
@@ -229,7 +243,7 @@ export default function Agents({ reload, goTo, setCanContinue }) {
           {ordered.map(a => (
             <AgentTile key={a.id} agent={a} rr={roster.find(x => x.runtime === a.id)} models={models[a.id]}
               picked={picked[a.id]} onPick={(id, v) => setPicked(p => ({ ...p, [id]: v }))}
-              test={test} testBusy={testBusy} onTest={onTest} install={installs[a.id]} onInstall={onInstall} />
+              test={test} testBusy={testBusy} onTest={onTest} onStop={onStop} install={installs[a.id]} onInstall={onInstall} />
           ))}
         </div>
       </>
