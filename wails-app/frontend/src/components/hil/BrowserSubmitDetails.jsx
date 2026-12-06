@@ -27,12 +27,14 @@ export function isBrowserSubmit(item) {
 // requesterParts names who asked: the role (a coder chat's own agent is
 // "lead"), the org, the agent and the coder chat, whichever are known. An
 // agent names itself, so its words are quoted; only MonoAgent's own label
-// (by.system: a workflow the user hasn't approved) is not.
+// (by.system: a workflow the user hasn't approved, or the workflow whose run
+// browser.read asks for) is not, and its role is shown as it is.
 export function requesterParts(by) {
   if (!by || typeof by !== 'object') return []
   const q = by.system ? String : (v) => quoteClaim(v)
   const parts = []
-  if (by.role) parts.push(by.role === 'lead' && by.conversationId ? i18nOr('ui6SetHil.coder_agent') : i18nOr('ui6SetHil.part_role', { value: q(by.role) }))
+  if (by.role && by.system) parts.push(by.role)
+  else if (by.role) parts.push(by.role === 'lead' && by.conversationId ? i18nOr('ui6SetHil.coder_agent') : i18nOr('ui6SetHil.part_role', { value: q(by.role) }))
   if (by.org) parts.push(i18nOr('ui6SetHil.part_org', { value: q(by.org) }))
   if (by.agentId) parts.push(i18nOr('ui6SetHil.part_agent', { value: q(by.agentId) }))
   if (by.conversationId) parts.push(i18nOr('ui6SetHil.part_chat', { value: q(String(by.conversationId).slice(0, 8)) }))
