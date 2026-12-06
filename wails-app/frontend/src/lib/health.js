@@ -204,6 +204,21 @@ function publish() {
   set({ report, error: null, cliMissing: false, lastRun: base?.finishedAt || null, mode: base?.mode || null })
 }
 
+/**
+ * Keep a report as the latest of its mode and show it. A check this module
+ * did not run (the onboarding's System check) reports here too, so the
+ * status-bar dot and Settings › System health show it. A report of a check
+ * that started before the kept one of its mode is dropped. startedAt is when
+ * the check started (a Date.now() value).
+ */
+export function recordHealthReport(mode, report, startedAt) {
+  if (!report || (runs[mode] && runs[mode].startedAt > startedAt)) return
+  lastStarted = Math.max(lastStarted, startedAt)
+  runs[mode] = { mode, report, startedAt, finishedAt: Date.now() }
+  if (mode !== 'background') saveRuntimes(report, startedAt)
+  publish()
+}
+
 function syncLoading() {
   set({ loading: active.size > 0, checking: [...active.keys()] })
 }
@@ -244,9 +259,7 @@ function startCheck(mode) {
       const data = JSON.parse(s)
       if (data.cancelled || entry.cancelled) return
       if (data.error) { set({ error: data.error, cliMissing: !!data.cli_missing }); return }
-      runs[mode] = { mode, report: data, startedAt, finishedAt: Date.now() }
-      if (mode !== 'background') saveRuntimes(data, startedAt)
-      publish()
+      recordHealthReport(mode, data, startedAt)
     })
     .catch(e => set({ error: String(e) }))
     .finally(() => {
