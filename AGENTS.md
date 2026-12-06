@@ -2694,7 +2694,9 @@ A claude coder lead caps its own agent launches: `MONOMIND_CODER_MAX_AGENTS`
 subagent model pinned through `CLAUDE_CODE_SUBAGENT_MODEL`. Both caps pass
 through `FilteredEnviron`, which also drops the provider-destination variables
 (base URLs, proxies, CA bundles; SECURITY.md "Where the monomind runner sends
-its traffic") for any process that is not the operator's own terminal; every
+its traffic") for any process that is not the operator's own terminal, except,
+inside a coder turn, the exact values its coder host recorded from its own
+environment at start (the host's coder-hosts registry entry); every
 new `os/exec` of the runner builds its environment through it or
 `monomind.ScrubDestinations`. A `result` event's `unexpected_models` and
 `context_warning` (monomind 2.24.4) appear as `coder.result` warnings in the

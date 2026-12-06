@@ -1,6 +1,7 @@
 package coderhost
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -262,7 +263,7 @@ func lockWait() time.Duration {
 }
 
 const (
-	registryEntryMax = 4096
+	registryEntryMax = 16384 // the path, pid and stamp, and a hash per recorded destination variable
 	registrySubdir   = ".monoagent/coder-hosts"
 )
 
@@ -317,7 +318,17 @@ type registryEntry struct {
 	DB    string `json:"db"`
 	PID   int    `json:"pid"`
 	Stamp string `json:"stamp"`
-	file  string // the entry's own path (set by the reader; not part of the file)
+	// Dest records the host's own provider-destination variables (RegisterHostDBWith): per name, the hex
+	// SHA-256 of Salt, the name and the value, so no proxy credential is written down.
+	Salt string            `json:"salt,omitempty"`
+	Dest map[string]string `json:"dest,omitempty"`
+	file string            // the entry's own path (set by the reader; not part of the file)
+}
+
+// destHash is the recorded form of one destination variable's value.
+func destHash(salt, name, value string) string {
+	sum := sha256.Sum256([]byte(salt + "\x00" + name + "\x00" + value))
+	return hex.EncodeToString(sum[:])
 }
 
 func entryName(db string) string {
@@ -357,7 +368,13 @@ func checkRegistryDir(dir string) error {
 // Limit: two hosts on one database share that one entry (the later start overwrites the pid); if the later one
 // exits first the entry is gone while the earlier one still runs, and the gates then see only the database a
 // command names for that host. Entries are one per running host database, and the gate opens each once.
-func RegisterHostDB(path string) (unregister func(), err error) {
+func RegisterHostDB(path string) (unregister func(), err error) { return RegisterHostDBWith(path, nil) }
+
+// RegisterHostDBWith is RegisterHostDB that also records dest, the provider-destination variables (a base
+// URL, a proxy, a CA bundle) the host itself may hand the monomind runner (monomind.OwnDestinations), as a
+// salted hash per name. A process inside one of the host's turns keeps such a variable for the runner only
+// when its value is the recorded one (TurnHostDestinations).
+func RegisterHostDBWith(path string, dest map[string]string) (unregister func(), err error) {
 	noop := func() {}
 	dir, err := registryDir()
 	if err != nil {
@@ -374,7 +391,21 @@ func RegisterHostDB(path string) (unregister func(), err error) {
 		return noop, err
 	}
 	pid := os.Getpid()
-	raw, _ := json.Marshal(registryEntry{DB: db, PID: pid, Stamp: ProcStamp(pid)})
+	entry := registryEntry{DB: db, PID: pid, Stamp: ProcStamp(pid)}
+	if len(dest) > 0 {
+		salt := make([]byte, 16)
+		if _, err := rand.Read(salt); err != nil {
+			return noop, err
+		}
+		entry.Salt, entry.Dest = hex.EncodeToString(salt), map[string]string{}
+		for name, value := range dest {
+			entry.Dest[name] = destHash(entry.Salt, name, value)
+		}
+	}
+	raw, _ := json.Marshal(entry)
+	if len(raw) > registryEntryMax {
+		return noop, fmt.Errorf("turn registry: the entry would be %d bytes, over the %d a reader accepts (too many destination variables)", len(raw), registryEntryMax)
+	}
 	file := filepath.Join(dir, entryName(db))
 	tmp := fmt.Sprintf("%s.tmp-%d", file, pid)
 	_ = os.Remove(tmp)
@@ -611,6 +642,55 @@ func CallerInARegisteredTurn(named string) (bool, error) {
 // recorded and a lock held on it could hide that turn. A locked database of a dead host is skipped as before.
 func CallerInARegisteredTurnLenient(named string) (in bool, skipped, busy []error) {
 	return scanRegisteredTurns(named, true)
+}
+
+// ErrNoTurnRecord: the caller runs in no turn of a registered coder host (or not yet: a turn's own process can
+// ask before the host has recorded its pid).
+var ErrNoTurnRecord = errors.New("turn registry: the caller is in no registered coder host's turn")
+
+// TurnHostDestinations returns, for a caller inside the turn of one or more registered coder hosts, which
+// provider-destination values those hosts recorded as their own (RegisterHostDBWith): keep reports whether
+// name=value is recorded by every such host. It fails closed: a caller in no registered turn gets
+// ErrNoTurnRecord, and an unavailable registry or a live host's database that cannot be read is an error;
+// keep is then nil (nothing is kept). A dead host's unreadable database is skipped, as in the gate's scan.
+// The registry is a courtesy layer: a process of the same OS user that rewrites an entry is not stopped.
+func TurnHostDestinations() (keep func(name, value string) bool, err error) {
+	if !ancestrySupported {
+		return nil, ErrRegistryUnsupported
+	}
+	ents, err := registeredEntries()
+	if err != nil {
+		return nil, err
+	}
+	var hosts []registryEntry
+	for _, e := range ents {
+		gone := hostIsGone(e)
+		wait := lockWait()
+		if gone {
+			wait = 0
+		}
+		in, err := checkWithTimeout(e.DB, wait, registeredCheckTimeout)
+		if err != nil {
+			if gone {
+				continue
+			}
+			return nil, unreadableEntryError(e, err)
+		}
+		if in {
+			hosts = append(hosts, e)
+		}
+	}
+	if len(hosts) == 0 {
+		return nil, ErrNoTurnRecord
+	}
+	return func(name, value string) bool {
+		for _, h := range hosts {
+			if want, ok := h.Dest[name]; !ok || h.Salt == "" || destHash(h.Salt, name, value) != want {
+				return false
+			}
+		}
+		return true
+	}, nil
 }
 
 // LiveHostEntryOf returns the registry entry file of the registered, still running coder host whose database

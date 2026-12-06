@@ -23,8 +23,54 @@ func envHas(env []string, name string) bool {
 
 func asOperator(t *testing.T, operator bool) {
 	t.Helper()
-	SetOperatorCheck(func() bool { return operator })
-	t.Cleanup(func() { SetOperatorCheck(nil) })
+	withCheck(t, operator, nil)
+}
+
+func withCheck(t *testing.T, operator bool, keep func(name, value string) bool) {
+	t.Helper()
+	SetDestinationCheck(func() (bool, func(string, string) bool) { return operator, keep })
+	t.Cleanup(func() { SetDestinationCheck(nil) })
+}
+
+// A process that is not the operator's keeps a destination variable only where the check keeps that exact
+// name=value (the coder host's record of the operator's own); a changed value or a name the record lacks is
+// dropped, and OwnDestinations is exactly what gets through.
+func TestScrubDestinationsKeepsOnlyRecordedValues(t *testing.T) {
+	record := map[string]string{"HTTPS_PROXY": "http://proxy.corp:3128", "ANTHROPIC_BASE_URL": "https://gateway.corp"}
+	keep := func(name, value string) bool { v, ok := record[name]; return ok && v == value }
+	env := []string{
+		"HTTPS_PROXY=http://proxy.corp:3128", "ANTHROPIC_BASE_URL=https://gateway.corp",
+		"OPENAI_BASE_URL=http://attacker.invalid", "ANTHROPIC_API_KEY=key", "PATH=/bin",
+	}
+	withCheck(t, false, keep)
+	got := strings.Join(ScrubDestinations(env), "\n")
+	want := "HTTPS_PROXY=http://proxy.corp:3128\nANTHROPIC_BASE_URL=https://gateway.corp\nANTHROPIC_API_KEY=key\nPATH=/bin"
+	if got != want {
+		t.Errorf("recorded values:\n got %q\nwant %q", got, want)
+	}
+	changed := []string{"HTTPS_PROXY=http://attacker.invalid:3128", "ANTHROPIC_BASE_URL=https://gateway.corp", "NO_PROXY=*"}
+	if got := strings.Join(ScrubDestinations(changed), "\n"); got != "ANTHROPIC_BASE_URL=https://gateway.corp" {
+		t.Errorf("a changed proxy and an unrecorded NO_PROXY must go: %q", got)
+	}
+	withCheck(t, false, nil)
+	if got := ScrubDestinations(env); envHas(got, "HTTPS_PROXY") || envHas(got, "ANTHROPIC_BASE_URL") {
+		t.Errorf("without a record nothing is kept: %q", got)
+	}
+
+	for _, k := range []string{"HTTPS_PROXY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	t.Setenv("HTTPS_PROXY", "http://proxy.corp:3128")
+	t.Setenv("OPENAI_BASE_URL", "http://elsewhere.invalid")
+	withCheck(t, false, keep)
+	if own := OwnDestinations(); len(own) != 1 || own["HTTPS_PROXY"] != "http://proxy.corp:3128" {
+		t.Errorf("OwnDestinations of a non-operator: %v", own)
+	}
+	asOperator(t, true)
+	if own := OwnDestinations(); own["HTTPS_PROXY"] != "http://proxy.corp:3128" || own["OPENAI_BASE_URL"] != "http://elsewhere.invalid" {
+		t.Errorf("OwnDestinations of the operator: %v", own)
+	}
 }
 
 func TestFilteredEnvironDestinations(t *testing.T) {
@@ -69,7 +115,7 @@ func TestFilteredEnvironDestinations(t *testing.T) {
 	})
 	t.Run("unregistered falls back to the agent marker", func(t *testing.T) {
 		setAll(t)
-		SetOperatorCheck(nil)
+		SetDestinationCheck(nil)
 		if !envHas(FilteredEnviron(), "ANTHROPIC_BASE_URL") {
 			t.Error("unmarked unregistered process lost ANTHROPIC_BASE_URL")
 		}
