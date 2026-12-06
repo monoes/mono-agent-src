@@ -1,6 +1,7 @@
 package monomind
 
 import (
+	"os"
 	"strings"
 	"sync"
 )
@@ -8,32 +9,38 @@ import (
 // The monomind runner holds the provider login. A caller that controls the variables which say where
 // the runner's provider traffic goes (a base URL, a proxy, a CA bundle) can send that traffic, and the
 // provider key it carries, to a host it listens on. So a process that is not the operator's own
-// terminal (an agent, a coder turn, a chat or workflow run) gets none of them; the operator keeps
-// them, since a corporate gateway or proxy is set that way. Provider KEY variables are not
+// terminal (an agent, a coder turn, a chat or workflow run) keeps only the values the coder host it
+// runs under recorded from the operator's environment, and none outside a coder turn; the operator
+// keeps every one, since a corporate gateway or proxy is set that way. Provider KEY variables are not
 // destinations and still reach the runner, which needs them.
 
-// operatorCheck says whether this process is the operator's own. nil (a process that registered none,
-// such as the desktop app) falls back to the agent-context variables in its own environment.
+// DestinationCheck answers for this process. operator true: it is the operator's own terminal and
+// every destination variable reaches the runner. Otherwise only the name=value pairs keep reports
+// reach it; a nil keep keeps none.
+type DestinationCheck func() (operator bool, keep func(name, value string) bool)
+
+// destinationCheck is the registered check. nil (a process that registered none, such as the desktop
+// app) falls back to the agent-context variables in its own environment, and keeps none for an agent.
 var (
-	operatorCheckMu sync.RWMutex
-	operatorCheck   func() bool
+	destinationCheckMu sync.RWMutex
+	destinationCheck   DestinationCheck
 )
 
-// SetOperatorCheck installs the answer to "is this process the operator's own terminal?" that decides
-// whether destination variables reach the runner; nil removes it. internal/monomind cannot import
-// internal/operator (the other way round is already an import), so cmd/monoagentcli registers it.
-func SetOperatorCheck(f func() bool) {
-	operatorCheckMu.Lock()
-	operatorCheck = f
-	operatorCheckMu.Unlock()
+// SetDestinationCheck installs the check that decides which destination variables reach the runner;
+// nil removes it. internal/monomind cannot import internal/operator or the coder host's registry (they
+// import this package), so cmd/monoagentcli registers it.
+func SetDestinationCheck(f DestinationCheck) {
+	destinationCheckMu.Lock()
+	destinationCheck = f
+	destinationCheckMu.Unlock()
 }
 
-func isOperator() bool {
-	operatorCheckMu.RLock()
-	f := operatorCheck
-	operatorCheckMu.RUnlock()
+func destinationVerdict() (operator bool, keep func(name, value string) bool) {
+	destinationCheckMu.RLock()
+	f := destinationCheck
+	destinationCheckMu.RUnlock()
 	if f == nil {
-		return AgentContextMarker() == ""
+		return AgentContextMarker() == "", nil
 	}
 	return f()
 }
@@ -81,9 +88,9 @@ func IsDestinationEnvVar(name string) bool {
 	return provider && (strings.HasSuffix(n, "_URL") || strings.Contains(n, "_ENDPOINT") || strings.Contains(n, "_BASE"))
 }
 
-// ScrubDestinations returns env without the destination variables unless this process is the
-// operator's own, in which case it is env unchanged. The operator check runs only when a destination
-// variable is present (it can read the database).
+// ScrubDestinations returns env unchanged for the operator's own process. For any other it drops each
+// destination variable whose name=value the check does not keep (without a coder host's record, every
+// one). The check runs only when a destination variable is present (it can read the database).
 func ScrubDestinations(env []string) []string {
 	var hit bool
 	for _, kv := range env {
@@ -92,13 +99,32 @@ func ScrubDestinations(env []string) []string {
 			break
 		}
 	}
-	if !hit || isOperator() {
+	if !hit {
+		return env
+	}
+	operator, keep := destinationVerdict()
+	if operator {
 		return env
 	}
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if name, _, _ := strings.Cut(kv, "="); !IsDestinationEnvVar(name) {
-			out = append(out, kv)
+		name, value, _ := strings.Cut(kv, "=")
+		if IsDestinationEnvVar(name) && (keep == nil || !keep(name, value)) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// OwnDestinations is what ScrubDestinations lets through of this process's own destination variables,
+// by name: all of them for the operator's own process, the values it was handed for any other. A coder
+// host records it at start, so that its turns keep exactly these values and no other.
+func OwnDestinations() map[string]string {
+	out := map[string]string{}
+	for _, kv := range ScrubDestinations(os.Environ()) {
+		if name, value, _ := strings.Cut(kv, "="); IsDestinationEnvVar(name) {
+			out[name] = value
 		}
 	}
 	return out

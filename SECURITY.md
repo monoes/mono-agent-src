@@ -3879,14 +3879,41 @@ The monomind runner holds the provider login. The variables that decide where
 its provider traffic goes (`*_BASE_URL`, `*_API_BASE`, `*_API_HOST`,
 `OLLAMA_*`, proxy variables in either case, `*_CA_BUNDLE`, `SSL_CERT_*`,
 `NODE_EXTRA_CA_CERTS`, and `*_URL`, `*_ENDPOINT*` or `*_BASE*` on a name with a
-provider word such as ANTHROPIC, OPENAI, GOOGLE, AWS or AZURE) are dropped
-from the environment of every runner call (`monomind.FilteredEnviron`,
-`ScrubDestinations`) unless the calling process is the operator's own
-terminal (no `operator.Marker`, not inside a coder turn). An agent, a coder
-turn, a chat run or a workflow node therefore cannot redirect the runner, and
-the provider key it carries, to a host it listens on; an operator with a
-corporate gateway or proxy keeps theirs. Provider key variables are not
-destinations and still reach the runner. A process that registered no check
-(the desktop app) judges by the agent-context variables in its own
-environment. A test pins every `os/exec` use in the packages that start the
+provider word such as ANTHROPIC, OPENAI, GOOGLE, AWS or AZURE) are judged
+for every runner call (`monomind.FilteredEnviron`, `ScrubDestinations`):
+
+- The operator's own terminal (no `operator.Marker`, not inside a coder turn,
+  no agent token) keeps all of them.
+- A coder host records, when it starts, the destination variables it may
+  itself pass on (all of them when the operator started it, otherwise only
+  those it kept by these same rules) in its entry of the turn registry
+  (`~/.monoagent/coder-hosts/`, private to the user), as a salted SHA-256 per
+  name, so no proxy credential is written down. A process inside one of its
+  turns (the turn's own process, or anything the model's shell starts) keeps
+  a destination variable only when its value is the one the host recorded;
+  a changed value, or a name the host did not have, is dropped. Inside nested
+  turns every host must have recorded the value. The operator's corporate
+  gateway or proxy therefore keeps working in coder turns, while a turn that
+  sets or changes one loses it.
+- Any other process (a marked agent or chat run outside a coder turn, a
+  workflow node, an agent token holder in no recorded turn) keeps none.
+- It fails closed: when the registry is unavailable, the entry cannot be read
+  or a live host's database cannot be read, nothing is kept. A turn's own
+  process that holds a session token waits up to two seconds for its host to
+  record the turn before deciding.
+
+An agent, a coder turn, a chat run or a workflow node therefore cannot
+redirect the runner, and the provider key it carries, to a host it listens on
+through these variables. Provider key variables are not destinations and
+still reach the runner. A process that registered no check (the desktop app)
+judges by the agent-context variables in its own environment and keeps none
+for an agent. A test pins every `os/exec` use in the packages that start the
 runner.
+
+Limits, stated plainly: the registry is the same courtesy layer as the rest
+of the turn registry, so a process of the same OS user that rewrites its own
+host's entry file (or the database it names) is not stopped by it. A host on
+a platform where the registry does not run (process ancestry cannot be read)
+records nothing, so its turns keep none of these variables. Other routes that
+decide where a runner connects, such as a Claude Code `settings.json` `env`
+block, `HOME` or `CLAUDE_CONFIG_DIR`, are not covered here (issue #1899).

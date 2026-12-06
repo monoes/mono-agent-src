@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/spf13/cobra"
@@ -179,19 +180,43 @@ func registerOperatorGate(cfg *globalConfig) {
 	opgate.Register(cfg.gateRefusal)
 	afterGateRegister()
 	opgate.RegisterRecovery(cfg.gateRecovery)
-	// The monomind runner holds the provider login: only the operator's own terminal may point it elsewhere.
-	monomind.SetOperatorCheck(func() (operatorOwn bool) {
+	// The monomind runner holds the provider login: only the operator's own terminal may point it elsewhere. Any
+	// other process keeps only the values the coder host whose turn it runs in recorded as its own.
+	monomind.SetDestinationCheck(func() (operatorOwn bool, keep func(string, string) bool) {
 		defer func() {
 			if recover() != nil {
-				operatorOwn = false // a verdict that cannot be read counts as not the operator's
+				operatorOwn, keep = false, nil // a verdict that cannot be read counts as not the operator's, and keeps nothing
 			}
 		}()
-		return opgate.Refusal() == ""
+		if opgate.Refusal() == "" {
+			return true, nil
+		}
+		return false, turnHostDestinations()
 	})
 	// last: a log line from another goroutine must not see the flag before the gate answers (it would keep
 	// the marker-only answer for the whole process)
 	gateRegistered.Store(true)
 }
+
+// turnHostDestinations is coderhost.TurnHostDestinations for this process, nil (keep nothing) on any error. A turn's
+// own process can start the runner before its host has recorded the turn's pid; while the process holds a session
+// token it waits up to turnRecordWait for that record.
+func turnHostDestinations() func(name, value string) bool {
+	deadline := time.Now().Add(turnRecordWait)
+	for {
+		keep, err := coderhost.TurnHostDestinations()
+		if err == nil {
+			return keep
+		}
+		if !errors.Is(err, coderhost.ErrNoTurnRecord) || os.Getenv(coderhost.SessionTokenEnv) == "" || time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// turnRecordWait bounds turnHostDestinations' wait for the host's record of a turn; a variable for tests.
+var turnRecordWait = 2 * time.Second
 
 // afterGateRegister is a seam for a test: it runs between the two registrations.
 var afterGateRegister = func() {}
