@@ -46,8 +46,9 @@ func (e *sysEnv) missionCards(ctx context.Context, evs []chatevents.Event, repla
 		card := replay.Registry.Surface(id)
 		ref := refOfSurface(evs, id)
 		sid, err := strconv.ParseInt(ref.ID, 10, 64)
+		// Only a plan or running card: a notice that took its place has no bars.
 		if card == nil || card.Prov != a2ui.FromSystem || ref.Kind != surfaces.RefMissionPlan || err != nil ||
-			surfaces.MissionSurfaceID(sid) != id {
+			surfaces.MissionSurfaceID(sid) != id || card.Components["prog"] == nil {
 			continue
 		}
 		msgs, err := dynorg.MissionCardRefresh(ctx, store, profileID, tasks.Actor{Kind: tasks.Human}, sid, card)
