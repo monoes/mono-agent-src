@@ -51,15 +51,21 @@ func missionCard(p chatevents.MissionPlanPayload, budgetUSD float64, running boo
 	sid := strconv.FormatInt(p.SessionID, 10)
 	est, budget := money(p.EstimatedBudgetUSD), money(budgetUSD)
 	b := newBuilder()
-	b.text("title", elide(firstNonEmpty(p.Title, "Mission plan"), 200), "body")
+	title, goal := elide(firstNonEmpty(p.Title, "Mission plan"), 200), elide(p.Goal, a2ui.DefaultLimits.MaxStringBytes)
+	b.text("title", title, "body")
 	if running {
 		b.badge("round", "Running", "success")
 	} else {
 		b.badge("round", fmt.Sprintf("Plan, round %d", max(p.Round, 0)), "info")
 	}
-	b.text("goal", elide(p.Goal, 1500), "caption")
+	b.text("goal", goal, "caption")
+	body := []string{"title", "round", "goal"}
+	if cut(title, goal) {
+		b.text("whole", wholeTextNote(p.SessionID), "caption")
+		body = append(body, "whole")
+	}
 	b.text("tasks-line", fmt.Sprintf("%d tasks", max(p.TaskCount, 0)), "body")
-	body := []string{"title", "round", "goal", "tasks-line"}
+	body = append(body, "tasks-line")
 	if budget > 0 {
 		b.add("est", "Progress", map[string]any{"value": bind("/mission/estimated"), "max": bind("/mission/budget"),
 			"label": "Estimated of budget (USD)"})
@@ -146,9 +152,14 @@ func MissionReport(p chatevents.MissionReportPayload) ([][]byte, error) {
 		b.text("spend", fmt.Sprintf("Spent: $%.2f (no budget set)", spent), "body")
 	}
 	b.data["mission"] = map[string]any{"spent": spent, "budget": budget}
-	b.data["report"] = map[string]any{"text": elide(p.Report, a2ui.DefaultLimits.MaxStringBytes)}
+	report := elide(p.Report, a2ui.DefaultLimits.MaxStringBytes)
+	b.data["report"] = map[string]any{"text": report}
 	b.boundText("report", "/report/text", "body")
 	body = append(body, "spend", "div", "report")
+	if cut(report) {
+		b.text("whole", wholeTextNote(p.SessionID), "caption")
+		body = append(body, "whole")
+	}
 	b.add("div", "Divider", nil)
 	if p.CloseProposed {
 		b.button(btnClose, "Close mission", "primary", "mission.close", map[string]any{"sessionId": strconv.FormatInt(p.SessionID, 10)})
@@ -157,6 +168,21 @@ func MissionReport(p chatevents.MissionReportPayload) ([][]byte, error) {
 	b.column("body", body...)
 	b.add("root", "Card", map[string]any{"child": "body"})
 	return b.create(MissionReportSurfaceID(p.SessionID))
+}
+
+// cut says one of the texts was cut to fit the card (elide marked it).
+func cut(texts ...string) bool {
+	for _, s := range texts {
+		if strings.HasSuffix(s, Truncated) {
+			return true
+		}
+	}
+	return false
+}
+
+// wholeTextNote says where the whole text of a mission card that was cut is.
+func wholeTextNote(sessionID int64) string {
+	return fmt.Sprintf("Cut to fit this card. The whole text is in the Tasks tab: open mission #%d there.", sessionID)
 }
 
 func reportTone(state string) string {

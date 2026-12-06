@@ -3745,7 +3745,9 @@
     "setSkipped": "Skipped: this card is left out and stays open.",
     "pickDropped": "This card changed, so your pick was cleared. Look at it again.",
     "typedDropped": "This card changed: what you typed into a changed field was cleared.",
-    "tooLong": "These answers are longer than one chat message holds. Shorten them, then send again."
+    "tooLong": "These answers are longer than one chat message holds. Shorten them, then send again.",
+    "confirmMissionStop": "Stop this mission? Its running work ends and nothing more starts.",
+    "confirmMissionClose": "Close this mission? It is ended for good."
   },
   "chatWarnings": {
     "fullAccess": "Full access: this chat can run any command and change any file on this computer as you.",
