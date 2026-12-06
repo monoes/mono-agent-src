@@ -8,6 +8,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/hilsend"
 	"github.com/monoes/mono-agent/internal/vault"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -98,7 +99,7 @@ func (n *ReadNode) read(ctx context.Context, url string, maxChars int) (_ map[st
 	if err != nil {
 		return nil, err
 	}
-	who, err := readCaller(ctx)
+	who, by, err := readCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +115,7 @@ func (n *ReadNode) read(ctx context.Context, url string, maxChars int) (_ map[st
 	}
 	s, err := browserctl.Open(browserctl.Options{
 		Profile: profile, NoTab: true, Permissions: &perms, DB: db, Sender: n.sender, Caller: &who,
+		RequestedBy: &by, StateKey: readStateKey,
 	})
 	if err != nil {
 		return nil, err
@@ -175,23 +177,40 @@ func cutRunes(s string, max int) (string, bool) {
 	return s, false
 }
 
+// readStateKey names the read's own session state, so it never reuses or
+// moves the tab the in-app chat (whose kind a run the user started is held
+// as) remembers.
+const readStateKey = "node-browser.read"
+
 // readCaller is the caller the read is held as: the kind of the AI caller
 // that started the run (an unapproved workflow's: the stricter of chat and
 // other), else chat. A kind it cannot name is held as other, never as no
-// kind (which would be the user's own, unrestricted, terminal).
-func readCaller(ctx context.Context) (browserctl.Caller, error) {
+// kind (which would be the user's own, unrestricted, terminal). by is who
+// started the run, for the "allow this site?" item: the AI caller as
+// aiCaller names it (browser.jev's cards show the same), else the run's
+// workflow, both with the workflow's id recorded.
+func readCaller(ctx context.Context) (browserctl.Caller, hilsend.PreparedBy, error) {
+	wf, _ := vault.ExecIDsFromContext(ctx)
 	who, ai := aiCaller(ctx)
 	if !ai {
-		return browserctl.Caller{Kind: browserctl.KindChat}, nil
+		role := "a workflow run"
+		if wf != "" {
+			role = "workflow " + wf
+		}
+		return browserctl.Caller{Kind: browserctl.KindChat}, hilsend.PreparedBy{Role: role, Workflow: wf, System: true}, nil
+	}
+	by := who.by
+	if by.Workflow == "" {
+		by.Workflow = wf
 	}
 	pol, err := policyFor(ctx, who)
 	if err != nil {
-		return browserctl.Caller{}, err
+		return browserctl.Caller{}, by, err
 	}
 	if pol.Kind == "" {
-		return browserctl.Caller{Kind: browserctl.KindOther, Declared: pol.Declared}, nil
+		return browserctl.Caller{Kind: browserctl.KindOther, Declared: pol.Declared}, by, nil
 	}
-	return browserctl.Caller{Kind: pol.Kind, Declared: pol.Declared}, nil
+	return browserctl.Caller{Kind: pol.Kind, Declared: pol.Declared}, by, nil
 }
 
 // pageText is the page's visible text, one line per text node in page

@@ -4217,7 +4217,12 @@ monoagentcli --profile <id> --json browser network --tab 812 --failed
   of the AI caller that started the run (browser.jev's rules), or as `chat`
   when the user started it; `Options.Caller` only tightens, so an agent
   marker on the process binds when stricter. The refusals are the commands'
-  (`browser_off`, `origin_not_allowed`, `site_needs_approval`).
+  (`browser_off`, `origin_not_allowed`, `site_needs_approval`). Its "allow
+  this site?" item names who started the run (`Options.RequestedBy`: the AI
+  caller as browser.jev's cards name it, else `workflow <id>`), and it keeps
+  its own session state (`Options.StateKey`), so it never reuses or moves
+  the in-app chat's remembered tab. `CloseOpenedTab` closes only a tab the
+  session opened with `OpenTab`.
 - **browser.jev files and profile_info.** `files` (paths) answers the file
   chooser an Upload click opens: the page's input is kept instead of the
   native dialog and given the next file (all left, for a multiple input). An

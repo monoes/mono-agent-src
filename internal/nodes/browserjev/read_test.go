@@ -2,6 +2,7 @@ package browserjev
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/browserctl/browserctltest"
 	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/hilsend"
 	"github.com/monoes/mono-agent/internal/vault"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -167,5 +169,63 @@ func TestPageTextCutsAtMaxChars(t *testing.T) {
 	}
 	if got := out[0].Items[0].JSON; got["text"] != "Example" || got["truncated"] != true {
 		t.Errorf("cut: %v", got)
+	}
+}
+
+// The read keeps its own session state: the in-app chat's remembered tab
+// (the "chat" state; a run the user started is held as chat too) is
+// neither reused nor moved by it.
+func TestBrowserReadKeepsItsOwnTabState(t *testing.T) {
+	chat := browserctl.State{TabID: 7, Instance: "inst-1", Profile: "p1"}
+	if err := browserctl.SaveState("chat", chat); err != nil {
+		t.Fatal(err)
+	}
+	f := browserctltest.New()
+	examplePage(f)
+	if _, err := readRun(permissionsDB(t, browserctl.KindChat, browserctl.LevelFull), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := browserctl.LoadState("chat"); got.TabID != chat.TabID || got.Instance != chat.Instance || got.Profile != chat.Profile {
+		t.Fatalf("the chat's tab state changed: %+v", got)
+	}
+}
+
+// At level ask the "allow this site?" item names who started the run: the
+// run's workflow for a run the user started, the AI caller's kind (and the
+// workflow) for one an AI caller started. Not this process's environment,
+// which names nobody here.
+func TestBrowserReadSiteItemNamesTheRunsStarter(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, mark string
+		want             hilsend.PreparedBy
+	}{
+		{"the user's run", browserctl.KindChat, "", hilsend.PreparedBy{Role: "workflow wf1", Workflow: "wf1", System: true}},
+		{"a coder's run", browserctl.KindCoder, browserctl.KindCoder, hilsend.PreparedBy{AgentID: browserctl.KindCoder, Workflow: "wf1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := vault.ContextWithExecIDs(permissionsDB(t, tc.kind, browserctl.LevelAsk), "wf1", "ex1")
+			if tc.mark != "" {
+				ctx = workflow.WithTrigger(ctx, "trigger.manual", map[string]interface{}{workflow.AICallerKey: tc.mark})
+			}
+			f := browserctltest.New()
+			examplePage(f)
+			var pending *browserctl.SiteApprovalPendingError
+			if _, err := readRun(ctx, f); !errors.As(err, &pending) {
+				t.Fatalf("at level ask: %v", err)
+			}
+			var raw string
+			if err := vault.DBFromContext(ctx).QueryRow(`SELECT readonly_data FROM hil_pending WHERE id = ?`, pending.HILID).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var card struct {
+				RequestedBy hilsend.PreparedBy `json:"requested_by"`
+			}
+			if err := json.Unmarshal([]byte(raw), &card); err != nil {
+				t.Fatal(err)
+			}
+			if card.RequestedBy != tc.want {
+				t.Fatalf("requested_by = %+v, want %+v", card.RequestedBy, tc.want)
+			}
+		})
 	}
 }
