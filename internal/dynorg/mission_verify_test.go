@@ -50,6 +50,10 @@ func (r *missionRig) toReview(ids ...int64) {
 	for _, id := range ids {
 		id := id
 		eventually(r.t, "no worker on the task", func() bool { return r.c.taskWorker(id) == nil })
+		// A gate left open by an earlier round lets the worker hand the task back while the step is still running, and the
+		// step's last part then starts a verifier for that hand-back on its own (#1826): a test that verifies the task
+		// itself would find it taken. Held, the worker hands back only after the step, once released below.
+		r.ex.hold(id)
 	}
 	r.next(r.c)
 	r.ex.release(ids...)

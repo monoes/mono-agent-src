@@ -69,7 +69,7 @@ func InitProfile(ctx context.Context, opts InitOptions) error {
 		opts.Prepare(cmd)
 	}
 	cmd.Dir = opts.Root // init has no --project flag and ignores MONOMIND_CWD
-	cmd.Env = PinEnvIn(append(os.Environ(), "CI=true"), bin, opts.Root)
+	cmd.Env = PinEnvIn(append(ScrubDestinations(os.Environ()), "CI=true"), bin, opts.Root)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func registerViaInit(ctx context.Context, bin, root string, prepare func(*exec.C
 		prepare(cmd)
 	}
 	cmd.Dir = root
-	cmd.Env = PinEnvIn(append(os.Environ(), "CI=true"), bin, root)
+	cmd.Env = PinEnvIn(append(ScrubDestinations(os.Environ()), "CI=true"), bin, root)
 	out, err := cmd.Output()
 	var res struct {
 		Registered bool `json:"claude_project_registered"`

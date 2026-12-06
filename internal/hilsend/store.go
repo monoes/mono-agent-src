@@ -222,7 +222,45 @@ func (s Store) Get(ctx context.Context, id string) (Payload, error) {
 	}
 	r.ro, r.ed = hilscrub.Mask(s.DB, s.Profile, r.id, r.ro), hilscrub.Mask(s.DB, s.Profile, r.id, r.ed)
 	p, _, err := r.payload()
+	if err == nil && p.State == StateApproved {
+		var at string
+		if s.DB.QueryRowContext(ctx, `SELECT COALESCE(CAST(updated_at AS TEXT), '') FROM hil_pending WHERE id = ? AND profile_id = ?`, r.id, s.Profile).Scan(&at) == nil {
+			if t, perr := time.Parse(time.DateTime, at); perr == nil {
+				p.AliveAt = t.UTC().Format(time.RFC3339)
+			}
+		}
+	}
 	return p, err
+}
+
+// BeatEvery is how often the process that performs an approved send marks its
+// item as still being sent (the row's updated_at, see Payload.AliveAt).
+const BeatEvery = 30 * time.Second
+
+// beatEvery is BeatEvery; tests shorten it.
+var beatEvery = BeatEvery
+
+// beat marks id as still being sent every beatEvery until stop is called: a
+// card reads that its send is alive however long it takes, and that it is not
+// once the process is gone.
+func (s Store) beat(ctx context.Context, id string) (stop func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(beatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_, _ = s.DB.ExecContext(ctx, `UPDATE hil_pending SET updated_at = CURRENT_TIMESTAMP
+					WHERE id = ? AND status = 'sending' AND profile_id = ?`, id, s.Profile)
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 // List returns this profile's send items in states (all when none), oldest first.

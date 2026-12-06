@@ -298,6 +298,22 @@ func findSubmit(ctx context.Context, db *sql.DB, profile, id string) (SubmitItem
 // server's and the HTTP API's hil tools) leave no stamp, so their approval
 // cannot be used.
 func DecideSubmitItem(ctx context.Context, db *sql.DB, profile, id string, approve bool) (SubmitItem, error) {
+	return DecideSubmitItemIf(ctx, db, profile, id, approve, nil)
+}
+
+// RowGuard is what a person was shown of an item: its readonly_data and
+// editable_data. A decision that names one lands only while the row still
+// holds them, checked by the same UPDATE that checks the status (a chat
+// card's `hil reject --if-digest`).
+type RowGuard struct{ ReadOnly, Editable string }
+
+// ErrItemChanged: a guarded decision found the item still pending but no
+// longer as its guard says. Nothing was decided.
+var ErrItemChanged = errors.New("the item changed since it was shown")
+
+// DecideSubmitItemIf is DecideSubmitItem that, with g set, decides only while
+// the row is as g says; otherwise it returns ErrItemChanged.
+func DecideSubmitItemIf(ctx context.Context, db *sql.DB, profile, id string, approve bool, g *RowGuard) (SubmitItem, error) {
 	it, rec, err := findSubmit(ctx, db, profile, id)
 	if err != nil {
 		return it, err
@@ -310,9 +326,13 @@ func DecideSubmitItem(ctx context.Context, db *sql.DB, profile, id string, appro
 		to, rec.ApprovedBy = "approved", ApprovedByOperator
 	}
 	rec.DecidedAt = time.Now().UTC().Format(time.RFC3339)
-	if err := updateSubmit(ctx, db, profile, it.ID, "pending", to, rec); err != nil {
+	if err := updateSubmitIf(ctx, db, profile, it.ID, "pending", to, rec, g); err != nil {
 		if errors.Is(err, errRaced) {
-			return GetSubmitItem(ctx, db, profile, it.ID)
+			cur, gerr := GetSubmitItem(ctx, db, profile, it.ID)
+			if gerr == nil && g != nil && cur.Status == "pending" {
+				return cur, ErrItemChanged
+			}
+			return cur, gerr
 		}
 		return it, err
 	}
@@ -372,7 +392,19 @@ func FinishSubmitItem(ctx context.Context, db *sql.DB, profile, id string, runEr
 
 var errRaced = errors.New("the item changed meanwhile")
 
+// guarded adds g's check to an UPDATE of hil_pending whose WHERE ends the query.
+func guarded(query string, g *RowGuard, args ...any) (string, []any) {
+	if g == nil {
+		return query, args
+	}
+	return query + ` AND readonly_data = ? AND editable_data = ?`, append(args, g.ReadOnly, g.Editable)
+}
+
 func updateSubmit(ctx context.Context, db *sql.DB, profile, id, from, to string, rec submitRecord) error {
+	return updateSubmitIf(ctx, db, profile, id, from, to, rec, nil)
+}
+
+func updateSubmitIf(ctx context.Context, db *sql.DB, profile, id, from, to string, rec submitRecord, g *RowGuard) error {
 	if profile == "" {
 		return profiledir.ErrNoProfile
 	}
@@ -380,9 +412,9 @@ func updateSubmit(ctx context.Context, db *sql.DB, profile, id, from, to string,
 	if err != nil {
 		return err
 	}
-	res, err := db.ExecContext(ctx,
-		`UPDATE hil_pending SET status = ?, node_config = ?, updated_at = CURRENT_TIMESTAMP
-		 WHERE id = ? AND status = ? AND profile_id = ?`, to, string(raw), id, from, profile)
+	query, args := guarded(`UPDATE hil_pending SET status = ?, node_config = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE id = ? AND status = ? AND profile_id = ?`, g, to, string(raw), id, from, profile)
+	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

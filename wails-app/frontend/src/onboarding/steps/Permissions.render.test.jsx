@@ -63,7 +63,25 @@ describe('What agents may do in your browser', () => {
     expect(screen.getByText('When an agent needs your OK, it waits in Human-in-Loop until you approve or reject.')).toBeInTheDocument()
     expect(screen.getByText('You can set this per kind of agent later in Settings, under Browser permissions.')).toBeInTheDocument()
     expect(screen.queryByText('You have custom settings. Continue keeps them.')).not.toBeInTheDocument()
-    expect(props.setCanContinue).toHaveBeenLastCalledWith(true)
+    // Continue is set in an effect after the render that shows the choice, so it is waited for, not read at once
+    await waitFor(() => expect(props.setCanContinue).toHaveBeenLastCalledWith(true))
+  })
+
+  it('the choices are a radio group for the keyboard: arrows select, only the chosen one is tabbable', async () => {
+    show()
+    await waitFor(() => expect(option('Ask before anything is submitted')).toHaveAttribute('aria-checked', 'true'))
+    const tabbable = () => screen.getAllByRole('radio').filter(r => r.tabIndex === 0)
+    expect(tabbable()).toEqual([option('Ask before anything is submitted')])
+    const at = option('Ask before anything is submitted')
+    at.focus()
+    fireEvent.keyDown(at, { key: 'ArrowDown' })
+    const next = screen.getAllByRole('radio')[screen.getAllByRole('radio').indexOf(at) + 1] || screen.getAllByRole('radio')[0]
+    expect(next).toHaveFocus()
+    expect(next).toHaveAttribute('aria-checked', 'true')
+    expect(at).toHaveAttribute('aria-checked', 'false')
+    expect(tabbable()).toEqual([next])
+    fireEvent.keyDown(next, { key: 'Home' })
+    expect(screen.getAllByRole('radio')[0]).toHaveAttribute('aria-checked', 'true')
   })
 
   it('preselects the preset the current levels match', async () => {
@@ -93,7 +111,7 @@ describe('What agents may do in your browser', () => {
     for (const name of ['Ask before anything is submitted', 'Let agents work freely', 'Keep agents out of my browser']) {
       expect(option(name)).toHaveAttribute('aria-checked', 'false')
     }
-    expect(props.setCanContinue).toHaveBeenLastCalledWith(true)
+    await waitFor(() => expect(props.setCanContinue).toHaveBeenLastCalledWith(true)) // set in an effect after the render
     // a preset clicked by mistake can be taken back
     fireEvent.click(option('Keep agents out of my browser'))
     expect(screen.queryByText('You have custom settings. Continue keeps them.')).not.toBeInTheDocument()

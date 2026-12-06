@@ -21,6 +21,9 @@
 // run (and the late switch, which is one) the app is not mounted, as before.
 // After "Rerun onboarding" (restart clears completed) a relaunch mid-way shows
 // the onboarding first-run style; within the session the app stays underneath.
+// Closing it over the app while a step's own work still runs (stepWork.js:
+// browser pairing, monomind turning on, an agent install) is allowed; a short
+// line over the app then says the work goes on and where to see how it went.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import App from '../App.jsx'
@@ -29,11 +32,22 @@ import { useOnboarding } from './useOnboarding.js'
 import { OnboardingContext } from './onboardingContext.js'
 import { pendingProfileSetup, clearProfileSetup } from './profileSetup.js'
 import { markSetupStale } from '../pages/dashboard/setupSession.js'
+import { stepWorkRunning } from './stepWork.js'
 
 // Pages inside the app import it from ./onboardingContext.js (no cycle).
 export { OnboardingContext }
 
 export const LATE_SWITCH_MS = 10000
+// How long the "work goes on" line stays up unless dismissed.
+export const WORK_NOTICE_MS = 15000
+
+const noticeStyle = {
+  position: 'fixed', left: 16, bottom: 16, zIndex: 10000, maxWidth: 420,
+  display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 12px',
+  background: '#0d1a28', border: '1px solid rgba(0,180,216,0.3)', borderRadius: 8,
+  boxShadow: '0 8px 24px rgba(0,0,0,0.5)', fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)',
+}
+const dismissStyle = { background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 2 }
 
 export default function OnboardingGate({ banners = null }) {
   const { t } = useTranslation()
@@ -107,7 +121,17 @@ export default function OnboardingGate({ banners = null }) {
   }, [])
 
   // "Back to MonoAgent": closes the onboarding over the app, changing nothing.
-  const backToApp = useCallback(() => { setOpen(null) }, [])
+  // A step's own work still running goes on; the line over the app says so.
+  const [workNotice, setWorkNotice] = useState(false)
+  const backToApp = useCallback(() => {
+    setWorkNotice(stepWorkRunning())
+    setOpen(null)
+  }, [])
+  useEffect(() => {
+    if (!workNotice) return undefined
+    const timer = setTimeout(() => setWorkNotice(false), WORK_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [workNotice])
 
   // Closed: the dashboard's Finish setup card no longer has a standing answer
   // (it used to rely on the app remounting); from over the app, focus goes
@@ -140,6 +164,12 @@ export default function OnboardingGate({ banners = null }) {
       {(open === null || over) && (
         <div key="app" className="onb-app-host" style={{ display: 'contents' }} inert={over || undefined} aria-hidden={over || undefined} data-under-onboarding={over || undefined}>
           <App banners={banners} initialNav={nav} navRequest={navRequest} />
+        </div>
+      )}
+      {open === null && workNotice && (
+        <div role="status" style={noticeStyle}>
+          <span style={{ flex: 1 }}>{t('onboarding.shell.workGoesOn')}</span>
+          <button type="button" style={dismissStyle} onClick={() => setWorkNotice(false)} aria-label={t('onboarding.shell.dismissNotice')}>×</button>
         </div>
       )}
       {open && (

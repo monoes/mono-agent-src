@@ -210,12 +210,16 @@ func ResolveDraftDir(ref string) (string, error) {
 		dir = filepath.Join(root, ref)
 	}
 	// Containment is checked on the lexical path first, so a reference
-	// outside the drafts folder is refused before anything is looked up.
-	if !within(filepath.Clean(root), filepath.Clean(dir)) {
-		return "", ErrDraftNotFound
-	}
+	// outside the drafts folder is refused before it is looked up. The
+	// folder's real path counts too: a path this function returned (symlinks
+	// resolved) is passed back in by DraftProfile's callers, and where the
+	// home folder's path goes through a symlink it is not lexically under
+	// the unresolved one.
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
+		return "", ErrDraftNotFound
+	}
+	if !within(filepath.Clean(root), filepath.Clean(dir)) && !within(realRoot, filepath.Clean(dir)) {
 		return "", ErrDraftNotFound
 	}
 	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
