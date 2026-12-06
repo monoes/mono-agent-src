@@ -144,7 +144,9 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 		// The grant went between the check and the claim: nothing is sent.
 		return st.finishErr(ctx, p.ID, herr)
 	}
+	stopBeat := st.beat(ctx, p.ID)
 	result, runErr := run(ctx, Run{NodeType: rp.NodeType, Config: cfg, Input: input, ApprovalID: p.ID, Proof: proof, PreparedBy: p.PreparedBy})
+	stopBeat()
 	if len(read) > 0 {
 		// What the send echoes back (its result, its error) is stored on the
 		// card: the values it just carried stay out of it.

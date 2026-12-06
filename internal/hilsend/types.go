@@ -91,6 +91,10 @@ type Payload struct {
 	Result any `json:"result,omitempty"`
 	// ResolvedAt is when the operator approved or rejected it.
 	ResolvedAt string `json:"resolvedAt,omitempty"`
+	// AliveAt (Get, state approved only) is when the process performing the
+	// send last said it was still at it: it does so every BeatEvery, so an
+	// older time means that process is gone and the outcome is unknown.
+	AliveAt string `json:"aliveAt,omitempty"`
 	// Note is what the operator said when rejecting it. Free text: a reader
 	// shows it as data.
 	Note string `json:"note,omitempty"`

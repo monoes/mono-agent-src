@@ -13,6 +13,7 @@
 .onb-root .onb-ag-tile select.onb-input{width:100%}
 .onb-root .onb-tag.neutral{background:oklch(0.97 0.01 290 / .08);color:var(--onb-ink-2)}
 .onb-root .onb-ag-busy{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--onb-accent)}
+.onb-root .onb-ag-testing{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .onb-root .onb-ag-ok{margin:0;font-size:13px;color:var(--onb-ok);font-weight:600}
 .onb-root .onb-ag-empty{padding:18px;border-radius:16px;border:1px dashed var(--onb-line-2);margin-bottom:12px}
 .onb-root .onb-ag-empty b{display:block;font-size:16px;margin-bottom:4px}

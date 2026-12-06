@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RunHealthCheck, RunHealthFix } from '../../wailsjs/go/main/App'
 import { subscribeEvent } from '../../services/api.js'
+import { recordHealthReport } from '../../lib/health.js'
 import { callStep } from '../callStep.js'
 import './SystemCheck.css'
 
@@ -100,8 +101,10 @@ export default function SystemCheck({ mark, setCanContinue, setOnContinue }) {
     setNotice('')
     let raw
     let r
+    let startedAt
     for (;;) {
       raw = undefined
+      startedAt = Date.now()
       r = await callStep(async () => (raw = await RunHealthCheck(HEALTH_MODE)))
       if (!alive.current) return
       if (r.ok || r.loginRequired || !ALREADY.test(r.message)) break
@@ -109,6 +112,9 @@ export default function SystemCheck({ mark, setCanContinue, setOnContinue }) {
       if (!alive.current) return
     }
     if (r.ok) {
+      // The app-wide health store (status-bar dot, Settings › System health)
+      // keeps it too: it is the same doctor report its own checks read.
+      recordHealthReport(HEALTH_MODE, r.value, startedAt)
       const byId = {}
       for (const row of r.value?.results || []) byId[row.id] = row
       setResults(byId)

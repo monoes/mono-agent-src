@@ -12,6 +12,7 @@ import { SkipToggle, useAnswerItem } from '../answerSet/AnswerSet.jsx'
 import { useDraft } from '../answerSet/useDraft.js'
 import { Check, Choice, Field, isBinding } from './A2UIInputs.jsx'
 import { hostText } from './hostText.js'
+import { confirm } from '../ConfirmDialog.jsx'
 import './a2ui.css'
 
 export const MAX_NODES = 200
@@ -161,7 +162,11 @@ function ProgressBar({ value, max, label }) {
   )
 }
 
+// The host buttons that are asked about before they are sent, and what is asked.
+const CONFIRM = { 'mission.stop': 'a2ui.confirmMissionStop', 'mission.close': 'a2ui.confirmMissionClose' }
+
 function ActionButton({ id, comp, ctx, label }) {
+  const { t } = useTranslation()
   const env = () => envelopeOf(ctx.surfaceId, id, comp, ctx.model, ctx.rev)
   const ev = comp.action && comp.action.event
   const variant = ['primary', 'borderless', 'danger'].includes(comp.variant) ? comp.variant : 'default'
@@ -170,11 +175,15 @@ function ActionButton({ id, comp, ctx, label }) {
   // aria-disabled, not disabled: the button keeps keyboard focus while it waits.
   const unanswered = ctx.asks && !ctx.resolved && !allFilled(comp, ctx.model)
   const off = ctx.locked || !ev || unanswered
-  const click = () => {
+  const click = async () => {
     const envelope = env()
     if (!envelope) return
-    if (ctx.grouped) ctx.choose(id)
-    else ctx.press(envelope)
+    if (ctx.grouped) return ctx.choose(id)
+    // A host card's Stop and Close end a mission: asked first. An agent's card
+    // naming the same action decides nothing, so it is not asked about.
+    const ask = ctx.system && Object.hasOwn(CONFIRM, ev.name) && CONFIRM[ev.name]
+    if (ask && !(await confirm(t(ask), { defaultCancel: true }))) return
+    ctx.press(envelope)
   }
   return <button type="button" className={`a2ui-btn a2ui-btn-${variant}`} aria-disabled={off || undefined} aria-pressed={ctx.grouped ? ctx.chosen === id : undefined} aria-describedby={ctx.locked || unanswered ? ctx.reasonId : undefined} onClick={off ? undefined : click}>{label}</button>
 }

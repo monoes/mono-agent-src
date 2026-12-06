@@ -14,6 +14,7 @@ import (
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/hilsend"
 	"github.com/monoes/mono-agent/internal/profiledir"
 )
 
@@ -37,24 +38,31 @@ func (d Deps) decideIfBrowserSubmit(cmd *cobra.Command, id string, approve bool)
 		return false, nil
 	}
 	var itemID, status string
+	var guard *browserctl.RowGuard
 	if ifDigest(cmd) != "" && twoStepItem(nc) {
 		if approve {
 			return true, d.InvalidInput("HIL item %q cannot be approved from a chat card: approve it in Communications", id)
 		}
-		// A rejection is checked before it is made: these items are written once, when asked.
-		if _, _, err := d.checkDigest(cmd, db.DB, id); err != nil {
+		// The rejection lands only while the row is what the check read: the
+		// one UPDATE that decides checks it.
+		ro, ed, err := d.checkDigest(cmd, db.DB, id)
+		if err != nil {
 			return true, err
 		}
+		if betweenCheckAndDecide != nil {
+			betweenCheckAndDecide()
+		}
+		guard = &browserctl.RowGuard{ReadOnly: ro, Editable: ed}
 	}
 	if claim, ok := extension.IsPairCard(nc); ok {
-		return d.decidePairCard(cmd, db.DB, id, claim, approve)
+		return d.decidePairCard(cmd, db.DB, id, claim, approve, guard)
 	}
 	switch {
 	case browserctl.IsSubmitItem(nc):
 		if err := clicore.RequireOperator(d.RequireOperator, "approve or reject a browser form submit"); err != nil {
 			return true, err
 		}
-		it, err := browserctl.DecideSubmitItem(cmd.Context(), db.DB, d.ProfileID(), id, approve)
+		it, err := browserctl.DecideSubmitItemIf(cmd.Context(), db.DB, d.ProfileID(), id, approve, guard)
 		if err != nil {
 			return true, d.decisionError(id, err)
 		}
@@ -64,7 +72,7 @@ func (d Deps) decideIfBrowserSubmit(cmd *cobra.Command, id string, approve bool)
 		if err := clicore.RequireOperator(d.RequireOperator, "let an agent use a site"); err != nil {
 			return true, err
 		}
-		it, err := browserctl.DecideSiteItem(cmd.Context(), db.DB, d.ProfileID(), id, approve)
+		it, err := browserctl.DecideSiteItemIf(cmd.Context(), db.DB, d.ProfileID(), id, approve, guard)
 		if err != nil {
 			return true, d.decisionError(id, err)
 		}
@@ -84,9 +92,17 @@ func (d Deps) decideIfBrowserSubmit(cmd *cobra.Command, id string, approve bool)
 	return true, nil
 }
 
+// betweenCheckAndDecide lets a test change the row after a card's rejection
+// was checked against its digest.
+var betweenCheckAndDecide func()
+
 // decisionError reports an item already decided as not found, as `hil
-// approve` does for any item, and a site a block covers as invalid input.
+// approve` does for any item, a site a block covers as invalid input, and an
+// item that changed under a guarded decision as the digest check does.
 func (d Deps) decisionError(id string, err error) error {
+	if errors.Is(err, browserctl.ErrItemChanged) {
+		return d.InvalidInput("HIL item %q: %v", id, hilsend.ErrChanged)
+	}
 	var se *browserctl.SubmitStateError
 	if errors.As(err, &se) {
 		return d.NotFound("HIL item %q not found or already resolved", id)
@@ -168,10 +184,26 @@ func pairCardProfiles(ctx context.Context, db *sql.DB, field *string) (ids []str
 // for extension.autoPair=ask). It is the owner's: an agent is refused. Only
 // this path and `extension approve` ever approve a claim, so an approval made
 // on the row by any other route (the MCP hil tools, the HTTP API) changes
-// nothing about the claim.
-func (d Deps) decidePairCard(cmd *cobra.Command, db *sql.DB, cardID, claim string, approve bool) (bool, error) {
+// nothing about the claim. With guard (a card's rejection) the card's row is
+// rejected first, only while it is as the card showed, and the claim is denied
+// only then.
+func (d Deps) decidePairCard(cmd *cobra.Command, db *sql.DB, cardID, claim string, approve bool, guard *browserctl.RowGuard) (bool, error) {
 	if err := clicore.RequireOperator(d.RequireOperator, "approve or deny a browser's request to pair"); err != nil {
 		return true, err
+	}
+	if guard != nil {
+		res, err := db.ExecContext(cmd.Context(), `UPDATE hil_pending SET status = 'rejected', updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND profile_id = ? AND status = 'pending' AND readonly_data = ? AND editable_data = ?`,
+			cardID, d.ProfileID(), guard.ReadOnly, guard.Editable)
+		if err != nil {
+			return true, fmt.Errorf("deciding HIL item: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, _, err := d.checkDigest(cmd, db, cardID); err != nil {
+				return true, err
+			}
+			return true, d.NotFound("HIL item %q not found or already resolved", cardID)
+		}
 	}
 	code := ""
 	var allowed []string
@@ -195,6 +227,9 @@ func (d Deps) decidePairCard(cmd *cobra.Command, db *sql.DB, cardID, claim strin
 	}
 	if err != nil {
 		// Gone, expired or already decided: the card has nothing left to decide.
+		if guard != nil {
+			_, _ = db.ExecContext(cmd.Context(), `UPDATE hil_pending SET status = 'expired' WHERE id = ? AND status = 'rejected'`, cardID)
+		}
 		_ = extension.SettlePairCards(cmd.Context(), db, claim, "expired")
 		return true, d.NotFound("HIL item %q not found or already resolved", cardID)
 	}

@@ -4,7 +4,7 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, screen, cleanup, act, fireEvent, within } from '@testing-library/react'
+import { render, screen, cleanup, act, fireEvent, within, waitFor } from '@testing-library/react'
 import i18n from '../../i18n.js'
 
 const go = vi.hoisted(() => ({ RunHealthCheck: vi.fn(), RunHealthFix: vi.fn() }))
@@ -19,6 +19,7 @@ vi.mock('../../services/api.js', () => ({
 }))
 
 import SystemCheck, { HEALTH_MODE, RETRY_MS, FIX_JOIN_MS } from './SystemCheck.jsx'
+import { getHealth, summarize } from '../../lib/health.js'
 
 const fix = (id, safety = 'confirm') => ({ id, label: `label of ${id}`, safety })
 const row = (id, status, extra = {}) => ({ id, group: id.split('.')[0], title: id, status, summary: `${id} ${status}`, ...extra })
@@ -55,6 +56,14 @@ beforeEach(async () => {
 afterEach(cleanup)
 
 describe('SystemCheck', () => {
+  it('gives its report to the app-wide health store (status-bar dot, Settings › System health)', async () => {
+    go.RunHealthCheck.mockResolvedValueOnce(FAILING)
+    render(<SystemCheck {...props} />)
+    await waitFor(() => expect(getHealth().report?.results?.find(r => r.id === 'monomind.binary')?.status).toBe('fail'))
+    expect(getHealth().mode).toBe('background')
+    expect(summarize(getHealth().report).fails).toBe(1)
+  })
+
   it('shows a Fix button only on failing rows and enables Continue when all four pass', async () => {
     go.RunHealthCheck.mockResolvedValueOnce(FAILING).mockResolvedValueOnce(PASSING)
     go.RunHealthFix.mockResolvedValue('{"ok":true}')
