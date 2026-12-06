@@ -11,6 +11,7 @@ import { fieldMeaning, getPointer, isAskCard, setPointer } from '../../lib/a2uiM
 import { SkipToggle, useAnswerItem } from '../answerSet/AnswerSet.jsx'
 import { useDraft } from '../answerSet/useDraft.js'
 import { Check, Choice, Field, isBinding } from './A2UIInputs.jsx'
+import { hostText } from './hostText.js'
 import { confirm } from '../ConfirmDialog.jsx'
 import './a2ui.css'
 
@@ -117,13 +118,15 @@ function Node({ node, ctx, question }) {
   if (!comp || typeof comp !== 'object') return null
   const val = v => (isBinding(v) ? getPointer(ctx.model, v['@path']) : v)
   const str = v => { const x = val(v); return x == null || typeof x === 'object' ? '' : String(x).slice(0, MAX_TEXT) }
+  // A host card's own words in the reader's language (hostText.js); bound data as written.
+  const lit = v => (isBinding(v) ? str(v) : hostText(str(v), ctx.system, !ctx.asks, t))
   const all = () => kids.map((k, i) => <Node key={k.id} node={k} ctx={ctx} question={textOf(ctx.components[kids[i - 1]?.id], ctx.model)} />)
   const one = () => (kids[0] ? <Node node={kids[0]} ctx={ctx} /> : null)
   const flex = dir => (
     <div className={`a2ui-${dir}`} style={{ justifyContent: JUSTIFY[comp.justify], alignItems: ALIGN[comp.align] }}>{all()}</div>
   )
   switch (comp.component) {
-    case 'Text': return <p className={`a2ui-text a2ui-text-${comp.variant === 'caption' ? 'caption' : 'body'}`}>{str(comp.text)}</p>
+    case 'Text': return <p className={`a2ui-text a2ui-text-${comp.variant === 'caption' ? 'caption' : 'body'}`}>{lit(comp.text)}</p>
     case 'Row': return flex('row')
     case 'Column': return flex('column')
     case 'Card': return <div className="a2ui-card">{one()}</div>
@@ -134,14 +137,14 @@ function Node({ node, ctx, question }) {
       return (
         <span className={`a2ui-badge a2ui-badge-${tone}`}>
           {tone !== 'neutral' && <><span aria-hidden="true" className="a2ui-mark">{TONE_MARK[tone]}</span><span className="a2ui-sr">{t(`a2ui.tone.${tone}`)}: </span></>}
-          <span>{str(comp.text)}</span>
+          <span>{lit(comp.text)}</span>
         </span>
       )
     }
-    case 'Progress': return <ProgressBar value={Number(val(comp.value))} max={comp.max === undefined ? 100 : Number(val(comp.max))} label={str(comp.label)} />
+    case 'Progress': return <ProgressBar value={Number(val(comp.value))} max={comp.max === undefined ? 100 : Number(val(comp.max))} label={lit(comp.label)} />
     case 'Button': return <ActionButton id={id} comp={comp} ctx={ctx} label={one()} />
-    case 'TextField': return <Field comp={comp} ctx={ctx} str={str} />
-    case 'CheckBox': return <Check comp={comp} ctx={ctx} str={str} />
+    case 'TextField': return <Field comp={comp} ctx={ctx} str={lit} />
+    case 'CheckBox': return <Check comp={comp} ctx={ctx} str={lit} />
     case 'ChoicePicker': return <Choice comp={comp} ctx={ctx} str={str} question={question} />
     default: return <Placeholder>{t('a2ui.unsupported')}</Placeholder>
   }
