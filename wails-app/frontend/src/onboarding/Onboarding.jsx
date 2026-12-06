@@ -11,10 +11,14 @@
 // every key event from reaching the app's document and window listeners,
 // keeps focus off the page body, offers "Back to MonoAgent" (onBack, also on
 // Escape when nothing is busy) and gives focus back to the app when it closes.
+// Everything else on the page body is inert meanwhile, the app's overlays
+// rendered there too (inertOutside), and the app's own capture-phase key
+// listeners stand aside (lib/underOnboarding.js), so Escape is setup's only.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import Scene from './Scene.jsx'
+import { inertOutside } from './inertOutside.js'
 import Rail from './Rail.jsx'
 import { stepsFor, statusesOf, stepTitle, railLabel } from './steps.js'
 import Placeholder from './steps/Placeholder.jsx'
@@ -195,7 +199,8 @@ export default function Onboarding({ state, startStep, mode = 'full', onFinish, 
     if (!host) return undefined
     host.className = 'onb-portal'
     document.body.appendChild(host)
-    return () => host.remove()
+    const undo = inertOutside(host)
+    return () => { undo(); host.remove() }
   }, [host])
   useEffect(() => {
     const onKey = (e) => {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { X, FolderOpen } from 'lucide-react'
 import { api } from '../../services/api.js'
 import { ChatMarkdown } from './ChatMarkdown.jsx'
+import { underOnboarding } from '../../lib/underOnboarding.js'
 
 // A readable, rendered look at a markdown/text file a chat message names: a
 // dialog over the app, not a navigation. The text comes from the Go side
@@ -28,6 +29,7 @@ export function ChatFilePreview({ conversationId, token, label, onReveal, onClos
   useEffect(() => {
     closeRef.current?.focus()
     const onKey = (e) => {
+      if (underOnboarding()) return // setup is open over the app: its keys are setup's
       if (e.key === 'Escape') { e.stopPropagation(); onClose(); return }
       if (e.key !== 'Tab' || !dialogRef.current) return
       // keep Tab inside the dialog

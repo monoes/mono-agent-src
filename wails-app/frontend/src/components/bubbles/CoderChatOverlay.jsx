@@ -34,6 +34,7 @@ import { OrgStage } from '../stage/OrgStage.jsx'
 import { StageDrawer } from '../stage/StageDrawer.jsx'
 import './bubbles.css'
 import { isModalOpenAbove } from './modalAbove.js'
+import { underOnboarding } from '../../lib/underOnboarding.js'
 import i18nOr from '../../lib/i18nOr.js'
 
 const mono = 'var(--font-mono)'
@@ -245,7 +246,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
   // dialog handles its own Esc.
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key !== 'Escape' || isModalOpen()) return
+      if (e.key !== 'Escape' || isModalOpen() || underOnboarding()) return
       // The title box handles its own Escape (it puts the old name back); the chat stays open.
       if (e.target?.closest?.('[data-title-editor]')) return
       // The History drawer handles its own Escape when focus is inside it, so
