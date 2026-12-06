@@ -90,7 +90,8 @@ func main() {
 // open the registry again. The flag is read before the verdict is asked, so a kept answer always comes from
 // the registered gate. The first ask runs inside the first log write, so while it runs other writers wait
 // on the logger's lock (worst case: the registry's own waits, once per process); the "being asked" state
-// only keeps a nested line of the ask itself from asking again, it is not deadlock protection.
+// only keeps a nested line of the ask itself from asking again, it is not deadlock protection. A verdict
+// that panics hides the line and every later one (logVerdictHides).
 func agentLogFilter() func(string) string {
 	redact := workflow.NewReplyRedactor(context.Background(), nil).String
 	var state atomic.Int32 // 0 not asked, 1 hide, 2 show, 3 being asked
@@ -105,12 +106,12 @@ func agentLogFilter() func(string) string {
 			return redact(line)
 		}
 		registered := gateRegistered.Load()
-		hide := opgate.Refusal() != ""
+		hide, failed := logVerdictHides()
 		next := int32(2)
 		if hide {
 			next = 1
 		}
-		if !registered {
+		if !registered && !failed {
 			next = 0 // the marker alone has answered: ask again once the gate is registered
 		}
 		state.Store(next)
@@ -119,6 +120,17 @@ func agentLogFilter() func(string) string {
 		}
 		return line
 	}
+}
+
+// logVerdictHides asks the turn-aware verdict for the log filter. A verdict that panics fails closed: the line
+// is hidden (failed), and the filter keeps hiding rather than asking again inside every later log write.
+func logVerdictHides() (hide, failed bool) {
+	defer func() {
+		if recover() != nil {
+			hide, failed = true, true
+		}
+	}()
+	return opgate.Refusal() != "", false
 }
 
 // exitCredFrame is the exit code of a turn whose credential frame was missing or malformed (EX_SOFTWARE).
