@@ -123,6 +123,8 @@ type Session struct {
 	pinOrigin string
 	// missedFirstLoad: see MissedFirstLoad.
 	missedFirstLoad bool
+	// opened: the tabs OpenTab created, the only ones CloseOpenedTab closes.
+	opened map[int]bool
 }
 
 // Open finds the bridge and the browser, and unless o.NoTab the tab, which

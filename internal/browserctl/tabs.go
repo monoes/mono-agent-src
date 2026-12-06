@@ -89,6 +89,11 @@ func (s *Session) OpenTab(url, group string, opts ...OpenOption) (int, error) {
 		}
 		return 0, err
 	}
+	// From here on a failure still returns the tab, for its caller to close.
+	if s.opened == nil {
+		s.opened = map[int]bool{}
+	}
+	s.opened[created.TabID] = true
 	if group == "" && s.policy.Agent {
 		group = GroupTitle()
 	}

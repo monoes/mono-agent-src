@@ -44,4 +44,29 @@ func TestCloseOpenedTab(t *testing.T) {
 	if s.TabID() != 0 {
 		t.Errorf("the session still names tab %d", s.TabID())
 	}
+	if err := s.CloseOpenedTab(id); err == nil {
+		t.Errorf("closed tab %d a second time", id)
+	}
+}
+
+// A tab the session acts on but did not open with OpenTab (the user's, picked
+// with Tab) is not closed, although it is the session's tab.
+func TestCloseOpenedTabRefusesATabItDidNotOpen(t *testing.T) {
+	clearMarkers(t)
+	f := browserctltest.New()
+	user := f.AddTab("https://user.example/", "", true)
+	perms := browserctl.DefaultPermissions()
+	s, err := browserctl.Open(browserctl.Options{Tab: user, Permissions: &perms, Caller: &browserctl.Caller{Kind: browserctl.KindChat}, Sender: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TabID() != user {
+		t.Fatalf("the session acts on tab %d, want %d", s.TabID(), user)
+	}
+	if err := s.CloseOpenedTab(user); err == nil {
+		t.Fatalf("closed the user's tab, which the session did not open")
+	}
+	if _, open := f.Tab(user); !open {
+		t.Fatalf("the user's tab was closed")
+	}
 }
