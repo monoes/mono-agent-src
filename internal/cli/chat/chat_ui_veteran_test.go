@@ -20,7 +20,7 @@ func TestAPressAnswersAReEngagedWorkerThatChangedItsCard(t *testing.T) {
 	} {
 		r := newSysRig(t)
 		r.surface(t, "agent", "w1", "submit_form") // made in turn tb
-		openQuestion(t, r, "w1", "q1")              // the running turn, "live"
+		openQuestion(t, r, "w1", "q1")             // the running turn, "live"
 		p := chatevents.UISurfacePayload{SurfaceID: "s1", Provenance: "agent", AgentID: "w1", AuthorTurn: c.authorTurn,
 			Message: json.RawMessage(`{"version":"1.0","updateDataModel":{"surfaceId":"s1","path":"/n","value":1}}`)}
 		if _, err := r.store.AppendEvent("default", r.conv.ID, "live", chatevents.EventUISurface, p); err != nil {

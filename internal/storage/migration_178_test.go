@@ -6,7 +6,7 @@ import (
 )
 
 // Migration 178 records the turn a kept dynamic-org worker first ran in. It is
-// additive: a worker stored before it keeps its row with no turn ('', which
+// additive: a worker stored before it keeps its row with no turn (empty, which
 // keeps the old card rule), and a second run changes nothing.
 func TestMigration178KeepsStoredWorkersWithNoFirstTurn(t *testing.T) {
 	db, err := NewDatabase(filepath.Join(t.TempDir(), "monoagent.db"))

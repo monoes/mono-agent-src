@@ -186,8 +186,8 @@ type worker struct {
 	veteran  bool
 	cwd      string
 	since    string // the turn it first ran in, kept with a veteran ("" = this turn)
-	notReady bool // a veteran whose model is no longer ready
-	treeDone bool // a veteran's worktree was tried (veteranWorktree)
+	notReady bool   // a veteran whose model is no longer ready
+	treeDone bool   // a veteran's worktree was tried (veteranWorktree)
 	// unconfined: a research worker whose read-only sandbox could not be
 	// applied at run time; it runs holding the write lease instead.
 	unconfined bool
