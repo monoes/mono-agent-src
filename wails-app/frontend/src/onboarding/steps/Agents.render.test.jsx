@@ -277,7 +277,7 @@ describe('Agents step', () => {
     expect(await tested()).toBeEnabled()
     expect(within(tile('claude')).queryByRole('alert')).toBeNull()
     expect(within(tile('claude')).getByRole('status')).toHaveTextContent('The test was stopped.')
-    expect(lastCanContinue()).toBe(false)
+    await waitFor(() => expect(lastCanContinue()).toBe(false))
   })
 
   it('a test refused at once shows its error and re-enables the button', async () => {
