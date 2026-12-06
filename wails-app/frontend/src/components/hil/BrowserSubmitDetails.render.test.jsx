@@ -148,6 +148,8 @@ it('requesterParts names the role, org, agent and chat that are known, an agent\
 
 it("requesterText shows MonoAgent's own label as it is and anything else as the agent's claim", () => {
   expect(requesterText({ agentId: 'unapproved-workflow', system: true })).toBe('agent unapproved-workflow')
+  // MonoAgent's own role (browser.read: the run's workflow) reads as it is, not as "role …".
+  expect(requesterText({ role: 'workflow wf1', workflow: 'wf1', system: true })).toBe('workflow wf1')
   expect(requesterText({ role: 'qa', org: 'growth' })).toBe('an agent (claims: role "qa" · org "growth")')
   expect(requesterText({})).toBe('an agent (it did not say which)')
   expect(requesterText(undefined)).toBe('an agent (it did not say which)')

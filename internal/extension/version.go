@@ -50,6 +50,10 @@ func parseVersion(v string) (parts [3]int, ok bool) {
 // send none) counts as outdated.
 func ExtensionOutdated(version string) bool { return olderThan(version, MinExtension) }
 
+// VersionOlder reports whether version is older than than; an unreadable
+// version is older.
+func VersionOlder(version, than string) bool { return olderThan(version, than) }
+
 // olderThan reports whether version is older than floor; an unreadable version is older.
 func olderThan(version, floor string) bool {
 	got, ok := parseVersion(version)

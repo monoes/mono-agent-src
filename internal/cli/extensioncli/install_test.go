@@ -180,6 +180,70 @@ func TestExtensionInfoReportsMissingStaleAndCurrent(t *testing.T) {
 	}
 }
 
+// An older copy that this CLI's own install unpacked and nobody changed since
+// is updatable: the app replaces it by itself. A changed copy, a --zip one, a
+// copy with no install record (unpacked before the record existed), a newer
+// one and the current one are not.
+func TestExtensionInfoUpdatableOnlyForAnUnchangedOlderBundledCopy(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	dir := filepath.Join(home, ".monoagent", "extension")
+	v := func(version string) fs.FS {
+		return fstest.MapFS{"manifest.json": {Data: []byte(`{"version":"` + version + `"}`)}, "background.js": {Data: []byte("bg " + version)}}
+	}
+	install := func(version string) {
+		t.Helper()
+		setBundledExtension(t, v(version))
+		if out, err := runExtensionInstall(t); err != nil {
+			t.Fatalf("install %s: %v\n%s", version, err, out)
+		}
+	}
+
+	install("1.0.0")
+	setBundledExtension(t, v("2.0.0"))
+	if i := readExtensionInfo(dir); !i.Updatable || i.Current {
+		t.Errorf("an unchanged older copy it unpacked: %+v", i)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "background.js"), []byte("my edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if i := readExtensionInfo(dir); i.Updatable {
+		t.Errorf("a copy changed since it was unpacked: %+v", i)
+	}
+
+	install("1.0.0")
+	zip := filepath.Join(t.TempDir(), "ext.zip")
+	if err := os.WriteFile(zip, fixtureExtensionZip(t, map[string]string{"chrome-extension/manifest.json": `{"version":"1.0.0"}`}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runExtensionInstall(t, "--zip", zip); err != nil {
+		t.Fatalf("install --zip: %v\n%s", err, out)
+	}
+	setBundledExtension(t, v("2.0.0"))
+	if i := readExtensionInfo(dir); i.Updatable {
+		t.Errorf("a --zip copy: %+v", i)
+	}
+
+	if err := installExtensionFS(v("1.0.0"), dir); err != nil { // no record, as before it existed
+		t.Fatal(err)
+	}
+	if i := readExtensionInfo(dir); i.Updatable {
+		t.Errorf("a copy with no install record: %+v", i)
+	}
+
+	install("3.0.0")
+	setBundledExtension(t, v("2.0.0"))
+	if i := readExtensionInfo(dir); i.Updatable {
+		t.Errorf("a newer copy: %+v", i)
+	}
+
+	install("2.0.0")
+	if i := readExtensionInfo(dir); i.Updatable || !i.Current {
+		t.Errorf("the current copy: %+v", i)
+	}
+}
+
 func setBundledExtension(t *testing.T, f fs.FS) {
 	t.Helper()
 	old := bundledExtension

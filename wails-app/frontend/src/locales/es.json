@@ -6866,6 +6866,7 @@
         "copyFolder": "Copiar la carpeta",
         "copyFailed": "No se pudo copiar. Selecciona el texto y cópialo tú.",
         "reinstallWhy": "La extensión ya está en esta carpeta.",
+        "updated": "La extensión de esta carpeta se actualizó de {{from}} a {{to}}, la versión que trae esta app. Si tu navegador ya la tiene, haz clic en Recargar en ella en la página de extensiones.",
         "reinstall": "Reinstalar",
         "otherCopy": "Esta carpeta tiene una copia de la extensión distinta de la que trae esta app: una versión anterior o una que instalaste tú. Reinstalar la reemplaza; después haz clic en Recargar en la extensión, en la página de extensiones de tu navegador."
       },
