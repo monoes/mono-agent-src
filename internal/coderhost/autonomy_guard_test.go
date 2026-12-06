@@ -27,7 +27,7 @@ var approvalWriters = []string{
 	"Confirm", "ConsumeConfirm", "PeekConfirm", "Revoke", "MissionConfirm", "confirmKey",
 	"StashMissionToken", "TakeMissionToken", "WantsMission", "wantsMissionMark", "confirmPrefix", "sweepConfirms", "dropConfirm",
 	// plan and task-session approval, human-in-the-loop send gates (other packages)
-	"Approve", "ApproveSession", "ApprovedBy", "DecideSubmitItem", "DecideSiteItem", "HoldUpload", "HoldFill", "Hold",
+	"Approve", "ApproveSession", "ApprovedBy", "DecideSubmitItem", "DecideSiteItem", "DecideSubmitItemIf", "DecideSiteItemIf", "HoldUpload", "HoldFill", "Hold",
 	"Confirmed", "MissionConfig", "MissionAccess",
 	// operator-only settings, access and budget raises, tree shape
 	"SaveSettings", "UpdateSettings", "SetUnattended", "SetBudget", "carveBudget", "SetRole", "Spawn", "SetChild", "OperatorOnly", "capAccess", "childAccess",

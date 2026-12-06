@@ -232,6 +232,13 @@ func findSite(ctx context.Context, db *sql.DB, profile, id string) (SiteItem, si
 // (*SiteBlockedDecisionError): the item stays pending, for the user to
 // reject or to approve once the block is gone. Rejecting adds nothing.
 func DecideSiteItem(ctx context.Context, db *sql.DB, profile, id string, approve bool) (SiteItem, error) {
+	return DecideSiteItemIf(ctx, db, profile, id, approve, nil)
+}
+
+// DecideSiteItemIf is DecideSiteItem that, with g set, marks the item only
+// while its row is as g says; otherwise it returns ErrItemChanged and the item
+// stays pending. An approval still adds its allow rule first.
+func DecideSiteItemIf(ctx context.Context, db *sql.DB, profile, id string, approve bool, g *RowGuard) (SiteItem, error) {
 	it, rec, err := findSite(ctx, db, profile, id)
 	if err != nil {
 		return it, err
@@ -256,12 +263,16 @@ func DecideSiteItem(ctx context.Context, db *sql.DB, profile, id string, approve
 	// approving again marks the item.
 	rec.DecidedAt = time.Now().UTC().Format(time.RFC3339)
 	raw, _ := json.Marshal(rec)
-	res, err := db.ExecContext(ctx, `UPDATE hil_pending SET status = ?, node_config = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND status = 'pending' AND profile_id = ?`, to, string(raw), id, profile)
+	query, args := guarded(`UPDATE hil_pending SET status = ?, node_config = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND status = 'pending' AND profile_id = ?`, g, to, string(raw), id, profile)
+	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return it, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if cur, gerr := GetSiteItem(ctx, db, profile, id); g != nil && gerr == nil && cur.Status == "pending" {
+			return it, ErrItemChanged
+		}
 		return it, &SubmitStateError{ID: id, Status: "decided", Profile: profile}
 	}
 	it.Status = to
