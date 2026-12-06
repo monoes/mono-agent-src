@@ -5,7 +5,7 @@
 import React, { useContext, useEffect, useState } from 'react'
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react'
 
 const go = vi.hoisted(() => ({
   IsReady: vi.fn(() => Promise.resolve(true)),
@@ -495,8 +495,11 @@ describe('the onboarding over the running app', () => {
     document.addEventListener = function (type, ...r) { count(added, 'd:' + type); return da.call(this, type, ...r) }
     document.removeEventListener = function (type, ...r) { count(removed, 'd:' + type); return dr.call(this, type, ...r) }
     try {
+      const mounts = appLife.mounts
       render(<OnboardingGate banners={null} />)
       await screen.findByText('reopen at current')
+      // the app adds its own listener in an effect after that render: counted before the cycles, not in them
+      await waitFor(() => expect(appLife.mounts).toBe(mounts + 1))
       added.clear(); removed.clear()
       for (let i = 0; i < 3; i++) {
         await reopen()

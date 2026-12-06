@@ -202,7 +202,9 @@ export default function Onboarding({ state, startStep, mode = 'full', onFinish, 
     const undo = inertOutside(host)
     return () => { undo(); host.remove() }
   }, [host])
-  useEffect(() => {
+  // A layout effect, like the host's above: the keys are the onboarding's from the commit that shows it, before
+  // anything can be pressed, not from a later moment after paint.
+  useLayoutEffect(() => {
     const onKey = (e) => {
       if (over && e.key === 'Escape' && backRef.current && !busyRef.current && !e.defaultPrevented && !e.isComposing &&
         !document.querySelector('.onb-portal [role="dialog"]')) {
