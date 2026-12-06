@@ -37,6 +37,14 @@ func (s *AIStore) ListCardTurns(conversationID, profileID, cursor string, limit 
 	return s.listTurns(conversationID, profileID, cursor, limit, cardTurnSQL)
 }
 
+// UIEventsQuery reads a conversation's card events in journal order. The two
+// types are literals: only then can SQLite use the partial index
+// idx_ai_chat_events_ui (migration 177), which holds those events alone in
+// rowid order, instead of reading every event of the conversation.
+const UIEventsQuery = `SELECT profile_id, conversation_id, turn_id, seq, created_at, version, type, payload
+		FROM ai_chat_events WHERE profile_id = ? AND conversation_id = ? AND type IN ('` +
+	string(chatevents.EventUISurface) + `', '` + string(chatevents.EventUIAction) + `') ORDER BY rowid ASC`
+
 // UIEvents returns every ui.surface and ui.action event of a conversation,
 // oldest first across its turns, for rebuilding the live surfaces
 // (dynorg.RebuildRegistry).
@@ -44,9 +52,7 @@ func (s *AIStore) UIEvents(profileID, conversationID string) ([]chatevents.Event
 	if profileID == "" {
 		return nil, ErrProfileRequired
 	}
-	rows, err := s.db.Query(`SELECT profile_id, conversation_id, turn_id, seq, created_at, version, type, payload
-		FROM ai_chat_events WHERE profile_id = ? AND conversation_id = ? AND type IN (?, ?) ORDER BY rowid ASC`,
-		profileID, conversationID, string(chatevents.EventUISurface), string(chatevents.EventUIAction))
+	rows, err := s.db.Query(UIEventsQuery, profileID, conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("ui events: %w", err)
 	}
