@@ -5,7 +5,7 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react'
 import i18n from '../../i18n.js'
 
 const { go, events } = vi.hoisted(() => ({
@@ -70,7 +70,8 @@ describe('Monomind step', () => {
     render(<Monomind {...props} />)
     expect(await screen.findByText('monomind is on for Work.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Turn on for/ })).not.toBeInTheDocument()
-    expect(lastCanContinue()).toBe(true)
+    // Continue follows in an effect after the render that shows the state, so it is waited for, not read at once
+    await waitFor(() => expect(lastCanContinue()).toBe(true))
     expect(go.InitializeMonomindProfile).not.toHaveBeenCalled()
   })
 
