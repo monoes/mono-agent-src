@@ -9,6 +9,7 @@ import { statusesOf } from '../steps.js'
 import { Problem } from './StepProblem.jsx'
 import { InstallSteps, ProfileDiagram } from './BrowserGuide.jsx'
 import OptionGroup from '../OptionGroup.jsx'
+import { trackStepWork } from '../stepWork.js'
 import './Browser.css'
 
 // Step "Connect your browser", in five sub-steps: pick a Chromium browser
@@ -259,7 +260,7 @@ export function PairStep({ onNext }) {
     setLines([])
     setStartErr(null)
     const r = await callStep(async () => {
-      const res = await runFix(fix, (line) => { if (live.current) setLines((l) => [...l, line]) })
+      const res = await trackStepWork(runFix(fix, (line) => { if (live.current) setLines((l) => [...l, line]) }))
       if (!res.ok) throw new Error(res.message)
     })
     if (!live.current) return
@@ -271,7 +272,7 @@ export function PairStep({ onNext }) {
   const pair = async () => {
     setPairing(true)
     setPairRes(null)
-    const r = await callStep(async () => ({ pair: parsePairResult(await PairExtension()) }))
+    const r = await callStep(async () => ({ pair: parsePairResult(await trackStepWork(PairExtension())) }))
     if (!live.current) return
     setPairing(false)
     if (!r.ok) setPairRes({ fail: r })

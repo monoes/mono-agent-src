@@ -51,6 +51,7 @@ import OnboardingGate, { LATE_SWITCH_MS } from './OnboardingGate.jsx'
 import { STEP_COMPONENTS } from './Onboarding.jsx'
 import { requestProfileSetup, pendingProfileSetup, clearProfileSetup } from './profileSetup.js'
 import { onSetupStale, setupSnapshot, resetSetupSession } from '../pages/dashboard/setupSession.js'
+import { trackStepWork } from './stepWork.js'
 
 const IDS = ['welcome', 'system', 'profile', 'about', 'monomind', 'agents', 'browser', 'permissions', 'firstRun', 'finish']
 const original = { ...STEP_COMPONENTS }
@@ -398,6 +399,33 @@ describe('the onboarding over the running app', () => {
     expect(go.SkipOnboardingStep).not.toHaveBeenCalled()
     expect(go.RestartOnboarding).not.toHaveBeenCalled()
     expect(go.GetOnboardingStateFull.mock.calls.length).toBe(reads)
+  })
+
+  it('closing while a step\'s work runs says it goes on and where to see it; the line can be dismissed', async () => {
+    completed()
+    render(<OnboardingGate banners={null} />)
+    await reopen()
+    let finish
+    const work = trackStepWork(new Promise(r => { finish = r }))
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Back to MonoAgent' }))
+      expect(screen.queryByTestId('step-agents')).not.toBeInTheDocument()
+      const note = screen.getByText(i18n.t('onboarding.shell.workGoesOn'))
+      expect(note.closest('[role="status"]')).not.toBeNull()
+      expect(screen.getByTestId('app')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('onboarding.shell.dismissNotice') }))
+      expect(screen.queryByText(i18n.t('onboarding.shell.workGoesOn'))).not.toBeInTheDocument()
+    } finally {
+      await act(async () => { finish(); await work })
+    }
+  })
+
+  it('closing with no step work running shows no line', async () => {
+    completed()
+    render(<OnboardingGate banners={null} />)
+    await reopen()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to MonoAgent' }))
+    expect(screen.queryByText(i18n.t('onboarding.shell.workGoesOn'))).not.toBeInTheDocument()
   })
 
   it('the control is absent on a first run, and the app is not mounted', async () => {

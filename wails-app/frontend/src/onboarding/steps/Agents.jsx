@@ -13,6 +13,7 @@ import { callStep } from '../callStep.js'
 import { installRecipe, invalidateAgentScan, isMonomindNotFound } from '../../lib/agentRuntimes.js'
 import { installRuntime } from '../../lib/health.js'
 import { beginAgentTestRun, refusedAgentTestRun } from '../agentTestRuns.js'
+import { trackStepWork } from '../stepWork.js'
 import AgentTile, { rosterReady, runtimeName } from './AgentTile.jsx'
 import './Agents.css'
 
@@ -189,9 +190,9 @@ export default function Agents({ reload, goTo, setCanContinue }) {
   const onInstall = async (agent) => {
     setInstall(agent.id, { running: true, lines: [], error: '', busy: false, loginRequired: false })
     ownInstalls.current.add(agent.id)
-    const res = await installRuntime(agent.id, false, (line) => {
+    const res = await trackStepWork(installRuntime(agent.id, false, (line) => {
       if (live.current) setInstalls(m => ({ ...m, [agent.id]: { ...m[agent.id], lines: [...(m[agent.id]?.lines || []), line].slice(-MAX_LINES) } }))
-    })
+    }))
     ownInstalls.current.delete(agent.id)
     if (!live.current) return
     if (res.ok) {

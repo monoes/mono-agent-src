@@ -34,6 +34,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
 import * as Go from '../../wailsjs/go/main/App'
 import * as Runtime from '../../wailsjs/runtime/runtime'
 import Browser, { PairStep, PAIR_POLL_MS } from './Browser.jsx'
+import { stepWorkRunning } from '../stepWork.js'
 
 const B = (id, name, installed, url, side = 'right') => ({ id, name, installed, extensionsUrl: url, devModeSide: side })
 const DETECTED = [
@@ -160,6 +161,21 @@ describe('Connect your browser', () => {
     click('Pair extension')
     await waitFor(() => expect(Go.PairExtension).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('The pairing page opened in your browser. Approve it there.')).toBeInTheDocument()
+  })
+
+  it('pairing counts as step work while it runs, mounted or not (setup can close meanwhile)', async () => {
+    let answer
+    Go.PairExtension.mockReturnValue(new Promise(r => { answer = r }))
+    Go.GetExtensionStatus.mockResolvedValue(status({ running: true, bridge: { status: 'waiting' }, clientPairing: 'ok' }))
+    const view = show()
+    await toPair()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair extension' }))
+    await waitFor(() => expect(Go.PairExtension).toHaveBeenCalledTimes(1))
+    expect(stepWorkRunning()).toBe(true)
+    view.unmount()
+    expect(stepWorkRunning()).toBe(true)
+    await act(async () => { answer(JSON.stringify({ opened: true })) })
+    await waitFor(() => expect(stepWorkRunning()).toBe(false))
   })
 
   it('one attached browser is confirmed with AssignBrowser(profileId, instance)', async () => {

@@ -6630,6 +6630,8 @@
       "skipped": "Omitido",
       "back": "Atrás",
       "backToApp": "Volver a MonoAgent",
+      "workGoesOn": "Lo que la configuración inició sigue en segundo plano. Para ver cómo fue, vuelve a abrir ese paso desde Termina la configuración en el Panel.",
+      "dismissNotice": "Descartar",
       "skip": "Omitir por ahora",
       "continue": "Continuar",
       "done": "Listo",

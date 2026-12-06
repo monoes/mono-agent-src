@@ -6630,6 +6630,8 @@
       "skipped": "Skipped",
       "back": "Back",
       "backToApp": "Back to MonoAgent",
+      "workGoesOn": "What setup started keeps going in the background. To see how it went, open that step again from Finish setting up on the Dashboard.",
+      "dismissNotice": "Dismiss",
       "skip": "Skip for now",
       "continue": "Continue",
       "done": "Done",
