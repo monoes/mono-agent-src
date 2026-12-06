@@ -919,6 +919,11 @@ func (t *adoptedTurn) Stop() {
 		t.bg.Add(1)
 		go func() {
 			defer t.bg.Done()
+			// Where processes can be pinned (a pidfd on Linux), the group is stopped through pins,
+			// never by number (coder_host_adopted_group.go).
+			if t.stopPinned() {
+				return
+			}
 			signalAdopted(t.pid, t.stamp, terminateGroup)
 			// Not this process's child, so the group is signalled only while the leader is
 			// verifiably the same process. A leader that ends first leaves any child that
