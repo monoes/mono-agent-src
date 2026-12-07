@@ -169,6 +169,22 @@ describe('JevSection', () => {
     await waitFor(() => expect(App.JevSetSurface).toHaveBeenCalledWith('inbox', true, 0.8))
   })
 
+  it('keeps a typed threshold across a reload that left it, and shows the saved one after a save', async () => {
+    const on = { hil: { enabled: true }, inbox: { enabled: true } }
+    await mount(status('vault', 'typesafe', on))
+    App.JevSetSurface.mockResolvedValue({})
+    const thr = () => within(row('inbox')).getByLabelText('Threshold')
+    fireEvent.change(thr(), { target: { value: '0.8' } })
+    fireEvent.click(within(row('hil')).getByRole('switch'))
+    await waitFor(() => expect(App.JevStatus).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(thr()).toBeEnabled())
+    expect(thr()).toHaveValue(0.8)
+    App.JevStatus.mockResolvedValue(status('vault', 'typesafe', { ...on, inbox: { enabled: true, threshold: 0.75 } }))
+    fireEvent.click(within(row('inbox')).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(thr()).toHaveValue(0.75))
+    expect(within(row('inbox')).queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
+  })
+
   it('shows a successful key test with models', async () => {
     await mount(status('vault', 'typesafe'))
     App.JevTestKey.mockResolvedValue({ ok: true, key_source: 'vault', models: ['jev-latest', 'jev-mini'], error: '' })
