@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { ChevronRight, ChevronDown, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { mono, label, hint, errText, input, formatUSD, Switch, EgressList, hostOf, isThisComputer, defaultTarget,
@@ -116,7 +116,15 @@ function SurfaceRow({ s, status, providers, withProviders, busy, pending, onStar
   const [open, setOpen] = useState(false)
   const target = surfaceTarget(s, status, providers)
   const [thr, setThr] = useState(String(s.threshold ?? s.default_threshold ?? ''))
-  useEffect(() => { setThr(String(s.threshold ?? s.default_threshold ?? '')) }, [s.threshold, s.default_threshold, s.enabled])
+  // The field shows the saved threshold again when it, the default or the switch changes. Adjusted while rendering,
+  // not in an effect: an effect also runs after the first render, and when that runs late it undoes a value typed
+  // in the meantime.
+  const saved = `${s.threshold}|${s.default_threshold}|${s.enabled}`
+  const [seen, setSeen] = useState(saved)
+  if (seen !== saved) {
+    setSeen(saved)
+    setThr(String(s.threshold ?? s.default_threshold ?? ''))
+  }
   const title = s.title || s.surface
   const changed = s.enabled && validThreshold(thr, s.default_threshold) && Number(thr) !== s.threshold
   const thrId = `jev-thr-${s.surface}`
