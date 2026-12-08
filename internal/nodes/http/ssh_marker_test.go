@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,19 +34,35 @@ const (
 	envNever
 )
 
+// testHostKey is the host key every test SSH server in this package presents.
+// The node remembers the key a host shows first in this package's
+// known_hosts, by 127.0.0.1 and port, and refuses a different key later. A
+// test server with a key of its own, on a port an earlier test server had,
+// was refused as a changed key.
+var testHostKey = sync.OnceValues(func() (ssh.Signer, error) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.NewSignerFromKey(key)
+})
+
+// testHostSigner is testHostKey for a test server.
+func testHostSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	signer, err := testHostKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
 // startExecServer runs an in-process SSH server on 127.0.0.1 that takes
 // user/secret, records each session's env requests and exec command, and
 // answers the command with exit status 0, and env requests as env says.
 func startExecServer(t *testing.T, env envReply) (int, <-chan execSeen) {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	signer := testHostSigner(t)
 	cfg := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 		if c.User() == "user" && string(pass) == "secret" {
 			return nil, nil
