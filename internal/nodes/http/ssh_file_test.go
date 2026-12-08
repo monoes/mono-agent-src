@@ -2,8 +2,6 @@ package httpnodes
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"net"
 	"strings"
@@ -20,14 +18,7 @@ import (
 // It returns the port and a client of that filesystem for assertions.
 func startSFTPServer(t *testing.T) (int, *sftp.Client) {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	signer := testHostSigner(t)
 	cfg := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 		if c.User() == "user" && string(pass) == "secret" {
 			return nil, nil
