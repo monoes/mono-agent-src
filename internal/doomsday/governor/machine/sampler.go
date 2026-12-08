@@ -66,14 +66,18 @@ func (r *Reader) Sample(ctx context.Context) (governor.Sample, error) {
 	}
 	ch := make(chan result, 1)
 	go func() {
-		defer r.busy.Store(false)
-		defer func() {
-			if p := recover(); p != nil {
-				ch <- result{err: fmt.Errorf("doomsday governor: machine reading panicked: %v", p)}
-			}
+		var res result
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					res = result{err: fmt.Errorf("doomsday governor: machine reading panicked: %v", p)}
+				}
+			}()
+			res.s, res.err = r.read()
 		}()
-		s, err := r.read()
-		ch <- result{s, err}
+		// Free the reader before handing over the result, so a caller that has it can take the next reading at once.
+		r.busy.Store(false)
+		ch <- res
 	}()
 	select {
 	case res := <-ch:
