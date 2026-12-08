@@ -182,6 +182,16 @@ func TestPanicInAPrimitiveIsAnError(t *testing.T) {
 	}
 }
 
+func TestAReadingCanFollowStraightAfterAnother(t *testing.T) {
+	r := reader(goodFiles(), nil)
+	r.Statfs = func(string) (uint64, uint64, error) { return 1, 2, nil }
+	for i := 0; i < 2000; i++ {
+		if _, err := r.Sample(context.Background()); err != nil {
+			t.Fatalf("reading %d: %v", i, err)
+		}
+	}
+}
+
 func TestCancelledContextReadsNothing(t *testing.T) {
 	r := reader(goodFiles(), nil)
 	r.ReadFile = func(string, int64) ([]byte, error) { t.Fatal("read happened"); return nil, nil }
