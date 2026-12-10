@@ -22,7 +22,7 @@ require (
 	github.com/ledongthuc/pdf v0.0.0-20260907135840-6c8c28e0e8a0
 	github.com/lib/pq v1.12.3
 	github.com/microsoft/go-mssqldb v1.12.0
-	github.com/mmcdole/gofeed v1.5.0
+	github.com/mmcdole/gofeed v1.6.0
 	github.com/mochi-mqtt/server/v2 v2.7.9
 	github.com/olekukonko/tablewriter v1.1.5
 	github.com/pkg/sftp v1.13.13
@@ -41,7 +41,7 @@ require (
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
 	modernc.org/sqlite v1.64.0
