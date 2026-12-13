@@ -249,6 +249,7 @@ func TestEveryRawReaderOfMessagesIsAccountedFor(t *testing.T) {
 		"internal/commsync/stale.go":                 "doctor's stale-sending list; reads ids, hil_ref, metadata timestamps and created_at, no message text",
 		"internal/commsync/multinode.go":             "multi-node send bookkeeping; reads only the metadata JSON (target and finished nodes) by hil_ref, no message text",
 		"internal/summary/inbox.go":                  "counts only",
+		"internal/donotcontact/donotcontact.go":      "the do-not-contact check; reads the person_id of a synced message by its external id, no message text",
 		"internal/peopledupes/peopledupes.go":        "storage.EnsureMessagesScrubbed before the undo file reads a message; re-pointed messages are saved without text",
 		"internal/hilscrub/hilscrub.go":              "the scrub itself",
 	}

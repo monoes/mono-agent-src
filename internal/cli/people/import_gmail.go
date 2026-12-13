@@ -89,7 +89,14 @@ func (d Deps) newPeopleImportGmailCmd() *cobra.Command {
 			config["dry_run"] = dryRun
 
 			runCtx := vault.ContextWithProfileID(vault.ContextWithDB(ctx, db.DB), d.ProfileID())
-			outputs, err := factory().Execute(runCtx, workflow.NodeInput{}, config)
+			executor := factory()
+			if _, handled, gerr := workflow.RunExecGuardFor(runCtx, executor, workflow.NodeInput{}, config); handled {
+				if gerr != nil {
+					return gerr
+				}
+				return fmt.Errorf("%s was held by the send guard and did not run", gmailImportNode)
+			}
+			outputs, err := executor.Execute(runCtx, workflow.NodeInput{}, config)
 			if err != nil {
 				return err
 			}

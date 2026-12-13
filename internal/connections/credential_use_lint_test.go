@@ -52,6 +52,7 @@ var reviewedCredentialUses = map[string]string{
 	"internal/cli/doctor/env_accounts.go tokenExpired":                                    "sends nothing: listed, redacted or kept on this machine",
 	"internal/cli/node/run.go Deps.newNodeRunCmd":                                         "a step's merge: CheckCredentialDestinations judges the resolved config before it runs (workflow.ResolveStep)",
 	"internal/cli/people/messages_compose.go Deps.runOutlookNode":                         "Connection.CheckPlatform(outlook) before the credential is resolved",
+	"internal/cli/people/import_gmail.go Deps.newPeopleImportGmailCmd":                    "Connection.CheckPlatform(gmail) on the pinned connection before that same one is resolved; the token goes to Gmail only",
 	"internal/cli/secret/export.go rematerializeConnection":                               "sends nothing: listed, redacted or kept on this machine",
 	"internal/evaluation/dataset.go Dataset.sheetRows":                                    "connections.Serves(google_sheets) before the sheet is read",
 	"internal/hilsend/gate.go prepare":                                                    "sends nothing: listed, redacted or kept on this machine",
