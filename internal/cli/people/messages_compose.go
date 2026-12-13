@@ -72,6 +72,14 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 				if orig.ExternalID == "" {
 					return fmt.Errorf("message %s has no associated Outlook message id, cannot reply", replyTo)
 				}
+				// A suppressed person is never written to (consent.go).
+				if !asDraft {
+					for _, id := range []string{args[0], orig.PersonID} {
+						if err := refuseSuppressedPerson(cmd.Context(), db, id); err != nil {
+							return err
+						}
+					}
+				}
 
 				operation, status := "reply", "sent"
 				if asDraft {
@@ -157,6 +165,13 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 			// bouncing.
 			if !strings.Contains(toAddr, "@") {
 				return fmt.Errorf("contact has no email address — set one or pass --to")
+			}
+			// A suppressed person is never written to (consent.go); the send
+			// guard checks every address the mail goes to as well.
+			if !asDraft {
+				if err := refuseSuppressedPerson(cmd.Context(), db, args[0]); err != nil {
+					return err
+				}
 			}
 
 			operation, status := "send_message", "sent"
@@ -278,6 +293,11 @@ func (d Deps) newPeopleMessagesReplyCmd() *cobra.Command {
 			}
 			if msg.ExternalID == "" {
 				return fmt.Errorf("message %s has no associated Outlook message id, cannot reply", args[0])
+			}
+			if !asDraft {
+				if err := refuseSuppressedPerson(cmd.Context(), db, msg.PersonID); err != nil {
+					return err
+				}
 			}
 
 			resolvedConnectionID := connectionID

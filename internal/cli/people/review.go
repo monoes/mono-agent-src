@@ -168,9 +168,12 @@ func (d Deps) newPeopleReviewApproveCmd() *cobra.Command {
 			defer db.Close()
 
 			// Everything that can refuse the send is checked before the
-			// person leaves the queue.
+			// person leaves the queue; a suppressed person is never sent to.
 			var wf peoplereview.Workflow
 			if send || sendPlan {
+				if err := refuseSuppressedPerson(ctx, db, args[0]); err != nil {
+					return d.InvalidInput("%s; %s stays in the queue", err, args[0])
+				}
 				if wf, err = d.pickReviewWorkflow(ctx, db, sendWorkflow); err != nil {
 					return err
 				}

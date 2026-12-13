@@ -39,6 +39,9 @@ func (d Deps) newPeopleCmd() *cobra.Command {
 		d.newPeopleTagCmd(),
 		d.newPeopleLinksCmd(),
 		d.newPeoplePhotosCmd(),
+		d.newPeopleSuppressCmd(),
+		d.newPeopleUnsuppressCmd(),
+		d.newPeopleConsentCmd(),
 	)
 
 	return cmd

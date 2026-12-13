@@ -389,6 +389,7 @@ org role set-access
 org send
 org sign
 org teardown-profile
+people consent
 people count
 people dedupe
 people delete
@@ -425,11 +426,13 @@ people review reject
 people status get
 people status history
 people status set
+people suppress
 people tag add
 people tag color
 people tag list
 people tag map
 people tag remove
+people unsuppress
 profile backups list
 profile backups purge
 profile context
