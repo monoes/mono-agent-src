@@ -1502,6 +1502,7 @@
 },
 "people.save": {
   "platform": {"label":"Forzar plataforma","help":"Fuerza una plataforma concreta. Déjalo en blanco para usar el campo platform de cada elemento de entrada."},
+  "match_on": {"label":"Coincidir por","help":"Opcional. Actualiza la persona guardada cuyo email, teléfono o ID externo coincide con el del elemento, en lugar de buscarla por plataforma y nombre de usuario."},
   "profile_id": {"label":"ID de perfil","help":"Opcional. Debe coincidir con el perfil del flujo de trabajo (déjalo en blanco para usarlo)."}
 },
 "people.sync_outlook_message": {

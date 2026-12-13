@@ -136,10 +136,11 @@ var nodeDocsPeople = []nodeDoc{
 	{
 		Type:     "people.save",
 		Category: "people",
-		Short:    "Save scraped profiles to the people database",
-		Config:   `{}`,
-		Inputs:   "items with: url, platform, username, display_name, bio",
+		Short:    "Save scraped profiles and contacts to the people database",
+		Config:   `{ "match_on": "email" }`,
+		Inputs:   "items with: url, platform, username, display_name, bio; contact fields emails, phones, website, address, city, country, company, external_id, custom_fields, source, consent, consent_at, suppressed, kind",
 		Outputs:  "saved_count",
+		Notes:    "An item with no social profile but an external_id, email, phone or website is saved as a GENERIC contact. emails, phones and custom_fields are merged with the stored ones; an empty field keeps the stored value. match_on (email | phone | external_id, optional) updates the stored person whose field matches the item's. A run an AI started or changed may mark a person suppressed or consent withdrawn, never the reverse, and never sets consent granted.",
 	},
 	{
 		Type:     "people.sync_outlook_message",

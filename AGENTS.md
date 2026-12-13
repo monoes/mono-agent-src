@@ -952,7 +952,7 @@ existing MCP client config that relies on them.
   be combined with `--api-only`, `--tasks-only` or `--grant`
 - `hil_approve`, `hil_reject`
 - `secret_add`, `secret_update`, `secret_delete`
-- `person_upsert` (changes only the fields passed), `person_delete`
+- `person_upsert` (changes only the fields passed; takes contact fields: emails, phones, website, address, city, country, company, external_id, custom_fields, source, consent, consent_at, suppressed, kind; `match_on` email|phone|external_id; never lifts suppression or records consent granted), `person_delete`
 - `document_save` (a new text file in the profile's `docs/`, indexed for search)
 - `org_create`, `org_role_add`, `org_role_update`,
   `org_role_set_reports_to`, `org_role_remove`, `org_reload`

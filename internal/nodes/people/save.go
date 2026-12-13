@@ -14,6 +14,8 @@ import (
 	_ "github.com/monoes/mono-agent/internal/bot/x"
 	"github.com/monoes/mono-agent/internal/nodes/nodeprofile"
 	"github.com/monoes/mono-agent/internal/operator"
+	"github.com/monoes/mono-agent/internal/peoplecontact"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/peoplereview"
 	"github.com/monoes/mono-agent/internal/personitem"
 	"github.com/monoes/mono-agent/internal/personphoto"
@@ -67,6 +69,13 @@ func (n *PeopleSaveNode) Execute(
 
 	// Config-level platform override.
 	configPlatform, _ := config["platform"].(string)
+	// match_on: update the stored person whose email, phone or external id
+	// matches the item's, whatever its platform.
+	matchOnCfg, _ := config["match_on"].(string)
+	matchOn, err := peoplepatch.ParseMatchOn(matchOnCfg)
+	if err != nil {
+		return nil, fmt.Errorf("people.save: %w", err)
+	}
 
 	// The owning profile: the profile the run belongs to (the node's optional
 	// profile_id must match it; a legacy "default" is ignored). No fallback.
@@ -155,14 +164,35 @@ func (n *PeopleSaveNode) Execute(
 				}
 			}
 		}
-		ref, ok := personitem.Resolve(platformUpper, lookup)
-		if !ok {
-			continue // Cannot save without a username.
+		contact, err := contactPatch(data)
+		if err != nil {
+			return nil, fmt.Errorf("people.save: %w", err)
 		}
-		username, profileURL := ref.Username, ref.ProfileURL
-		prof := personitem.Profile{FullName: ref.FullName}
-		if !ref.Author {
+		var username, profileURL string
+		var prof personitem.Profile
+		if mPlatform, mUser, matched, err := matchedPerson(ctx, tx, profileID, matchOn, contact); err != nil {
+			return nil, fmt.Errorf("people.save: %w", err)
+		} else if matched {
+			platformUpper, username = mPlatform, mUser
 			prof = personitem.ProfileOf(data)
+		} else if ref, ok := personitem.Resolve(platformUpper, lookup); ok {
+			username, profileURL = ref.Username, ref.ProfileURL
+			prof = personitem.Profile{FullName: ref.FullName}
+			if !ref.Author {
+				prof = personitem.ProfileOf(data)
+			}
+		} else if website, _ := data["website"].(string); (platformUpper == "" || strings.EqualFold(platformUpper, peoplecontact.PlatformGeneric)) &&
+			(!contact.Empty() || strings.TrimSpace(website) != "") {
+			// A contact with no social platform: keyed by its external
+			// id, email, phone or website.
+			username = peoplecontact.GenericUsername(deref(contact.ExternalID), contact.Emails, contact.Phones, website)
+			if username == "" {
+				continue
+			}
+			platformUpper = peoplecontact.PlatformGeneric
+			prof = personitem.ProfileOf(data)
+		} else {
+			continue // Cannot save without a username.
 		}
 
 		fullName := prof.FullName
@@ -211,6 +241,17 @@ func (n *PeopleSaveNode) Execute(
 			if final != kept {
 				category = final
 			}
+			id, err := personID(ctx, tx, profileID, platformUpper, username)
+			if err != nil {
+				return nil, fmt.Errorf("people.save: %w", err)
+			}
+			state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
+			if err != nil {
+				return nil, fmt.Errorf("people.save: %w", err)
+			}
+			if err := peoplepatch.GuardNotOperator(state, contact, "a workflow run an AI started or changed"); err != nil {
+				return nil, fmt.Errorf("people.save: %s/%s: %w", platformUpper, username, err)
+			}
 		}
 
 		isVerified := nullableBool(data, "is_verified")
@@ -230,7 +271,7 @@ func (n *PeopleSaveNode) Execute(
 			contentInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(contentCount))
 		}
 
-		_, err := stmt.ExecContext(ctx,
+		_, err = stmt.ExecContext(ctx,
 			uuid.New().String(),
 			username,
 			platformUpper,
@@ -258,6 +299,15 @@ func (n *PeopleSaveNode) Execute(
 		)
 		if err != nil {
 			return nil, fmt.Errorf("people.save: upsert %s/%s: %w", platformUpper, username, err)
+		}
+		if !contact.Empty() {
+			id, err := personID(ctx, tx, profileID, platformUpper, username)
+			if err != nil {
+				return nil, fmt.Errorf("people.save: %w", err)
+			}
+			if err := peoplepatch.Apply(ctx, tx, profileID, id, contact); err != nil {
+				return nil, fmt.Errorf("people.save: %w", err)
+			}
 		}
 
 		// Emit the saved item enriched with resolved username.
@@ -383,4 +433,11 @@ func nullableBool(m map[string]interface{}, key string) interface{} {
 		return v
 	}
 	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

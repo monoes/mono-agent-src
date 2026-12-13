@@ -73,6 +73,10 @@ ENDPOINTS
     POST /profiles/{profile}/documents/{id}/tags     {"name": "..."}
     DELETE /profiles/{profile}/documents/{id}/tags/{tag}
          tag / untag a document (scope write)
+    POST /profiles/{profile}/people              {person_upsert's fields}
+         create or update a person or contact (scope write): match_on,
+         emails, phones, custom_fields, consent ...; refuses (403) to
+         approve, to record consent granted or to lift do-not-contact
     POST /profiles/{profile}/hil/{id}/approve
          approve a pending HIL item
     POST /profiles/{profile}/hil/{id}/reject

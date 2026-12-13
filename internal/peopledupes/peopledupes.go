@@ -1,9 +1,10 @@
-// Package peopledupes finds people stored twice under spellings that differ
-// only in case, and merges them. Two kinds exist: the same username under a
-// platform spelled "instagram" and "INSTAGRAM" (the CLI import lowercases,
-// workflow nodes uppercase), and the same email address written with
-// different case (platform "email"). The schema's UNIQUE(platform_username,
-// platform, profile_id) is case-sensitive, so both slipped in.
+// Package peopledupes finds people stored twice and merges them: the same
+// username under a platform spelled "instagram" and "INSTAGRAM" (the CLI
+// import lowercases, workflow nodes uppercase), the same email address
+// written with different case (platform "email") — the schema's
+// UNIQUE(platform_username, platform, profile_id) is case-sensitive, so both
+// slipped in — and rows that share a normalized email, phone or external id
+// (contact.go).
 //
 // Find only reads. Apply merges each group in one transaction, after writing
 // a JSON file with everything it is about to remove or re-point. No schema
@@ -89,7 +90,7 @@ type GroupResult struct {
 // the winner has them empty.
 var textFields = []string{"full_name", "image_url", "contact_details", "website", "follower_count",
 	"introduction", "job_title", "profile_url", "headline", "location", "about", "experience",
-	"education", "profile_details"}
+	"education", "profile_details", "address", "city", "country", "company", "external_id", "source"}
 
 // numFields are the integer columns; the merge keeps the largest.
 var numFields = []string{"content_count", "following_count", "is_verified"}
@@ -216,11 +217,11 @@ func Find(ctx context.Context, db *sql.DB, profileID string) ([]Group, error) {
 	if err != nil {
 		return nil, err
 	}
-	byKey := map[string][]row{}
-	for _, r := range rows {
-		k := groupKey(r.Platform, r.Username)
-		byKey[k] = append(byKey[k], r)
+	contacts, err := loadContacts(ctx, db, profileID, nil)
+	if err != nil {
+		return nil, err
 	}
+	byKey, reasons := groupRows(rows, contacts)
 	targets, err := referencing(ctx, db)
 	if err != nil {
 		return nil, err
@@ -245,9 +246,14 @@ func Find(ctx context.Context, db *sql.DB, profileID string) ([]Group, error) {
 		if isEmail(rs[0].Platform) && len(names) > 1 {
 			g.Reason = ReasonEmailCase
 		}
+		if r, ok := reasons[k]; ok {
+			g.Reason = r
+		}
 		sort.SliceStable(rs, func(i, j int) bool {
 			a, b := rs[i], rs[j]
 			switch {
+			case isGeneric(a.Platform) != isGeneric(b.Platform):
+				return !isGeneric(a.Platform) // a profile keeps its platform and username
 			case a.Score != b.Score:
 				return a.Score > b.Score
 			case a.Messages+a.Tags != b.Messages+b.Tags:
@@ -266,6 +272,8 @@ func Find(ctx context.Context, db *sql.DB, profileID string) ([]Group, error) {
 		g.Winner = rs[0].ID
 		if approved && rejected {
 			g.Conflict = "one row is approved and another rejected: decide by hand"
+		} else if c := identityConflict(rs); c != "" {
+			g.Conflict = c
 		}
 		losers := g.Losers()
 		sim, err := simulateRepoint(ctx, db, g, targets)
@@ -583,6 +591,16 @@ func mergeGroup(ctx context.Context, db *sql.DB, profileID string, g Group, targ
 		}
 	}
 
+	// Read before the losers go.
+	contacts, err := loadContacts(ctx, tx, profileID, append([]string{g.Winner}, losers...))
+	if err != nil {
+		return nil, err
+	}
+	var loserContacts []contactRow
+	for _, l := range ordered {
+		loserContacts = append(loserContacts, contacts[l.ID])
+	}
+
 	moved, err := repointTables(ctx, tx, g, targets)
 	if err != nil {
 		return nil, err
@@ -653,6 +671,8 @@ func mergeGroup(ctx context.Context, db *sql.DB, profileID string, g Group, targ
 			}
 		}
 	}
+	cs, ca := contactSets(contacts[g.Winner], loserContacts)
+	sets, args = append(sets, cs...), append(args, ca...)
 	if isEmail(win.Platform) && win.Username != strings.ToLower(win.Username) {
 		sets, args = append(sets, "platform_username = ?"), append(args, strings.ToLower(win.Username))
 	}

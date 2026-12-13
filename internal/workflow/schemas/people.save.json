@@ -18,6 +18,20 @@
       "type": "select"
     },
     {
+      "default": "",
+      "help": "Optional. Update the stored person whose email or phone or external id matches the item's instead of matching by platform and username.",
+      "key": "match_on",
+      "label": "Match On",
+      "options": [
+        "",
+        "email",
+        "phone",
+        "external_id"
+      ],
+      "required": false,
+      "type": "select"
+    },
+    {
       "help": "Optional. Must match the workflow's profile (leave blank to use it).",
       "key": "profile_id",
       "label": "Profile ID",
