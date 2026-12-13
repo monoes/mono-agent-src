@@ -180,10 +180,10 @@ func (n *PeopleSaveNode) Execute(
 			if !ref.Author {
 				prof = personitem.ProfileOf(data)
 			}
-		} else if (platformUpper == "" || strings.EqualFold(platformUpper, peoplecontact.PlatformGeneric)) && !contact.Empty() {
+		} else if website, _ := data["website"].(string); (platformUpper == "" || strings.EqualFold(platformUpper, peoplecontact.PlatformGeneric)) &&
+			(!contact.Empty() || strings.TrimSpace(website) != "") {
 			// A contact with no social platform: keyed by its external
 			// id, email, phone or website.
-			website, _ := data["website"].(string)
 			username = peoplecontact.GenericUsername(deref(contact.ExternalID), contact.Emails, contact.Phones, website)
 			if username == "" {
 				continue

@@ -71,6 +71,14 @@ func TestPeopleSaveContactFieldsAndMatchOn(t *testing.T) {
 	if n != 2 || city != "Paris" || custom != `{"seats":"3"}` {
 		t.Fatalf("match_on: %d people, li city %q custom %s", n, city, custom)
 	}
+	// A listing with only a website is keyed by its host.
+	if err := saveItems(ctx, map[string]interface{}{}, map[string]interface{}{"website": "https://Shop.Example/about", "full_name": "Shop"}); err != nil {
+		t.Fatal(err)
+	}
+	var site string
+	if err := db.QueryRow(`SELECT website FROM people WHERE platform = 'GENERIC' AND platform_username = 'shop.example'`).Scan(&site); err != nil {
+		t.Fatalf("website-only contact: %v", err)
+	}
 	if err := saveItems(ctx, map[string]interface{}{"match_on": "fax"}); err == nil {
 		t.Fatal("match_on fax accepted")
 	}
