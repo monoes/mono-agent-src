@@ -140,7 +140,7 @@ var nodeDocsPeople = []nodeDoc{
 		Config:   `{ "match_on": "email" }`,
 		Inputs:   "items with: url, platform, username, display_name, bio; contact fields emails, phones, website, address, city, country, company, external_id, custom_fields, source, consent, consent_at, suppressed, kind",
 		Outputs:  "saved_count",
-		Notes:    "An item with no social profile but an external_id, email, phone or website is saved as a GENERIC contact. emails, phones and custom_fields are merged with the stored ones; an empty field keeps the stored value. match_on (email | phone | external_id, optional) updates the stored person whose field matches the item's. A run an AI started or changed may mark a person suppressed or consent withdrawn, never the reverse, and never sets consent granted.",
+		Notes:    "An item with no social profile but an external_id, email, phone or website is saved as a GENERIC contact. emails, phones and custom_fields are merged with the stored ones; an empty field keeps the stored value; source, external_id and kind only fill in a stored person who has none. match_on (email | phone | external_id, optional) updates the stored person whose field matches the item's. A run an AI started or changed may mark a person suppressed or consent withdrawn, never the reverse, never sets consent granted, and gives consent_at only with a withdrawal.",
 	},
 	{
 		Type:     "people.sync_outlook_message",

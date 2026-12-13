@@ -99,6 +99,7 @@ func TestPeopleSaveAIRunCannotUnsuppress(t *testing.T) {
 	for _, item := range []map[string]interface{}{
 		{"emails": "x@y.example", "suppressed": false},
 		{"emails": "new@y.example", "consent": "granted"},
+		{"emails": "x@y.example", "consent_at": "2020-01-01"}, // backdating
 	} {
 		if err := saveItems(ai, map[string]interface{}{}, item); !errors.Is(err, peoplepatch.ErrNotOperator) {
 			t.Errorf("AI run %v: %v, want a refusal", item, err)
@@ -120,5 +121,49 @@ func TestPeopleSaveAIRunCannotUnsuppress(t *testing.T) {
 	db.QueryRow(`SELECT consent FROM people WHERE platform_username = 'ok@y.example'`).Scan(&c)
 	if c != "granted" {
 		t.Fatalf("consent %q", c)
+	}
+}
+
+// A scraped item's source, external_id and kind (a followers list, a
+// message's id) fill in what a stored person lacks and never overwrite what
+// they have; a new person takes them all.
+func TestPeopleSaveKeepsStoredSourceExternalIDAndKind(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	db := contactTestDB(t)
+	ctx := vault.ContextWithProfileID(context.Background(), "default")
+	item := func(source, ext, kind string) map[string]interface{} {
+		return map[string]interface{}{"profile_url": "https://www.linkedin.com/in/ann/", "full_name": "Ann", "platform": "linkedin",
+			"source": source, "external_id": ext, "kind": kind}
+	}
+	read := func() (source, ext, kind string) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT COALESCE(source,''), COALESCE(external_id,''), kind FROM people WHERE platform_username = 'ann'`).
+			Scan(&source, &ext, &kind); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := saveItems(ctx, map[string]interface{}{}, item("crawl", "lst-1", "company")); err != nil {
+		t.Fatal(err)
+	}
+	if s, e, k := read(); s != "crawl" || e != "lst-1" || k != "company" {
+		t.Fatalf("new person: %q %q %q", s, e, k)
+	}
+	if err := saveItems(ctx, map[string]interface{}{}, item("followers", "msg-9", "person")); err != nil {
+		t.Fatal(err)
+	}
+	if s, e, k := read(); s != "crawl" || e != "lst-1" || k != "company" {
+		t.Fatalf("a scraped item overwrote the person: %q %q %q", s, e, k)
+	}
+	if _, err := db.Exec(`UPDATE people SET source = NULL, external_id = NULL WHERE platform_username = 'ann'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveItems(ctx, map[string]interface{}{}, item("followers", "msg-9", "person")); err != nil {
+		t.Fatal(err)
+	}
+	if s, e, k := read(); s != "followers" || e != "msg-9" || k != "company" {
+		t.Fatalf("empty fields were not filled in: %q %q %q", s, e, k)
 	}
 }

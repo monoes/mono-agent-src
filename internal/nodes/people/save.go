@@ -219,6 +219,9 @@ func (n *PeopleSaveNode) Execute(
 		if err != nil {
 			return nil, fmt.Errorf("people.save: look up %s/%s: %w", platformUpper, username, err)
 		}
+		if contact, err = keepStoredIdentity(ctx, tx, profileID, platformUpper, username, matchOn, contact); err != nil {
+			return nil, fmt.Errorf("people.save: %w", err)
+		}
 
 		if aiRun {
 			stored, err := peoplereview.StoredPerson(ctx, tx, profileID, platformUpper, username)

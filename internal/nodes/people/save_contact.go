@@ -30,6 +30,37 @@ func contactPatch(data map[string]interface{}) (peoplepatch.Patch, error) {
 	return peoplepatch.Decode(fields, true)
 }
 
+// keepStoredIdentity drops from p the source, external id and kind of an item
+// when the stored person platform/username already has them: a scraped item
+// carries where it came from (source "followers", a message's id and kind),
+// which is not who the person is. A value the person lacks is filled in, a
+// new person takes all of them, and external_id stays when the save matched
+// on it. kind is never empty once stored ('person' by default), so an item
+// sets it only on a new person.
+func keepStoredIdentity(ctx context.Context, tx *sql.Tx, profileID, platform, username, matchOn string, p peoplepatch.Patch) (peoplepatch.Patch, error) {
+	if p.Source == nil && p.ExternalID == nil && p.Kind == nil {
+		return p, nil
+	}
+	id, err := personID(ctx, tx, profileID, platform, username)
+	if err != nil || id == "" {
+		return p, err
+	}
+	stored, ok, err := peoplepatch.Load(ctx, tx, profileID, id)
+	if err != nil || !ok {
+		return p, err
+	}
+	if stored.Source != "" {
+		p.Source = nil
+	}
+	if stored.ExternalID != "" && matchOn != "external_id" {
+		p.ExternalID = nil
+	}
+	if stored.Kind != "" {
+		p.Kind = nil
+	}
+	return p, nil
+}
+
 // matchedPerson is the platform and username of the person of profileID whose
 // matchOn field matches the item's, or ok false.
 func matchedPerson(ctx context.Context, tx *sql.Tx, profileID, matchOn string, p peoplepatch.Patch) (platform, username string, ok bool, err error) {
