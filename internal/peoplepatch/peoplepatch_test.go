@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/storage"
 )
@@ -53,6 +54,7 @@ func TestGuardNotOperator(t *testing.T) {
 	granted, withdrawn, unknown := "granted", "withdrawn", "unknown"
 	sup := Stored{Found: true, Suppressed: true}
 	wd := Stored{Found: true, Consent: "withdrawn"}
+	at := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	refused := []struct {
 		s Stored
 		p Patch
@@ -61,6 +63,9 @@ func TestGuardNotOperator(t *testing.T) {
 		{Stored{}, Patch{Consent: &granted}},
 		{Stored{Found: true, Consent: "unknown"}, Patch{Consent: &granted}},
 		{wd, Patch{Consent: &unknown}},
+		// Backdating: consent_at alone, or with a consent other than withdrawn.
+		{Stored{Found: true, Consent: "granted"}, Patch{ConsentAt: &at}},
+		{Stored{}, Patch{ConsentAt: &at, Consent: &unknown}},
 	}
 	for _, c := range refused {
 		if err := GuardNotOperator(c.s, c.p, "an agent"); !errors.Is(err, ErrNotOperator) {
@@ -77,6 +82,7 @@ func TestGuardNotOperator(t *testing.T) {
 		{Stored{Found: true, Consent: "granted"}, Patch{Consent: &withdrawn}},
 		{wd, Patch{Consent: &withdrawn}},
 		{Stored{Found: true, Consent: "granted"}, Patch{Consent: &unknown}},
+		{Stored{Found: true, Consent: "granted"}, Patch{Consent: &withdrawn, ConsentAt: &at}},
 	}
 	for _, c := range allowed {
 		if err := GuardNotOperator(c.s, c.p, "an agent"); err != nil {

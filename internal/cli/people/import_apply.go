@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/peoplecontact"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 )
 
 // importReport is what an import did, or with --dry-run would do.
@@ -76,17 +77,31 @@ func loadStoredContact(ctx context.Context, tx *sql.Tx, id string) (storedContac
 	return s, nil
 }
 
-// liftsDoNotContact reports whether writing c over stored would clear its
-// suppression or replace its withdrawn consent.
-func liftsDoNotContact(c contactRow, stored *storedContact) bool {
-	if stored == nil {
-		return false
+// guardNotTheUser is peoplepatch.GuardNotOperator for a row written by a
+// process that is not the user's: it may mark the person suppressed or
+// withdraw their consent (with its time), never clear suppressed, set
+// consent granted, change a withdrawn consent, or date a consent otherwise.
+// A consent of unknown is left out: the import never writes it over a
+// stored one. consent_at counts only when the row names it, not the time
+// the import stamps on a consent given without one.
+func guardNotTheUser(c contactRow, stored *storedContact, who string) error {
+	var p peoplepatch.Patch
+	if c.consentSet && c.consent != peoplecontact.ConsentUnknown {
+		v := c.consent
+		p.Consent = &v
 	}
-	if stored.suppressed && c.suppressedSet && !c.suppressed {
-		return true
+	if c.consentAtNamed {
+		p.ConsentAt = c.consentAt
 	}
-	return strings.EqualFold(stored.consent, peoplecontact.ConsentWithdrawn) && c.consentSet &&
-		c.consent == peoplecontact.ConsentGranted
+	if c.suppressedSet {
+		v := c.suppressed
+		p.Suppressed = &v
+	}
+	var s peoplepatch.Stored
+	if stored != nil {
+		s = peoplepatch.Stored{Found: true, Suppressed: stored.suppressed, Consent: stored.consent}
+	}
+	return peoplepatch.GuardNotOperator(s, p, who)
 }
 
 // personIDByKey is the id of the person platform/username of profileID, or

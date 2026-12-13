@@ -247,14 +247,20 @@ type Stored struct {
 }
 
 // GuardNotOperator refuses, for a write by who that is not the user's, a
-// patch that would set consent to granted, move it away from withdrawn, or
-// clear suppressed. Marking a person suppressed or withdrawn is allowed.
+// patch that would set consent to granted, move it away from withdrawn,
+// clear suppressed, or set consent_at other than with a withdrawal. Marking
+// a person suppressed or withdrawn (with its time) is allowed.
 func GuardNotOperator(stored Stored, p Patch, who string) error {
 	refuse := func(what string) error {
 		return fmt.Errorf("%w: %s is not allowed from %s; the user changes it in their own terminal", ErrNotOperator, what, who)
 	}
 	if p.Suppressed != nil && !*p.Suppressed && stored.Found && stored.Suppressed {
 		return refuse("clearing suppressed")
+	}
+	// consent_at goes only with a withdrawal: an agent may not date (or
+	// backdate) a consent it may not record.
+	if p.ConsentAt != nil && (p.Consent == nil || *p.Consent != peoplecontact.ConsentWithdrawn) {
+		return refuse("setting consent_at without withdrawing consent")
 	}
 	if p.Consent != nil {
 		switch {

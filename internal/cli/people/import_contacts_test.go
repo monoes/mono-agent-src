@@ -100,6 +100,7 @@ func TestPeopleImportCSVBusinessContacts(t *testing.T) {
 // dated now.
 func TestPeopleImportJSONContacts(t *testing.T) {
 	cfg, db := newReviewCLITestDB(t)
+	asOperator(t) // the import records consent, which is the user's
 	f := writeJSON(t, `[
 	 {"full_name":"Ann","email":"ann@a.example","emails":["ann2@a.example"],"phone":"+1 555 0100","custom_fields":{"plan":"pro","seats":5},"consent":"granted","external_id":"a1"},
 	 {"full_name":"Bo","emails":"bo@b.example;bo2@b.example","consent":"withdrawn","consent_at":"2026-01-02","suppressed":true}

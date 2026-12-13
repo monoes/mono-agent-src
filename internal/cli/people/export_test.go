@@ -36,6 +36,7 @@ func readCSV(t *testing.T, path string) ([]string, [][]string) {
 // to the same file: every column, the custom ones included, survives.
 func TestPeopleExportCSVRoundTrip(t *testing.T) {
 	cfg, db := newReviewCLITestDB(t)
+	asOperator(t) // the import records consent, which is the user's
 	consentAt := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	if err := db.UpsertPerson(&storage.Person{
 		ID: "ig-1", ProfileID: "default", Platform: "INSTAGRAM", PlatformUsername: "weber.ig", FullName: "Praxis Weber",
@@ -163,6 +164,40 @@ func TestPeopleImportAgentCannotLiftSuppression(t *testing.T) {
 	}
 	if c := contactOf(t, db, "id = 's1'"); c.suppressed || c.consent != "granted" {
 		t.Errorf("after the user's import: %+v", c)
+	}
+}
+
+// An agent's import records no consent and dates none: granted is refused
+// for a new person too, and consent_at only goes with a withdrawal. The
+// time the import stamps on a withdrawal given without one is not a date
+// the agent chose.
+func TestPeopleImportAgentCannotGrantOrDateConsent(t *testing.T) {
+	cfg, db := newReviewCLITestDB(t)
+	before := countPeople(t, db)
+	t.Setenv("CLAUDECODE", "1")
+	for _, row := range []string{
+		`{"emails":"new@x.example","consent":"granted"}`,
+		`{"emails":"new@x.example","consent_at":"2020-01-01"}`,
+		`{"emails":"new@x.example","consent":"unknown","consent_at":"2020-01-01"}`,
+	} {
+		_, err := runPeople(t, cfg, "import", "--file", writeJSON(t, "["+row+"]"))
+		if exitCode(err) != 3 || !strings.Contains(err.Error(), "only the user") {
+			t.Errorf("%s: err = %v, want the refusal", row, err)
+		}
+	}
+	if n := countPeople(t, db); n != before {
+		t.Fatalf("%d people after refused imports", n)
+	}
+	rows := `[{"full_name":"W","emails":"w@x.example","consent":"withdrawn","consent_at":"2026-01-02"},
+	 {"full_name":"V","emails":"v@x.example","consent":"withdrawn"}]`
+	if _, err := runPeople(t, cfg, "import", "--file", writeJSON(t, rows)); err != nil {
+		t.Fatalf("an agent's withdrawal was refused: %v", err)
+	}
+	if c := contactOf(t, db, "full_name = 'W'"); c.consent != "withdrawn" || !strings.HasPrefix(c.consentAt, "2026-01-02") {
+		t.Errorf("W = %+v", c)
+	}
+	if c := contactOf(t, db, "full_name = 'V'"); c.consent != "withdrawn" || c.consentAt == "" {
+		t.Errorf("V = %+v", c)
 	}
 }
 

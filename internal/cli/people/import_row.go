@@ -24,6 +24,8 @@ type contactRow struct {
 	consent    string
 	consentSet bool
 	consentAt  *time.Time
+	// consentAtNamed is whether the row itself gave consent_at.
+	consentAtNamed bool
 	// suppressed is the row's suppressed value when suppressedSet.
 	suppressed, suppressedSet bool
 }
@@ -115,7 +117,7 @@ func (c *contactRow) readConsent(raw map[string]interface{}, row int, now time.T
 			if err != nil {
 				return fmt.Errorf("row %d: consent_at %q is not a date (use RFC 3339 or YYYY-MM-DD)", row, s)
 			}
-			c.consentAt = &at
+			c.consentAt, c.consentAtNamed = &at, true
 		}
 	}
 	if c.consentAt == nil && c.consentSet && c.consent != peoplecontact.ConsentUnknown {

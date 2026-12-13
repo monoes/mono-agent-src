@@ -105,11 +105,12 @@ func (imp *importer) importRow(raw map[string]interface{}, row int) (*monomind.K
 		storedPlatform, username = stored.platform, stored.username
 		review = peoplereview.Stored{Found: true, Category: stored.category, Introduction: stored.introduction}
 	}
-	if imp.notTheUser != "" && liftsDoNotContact(contact, stored) {
-		// Marking someone do-not-contact is open to anyone; lifting it is
-		// the user's, like an approval.
-		return nil, imp.d.InvalidInput("importing %s: row %d would lift the person's suppression or withdrawn consent, "+
-			"which only the user may do (%s); nothing was imported", username, row, imp.notTheUser)
+	if imp.notTheUser != "" {
+		// Marking someone do-not-contact is open to anyone; lifting it or
+		// recording consent is the user's, like an approval.
+		if err := guardNotTheUser(contact, stored, "an import not run by the user ("+imp.notTheUser+")"); err != nil {
+			return nil, imp.d.InvalidInput("importing %s: row %d: %v; nothing was imported", username, row, err)
+		}
 	}
 	if imp.notTheUser != "" {
 		// A key the row leaves out keeps the stored value, so it is not a
