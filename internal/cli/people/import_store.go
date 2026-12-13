@@ -1,11 +1,9 @@
 package people
 
 import (
-	"database/sql"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 )
 
 // maxImportFileBytes bounds a people or messages import file; the whole file
@@ -49,24 +47,4 @@ var importColumns = []struct{ key, col string }{
 	{"is_verified", "is_verified"},
 	{"category", "category"},
 	{"job_title", "job_title"},
-}
-
-// upsertPerson inserts one person, or on a conflict updates only the columns
-// the row named. args are the 17 insert values, in column order.
-func upsertPerson(tx *sql.Tx, raw map[string]interface{}, args []interface{}) error {
-	set := []string{"updated_at = excluded.updated_at"}
-	for _, c := range importColumns {
-		if _, named := raw[c.key]; named {
-			set = append(set, c.col+" = excluded."+c.col)
-		}
-	}
-	_, err := tx.Exec(
-		`INSERT INTO people (id, platform_username, platform, full_name, image_url,
-		        contact_details, website, content_count, follower_count,
-		        following_count, introduction, is_verified, category, job_title,
-		        profile_id, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		 ON CONFLICT(platform_username, platform, profile_id)
-		 DO UPDATE SET `+strings.Join(set, ", "), args...)
-	return err
 }

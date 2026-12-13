@@ -392,6 +392,7 @@ org teardown-profile
 people count
 people dedupe
 people delete
+people export
 people get
 people import
 people interactions
