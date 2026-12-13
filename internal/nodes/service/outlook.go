@@ -28,7 +28,8 @@ type OutlookMailNode struct{}
 
 func (n *OutlookMailNode) Type() string { return "service.outlook_mail" }
 
-const outlookGraphBaseURL = "https://graph.microsoft.com/v1.0/me"
+// outlookGraphBaseURL is a var (not const) so tests can point it at an httptest server.
+var outlookGraphBaseURL = "https://graph.microsoft.com/v1.0/me"
 
 func (n *OutlookMailNode) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
 	if extensionOwns("service.outlook_mail", config) {
@@ -157,6 +158,13 @@ func (n *OutlookMailNode) Execute(ctx context.Context, input workflow.NodeInput,
 		if len(messageOverrides) > 0 {
 			reqBody["message"] = messageOverrides
 		}
+		// The reply goes to the original's people: none of them may be
+		// suppressed (outlook_suppress.go).
+		if operation == "reply" {
+			if err := outlookCheckReplyRecipients(ctx, accessToken, messageID, replyAll, config); err != nil {
+				return nil, fmt.Errorf("outlook_mail reply: %w", err)
+			}
+		}
 		data, err := outlookGraphRequest(ctx, "POST", outlookMessageURL(messageID, endpoint), accessToken, reqBody)
 		if err != nil {
 			return nil, fmt.Errorf("outlook_mail %s: %w", operation, err)
@@ -170,6 +178,9 @@ func (n *OutlookMailNode) Execute(ctx context.Context, input workflow.NodeInput,
 		messageID := strVal(config, "message_id")
 		if messageID == "" {
 			return nil, fmt.Errorf("outlook_mail: message_id is required for send_draft")
+		}
+		if err := outlookCheckDraftRecipients(ctx, accessToken, messageID); err != nil {
+			return nil, fmt.Errorf("outlook_mail send_draft: %w", err)
 		}
 		// Graph reassigns a new item id when a draft is sent (it moves from
 		// Drafts into Sent Items), so messageID becomes stale the instant
