@@ -103,6 +103,10 @@ func (d Deps) newPeopleMessagesSendDraftCmd() *cobra.Command {
 			if msg.Status != "draft" {
 				return fmt.Errorf("message %s is not a draft (status: %s)", args[0], msg.Status)
 			}
+			// A suppressed person is never written to (consent.go).
+			if err := refuseSuppressedPerson(cmd.Context(), db, msg.PersonID); err != nil {
+				return err
+			}
 			connectionID, err := draftMessageConnectionID(msg)
 			if err != nil {
 				return err
