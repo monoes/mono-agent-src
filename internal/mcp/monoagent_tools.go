@@ -228,15 +228,8 @@ func monoagentAdaptedTools() []tool {
 		},
 		{
 			name:        "person_upsert",
-			description: "Create a person, or update one if platform_username+platform already exists. An update changes only the fields you pass; an empty string clears one. A new introduction for an approved person puts them back in the review queue.",
-			schema: objSchema(map[string]interface{}{
-				"platform_username": strParam("Username on the platform"),
-				"platform":          strParam("Platform, e.g. instagram, linkedin"),
-				"full_name":         strParam("Optional full name (omit to leave unchanged)"),
-				"category":          strParam("Optional category (omit to leave unchanged)"),
-				"job_title":         strParam("Optional job title (omit to leave unchanged)"),
-				"introduction":      strParam("Optional drafted outreach message, not the profile bio (omit to leave unchanged)"),
-			}, "platform_username", "platform"),
+			description: aichat.UpsertPersonDescription,
+			schema:      objSchema(aichat.UpsertPersonParams()),
 			annotations: map[string]bool{"readOnlyHint": false},
 			mutating:    true,
 			handler:     chatToolHandler("upsert_person"),

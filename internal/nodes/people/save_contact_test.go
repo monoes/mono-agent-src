@@ -1,0 +1,116 @@
+package peoplenodes
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+
+	"github.com/monoes/mono-agent/internal/operator"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
+	"github.com/monoes/mono-agent/internal/vault"
+	"github.com/monoes/mono-agent/internal/workflow"
+)
+
+func contactTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := setupTestDB(t)
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`ALTER TABLE people ADD COLUMN kind TEXT NOT NULL DEFAULT 'person'`); err != nil {
+		t.Fatal(err)
+	}
+	SetGlobalPeopleDB(db)
+	return db
+}
+
+func saveItems(ctx context.Context, config map[string]interface{}, items ...map[string]interface{}) error {
+	in := workflow.NodeInput{}
+	for _, it := range items {
+		in.Items = append(in.Items, workflow.NewItem(it))
+	}
+	_, err := (&PeopleSaveNode{}).Execute(ctx, in, config)
+	return err
+}
+
+// An item with no social profile is saved as a GENERIC contact with its
+// contact fields; match_on updates the stored person whose email matches.
+func TestPeopleSaveContactFieldsAndMatchOn(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	db := contactTestDB(t)
+	ctx := vault.ContextWithProfileID(context.Background(), "default")
+	if err := saveItems(ctx, map[string]interface{}{}, map[string]interface{}{
+		"emails": []interface{}{"Info@Acme.example"}, "phones": "+49 30 1234", "company": "Acme", "city": "Berlin",
+		"custom_fields": map[string]interface{}{"tier": "gold"}, "external_id": "", "kind": "company", "source": "crawl",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var platform, user, emails, company, custom, kind string
+	if err := db.QueryRow(`SELECT platform, platform_username, emails, company, custom_fields, kind FROM people`).
+		Scan(&platform, &user, &emails, &company, &custom, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if platform != "GENERIC" || user != "info@acme.example" || emails != `["info@acme.example"]` || company != "Acme" || custom != `{"tier":"gold"}` || kind != "company" {
+		t.Fatalf("saved %s %s %s %s %s %s", platform, user, emails, company, custom, kind)
+	}
+
+	// A LinkedIn person who has the email; match_on puts the item on them.
+	if _, err := db.Exec(`INSERT INTO people (id, platform, platform_username, profile_id, emails) VALUES ('li', 'LINKEDIN', 'ada', 'default', '["ada@x.example"]')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveItems(ctx, map[string]interface{}{"match_on": "email"}, map[string]interface{}{
+		"emails": "ADA@x.example", "city": "Paris", "custom_fields": map[string]interface{}{"seats": 3.0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM people`).Scan(&n)
+	var city string
+	db.QueryRow(`SELECT city, custom_fields FROM people WHERE id = 'li'`).Scan(&city, &custom)
+	if n != 2 || city != "Paris" || custom != `{"seats":"3"}` {
+		t.Fatalf("match_on: %d people, li city %q custom %s", n, city, custom)
+	}
+	if err := saveItems(ctx, map[string]interface{}{"match_on": "fax"}); err == nil {
+		t.Fatal("match_on fax accepted")
+	}
+}
+
+// A run an AI started or changed may mark a person suppressed, never lift it
+// or grant consent; the user's own run never lifts it by accident either.
+func TestPeopleSaveAIRunCannotUnsuppress(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	db := contactTestDB(t)
+	base := vault.ContextWithProfileID(context.Background(), "default")
+	ai := workflow.WithAIAuthored(base)
+	if err := saveItems(ai, map[string]interface{}{}, map[string]interface{}{"emails": "x@y.example", "suppressed": true}); err != nil {
+		t.Fatalf("an AI run marking suppressed: %v", err)
+	}
+	for _, item := range []map[string]interface{}{
+		{"emails": "x@y.example", "suppressed": false},
+		{"emails": "new@y.example", "consent": "granted"},
+	} {
+		if err := saveItems(ai, map[string]interface{}{}, item); !errors.Is(err, peoplepatch.ErrNotOperator) {
+			t.Errorf("AI run %v: %v, want a refusal", item, err)
+		}
+	}
+	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "x@y.example", "suppressed": false}); err != nil {
+		t.Fatal(err)
+	}
+	var s int
+	db.QueryRow(`SELECT suppressed FROM people WHERE platform_username = 'x@y.example'`).Scan(&s)
+	if s != 1 {
+		t.Fatal("suppression was lifted")
+	}
+	// The user's run records consent.
+	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "ok@y.example", "consent": "granted"}); err != nil {
+		t.Fatal(err)
+	}
+	var c string
+	db.QueryRow(`SELECT consent FROM people WHERE platform_username = 'ok@y.example'`).Scan(&c)
+	if c != "granted" {
+		t.Fatalf("consent %q", c)
+	}
+}

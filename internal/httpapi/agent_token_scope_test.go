@@ -32,6 +32,7 @@ var scopeRoutes = []routeCase{
 	{"GET", "/profiles/default/tasks/next", agenttokens.ScopeRead},
 	{"POST", "/profiles/default/documents/doc-001/tags", agenttokens.ScopeWrite},
 	{"DELETE", "/profiles/default/documents/doc-001/tags/x", agenttokens.ScopeWrite},
+	{"POST", "/profiles/default/people", agenttokens.ScopeWrite},
 	{"GET", "/nodes", agenttokens.ScopeRead},
 	{"GET", "/nodes/trigger.manual/schema", agenttokens.ScopeRead},
 	{"POST", "/profiles/default/workflows/wf1/validate", agenttokens.ScopeWrite},

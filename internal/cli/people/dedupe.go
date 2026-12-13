@@ -28,16 +28,20 @@ func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "dedupe",
-		Short: "Find (and with --apply merge) people stored twice under a different case",
+		Short: "Find (and with --apply merge) people stored twice",
 		Long: "Lists groups of people who are one person written twice: the same username under a " +
 			"platform spelled in two cases (instagram / INSTAGRAM), or the same email address in two " +
-			"cases. For each group it shows the row that would win (the one with the most data), " +
+			"cases, or rows that share an email address, phone number or external id (compared " +
+			"normalized; a chain of shared values is one group). For each group it shows the row that " +
+			"would win (a social profile before a generic contact, then the one with the most data), " +
 			"and which messages, tags and other rows would move to it. Nothing is changed unless " +
 			"--apply is given. People of different profiles are never merged.\n\n" +
 			"--apply merges every group in its own transaction. The winner keeps its own data and " +
 			"fills its empty fields from the others; an approved person is never demoted (the " +
-			"approved introduction is kept), and a group holding both an approved and a rejected " +
-			"row is skipped for you to decide. Before it changes anything it writes the rows it " +
+			"approved introduction is kept), emails, phones and custom fields are merged, and a " +
+			"do-not-contact mark or a withdrawn consent of any row stays on the winner. A group holding " +
+			"both an approved and a rejected row, or two different profiles that only share an email, " +
+			"phone or external id, is skipped for you to decide. Before it changes anything it writes the rows it " +
 			"will remove and re-point to --backup (default: a new file in ~/.monoagent/backups) " +
 			"and prints the path. " + clicore.OperatorOnlyHelp + " Only --apply is the user's.",
 		Example: `  monoagentcli --json people dedupe

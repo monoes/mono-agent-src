@@ -654,6 +654,8 @@ func TestResponsesHoldNoPathAndNoSecret(t *testing.T) {
 		"following_count": true, "introduction": true, "is_verified": true, "category": true, "job_title": true,
 		"headline": true, "location": true, "about": true, "experience": true, "education": true, "profile_details": true,
 		"profile_id": true, "created_at": true, "updated_at": true,
+		"kind": true, "emails": true, "phones": true, "address": true, "city": true, "country": true, "company": true,
+		"external_id": true, "custom_fields": true, "source": true, "consent": true, "consent_at": true, "suppressed": true,
 	}
 	rows, err := f.s.rt.db.DB.Query(`SELECT name, type FROM pragma_table_info('people')`)
 	if err != nil {
@@ -971,7 +973,7 @@ func TestDocumentAndPeopleResponsesMarkTheirTextUntrusted(t *testing.T) {
 	plainDoc := map[string]bool{"id": true, "size_bytes": true, "source": true, "application_id": true, "created_at": true,
 		"indexed": true, "index_failed": true, "stale": true, "tags": true, "note": true}
 	plainPerson := map[string]bool{"id": true, "platform": true, "content_count": true, "following_count": true, "is_verified": true,
-		"truncated": true, "note": true}
+		"truncated": true, "note": true, "suppressed": true, "consent_at": true}
 	check := func(path string, topKey string, plain map[string]bool, isList bool) {
 		rw := doReq(t, f.s, "GET", path, f.read, nil)
 		m := body(rw)
@@ -998,7 +1000,7 @@ func TestDocumentAndPeopleResponsesMarkTheirTextUntrusted(t *testing.T) {
 	}
 	check("/profiles/default/documents", "documents", plainDoc, true)
 	check("/profiles/default/documents/doc-001", "", plainDoc, false)
-	check("/profiles/default/people", "people", map[string]bool{"id": true, "platform": true}, true)
+	check("/profiles/default/people", "people", map[string]bool{"id": true, "platform": true, "suppressed": true}, true)
 	check("/profiles/default/people/p-1", "", plainPerson, false)
 	if rw := doReq(t, f.s, "GET", "/profiles/default/documents/doc-001/tags", f.read, nil); body(rw)["note"] != taskNote {
 		t.Errorf("tags list has no note: %s", rw.Body)

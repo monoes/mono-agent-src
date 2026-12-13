@@ -366,6 +366,65 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: upsertPerson
+      summary: Create or update a person (scope write; only with mutations on)
+      description: >
+        Takes the arguments of the `person_upsert` tool. The person is found by `match_on`
+        (email, phone or external_id) when given, else by `platform_username` and `platform`;
+        without `platform` the contact is GENERIC and keyed by its external id, first email,
+        first phone or website. Emails, phones and custom_fields are merged with what is
+        stored; a text field that is named overwrites. The route is an agent's: approving a
+        person for outreach, setting consent to granted, changing a withdrawn consent and
+        clearing `suppressed` are refused with 403. Only registered with `--allow-mutations`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                platform_username: { type: string, maxLength: 4096 }
+                platform: { type: string, maxLength: 4096 }
+                match_on: { type: string, enum: [email, phone, external_id] }
+                full_name: { type: string, maxLength: 4096 }
+                category: { type: string, maxLength: 4096 }
+                job_title: { type: string, maxLength: 4096 }
+                introduction: { type: string, maxLength: 4096 }
+                emails:
+                  oneOf:
+                    - { type: string, maxLength: 4096 }
+                    - { type: array, maxItems: 50, items: { type: string, maxLength: 4096 } }
+                phones:
+                  oneOf:
+                    - { type: string, maxLength: 4096 }
+                    - { type: array, maxItems: 50, items: { type: string, maxLength: 4096 } }
+                website: { type: string, maxLength: 4096 }
+                address: { type: string, maxLength: 4096 }
+                city: { type: string, maxLength: 4096 }
+                country: { type: string, maxLength: 4096 }
+                company: { type: string, maxLength: 4096 }
+                external_id: { type: string, maxLength: 4096 }
+                custom_fields: { type: object, maxProperties: 100, additionalProperties: { type: string } }
+                source: { type: string, maxLength: 4096 }
+                consent: { type: string, enum: [unknown, withdrawn], description: "granted is refused (403): only the user records it" }
+                consent_at: { type: string, description: "RFC 3339 time or YYYY-MM-DD" }
+                suppressed: { type: boolean, description: "true marks the person do-not-contact; false on a suppressed person is refused (403)" }
+                kind: { type: string, enum: [person, company] }
+      responses:
+        "200":
+          description: The person's id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  person_id: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { description: The body is over 64 KiB }
   /profiles/{profile}/people/{id}:
     parameters: [{ $ref: "#/components/parameters/Profile" }]
     get:
