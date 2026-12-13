@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/vault"
@@ -453,5 +454,21 @@ func TestIsAutomatedSender(t *testing.T) {
 		if got := isAutomatedSender(addr); got != want {
 			t.Errorf("isAutomatedSender(%q) = %v, want %v", addr, got, want)
 		}
+	}
+}
+
+// A run takes only a Gmail (or Google umbrella) connection for this node:
+// the platform comes from its schema's credential_platform.
+func TestImportGmailTakesOnlyAGmailConnection(t *testing.T) {
+	node := &ImportGmailContactsNode{}
+	for _, platform := range []string{"gmail", "google"} {
+		use := &workflow.CredentialUse{Name: "acct", Platform: platform}
+		if err := workflow.CheckCredentialPlatform(node, use, map[string]interface{}{}); err != nil {
+			t.Errorf("%s connection refused: %v", platform, err)
+		}
+	}
+	use := &workflow.CredentialUse{Name: "work mail", Platform: "outlook"}
+	if err := workflow.CheckCredentialPlatform(node, use, map[string]interface{}{}); !errors.Is(err, connections.ErrPlatformMismatch) {
+		t.Fatalf("outlook connection: err = %v, want a platform mismatch", err)
 	}
 }

@@ -121,6 +121,25 @@ func TestPeopleImportGmailRefusesAnotherServicesConnection(t *testing.T) {
 	}
 }
 
+// --connection gmail resolves the profile's gmail connection by its id, the
+// one whose platform was checked.
+func TestPeopleImportGmailResolvesTheCheckedConnection(t *testing.T) {
+	cfg, db := newReviewCLITestDB(t)
+	if err := connections.NewStore(db.DB).Save(context.Background(), &connections.Connection{ID: "c-gmail", Platform: "gmail",
+		Method: connections.MethodOAuth, Label: "my gmail", Status: "active", ProfileID: "default",
+		Data: map[string]interface{}{"access_token": "g-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	stub := &gmailImportStub{}
+	var resolved string
+	if _, err := runImportGmail(t, cfg, stub, &resolved, "--connection", "gmail"); err != nil {
+		t.Fatal(err)
+	}
+	if resolved != "c-gmail" || stub.config["credential_id"] != "c-gmail" {
+		t.Fatalf("resolved %q, credential_id %v; want c-gmail", resolved, stub.config["credential_id"])
+	}
+}
+
 func TestPeopleImportGmailRejectsMaxBelowOne(t *testing.T) {
 	cfg, _ := newReviewCLITestDB(t)
 	var resolved string

@@ -72,7 +72,8 @@ func (d Deps) newPeopleImportGmailCmd() *cobra.Command {
 					return d.AuthConnection("%v", err)
 				}
 			}
-			cred, err := d.ResolveCredential(ctx, connStore, connection, d.ProfileID())
+			// The connection checked above is the one resolved.
+			cred, err := d.ResolveCredential(ctx, connStore, chosen, d.ProfileID())
 			if err != nil {
 				return d.AuthConnection("resolving connection %q: %v", connection, err)
 			}
