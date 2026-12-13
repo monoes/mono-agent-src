@@ -24,7 +24,10 @@ func refuseSuppressedAddresses(ctx context.Context, addrs ...string) error {
 	if db == nil {
 		return nil
 	}
-	profile, _ := vault.ProfileIDFromContext(ctx)
+	profile, err := vault.ProfileIDFromContext(ctx)
+	if err != nil {
+		return workflow.Permanent(fmt.Errorf("not sent: who may be contacted can't be checked without a profile: %w", err))
+	}
 	var blocks []*donotcontact.Block
 	for _, s := range addrs {
 		for _, a := range donotcontact.Addresses(s) {
@@ -50,12 +53,8 @@ func gmailCheckDraftRecipients(ctx context.Context, accessToken, draftID string)
 	if vault.DBFromContext(ctx) == nil {
 		return nil
 	}
-	v := url.Values{}
-	v.Set("format", "metadata")
-	for _, h := range []string{"To", "Cc", "Bcc"} {
-		v.Add("metadataHeaders", h)
-	}
-	draft, err := gmailRequest(ctx, "GET", gmailBaseURL+"/drafts/"+url.PathEscape(draftID)+"?"+v.Encode(), accessToken, nil)
+	// drafts.get takes only format; metadata carries every header.
+	draft, err := gmailRequest(ctx, "GET", gmailBaseURL+"/drafts/"+url.PathEscape(draftID)+"?format=metadata", accessToken, nil)
 	if err != nil {
 		return fmt.Errorf("reading the draft's recipients: %w", err)
 	}

@@ -164,14 +164,25 @@ func TestPeopleMessagesRefuseASuppressedPerson(t *testing.T) {
 // review approve --send and --send-plan leave a suppressed person in the
 // queue and start nothing.
 func TestPeopleReviewSendRefusesASuppressedPerson(t *testing.T) {
-	for _, flag := range []string{"--send", "--send-plan"} {
-		cfg, db := newReviewCLITestDB(t)
-		if _, err := db.DB.Exec(`UPDATE people SET consent = 'withdrawn' WHERE id = 'p1'`); err != nil {
-			t.Fatal(err)
-		}
-		_, err := runReview(t, cfg, "approve", "p1", flag)
-		if exitCode(err) != 3 || !strings.Contains(err.Error(), "Sam withdrew consent") || category(t, db, "p1") != peoplereview.Pending {
-			t.Fatalf("%s: %v, p1 is %q", flag, err, category(t, db, "p1"))
+	for _, c := range []struct{ flags, want string }{
+		{"consent = 'withdrawn'", "Sam withdrew consent"},
+		{"suppressed = 1", "Sam is marked do-not-contact"},
+		// Unknown consent passes the check and gets to the next one: this
+		// profile has no dispatch workflow.
+		{"consent = 'unknown'", "no workflow in this profile"},
+	} {
+		for _, flag := range []string{"--send", "--send-plan"} {
+			cfg, db := newReviewCLITestDB(t)
+			if _, err := db.DB.Exec(`UPDATE people SET ` + c.flags + ` WHERE id = 'p1'`); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runReview(t, cfg, "approve", "p1", flag)
+			if err == nil || !strings.Contains(err.Error(), c.want) || category(t, db, "p1") != peoplereview.Pending {
+				t.Fatalf("%s %s: %v, p1 is %q", c.flags, flag, err, category(t, db, "p1"))
+			}
+			if strings.Contains(err.Error(), "not sent") != (c.flags != "consent = 'unknown'") {
+				t.Fatalf("%s %s: %v", c.flags, flag, err)
+			}
 		}
 	}
 }

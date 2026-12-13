@@ -25,6 +25,7 @@ func suppressDB(t *testing.T) (*sql.DB, context.Context) {
 			VALUES ('w', 'default', 'GENERIC', 'wanda@gone.example', 'Wanda Gone', '["wanda@gone.example"]', 'withdrawn', '2026-11-30T09:00:00Z')`,
 		`INSERT INTO people (id, profile_id, platform, platform_username, full_name, emails, phones)
 			VALUES ('u', 'default', 'LINKEDIN', 'una', 'Una Known', '["una@ok.example"]', '["+49 30 2222222"]')`,
+		`INSERT INTO people (id, profile_id, platform, platform_username, full_name, consent) VALUES ('t', 'default', 'TELEGRAM', '424242', 'Tess Gone', 'withdrawn')`,
 		`INSERT INTO person_messages (id, person_id, source, external_id, profile_id) VALUES ('m1', 'w', 'outlook', 'graph-w', 'default')`,
 		`INSERT INTO person_messages (id, person_id, source, external_id, profile_id) VALUES ('m2', 'u', 'outlook', 'graph-u', 'default')`,
 	} {
@@ -69,6 +70,12 @@ func TestGuardRefusesTheOperatorsSendToASuppressedPerson(t *testing.T) {
 		{"comm.outlook_send", map[string]interface{}{"to": "sam@stop.example", "body": "b"}, "Sam Stop"},
 		{"comm.twilio", map[string]interface{}{"operation": "send_sms", "to": "+49 (30) 111-1111", "body": "b"}, "Sam Stop"},
 		{"comm.twilio", map[string]interface{}{"operation": "send_sms", "to": "+49 30 2222222", "body": "b"}, ""},
+		{"comm.whatsapp", map[string]interface{}{"operation": "send_message", "to": "+4930 111 1111", "message": "b"}, "Sam Stop"},
+		{"comm.whatsapp", map[string]interface{}{"operation": "send_message", "to": "+49302222222", "message": "b"}, ""},
+		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "424242", "text": "b"}, "Tess Gone withdrew consent"},
+		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "777", "text": "b"}, ""},
+		// A public post names no one, whatever its input says.
+		{"linkedin.publish_post", map[string]interface{}{"targets": []interface{}{"stop-me"}, "message": "hi"}, ""},
 		{"linkedin.send_dms", map[string]interface{}{"targets": []interface{}{"https://www.linkedin.com/in/stop-me/"}, "message": "hi"}, "Sam Stop"},
 		{"linkedin.send_dms", map[string]interface{}{"targets": []interface{}{map[string]interface{}{"personId": "w"}}, "message": "hi"}, "Wanda Gone"},
 		{"linkedin.send_dms", map[string]interface{}{"targets": []interface{}{"una"}, "message": "hi"}, ""},
@@ -142,5 +149,18 @@ func TestDropSuppressedTargets(t *testing.T) {
 	kept, skipped, err = DropSuppressedTargets(ctx, "linkedin.scrape_profile_info", map[string]interface{}{}, targets)
 	if err != nil || len(kept) != 3 || len(skipped) != 0 {
 		t.Fatalf("a read: kept %v skipped %v err %v", kept, skipped, err)
+	}
+}
+
+// People exist but no profile says whose: nothing can be cleared, so the
+// send is refused.
+func TestGuardRefusesWithoutAProfile(t *testing.T) {
+	asOperator(t)
+	db, _ := suppressDB(t)
+	out, handled, err := Guard(vault.ContextWithDB(context.Background(), db), "comm.email_send", workflow.NodeInput{},
+		map[string]interface{}{"to": "una@ok.example", "subject": "s", "body": "b"})
+	var pe *workflow.PermanentError
+	if !handled || out != nil || !errors.As(err, &pe) || !strings.Contains(err.Error(), "without a profile") {
+		t.Fatalf("Guard = %v %v %v", out, handled, err)
 	}
 }

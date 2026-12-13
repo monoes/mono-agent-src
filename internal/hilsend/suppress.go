@@ -3,6 +3,7 @@ package hilsend
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/donotcontact"
@@ -29,6 +30,9 @@ type suppression struct {
 	profile  string
 	nodeType string
 	t        target
+	// noProfile: there is People but no profile to ask in, so no one can
+	// be cleared and the send is refused.
+	noProfile error
 }
 
 // newSuppression is nil when there is no database to ask: no People, no one
@@ -38,8 +42,8 @@ func newSuppression(ctx context.Context, nodeType string, t target) *suppression
 	if db == nil {
 		return nil
 	}
-	profile, _ := vault.ProfileIDFromContext(ctx)
-	return &suppression{ctx: ctx, db: db, profile: profile, nodeType: workflow.CanonicalNodeType(nodeType), t: t}
+	profile, err := vault.ProfileIDFromContext(ctx)
+	return &suppression{ctx: ctx, db: db, profile: profile, nodeType: workflow.CanonicalNodeType(nodeType), t: t, noProfile: err}
 }
 
 func (s *suppression) platform() string {
@@ -52,6 +56,13 @@ func (s *suppression) platform() string {
 // refuse is the error of a send that reaches a suppressed person, or nil.
 // A lookup that fails refuses too: an unknown answer is not a yes.
 func (s *suppression) refuse(config map[string]interface{}, in workflow.NodeInput) error {
+	if s.t.action == ActionPost || s.t.action == ActionPublish {
+		// A post or an article reaches a channel or the public, no one person.
+		return nil
+	}
+	if s.noProfile != nil {
+		return workflow.Permanent(fmt.Errorf("not sent: who may be contacted can't be checked without a profile: %w", s.noProfile))
+	}
 	var blocks []*donotcontact.Block
 	add := func(b *donotcontact.Block, err error) error {
 		if err != nil {
@@ -114,10 +125,6 @@ func (s *suppression) ofConfig(config map[string]interface{}) ([]*donotcontact.B
 			blocks = append(blocks, b)
 		}
 		return err
-	}
-	if s.t.action == ActionPost || s.t.action == ActionPublish {
-		// A post or an article reaches a channel or the public, no one person.
-		return nil, nil
 	}
 	keys := append(append([]string{}, s.t.to...), toKeys...)
 	if s.t.action == ActionEmail {
@@ -244,12 +251,15 @@ type Skipped struct {
 // error: the node then sends nothing.
 func DropSuppressedTargets(ctx context.Context, nodeType string, config map[string]interface{}, targets []interface{}) ([]interface{}, []Skipped, error) {
 	t, ok := classify(nodeType, config)
-	if !ok || !t.social {
+	if !ok || !t.social || t.action == ActionPost || t.action == ActionPublish {
 		return targets, nil, nil
 	}
 	s := newSuppression(ctx, nodeType, t)
 	if s == nil {
 		return targets, nil, nil
+	}
+	if s.noProfile != nil {
+		return nil, nil, fmt.Errorf("who may be contacted can't be checked without a profile: %w", s.noProfile)
 	}
 	kept := make([]interface{}, 0, len(targets))
 	var skipped []Skipped
