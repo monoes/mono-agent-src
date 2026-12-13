@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/peoplecontact"
+	"github.com/monoes/mono-agent/internal/storage"
 )
 
 // contactRow is the contact fields of one import row, read and checked. A
@@ -124,27 +125,13 @@ func (c *contactRow) readConsent(raw map[string]interface{}, row int, now time.T
 	return nil
 }
 
-// consentAtLayouts are the forms consent_at is read in: RFC 3339, the form
-// SQLite stores a time in, and a bare date.
-var consentAtLayouts = []string{
-	time.RFC3339Nano,
-	"2006-01-02 15:04:05.999999999-07:00",
-	"2006-01-02 15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999",
-	"2006-01-02T15:04:05.999999999",
-	"2006-01-02",
-}
-
-// parseConsentAt reads a consent_at value as a time in UTC.
+// parseConsentAt reads a consent_at value as a time in UTC
+// (storage.ParseStoredTime: RFC 3339, the forms SQLite stores, a bare date).
 func parseConsentAt(s string) (time.Time, error) {
-	var err error
-	for _, layout := range consentAtLayouts {
-		var t time.Time
-		if t, err = time.Parse(layout, s); err == nil {
-			return t.UTC(), nil
-		}
+	if t, ok := storage.ParseStoredTime(s); ok {
+		return t, nil
 	}
-	return time.Time{}, err
+	return time.Time{}, fmt.Errorf("consent_at %q is not a time", s)
 }
 
 // customFields reads a row's custom_fields object. Values are kept as text;

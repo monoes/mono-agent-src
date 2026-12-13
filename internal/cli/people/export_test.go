@@ -208,3 +208,24 @@ func TestPeopleImportTwoThousandRows(t *testing.T) {
 		t.Errorf("2000 rows took %v", took)
 	}
 }
+
+// A consent_at that holds text which is not a time exports as empty instead
+// of failing the export.
+func TestPeopleExportToleratesNonTimeConsentAt(t *testing.T) {
+	cfg, db := newReviewCLITestDB(t)
+	if err := db.UpsertPerson(&storage.Person{ID: "odd", ProfileID: "default", Platform: "GENERIC",
+		PlatformUsername: "odd@x.example", FullName: "Odd"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`UPDATE people SET consent_at = 'not a time' WHERE id = 'odd'`); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "odd.json")
+	if _, err := runPeople(t, cfg, "export", "--file", out, "--format", "json"); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(b), "odd@x.example") || strings.Contains(string(b), "not a time") {
+		t.Fatalf("export = %s %v", b, err)
+	}
+}

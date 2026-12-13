@@ -17,9 +17,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/monoes/mono-agent/internal/peoplecontact"
+	"github.com/monoes/mono-agent/internal/storage"
 )
 
 // Querier is what the lookups need: a *sql.DB, *sql.Tx or *sql.Conn.
@@ -110,10 +110,8 @@ func describe(ctx context.Context, q Querier, personID string) (*Block, error) {
 // day is a stored timestamp as YYYY-MM-DD, or the text as it is.
 func day(s string) string {
 	s = strings.TrimSpace(s)
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC().Format("2006-01-02")
-		}
+	if t, ok := storage.ParseStoredTime(s); ok {
+		return t.Format("2006-01-02")
 	}
 	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
 		return s[:10]

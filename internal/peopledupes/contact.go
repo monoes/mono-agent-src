@@ -9,6 +9,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/peoplecontact"
 	"github.com/monoes/mono-agent/internal/peoplepatch"
+	"github.com/monoes/mono-agent/internal/storage"
 )
 
 // Groups by a contact field (#1929): rows of one profile that share a
@@ -26,7 +27,7 @@ type contactRow struct {
 	externalID     string
 	custom         map[string]string
 	consent        string
-	consentAt      sql.NullString
+	consentAt      storage.NullStoredTime
 	suppressed     bool
 }
 
@@ -205,7 +206,7 @@ func contactSets(win contactRow, losers []contactRow) ([]string, []any) {
 		sets, args = append(sets, "suppressed = ?"), append(args, 1)
 	}
 	if consent != win.consent {
-		sets, args = append(sets, "consent = ?", "consent_at = ?"), append(args, consent, consentAt)
+		sets, args = append(sets, "consent = ?", "consent_at = ?"), append(args, consent, consentAt.Ptr())
 	}
 	return sets, args
 }

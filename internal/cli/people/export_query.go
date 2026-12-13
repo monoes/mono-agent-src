@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/storage"
 )
 
 // queryExport reads the people `people export` writes: those where selects
@@ -32,7 +34,7 @@ func queryExport(ctx context.Context, db *sql.DB, where string, params []interfa
 		var p exportedPerson
 		var emails, phones, custom string
 		var suppressed int
-		var consentAt sql.NullTime
+		var consentAt storage.NullStoredTime
 		if err := rows.Scan(&p.ID, &p.FullName, &p.Kind, &p.Company, &p.JobTitle, &emails, &phones,
 			&p.Website, &p.Address, &p.City, &p.Country, &p.Location, &p.ExternalID, &p.Source,
 			&p.Consent, &consentAt, &suppressed, &p.Platform, &p.PlatformUsername, &custom); err != nil {

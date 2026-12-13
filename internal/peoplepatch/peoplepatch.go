@@ -221,10 +221,8 @@ func list(m map[string]any, key string) ([]string, error) {
 }
 
 func parseTime(s string) (time.Time, error) {
-	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC(), nil
-		}
+	if t, ok := storage.ParseStoredTime(s); ok {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("consent_at %q: want an RFC 3339 time or a date (YYYY-MM-DD)", s)
 }
@@ -305,17 +303,10 @@ func Load(ctx context.Context, q Querier, profileID, id string) (storage.Person,
 	return p, true, nil
 }
 
-// StoredTime reads a time as SQLite holds it (the driver's text of a
-// time.Time, RFC 3339, or a date); ok is false for anything else.
+// StoredTime reads a time as SQLite holds it (storage.ParseStoredTime); ok
+// is false for anything else.
 func StoredTime(s string) (time.Time, bool) {
-	s = strings.TrimSpace(s)
-	for _, layout := range []string{"2006-01-02 15:04:05.999999999 -0700 MST", "2006-01-02 15:04:05.999999999-07:00",
-		time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC(), true
-		}
-	}
-	return time.Time{}, false
+	return storage.ParseStoredTime(s)
 }
 
 // StoredState is the Stored of person id (Found false when there is none).

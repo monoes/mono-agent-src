@@ -2,7 +2,9 @@ package peopledupes
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+	"time"
 )
 
 // Rows of one profile that share an email, a phone or an external id are one
@@ -101,6 +103,12 @@ func TestMergeKeepsContactFieldsAndSuppression(t *testing.T) {
 	}
 	if consent != "withdrawn" || consentAt == "" || consentAt[:10] != "2026-02-02" || suppressed != 1 {
 		t.Errorf("consent %q at %q suppressed %d", consent, consentAt, suppressed)
+	}
+	// The merge writes consent_at as every other writer does, a time.
+	var at sql.NullTime
+	if err := db.QueryRow(`SELECT consent_at FROM people WHERE id = 'w'`).Scan(&at); err != nil ||
+		!at.Valid || !at.Time.Equal(time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("consent_at = %v %v", at, err)
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM people WHERE profile_id = 'prof'`); n != 1 {
 		t.Errorf("%d rows left", n)

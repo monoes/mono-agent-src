@@ -83,7 +83,7 @@ func jsonMap(m map[string]string) sql.NullString {
 type PersonContactScan struct {
 	emails, phones, address, city, country, company sql.NullString
 	externalID, customFields, source, consent       sql.NullString
-	consentAt                                       sql.NullTime
+	consentAt                                       NullStoredTime
 	suppressed                                      sql.NullInt64
 }
 
@@ -103,10 +103,6 @@ func (s *PersonContactScan) Apply(p *Person) {
 	p.ExternalID, p.Source, p.Consent = s.externalID.String, s.source.String, s.consent.String
 	p.CustomFields = nil
 	_ = json.Unmarshal([]byte(s.customFields.String), &p.CustomFields)
-	p.ConsentAt = nil
-	if s.consentAt.Valid {
-		t := s.consentAt.Time.UTC()
-		p.ConsentAt = &t
-	}
+	p.ConsentAt = s.consentAt.Ptr()
 	p.Suppressed = s.suppressed.Valid && s.suppressed.Int64 != 0
 }
