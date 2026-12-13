@@ -186,7 +186,7 @@ More ready-to-run workflows (RSS→AI→email, Sheets→Gmail, Stripe→Sheets s
 - Contact database with tags, notes, and full message history
 - Unified inbox across sources (Gmail, Outlook sync built in)
 - AI drafts an email → you edit/approve → one-click send (see [example below](#-human-in-the-loop-example-email-outreach-with-review))
-- `people import` (JSON), people search, and per-person status timeline
+- `people import` / `people export` (JSON or CSV, with emails, phones, custom fields and consent), people search, and per-person status timeline
 
 </td>
 <td width="50%">
@@ -540,6 +540,8 @@ monoagentcli --profile work hil reject <id>                        # drop the it
 ```bash
 monoagentcli --profile work people list                            # contacts (--json)
 monoagentcli --profile work people import --file people.json --platform linkedin   # JSON array format
+monoagentcli --profile work people import --file contacts.csv --match-on email --dry-run   # CSV, merge by email
+monoagentcli --profile work people export --file contacts.csv   # CSV for a mail tool (no suppressed contacts)
 monoagentcli --profile work people messages list <person-id>       # message history
 monoagentcli --profile work people messages compose <person-id>    # AI-assisted draft
 monoagentcli --profile work people messages send-draft <message-id>   # send an approved draft
