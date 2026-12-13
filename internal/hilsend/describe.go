@@ -287,18 +287,17 @@ type one struct {
 }
 
 // split turns a node call into one send per recipient. Social nodes take a
-// list of recipients (selectedListItems or the input items); each becomes its
-// own item so the operator can judge them one by one. Other nodes address
+// list of recipients (browserTargets, else the input items); each becomes its
+// own item so the operator can judge them one by one, and its config holds
+// that recipient alone under the key the node reads. Other nodes address
 // their recipients in config and make one item.
 func split(t target, config map[string]interface{}, items []map[string]interface{}) []one {
 	if !t.social {
 		rec, labelled := t.recipientOf(config)
 		return []one{{recipient: rec, labelled: labelled, config: config, input: items}}
 	}
-	var refs []interface{}
-	if l, ok := config["selectedListItems"].([]interface{}); ok && len(l) > 0 {
-		refs = l
-	} else {
+	key, refs := browserTargets(config)
+	if len(refs) == 0 {
 		for _, it := range items {
 			refs = append(refs, it)
 		}
@@ -309,7 +308,9 @@ func split(t target, config map[string]interface{}, items []map[string]interface
 	var out []one
 	for _, ref := range refs {
 		c := cloneMap(config)
-		c["selectedListItems"] = []interface{}{ref}
+		delete(c, "targets")
+		delete(c, "selectedListItems")
+		c[key] = []interface{}{ref}
 		o := one{config: c, input: []map[string]interface{}{{}}}
 		switch r := ref.(type) {
 		case string:
@@ -327,6 +328,39 @@ func split(t target, config map[string]interface{}, items []map[string]interface
 		out = append(out, o)
 	}
 	return out
+}
+
+// browserTargets is the target list of a browser node and the key it is
+// under, as BrowserNode reads it (internal/nodes/browser_adapter.go):
+// "targets" whenever the config has that key, even an empty one, else
+// "selectedListItems". A list of strings or a string of entries separated
+// by commas, semicolons or line breaks counts as a list too: the card's
+// stored config holds its entry as a one-item list, which BrowserNode reads.
+func browserTargets(config map[string]interface{}) (string, []interface{}) {
+	key := "targets"
+	v, ok := config[key]
+	if !ok {
+		key = "selectedListItems"
+		v = config[key]
+	}
+	var out []interface{}
+	switch x := v.(type) {
+	case []interface{}:
+		return key, x
+	case []string:
+		for _, s := range x {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+	case string:
+		for _, s := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return key, out
 }
 
 func firstStr(m map[string]interface{}, keys ...string) string {
