@@ -161,6 +161,14 @@ func Guard(ctx context.Context, nodeType string, in workflow.NodeInput, config m
 	if !ok {
 		return nil, false, nil
 	}
+	// A suppressed person is never contacted, whoever sends and whatever
+	// was approved (suppress.go).
+	sup := newSuppression(ctx, nodeType, t)
+	if sup != nil {
+		if err := sup.refuse(config, in); err != nil {
+			return nil, true, err
+		}
+	}
 	who, agent := Detect()
 	if !agent {
 		if who, agent = unapprovedRun(ctx); !agent {
@@ -189,6 +197,10 @@ func Guard(ctx context.Context, nodeType string, in workflow.NodeInput, config m
 		return nil, false, nil
 	}
 	prepared := prepare(ctx, st, nodeType, t, who, config, in)
+	prepared, skipped, serr := sup.dropBlocked(prepared)
+	if serr != nil {
+		return nil, true, serr
+	}
 	allowed := true
 	for _, p := range prepared {
 		// A label ("the ticket's requester") names no destination a rule
@@ -206,7 +218,8 @@ func Guard(ctx context.Context, nodeType string, in workflow.NodeInput, config m
 		return nil, true, fmt.Errorf("%s sends outward, so here it waits for the operator's approval, but its credential is written into its config and an approval keeps no credentials: "+
 			"save it as a connection (monoagentcli connect save) and set credential_id to it", nodeType)
 	}
-	items := make([]workflow.Item, 0, len(prepared))
+	items := make([]workflow.Item, 0, len(prepared)+len(skipped))
+	items = append(items, skipped...)
 	for _, p := range prepared {
 		q, merged, err := st.createHeld(ctx, p.payload, p.replay)
 		if err != nil {
