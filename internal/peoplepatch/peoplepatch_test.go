@@ -146,3 +146,19 @@ func TestApplyStampsConsentAt(t *testing.T) {
 		t.Fatalf("storage's reader: %v", err)
 	}
 }
+
+// GuardDelete refuses a person marked do-not-contact or whose consent is
+// withdrawn, and lets anyone else (and a missing person) through.
+func TestGuardDelete(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO people (id, profile_id, platform, platform_username, consent, suppressed) VALUES
+		('s', 'prof', 'X', 's', 'unknown', 1), ('w', 'prof', 'X', 'w', 'withdrawn', 0), ('n', 'prof', 'X', 'n', 'granted', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for id, refused := range map[string]bool{"s": true, "w": true, "n": false, "gone": false} {
+		if err := GuardDelete(ctx, db, id, "a test"); errors.Is(err, ErrNotOperator) != refused || (!refused && err != nil) {
+			t.Errorf("GuardDelete(%s) = %v, refused want %v", id, err, refused)
+		}
+	}
+}

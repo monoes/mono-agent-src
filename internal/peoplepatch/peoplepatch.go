@@ -239,6 +239,21 @@ func deref(s *string) string {
 // again or record their consent: only the user does that.
 var ErrNotOperator = errors.New("only the user records consent or lifts a do-not-contact mark")
 
+// GuardDelete refuses, for a delete by who that is not the user's, deleting a
+// person who is marked do-not-contact or whose consent is withdrawn: a new
+// entry for them would start contactable, so the delete would lift the mark.
+func GuardDelete(ctx context.Context, q peoplecontact.Querier, personID, who string) error {
+	suppressed, reason, err := peoplecontact.Suppressed(ctx, q, personID)
+	if err != nil {
+		return err
+	}
+	if suppressed {
+		return fmt.Errorf("%w: deleting person %s (%s) is not allowed from %s, as a new entry for them would start contactable; "+
+			"the user deletes them in their own terminal", ErrNotOperator, personID, reason, who)
+	}
+	return nil
+}
+
 // Stored is the contact state of a person before a write.
 type Stored struct {
 	Found      bool

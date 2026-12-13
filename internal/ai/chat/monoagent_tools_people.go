@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/storage"
 )
 
@@ -166,6 +168,11 @@ func (mt *MonoagentTools) deletePerson(args string) (string, error) {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
 	if err := mt.checkPersonOwnership(a.PersonID); err != nil {
+		return "", err
+	}
+	// Deleting a do-not-contact person and saving them again would lift the
+	// mark: only the user does that.
+	if err := peoplepatch.GuardDelete(context.Background(), mt.db, a.PersonID, "the chat or an agent's tool call"); err != nil {
 		return "", err
 	}
 	rows, err := snapshotRows(mt.db,
