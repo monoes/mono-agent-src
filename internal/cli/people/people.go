@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/cli/clicore"
+	"github.com/monoes/mono-agent/internal/cli/opgate"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/personphoto"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/vault"
@@ -415,8 +418,10 @@ func (d Deps) newPeopleGetCmd() *cobra.Command {
 
 func (d Deps) newPeopleDeleteCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "delete <id>...",
-		Short:   "Delete people from the database, with their saved photos",
+		Use:   "delete <id>...",
+		Short: "Delete people from the database, with their saved photos",
+		Long: "Deletes people from the database, with their saved photos. A person marked do-not-contact or whose " +
+			"consent is withdrawn is deleted only by the user in their own terminal: a new entry for them would start contactable.",
 		Example: `  monoagentcli --json people delete <id> [<id>...]`,
 		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -425,6 +430,17 @@ func (d Deps) newPeopleDeleteCmd() *cobra.Command {
 				return fmt.Errorf("initializing database: %w", err)
 			}
 			defer db.Close()
+			// Every id is checked before any is deleted: a refusal changes nothing.
+			if why := opgate.Refusal(); why != "" {
+				if err := d.peopleExist(cmd.Context(), db, args); err != nil {
+					return err
+				}
+				for _, personID := range args {
+					if err := peoplepatch.GuardDelete(cmd.Context(), db.DB, personID, "an agent, the chat or a workflow"); err != nil {
+						return clicore.OperatorOnly("%v; nothing was deleted; this is not the user's terminal: %s", err, why)
+					}
+				}
+			}
 
 			deleted := 0
 			for _, personID := range args {

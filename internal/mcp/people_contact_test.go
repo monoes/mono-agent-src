@@ -37,7 +37,12 @@ func TestPersonUpsertContactFields(t *testing.T) {
 		(err == nil || !strings.Contains(err.Error(), peoplepatch.ErrNotOperator.Error())) {
 		t.Fatalf("unsuppress through MCP: %v", err)
 	}
-	// Reading a person marks the session untrusted, so the refusal is tried first.
+	// Deleting the suppressed person and saving them again would lift the mark.
+	if _, err := call("person_delete", `{"person_id":"`+r.PersonID+`"}`); !errors.Is(err, peoplepatch.ErrNotOperator) &&
+		(err == nil || !strings.Contains(err.Error(), peoplepatch.ErrNotOperator.Error())) {
+		t.Fatalf("person_delete of a suppressed person through MCP: %v", err)
+	}
+	// Reading a person marks the session untrusted, so the refusals are tried first.
 	out, err = call("person_get", `{"person_id":"`+r.PersonID+`"}`)
 	if err != nil {
 		t.Fatal(err)
