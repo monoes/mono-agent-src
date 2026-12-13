@@ -282,6 +282,7 @@ func Palette(db *sql.DB, includeDeprecated bool) map[string][]PaletteNode {
 		"people": []PaletteNode{
 			mkNode("people.save", "Save to People", "people", "Upsert items into the People tab"),
 			mkNode("people.sync_outlook_message", "Sync Email to People", "people", "Upsert the sender as a person and save the message to their history"),
+			mkNode("people.import_gmail_contacts", "Import Gmail Contacts", "people", "Turn the senders of a Gmail account's mail into People contacts"),
 		},
 		"org": []PaletteNode{
 			mkNode("org.run", "Run Org", "org", "Start a monomind agent organization and wait for its boss role to signal completion"),

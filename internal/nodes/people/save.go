@@ -35,6 +35,7 @@ func RegisterAll(r *workflow.NodeTypeRegistry, db *sql.DB) {
 	SetGlobalPeopleDB(db)
 	r.Register("people.save", func() workflow.NodeExecutor { return &PeopleSaveNode{} })
 	r.Register("people.sync_outlook_message", func() workflow.NodeExecutor { return &SyncOutlookMessageNode{} })
+	r.Register("people.import_gmail_contacts", func() workflow.NodeExecutor { return &ImportGmailContactsNode{} })
 }
 
 // PeopleSaveNode upserts input items into the people SQLite table.

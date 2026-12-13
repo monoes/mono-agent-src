@@ -98,6 +98,7 @@ var cliDocs = []cmdDoc{
   delete <id>                       Delete a person
   import <file>                     Import people and contacts from CSV/JSON
                                     (--platform, --format json|csv, --match-on email|phone|external_id, --dry-run)
+  import-gmail [--connection C]     Make a Gmail account's senders contacts (--query, --label, --max, --dry-run)
   export                            Export people with their contact fields as CSV/JSON
                                     (--file, --format, --filter, --platform, --search, --include-suppressed)
   messages add <person-id>          Record a single message/interaction
@@ -151,6 +152,7 @@ suppressed, platform, platform_username and custom.<key>, and it imports back.`,
 			"monoagentcli --profile work people list",
 			"monoagentcli --profile work people import leads.csv",
 			"monoagentcli --profile work people import directory.csv --match-on email --dry-run",
+			`monoagentcli --profile work people import-gmail --query "newer_than:1y" --dry-run`,
 			"monoagentcli --profile work people export --file contacts.csv --filter city=Berlin",
 			"monoagentcli --profile work people messages all --source outlook --limit 50",
 			"monoagentcli --profile work people messages show <message-id>   # body + source + attachment paths",

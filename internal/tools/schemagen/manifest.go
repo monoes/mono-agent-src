@@ -88,6 +88,7 @@ var Manifest = []ManifestEntry{
 	// --- people.* ---
 	{NodeType: "people.save", GoFile: "internal/nodes/people/save_schema.go", StructName: "PeopleSaveNodeSchema"},
 	{NodeType: "people.sync_outlook_message", GoFile: "internal/nodes/people/sync_outlook_message_schema.go", StructName: "SyncOutlookMessageNodeSchema"},
+	{NodeType: "people.import_gmail_contacts", GoFile: "internal/nodes/people/import_gmail_contacts_schema.go", StructName: "ImportGmailContactsNodeSchema"},
 
 	// --- agent.* / ai.* (local-agent nodes, not the deprecated ai.* provider stubs) ---
 	{NodeType: "agent.ask", GoFile: "internal/nodes/agent/ask_schema.go", StructName: "AskNodeSchema"},
