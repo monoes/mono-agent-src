@@ -432,6 +432,9 @@ func (d Deps) newPeopleDeleteCmd() *cobra.Command {
 			defer db.Close()
 			// Every id is checked before any is deleted: a refusal changes nothing.
 			if why := opgate.Refusal(); why != "" {
+				if err := d.peopleExist(cmd.Context(), db, args); err != nil {
+					return err
+				}
 				for _, personID := range args {
 					if err := peoplepatch.GuardDelete(cmd.Context(), db.DB, personID, "an agent, the chat or a workflow"); err != nil {
 						return clicore.OperatorOnly("%v; nothing was deleted; this is not the user's terminal: %s", err, why)
