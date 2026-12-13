@@ -97,6 +97,7 @@ var cliDocs = []cmdDoc{
   get <id>                          Show detailed information about a person
   delete <id>                       Delete a person
   import <file>                     Import people from CSV/JSON
+  import-gmail [--connection C]     Make a Gmail account's senders contacts (--query, --label, --max, --dry-run)
   messages add <person-id>          Record a single message/interaction
   messages list <person-id>         List a person's messages (Files column = attachment count)
   messages show <message-id>        Full text + where it came from + attachment file paths
@@ -125,6 +126,7 @@ live under ~/.monoagent/attachments/<message>/.
 		Examples: []string{
 			"monoagentcli --profile work people list",
 			"monoagentcli --profile work people import leads.csv",
+			`monoagentcli --profile work people import-gmail --query "newer_than:1y" --dry-run`,
 			"monoagentcli --profile work people messages all --source outlook --limit 50",
 			"monoagentcli --profile work people messages show <message-id>   # body + source + attachment paths",
 			"monoagentcli --profile work people messages all --status pending_approval --json",

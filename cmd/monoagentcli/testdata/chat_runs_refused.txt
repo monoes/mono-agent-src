@@ -394,6 +394,7 @@ people dedupe
 people delete
 people get
 people import
+people import-gmail
 people interactions
 people links confirm
 people links dismiss

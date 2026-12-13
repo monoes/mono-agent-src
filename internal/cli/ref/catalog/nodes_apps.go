@@ -182,4 +182,31 @@ optional; when set it must match that profile or the node fails. A legacy
 			"Read them back with `monoagentcli people messages show <message-id>` — attachment paths are " +
 			"real files you can open.",
 	},
+	{
+		Type:     "people.import_gmail_contacts",
+		Category: "people",
+		Short:    "Turn the senders of a Gmail account's mail into People contacts",
+		Description: `Lists the messages a Gmail search selects (newest first, up to max_messages,
+at most 5000) and reads only their From and Date headers — never a body.
+Senders are grouped by address. The account's own address and automated
+senders (no-reply, noreply, do-not-reply, mailer-daemon, postmaster,
+notifications) are skipped.
+
+A sender whose address a person of the profile already holds (in its emails,
+or as an email-platform username) is merged into that person: the address is
+added and the gmail_* fields updated; its name, consent and suppression are
+left as they are. Any other sender becomes a generic contact with
+source "inbox" and consent "unknown".
+
+Custom fields on each contact: gmail_last_message_at (RFC 3339 of the newest
+message; never moved back by a narrower re-run), gmail_thread_count and
+gmail_message_count. dry_run reports the same rows and writes nothing.
+
+The same import runs from the CLI: 'monoagentcli people import-gmail'.`,
+		Config: `{ "credential_id": "gmail", "query": "newer_than:1y", "label": "INBOX", "max_messages": 500, "dry_run": false }`,
+		Inputs: "none (reads the Gmail account of credential_id)",
+		Outputs: "main: one item per sender {person_id, email, name, action: created|merged|skipped, reason, " +
+			"thread_count, message_count, last_message_at}; summary: one item {messages_read, senders, created, " +
+			"merged, skipped, no_sender, dry_run, max_messages, max_messages_capped}",
+	},
 }

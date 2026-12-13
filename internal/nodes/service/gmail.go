@@ -293,7 +293,7 @@ func gmailRequest(ctx context.Context, method, url, accessToken string, body int
 		return nil, fmt.Errorf("gmail: reading response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("gmail HTTP %d: %s", resp.StatusCode, string(respBytes))
+		return nil, &GmailHTTPError{Status: resp.StatusCode, Body: string(respBytes)}
 	}
 	if len(respBytes) == 0 {
 		return map[string]interface{}{}, nil

@@ -31,6 +31,7 @@ func (d Deps) newPeopleCmd() *cobra.Command {
 		d.newPeopleDeleteCmd(),
 		d.newPeopleDedupeCmd(),
 		d.newPeopleImportCmd(),
+		d.newPeopleImportGmailCmd(),
 		d.newPeopleMessagesCmd(),
 		d.newPeopleStatusCmd(),
 		d.newPeopleReviewCmd(),

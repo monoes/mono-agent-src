@@ -175,6 +175,8 @@ var publishingTypes = map[string]string{
 	"system.rss_read":             "the feed it fetches",
 	"vector.embed":                "an embedding provider or a vector store",
 	"vector.store":                "an embedding provider or a vector store",
+
+	"people.import_gmail_contacts": "the Gmail API requests (its search query and label)",
 }
 
 // publishingByPrefix are families whose every type publishes: the API

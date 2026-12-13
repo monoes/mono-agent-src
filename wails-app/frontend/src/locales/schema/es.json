@@ -1509,6 +1509,14 @@
   "direction": {"label":"Dirección","help":"inbound: sincroniza como persona al remitente de cada mensaje (úsalo con una lectura de la bandeja de entrada). outbound: sincroniza en su lugar a cada destinatario como persona (úsalo con una lectura de sentitems/correo enviado)."},
   "profile_id": {"label":"ID de perfil","help":"Opcional. Debe coincidir con el perfil del flujo de trabajo (déjalo en blanco para usarlo)."}
 },
+"people.import_gmail_contacts": {
+  "credential_id": {"label":"Cuenta de Gmail"},
+  "query": {"label":"Consulta de búsqueda","help":"Búsqueda de Gmail opcional que selecciona los mensajes cuyos remitentes se importan.","placeholder":"newer_than:1y -category:promotions"},
+  "label": {"label":"Etiqueta","help":"Opcional. Solo los mensajes con esta etiqueta (su nombre o id).","placeholder":"INBOX"},
+  "max_messages": {"label":"Máximo de mensajes","help":"Cantidad máxima de mensajes a leer (los más recientes primero), como máximo 5000."},
+  "dry_run": {"label":"Simulación","help":"Informa de lo que se crearía o fusionaría sin cambiar nada."},
+  "profile_id": {"label":"ID de perfil","help":"Opcional. Debe coincidir con el perfil del flujo de trabajo (déjalo en blanco para usarlo)."}
+},
 "publication.register": {
   "platform": {"label":"Plataforma o destino","help":"También puede proporcionarlo el elemento anterior."},
   "kind": {"label":"Tipo de publicación","help":"También puede proporcionarlo el elemento anterior."},

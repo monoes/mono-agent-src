@@ -1,0 +1,93 @@
+{
+  "_generated": true,
+  "credential_platform": "gmail",
+  "fields": [
+    {
+      "key": "credential_id",
+      "label": "Gmail Account",
+      "required": true,
+      "type": "credential_picker"
+    },
+    {
+      "help": "Optional Gmail search that selects the messages whose senders are imported.",
+      "key": "query",
+      "label": "Search Query",
+      "placeholder": "newer_than:1y -category:promotions",
+      "required": false,
+      "type": "text"
+    },
+    {
+      "help": "Optional. Only messages with this label (its name or id).",
+      "key": "label",
+      "label": "Label",
+      "placeholder": "INBOX",
+      "required": false,
+      "type": "text"
+    },
+    {
+      "default": 500,
+      "help": "Most messages to read (newest first), at most 5000.",
+      "key": "max_messages",
+      "label": "Max Messages",
+      "required": false,
+      "type": "number"
+    },
+    {
+      "default": false,
+      "help": "Report what would be created or merged and change nothing.",
+      "key": "dry_run",
+      "label": "Dry Run",
+      "required": false,
+      "type": "boolean"
+    },
+    {
+      "help": "Optional. Must match the workflow's profile (leave blank to use it).",
+      "key": "profile_id",
+      "label": "Profile ID",
+      "required": false,
+      "type": "text"
+    }
+  ],
+  "outputs": [
+    {
+      "description": "the person created or merged (empty when skipped or on a dry run's create)",
+      "key": "person_id",
+      "type": "string"
+    },
+    {
+      "description": "the sender's address",
+      "key": "email",
+      "type": "string"
+    },
+    {
+      "description": "the sender's display name",
+      "key": "name",
+      "type": "string"
+    },
+    {
+      "description": "created, merged or skipped",
+      "key": "action",
+      "type": "string"
+    },
+    {
+      "description": "why the sender was skipped",
+      "key": "reason",
+      "type": "string"
+    },
+    {
+      "description": "distinct threads from the sender",
+      "key": "thread_count",
+      "type": "number"
+    },
+    {
+      "description": "messages from the sender",
+      "key": "message_count",
+      "type": "number"
+    },
+    {
+      "description": "RFC 3339 time of the sender's newest message",
+      "key": "last_message_at",
+      "type": "string"
+    }
+  ]
+}
