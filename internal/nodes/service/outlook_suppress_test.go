@@ -39,6 +39,7 @@ func TestOutlookReplyAndDraftSendRefuseSuppressedRecipients(t *testing.T) {
 		{"draft to a suppressed bcc", "send_draft", false, "", `{"toRecipients":[` + una + `],"bccRecipients":[` + sam + `]}`, "Sam Stop is marked do-not-contact"},
 		{"draft to an unknown-consent contact", "send_draft", false, "", `{"toRecipients":[` + una + `]}`, ""},
 		{"reply to an unsynced message from a suppressed sender", "reply", false, "", `{"from":` + sam + `}`, "Sam Stop is marked do-not-contact"},
+		{"reply going to a suppressed Reply-To", "reply", false, "", `{"from":` + una + `,"replyTo":[` + sam + `]}`, "Sam Stop"},
 		{"reply-all reaching a withdrawn cc", "reply", true, "", `{"from":` + una + `,"ccRecipients":[` + wanda + `]}`, "Wanda Gone"},
 		{"plain reply leaves the original's cc out", "reply", false, "", `{"from":` + una + `,"ccRecipients":[` + wanda + `]}`, ""},
 		{"reply adding a suppressed cc", "reply", false, "sam@stop.example", `{"from":` + una + `}`, "Sam Stop"},

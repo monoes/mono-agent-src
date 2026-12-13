@@ -23,10 +23,11 @@ func outlookCheckDraftRecipients(ctx context.Context, accessToken, draftID strin
 }
 
 // outlookCheckReplyRecipients refuses a reply that reaches a suppressed
-// person: the original's sender, with reply-all also its To and Cc, and
-// any to, cc or bcc the config adds.
+// person: the original's sender and Reply-To (Graph replies to Reply-To
+// when the original has one), with reply-all also its To and Cc, and any
+// to, cc or bcc the config adds.
 func outlookCheckReplyRecipients(ctx context.Context, accessToken, messageID string, replyAll bool, config map[string]interface{}) error {
-	fields := []string{"from"}
+	fields := []string{"from", "replyTo"}
 	if replyAll {
 		fields = append(fields, "toRecipients", "ccRecipients")
 	}
