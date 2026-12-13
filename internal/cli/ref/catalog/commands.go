@@ -101,6 +101,10 @@ var cliDocs = []cmdDoc{
   import-gmail [--connection C]     Make a Gmail account's senders contacts (--query, --label, --max, --dry-run)
   export                            Export people with their contact fields as CSV/JSON
                                     (--file, --format, --filter, --platform, --search, --include-suppressed)
+  suppress <id>...                  Mark people do-not-contact: every send refuses them
+  unsuppress <id>...                Lift the mark (the user's own terminal only)
+  consent <id>... --set S [--at T]  Record consent unknown|granted|withdrawn; anyone may
+                                    withdraw, only the user sets granted or unknown
   messages add <person-id>          Record a single message/interaction
   messages list <person-id>         List a person's messages (Files column = attachment count)
   messages show <message-id>        Full text + where it came from + attachment file paths
@@ -147,13 +151,21 @@ reason; --dry-run rolls the import back. export leaves out suppressed and
 consent-withdrawn contacts unless --include-suppressed; its CSV columns are
 id, full_name, kind, company, job_title, emails, phones, website, address,
 city, country, location, external_id, source, consent, consent_at,
-suppressed, platform, platform_username and custom.<key>, and it imports back.`,
+suppressed, platform, platform_username and custom.<key>, and it imports back.
+
+Do-not-contact: a person who is suppressed, or whose consent is withdrawn, is
+never sent to (workflow nodes, approved sends, people messages, review --send);
+unknown consent does not block. An agent, the chat or an AI-started run may
+suppress or withdraw (with its consent_at), never lift either, set consent
+granted, or date a consent otherwise; the user does that with unsuppress,
+consent or an import run in their own terminal.`,
 		Examples: []string{
 			"monoagentcli --profile work people list",
 			"monoagentcli --profile work people import leads.csv",
 			"monoagentcli --profile work people import directory.csv --match-on email --dry-run",
 			`monoagentcli --profile work people import-gmail --query "newer_than:1y" --dry-run`,
 			"monoagentcli --profile work people export --file contacts.csv --filter city=Berlin",
+			"monoagentcli --profile work people consent <id> --set withdrawn",
 			"monoagentcli --profile work people messages all --source outlook --limit 50",
 			"monoagentcli --profile work people messages show <message-id>   # body + source + attachment paths",
 			"monoagentcli --profile work people messages all --status pending_approval --json",
