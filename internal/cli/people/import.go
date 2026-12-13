@@ -30,7 +30,7 @@ func (d Deps) newPeopleImportCmd() *cobra.Command {
 		Long:  importHelp,
 		Example: `  monoagentcli people import --file people.json --platform instagram
   monoagentcli people import --file contacts.csv --match-on email --dry-run
-  monoagentcli people import contacts.csv --source crawl`,
+  monoagentcli people import contacts.csv --format csv`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.file == "" && len(args) == 1 {

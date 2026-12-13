@@ -9,7 +9,8 @@ import and nothing is saved.
 Fields (JSON keys, or CSV column names):
   platform_username (or username)  the person's handle on the platform
   platform           used when --platform is not given; default generic
-  id                 the id for a new person (ignored when it is taken)
+  id                 updates the person of this profile with this id; for a
+                     new person, used as its id unless another one has it
   full_name, kind (person|company), company, job_title, website, address,
   city, country, location, external_id, source, image_url, contact_details,
   introduction, category, content_count, follower_count, following_count,
