@@ -14,7 +14,10 @@ import (
 // contactPatch is the contact fields of an item (#1929). A field the item
 // leaves empty keeps the stored value. The website is not in it: the upsert
 // writes it with the profile fields. A kind other than person or company (a
-// scraped item's own "kind") is not the person's and is left out.
+// scraped item's own "kind") is not the person's and is left out. So is any
+// field the contact fields do not take (an address given as an object, a
+// suppressed given as the text "false"): items from APIs often carry such
+// keys, and leaving one out never lifts a do-not-contact mark.
 func contactPatch(data map[string]interface{}) (peoplepatch.Patch, error) {
 	fields := make(map[string]any, len(peoplepatch.Keys))
 	for _, k := range peoplepatch.Keys {
@@ -25,6 +28,11 @@ func contactPatch(data map[string]interface{}) (peoplepatch.Patch, error) {
 	if k, ok := fields["kind"].(string); ok {
 		if k = strings.ToLower(strings.TrimSpace(k)); k != "person" && k != "company" {
 			delete(fields, "kind")
+		}
+	}
+	for k, v := range fields {
+		if _, err := peoplepatch.Decode(map[string]any{k: v}, true); err != nil {
+			delete(fields, k)
 		}
 	}
 	return peoplepatch.Decode(fields, true)

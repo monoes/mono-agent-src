@@ -124,6 +124,43 @@ func TestPeopleSaveAIRunCannotUnsuppress(t *testing.T) {
 	}
 }
 
+// A contact field of a type the node does not take (an address object from an
+// API, suppressed as the text "false") is left out of that item: the rest of
+// the item is saved and nothing is lifted.
+func TestPeopleSaveSkipsAMistypedContactField(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	db := contactTestDB(t)
+	base := vault.ContextWithProfileID(context.Background(), "default")
+	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{
+		"emails": "api@y.example", "city": "Berlin", "address": map[string]interface{}{"street": "Main St 1"}, "suppressed": true,
+	}); err != nil {
+		t.Fatalf("an item with an object address: %v", err)
+	}
+	var city string
+	var address sql.NullString
+	if err := db.QueryRow(`SELECT city, address FROM people WHERE platform_username = 'api@y.example'`).Scan(&city, &address); err != nil {
+		t.Fatal(err)
+	}
+	if city != "Berlin" || address.Valid {
+		t.Fatalf("city %q address %v", city, address)
+	}
+	for _, ctx := range []context.Context{base, workflow.WithAIAuthored(base)} {
+		if err := saveItems(ctx, map[string]interface{}{}, map[string]interface{}{
+			"emails": "api@y.example", "suppressed": "false", "consent": 1.0, "country": "DE",
+		}); err != nil {
+			t.Fatalf("an item with suppressed \"false\": %v", err)
+		}
+	}
+	var s int
+	var country string
+	db.QueryRow(`SELECT suppressed, country FROM people WHERE platform_username = 'api@y.example'`).Scan(&s, &country)
+	if s != 1 || country != "DE" {
+		t.Fatalf("suppressed %d country %q", s, country)
+	}
+}
+
 // A scraped item's source, external_id and kind (a followers list, a
 // message's id) fill in what a stored person lacks and never overwrite what
 // they have; a new person takes them all.
