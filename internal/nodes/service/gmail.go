@@ -94,6 +94,9 @@ func (n *GmailNode) Execute(ctx context.Context, input workflow.NodeInput, confi
 		if draftID == "" {
 			return nil, fmt.Errorf("gmail: message_id (the draft id) is required for send_draft")
 		}
+		if err := gmailCheckDraftRecipients(ctx, accessToken, draftID); err != nil {
+			return nil, fmt.Errorf("gmail send_draft: %w", err)
+		}
 		data, err := gmailRequest(ctx, "POST", gmailBaseURL+"/drafts/send", accessToken, map[string]interface{}{"id": draftID})
 		if err != nil {
 			return nil, fmt.Errorf("gmail send_draft: %w", err)
@@ -142,6 +145,14 @@ func (n *GmailNode) Execute(ctx context.Context, input workflow.NodeInput, confi
 				if !strings.EqualFold(gmailBareAddress(e), selfAddr) {
 					ccEntries = append(ccEntries, e)
 				}
+			}
+		}
+
+		// The reply goes to the original's people: none of them may be
+		// suppressed (gmail_suppress.go).
+		if operation == "reply" {
+			if err := refuseSuppressedAddresses(ctx, append(append([]string{}, toEntries...), ccEntries...)...); err != nil {
+				return nil, fmt.Errorf("gmail reply: %w", err)
 			}
 		}
 
