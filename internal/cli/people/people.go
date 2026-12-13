@@ -47,11 +47,13 @@ func (d Deps) newPeopleCmd() *cobra.Command {
 type peopleFilter struct {
 	platform string
 	search   string
+	fields   []string // --filter key=value, see fieldClause
 }
 
 // where returns the WHERE clause (profile-scoped) and its parameters. The
-// platform matches case-insensitively; the search matches username or name.
-func (f peopleFilter) where(profileID string) (string, []interface{}) {
+// platform matches case-insensitively; the search matches username or name;
+// each --filter adds an AND (see fieldClause). A bad --filter is an error.
+func (f peopleFilter) where(profileID string) (string, []interface{}, error) {
 	clause := " WHERE profile_id = ?"
 	params := []interface{}{profileID}
 	if f.platform != "" {
@@ -63,12 +65,22 @@ func (f peopleFilter) where(profileID string) (string, []interface{}) {
 		s := "%" + f.search + "%"
 		params = append(params, s, s)
 	}
-	return clause, params
+	for _, kv := range f.fields {
+		c, args, err := fieldClause(kv)
+		if err != nil {
+			return "", nil, err
+		}
+		clause += " AND " + c
+		params = append(params, args...)
+	}
+	return clause, params, nil
 }
 
 func (f *peopleFilter) addFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&f.platform, "platform", "p", "", "Filter by platform (case-insensitive)")
 	cmd.Flags().StringVarP(&f.search, "search", "s", "", "Only people whose username or name contains this")
+	cmd.Flags().StringArrayVar(&f.fields, "filter", nil, "Only people with key=value (repeatable, all must match): "+
+		"email, phone, city, country, company, source, consent, external_id, suppressed=true|false, custom.<key>")
 }
 
 func (d Deps) newPeopleListCmd() *cobra.Command {
@@ -83,7 +95,8 @@ func (d Deps) newPeopleListCmd() *cobra.Command {
 		Short: "List people in the database, newest first",
 		Example: `  monoagentcli people list
   monoagentcli people list --platform instagram --limit 20
-  monoagentcli people list --search sam --limit 50 --offset 50 --json`,
+  monoagentcli people list --search sam --limit 50 --offset 50 --json
+  monoagentcli people list --filter city=Berlin --filter consent=granted --filter custom.segment=dentist`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if limit < 0 || offset < 0 {
 				return d.InvalidInput("--limit and --offset must not be negative")
@@ -94,7 +107,10 @@ func (d Deps) newPeopleListCmd() *cobra.Command {
 			}
 			defer db.Close()
 
-			where, params := filter.where(d.ProfileID())
+			where, params, err := filter.where(d.ProfileID())
+			if err != nil {
+				return d.InvalidInput("%v", err)
+			}
 			query := `SELECT id, platform_username, platform, COALESCE(full_name,''),
 			                 COALESCE(image_url,''), COALESCE(profile_url,''),
 			                 COALESCE(follower_count,''), COALESCE(following_count,0), COALESCE(is_verified,0),
@@ -211,7 +227,10 @@ func (d Deps) newPeopleCountCmd() *cobra.Command {
 			}
 			defer db.Close()
 
-			where, params := filter.where(d.ProfileID())
+			where, params, err := filter.where(d.ProfileID())
+			if err != nil {
+				return d.InvalidInput("%v", err)
+			}
 			var count int
 			if err := db.DB.QueryRow("SELECT COUNT(*) FROM people"+where, params...).Scan(&count); err != nil {
 				return fmt.Errorf("counting people: %w", err)
@@ -279,6 +298,7 @@ func (d Deps) newPeopleGetCmd() *cobra.Command {
 			var fullName, imageURL, contactDetails, website, profileURL sql.NullString
 			var followerCount, introduction, category, jobTitle sql.NullString
 			var headline, location, about, experience, education, details sql.NullString
+			var contact storage.PersonContactScan
 
 			err = db.DB.QueryRow(
 				`SELECT id, COALESCE(platform_username, ''), COALESCE(platform, ''), full_name,
@@ -288,15 +308,15 @@ func (d Deps) newPeopleGetCmd() *cobra.Command {
 				        category, job_title,
 				        created_at, updated_at, profile_url,
 				        headline, location, about, experience, education, profile_details,
-				        COALESCE(kind, 'person')
+				        COALESCE(kind, 'person'), `+storage.PersonContactColumns+`
 				 FROM people WHERE id = ? AND profile_id = ?`, personID, d.ProfileID(),
-			).Scan(
+			).Scan(append([]any{
 				&p.ID, &p.PlatformUsername, &p.Platform, &fullName,
 				&imageURL, &contactDetails, &website, &contentCount,
 				&followerCount, &followingCount, &introduction,
 				&verified, &category, &jobTitle, &p.CreatedAt, &p.UpdatedAt, &profileURL,
 				&headline, &location, &about, &experience, &education, &details, &p.Kind,
-			)
+			}, contact.Dest()...)...)
 			if err == sql.ErrNoRows {
 				return d.NotFound("person %q not found", personID)
 			}
@@ -321,6 +341,7 @@ func (d Deps) newPeopleGetCmd() *cobra.Command {
 			p.Experience = jsonArrayOrNil(experience.String)
 			p.Education = jsonArrayOrNil(education.String)
 			p.ProfileDetails = jsonObjectOrNil(details.String)
+			contact.Apply(&p)
 
 			links := confirmedLinks(db, d.ProfileID(), p.ID)
 			if d.JSONOutput() {

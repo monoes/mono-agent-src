@@ -60,10 +60,10 @@ func (d *Database) UpsertPerson(person *Person) error {
 			id, platform_username, platform, full_name, image_url,
 			contact_details, website, content_count, follower_count,
 			following_count, introduction, is_verified, category, job_title,
-			profile_id, created_at, updated_at
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			profile_id, created_at, updated_at, `+personContactInsertCols+`
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,`+personContactInsertVals+`)
 		ON CONFLICT(platform_username, platform, profile_id)
-		DO UPDATE SET
+		DO UPDATE SET`+personContactUpsertSet+`
 			full_name       = COALESCE(excluded.full_name,              people.full_name),
 			image_url       = COALESCE(excluded.image_url,              people.image_url),
 			contact_details = COALESCE(excluded.contact_details,        people.contact_details),
@@ -76,13 +76,13 @@ func (d *Database) UpsertPerson(person *Person) error {
 			category        = COALESCE(excluded.category,               people.category),
 			job_title       = COALESCE(excluded.job_title,               people.job_title),
 			updated_at      = excluded.updated_at`,
-		person.ID, person.PlatformUsername, person.Platform,
-		nullStr(person.FullName), nullStr(person.ImageURL),
-		nullStr(person.ContactDetails), nullStr(person.Website),
-		person.ContentCount, nullStr(person.FollowerCount), person.FollowingCount,
-		nullStr(person.Introduction), boolToInt(person.IsVerified),
-		nullStr(person.Category), nullStr(person.JobTitle),
-		person.ProfileID, now, now,
+		append([]any{person.ID, person.PlatformUsername, person.Platform,
+			nullStr(person.FullName), nullStr(person.ImageURL),
+			nullStr(person.ContactDetails), nullStr(person.Website),
+			person.ContentCount, nullStr(person.FollowerCount), person.FollowingCount,
+			nullStr(person.Introduction), boolToInt(person.IsVerified),
+			nullStr(person.Category), nullStr(person.JobTitle),
+			person.ProfileID, now, now}, personContactArgs(person)...)...,
 	)
 	if err != nil {
 		return fmt.Errorf("upserting person %s/%s: %w", person.Platform, person.PlatformUsername, err)
@@ -119,18 +119,19 @@ func (d *Database) GetPerson(id string) (*Person, error) {
 	var fullName, imageURL, contactDetails, website, followerCount sql.NullString
 	var introduction, category, jobTitle sql.NullString
 	var isVerified, contentCount, followingCount sql.NullInt64
+	var contact PersonContactScan
 
 	err := d.DB.QueryRow(`
 		SELECT id, COALESCE(platform_username, ''), COALESCE(platform, ''), full_name, image_url,
 		       contact_details, website, COALESCE(content_count, 0), follower_count,
 		       COALESCE(following_count, 0), introduction, COALESCE(is_verified, 0), category, job_title,
-		       created_at, updated_at
+		       created_at, updated_at, `+PersonContactColumns+`
 		FROM people WHERE id = ?`, id,
 	).Scan(
-		&p.ID, &p.PlatformUsername, &p.Platform, &fullName, &imageURL,
-		&contactDetails, &website, &contentCount, &followerCount,
-		&followingCount, &introduction, &isVerified, &category, &jobTitle,
-		&p.CreatedAt, &p.UpdatedAt,
+		append([]any{&p.ID, &p.PlatformUsername, &p.Platform, &fullName, &imageURL,
+			&contactDetails, &website, &contentCount, &followerCount,
+			&followingCount, &introduction, &isVerified, &category, &jobTitle,
+			&p.CreatedAt, &p.UpdatedAt}, contact.Dest()...)...,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -150,6 +151,7 @@ func (d *Database) GetPerson(id string) (*Person, error) {
 	p.IsVerified = isVerified.Valid && isVerified.Int64 != 0
 	p.Category = category.String
 	p.JobTitle = jobTitle.String
+	contact.Apply(p)
 
 	return p, nil
 }
@@ -165,18 +167,19 @@ func (d *Database) GetPersonByUsername(platformUsername, platform, profileID str
 	var fullName, imageURL, contactDetails, website, followerCount sql.NullString
 	var introduction, category, jobTitle sql.NullString
 	var isVerified, contentCount, followingCount sql.NullInt64
+	var contact PersonContactScan
 
 	err := d.DB.QueryRow(`
 		SELECT id, COALESCE(platform_username, ''), COALESCE(platform, ''), full_name, image_url,
 		       contact_details, website, COALESCE(content_count, 0), follower_count,
 		       COALESCE(following_count, 0), introduction, COALESCE(is_verified, 0), category, job_title,
-		       profile_id, created_at, updated_at
+		       profile_id, created_at, updated_at, `+PersonContactColumns+`
 		FROM people WHERE platform_username = ? AND platform = ? AND profile_id = ?`, platformUsername, platform, profileID,
 	).Scan(
-		&p.ID, &p.PlatformUsername, &p.Platform, &fullName, &imageURL,
-		&contactDetails, &website, &contentCount, &followerCount,
-		&followingCount, &introduction, &isVerified, &category, &jobTitle,
-		&p.ProfileID, &p.CreatedAt, &p.UpdatedAt,
+		append([]any{&p.ID, &p.PlatformUsername, &p.Platform, &fullName, &imageURL,
+			&contactDetails, &website, &contentCount, &followerCount,
+			&followingCount, &introduction, &isVerified, &category, &jobTitle,
+			&p.ProfileID, &p.CreatedAt, &p.UpdatedAt}, contact.Dest()...)...,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -196,6 +199,7 @@ func (d *Database) GetPersonByUsername(platformUsername, platform, profileID str
 	p.IsVerified = isVerified.Valid && isVerified.Int64 != 0
 	p.Category = category.String
 	p.JobTitle = jobTitle.String
+	contact.Apply(p)
 
 	return p, nil
 }
@@ -242,10 +246,10 @@ func (d *Database) BatchUpsertPeople(people []*Person) error {
 			id, platform_username, platform, full_name, image_url,
 			contact_details, website, content_count, follower_count,
 			following_count, introduction, is_verified, category, job_title,
-			profile_id, created_at, updated_at
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			profile_id, created_at, updated_at, ` + personContactInsertCols + `
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,` + personContactInsertVals + `)
 		ON CONFLICT(platform_username, platform, profile_id)
-		DO UPDATE SET
+		DO UPDATE SET` + personContactUpsertSet + `
 			full_name       = COALESCE(excluded.full_name,              people.full_name),
 			image_url       = COALESCE(excluded.image_url,              people.image_url),
 			contact_details = COALESCE(excluded.contact_details,        people.contact_details),
@@ -276,13 +280,13 @@ func (d *Database) BatchUpsertPeople(people []*Person) error {
 			p.Platform = spelling
 		}
 		if _, err := stmt.Exec(
-			p.ID, p.PlatformUsername, p.Platform,
-			nullStr(p.FullName), nullStr(p.ImageURL),
-			nullStr(p.ContactDetails), nullStr(p.Website),
-			p.ContentCount, nullStr(p.FollowerCount), p.FollowingCount,
-			nullStr(p.Introduction), boolToInt(p.IsVerified),
-			nullStr(p.Category), nullStr(p.JobTitle),
-			p.ProfileID, now, now,
+			append([]any{p.ID, p.PlatformUsername, p.Platform,
+				nullStr(p.FullName), nullStr(p.ImageURL),
+				nullStr(p.ContactDetails), nullStr(p.Website),
+				p.ContentCount, nullStr(p.FollowerCount), p.FollowingCount,
+				nullStr(p.Introduction), boolToInt(p.IsVerified),
+				nullStr(p.Category), nullStr(p.JobTitle),
+				p.ProfileID, now, now}, personContactArgs(p)...)...,
 		); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("upserting person %s/%s: %w", p.Platform, p.PlatformUsername, err)

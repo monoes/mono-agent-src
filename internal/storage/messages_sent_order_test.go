@@ -207,8 +207,18 @@ func TestMigration107_UpgradesThePreviousReleaseSchema(t *testing.T) {
 	if !strings.Contains(stderr.String(), "snapshot before migrating") {
 		t.Errorf("no snapshot before 107 ran; stderr: %s", stderr.String())
 	}
-	if got := dumpTable(t, db, "people"); fmt.Sprint(got) != fmt.Sprint(people) {
-		t.Errorf("people changed:\n before %v\n after  %v", people, got)
+	// Later migrations may add columns (179 adds the contact fields); every
+	// column that was there keeps its value.
+	gotPeople := dumpTable(t, db, "people")
+	if len(gotPeople) != len(people) {
+		t.Errorf("%d people after the migration, %d before", len(gotPeople), len(people))
+	}
+	for id, row := range people {
+		for col, v := range row {
+			if gotPeople[id][col] != v {
+				t.Errorf("people %s.%s changed from %s to %s", id, col, v, gotPeople[id][col])
+			}
+		}
 	}
 	after := dumpTable(t, db, "person_messages")
 	if len(after) != len(messages) {

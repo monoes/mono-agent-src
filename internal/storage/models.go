@@ -54,9 +54,25 @@ type Person struct {
 	// returns (links, pronouns, likes, join date, verification type…; see
 	// data/migrations/054_people_profile_extras.sql).
 	ProfileDetails json.RawMessage `json:"profile_details,omitempty"`
-	ProfileID      string          `json:"profile_id,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+
+	// Contact fields (data/migrations/179_people_contact_fields.sql, #1929).
+	// Emails are stored trimmed and lowercased; Consent is unknown, granted
+	// or withdrawn; Suppressed means do not contact.
+	Emails       []string          `json:"emails,omitempty"`
+	Phones       []string          `json:"phones,omitempty"`
+	Address      string            `json:"address,omitempty"`
+	City         string            `json:"city,omitempty"`
+	Country      string            `json:"country,omitempty"`
+	Company      string            `json:"company,omitempty"`
+	ExternalID   string            `json:"external_id,omitempty"`
+	CustomFields map[string]string `json:"custom_fields,omitempty"`
+	Source       string            `json:"source,omitempty"`
+	Consent      string            `json:"consent,omitempty"`
+	ConsentAt    *time.Time        `json:"consent_at,omitempty"`
+	Suppressed   bool              `json:"suppressed,omitempty"`
+	ProfileID    string            `json:"profile_id,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 }
 
 // PersonMessage represents a row in the person_messages table: one message
