@@ -297,6 +297,11 @@ func split(t target, config map[string]interface{}, items []map[string]interface
 		return []one{{recipient: rec, labelled: labelled, config: config, input: items}}
 	}
 	key, refs := browserTargets(config)
+	if _, set := config["targets"]; set && len(refs) == 0 {
+		// BrowserNode reads this "targets" and sends to no one: the card
+		// keeps the config as it is, so approving it sends to no one too.
+		return []one{{config: config, input: items}}
+	}
 	if len(refs) == 0 {
 		for _, it := range items {
 			refs = append(refs, it)
@@ -333,9 +338,9 @@ func split(t target, config map[string]interface{}, items []map[string]interface
 // browserTargets is the target list of a browser node and the key it is
 // under, as BrowserNode reads it (internal/nodes/browser_adapter.go):
 // "targets" whenever the config has that key, even an empty one, else
-// "selectedListItems". A list of strings or a string of entries separated
-// by commas, semicolons or line breaks counts as a list too: the card's
-// stored config holds its entry as a one-item list, which BrowserNode reads.
+// "selectedListItems", and only a JSON list ([]interface{}). BrowserNode
+// ignores any other shape (a []string, a comma-separated string), so it
+// names no target here either.
 func browserTargets(config map[string]interface{}) (string, []interface{}) {
 	key := "targets"
 	v, ok := config[key]
@@ -343,28 +348,8 @@ func browserTargets(config map[string]interface{}) (string, []interface{}) {
 		key = "selectedListItems"
 		v = config[key]
 	}
-	var out []interface{}
-	switch x := v.(type) {
-	case []interface{}:
-		return key, x
-	case []string:
-		for _, s := range x {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
-		}
-	case string:
-		if t := strings.TrimSpace(x); strings.HasPrefix(t, "[") || strings.HasPrefix(t, "{") || strings.Contains(t, "{{") {
-			// JSON or a template the run never resolved, no list of names.
-			return key, nil
-		}
-		for _, s := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	return key, out
+	l, _ := v.([]interface{})
+	return key, l
 }
 
 func firstStr(m map[string]interface{}, keys ...string) string {

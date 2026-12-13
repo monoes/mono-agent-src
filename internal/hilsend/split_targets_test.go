@@ -28,8 +28,6 @@ func TestBrowserTargetsBecomeOneCardPerTarget(t *testing.T) {
 			map[string]interface{}{"username": "bob"},
 			map[string]interface{}{"url": "https://www.instagram.com/cyd/"},
 		}, []string{"Ada L", "bob", "cyd"}, nil},
-		{"a list of strings", []string{ada, bob, "cyd"}, []string{"ada", "bob", "cyd"}, []interface{}{ada, bob, "cyd"}},
-		{"a comma and newline separated string", ada + ", " + bob + "\ncyd", []string{"ada", "bob", "cyd"}, []interface{}{ada, bob, "cyd"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,16 +74,6 @@ func TestBrowserTargetsBecomeOneCardPerTarget(t *testing.T) {
 	}
 }
 
-// A string that holds JSON or an unresolved template names no targets: it is
-// not cut at its commas into cards for "[\"ada\"" and "\"bob\"]".
-func TestBrowserTargetsStringOfJSONIsNoList(t *testing.T) {
-	for _, s := range []string{`["ada", "bob"]`, `{{ json $json.users }}`} {
-		if key, refs := browserTargets(map[string]interface{}{"targets": s}); key != "targets" || refs != nil {
-			t.Errorf("%q: %s %v", s, key, refs)
-		}
-	}
-}
-
 // With both lists, BrowserNode acts on "targets": the cards are its, and a
 // card replays its own target only.
 func TestBrowserTargetsWinOverSelectedListItems(t *testing.T) {
@@ -108,25 +96,32 @@ func TestBrowserTargetsWinOverSelectedListItems(t *testing.T) {
 	}
 }
 
-// An empty "targets" still decides: the input items the cards are made of
-// are replayed under it, or the empty list would win and send nothing the
-// card names.
-func TestBrowserInputItemsReplayUnderTargets(t *testing.T) {
-	asAgent(t)
-	db := testDB(t)
-	cfg := map[string]interface{}{"messageText": "Hi", "targets": []interface{}{}}
-	in := workflow.NodeInput{Items: []workflow.Item{workflow.NewItem(map[string]interface{}{"username": "ada"})}}
-	out, handled, err := Guard(ctxFor(db), "instagram.send_dms", in, cfg)
-	if err != nil || !handled || len(out[0].Items) != 1 || out[0].Items[0].JSON["recipient"] != "ada" {
-		t.Fatalf("handled=%v err=%v out=%+v", handled, err, out)
-	}
-	f := &fakeRunner{}
-	if _, err := Resolve(context.Background(), Store{db, "p1"}, out[0].Items[0].JSON["hil_id"].(string), true, Edit{}, false, f.run); err != nil {
-		t.Fatal(err)
-	}
-	l, _ := f.calls[0].Config["targets"].([]interface{})
-	if len(l) != 1 || l[0].(map[string]interface{})["username"] != "ada" {
-		t.Fatalf("replay targets = %#v", f.calls[0].Config["targets"])
+// A "targets" BrowserNode reads as no target (an empty list, a list of
+// strings, a comma-separated string) sends to no one, and so does approving
+// its card: one card, its config replayed as it was, input items or not.
+func TestBrowserTargetsBrowserNodeIgnoresAreNotSplit(t *testing.T) {
+	ada, bob := "https://www.instagram.com/ada/", "https://www.instagram.com/bob/"
+	in := workflow.NodeInput{Items: []workflow.Item{workflow.NewItem(map[string]interface{}{"username": "cyd"})}}
+	for _, targets := range []interface{}{[]interface{}{}, []string{ada, bob}, ada + ", " + bob + "\n" + "dan"} {
+		for _, input := range []workflow.NodeInput{{}, in} {
+			asAgent(t)
+			db := testDB(t)
+			cfg := map[string]interface{}{"messageText": "Hi", "targets": targets,
+				"selectedListItems": []interface{}{"https://www.instagram.com/zed/"}}
+			out, handled, err := Guard(ctxFor(db), "instagram.send_dms", input, cfg)
+			if err != nil || !handled || len(out[0].Items) != 1 || out[0].Items[0].JSON["recipient"] != "" {
+				t.Fatalf("%#v: handled=%v err=%v out=%+v", targets, handled, err, out)
+			}
+			f := &fakeRunner{}
+			if _, err := Resolve(context.Background(), Store{db, "p1"}, out[0].Items[0].JSON["hil_id"].(string), true, Edit{}, false, f.run); err != nil {
+				t.Fatal(err)
+			}
+			want, _ := json.Marshal(cfg)
+			got, _ := json.Marshal(f.calls[0].Config)
+			if string(got) != string(want) {
+				t.Errorf("%#v: replay = %s, want the config unchanged: %s", targets, got, want)
+			}
+		}
 	}
 }
 
