@@ -76,6 +76,16 @@ func TestBrowserTargetsBecomeOneCardPerTarget(t *testing.T) {
 	}
 }
 
+// A string that holds JSON or an unresolved template names no targets: it is
+// not cut at its commas into cards for "[\"ada\"" and "\"bob\"]".
+func TestBrowserTargetsStringOfJSONIsNoList(t *testing.T) {
+	for _, s := range []string{`["ada", "bob"]`, `{{ json $json.users }}`} {
+		if key, refs := browserTargets(map[string]interface{}{"targets": s}); key != "targets" || refs != nil {
+			t.Errorf("%q: %s %v", s, key, refs)
+		}
+	}
+}
+
 // With both lists, BrowserNode acts on "targets": the cards are its, and a
 // card replays its own target only.
 func TestBrowserTargetsWinOverSelectedListItems(t *testing.T) {

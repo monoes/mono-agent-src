@@ -354,6 +354,10 @@ func browserTargets(config map[string]interface{}) (string, []interface{}) {
 			}
 		}
 	case string:
+		if t := strings.TrimSpace(x); strings.HasPrefix(t, "[") || strings.HasPrefix(t, "{") || strings.Contains(t, "{{") {
+			// JSON or a template the run never resolved, no list of names.
+			return key, nil
+		}
 		for _, s := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
 			if s = strings.TrimSpace(s); s != "" {
 				out = append(out, s)
