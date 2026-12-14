@@ -138,7 +138,8 @@ func TestPeopleExportLeavesOutSuppressed(t *testing.T) {
 }
 
 // An agent's import may mark a person suppressed but may not lift a
-// suppression or a withdrawn consent; the user's may.
+// suppression or a withdrawn consent; the user's does not either (it keeps
+// them and imports the rest), only people unsuppress and people consent do.
 func TestPeopleImportAgentCannotLiftSuppression(t *testing.T) {
 	cfg, db := newReviewCLITestDB(t)
 	if _, err := db.DB.Exec(`INSERT INTO people (id, profile_id, platform, platform_username, emails, suppressed, consent)
@@ -162,7 +163,7 @@ func TestPeopleImportAgentCannotLiftSuppression(t *testing.T) {
 	if _, err := runPeople(t, cfg, "import", "--file", writeJSON(t, `[{"emails":"s@x.example","suppressed":false,"consent":"granted"}]`), "--match-on", "email"); err != nil {
 		t.Fatal(err)
 	}
-	if c := contactOf(t, db, "id = 's1'"); c.suppressed || c.consent != "granted" {
+	if c := contactOf(t, db, "id = 's1'"); !c.suppressed || c.consent != "withdrawn" {
 		t.Errorf("after the user's import: %+v", c)
 	}
 }

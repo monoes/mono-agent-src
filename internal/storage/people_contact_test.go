@@ -104,11 +104,23 @@ func TestUpsertNeverLiftsWithdrawnConsentOrSuppression(t *testing.T) {
 	if err != nil || p == nil || p.Consent != "withdrawn" || !p.Suppressed || len(p.Emails) != 1 {
 		t.Fatalf("%+v %v", p, err)
 	}
-	// An explicit new consent is written.
-	if err := db.UpsertPerson(&Person{PlatformUsername: "x", Platform: "GENERIC", ProfileID: "default", Consent: "granted"}); err != nil {
+	// Nor change a withdrawn consent or its time: only `people consent` does.
+	withdrawnAt := p.ConsentAt
+	at := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := db.UpsertPerson(&Person{PlatformUsername: "x", Platform: "GENERIC", ProfileID: "default", Consent: "granted", ConsentAt: &at}); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ = db.GetPersonByUsername("x", "GENERIC", "default"); p.Consent != "granted" || !p.Suppressed {
+	if p, _ = db.GetPersonByUsername("x", "GENERIC", "default"); p.Consent != "withdrawn" || !p.Suppressed || !reflect.DeepEqual(p.ConsentAt, withdrawnAt) {
+		t.Fatalf("%+v", p)
+	}
+	// An explicit new consent is written over another one.
+	if err := db.UpsertPerson(&Person{PlatformUsername: "y", Platform: "GENERIC", ProfileID: "default", Consent: "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertPerson(&Person{PlatformUsername: "y", Platform: "GENERIC", ProfileID: "default", Consent: "granted", ConsentAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = db.GetPersonByUsername("y", "GENERIC", "default"); p.Consent != "granted" || p.ConsentAt == nil || !p.ConsentAt.Equal(at) {
 		t.Fatalf("%+v", p)
 	}
 }

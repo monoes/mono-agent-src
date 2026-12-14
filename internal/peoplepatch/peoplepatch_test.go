@@ -162,3 +162,36 @@ func TestGuardDelete(t *testing.T) {
 		}
 	}
 }
+
+// A withdrawn consent is never changed by a write, the user's included: only
+// `people consent` changes it. Another consent still changes.
+func TestApplyKeepsWithdrawnConsent(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO people (id, profile_id, platform, platform_username, consent, consent_at, suppressed) VALUES
+		('w', 'prof', 'X', 'w', 'Withdrawn', '2024-05-01 00:00:00', 1), ('u', 'prof', 'X', 'u', 'unknown', NULL, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	granted, no := "granted", false
+	at := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, p := range []Patch{{Consent: &granted}, {ConsentAt: &at}, {Consent: &granted, ConsentAt: &at}, {Suppressed: &no}} {
+		if err := Apply(ctx, db, "prof", "w", p); err != nil {
+			t.Fatal(err)
+		}
+		var consent, consentAt string
+		var suppressed int
+		if err := db.QueryRow(`SELECT consent, COALESCE(consent_at, ''), suppressed FROM people WHERE id = 'w'`).Scan(&consent, &consentAt, &suppressed); err != nil {
+			t.Fatal(err)
+		}
+		if consent != "Withdrawn" || consentAt != "2024-05-01 00:00:00" || suppressed != 1 {
+			t.Fatalf("after %+v: consent %q at %q suppressed %d", p, consent, consentAt, suppressed)
+		}
+	}
+	if err := Apply(ctx, db, "prof", "u", Patch{Consent: &granted, ConsentAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(ctx, db, "prof", "u")
+	if err != nil || got.Consent != "granted" || got.ConsentAt == nil || !got.ConsentAt.Equal(at) {
+		t.Fatalf("unknown person: %+v %v", got, err)
+	}
+}

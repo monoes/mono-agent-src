@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/operator"
@@ -121,6 +122,29 @@ func TestPeopleSaveAIRunCannotUnsuppress(t *testing.T) {
 	db.QueryRow(`SELECT consent FROM people WHERE platform_username = 'ok@y.example'`).Scan(&c)
 	if c != "granted" {
 		t.Fatalf("consent %q", c)
+	}
+}
+
+// The user's own run does not change a withdrawn consent either: only
+// `people consent` does. The rest of the item is still saved.
+func TestPeopleSaveUserRunKeepsWithdrawnConsent(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	db := contactTestDB(t)
+	base := vault.ContextWithProfileID(context.Background(), "default")
+	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "w@y.example", "consent": "withdrawn", "consent_at": "2024-05-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "w@y.example", "consent": "granted", "consent_at": "2020-01-01", "city": "Bonn"}); err != nil {
+		t.Fatal(err)
+	}
+	var c, at, city string
+	if err := db.QueryRow(`SELECT consent, consent_at, COALESCE(city,'') FROM people WHERE platform_username = 'w@y.example'`).Scan(&c, &at, &city); err != nil {
+		t.Fatal(err)
+	}
+	if c != "withdrawn" || !strings.HasPrefix(at, "2024-05-01") || city != "Bonn" {
+		t.Fatalf("consent %q at %q city %q, want the withdrawal of 2024-05-01 kept and the city written", c, at, city)
 	}
 }
 

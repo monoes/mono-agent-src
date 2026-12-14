@@ -7,8 +7,10 @@
 // Merge rules: emails, phones and custom fields are merged with what is
 // stored (a new key of custom_fields overwrites that key only); a scalar field
 // that is named overwrites, one left out keeps its value. Consent "unknown"
-// never overwrites a stored consent, and a write never lifts a do-not-contact
-// mark (as storage.UpsertPerson).
+// never overwrites a stored consent, a write never lifts a do-not-contact
+// mark, and a withdrawn consent (with its time) is never changed by a write,
+// the user's included (as storage.UpsertPerson): only `people unsuppress` and
+// `people consent` change them.
 package peoplepatch
 
 import (
@@ -380,14 +382,18 @@ func Apply(ctx context.Context, q Querier, profileID, id string, p Patch) error 
 	if p.Kind != nil {
 		set("kind", *p.Kind)
 	}
-	if p.Consent != nil && *p.Consent != peoplecontact.ConsentUnknown && *p.Consent != cur.Consent {
-		set("consent", *p.Consent)
-		if p.ConsentAt == nil {
-			set("consent_at", time.Now().UTC())
+	// A withdrawn consent and its time stay as they are: only `people
+	// consent` changes them.
+	if !strings.EqualFold(cur.Consent, peoplecontact.ConsentWithdrawn) {
+		if p.Consent != nil && *p.Consent != peoplecontact.ConsentUnknown && *p.Consent != cur.Consent {
+			set("consent", *p.Consent)
+			if p.ConsentAt == nil {
+				set("consent_at", time.Now().UTC())
+			}
 		}
-	}
-	if p.ConsentAt != nil {
-		set("consent_at", p.ConsentAt.UTC())
+		if p.ConsentAt != nil {
+			set("consent_at", p.ConsentAt.UTC())
+		}
 	}
 	if p.Suppressed != nil && *p.Suppressed {
 		set("suppressed", 1)

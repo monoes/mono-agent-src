@@ -21,9 +21,12 @@ type importReport struct {
 	Merged      int          `json:"merged"`
 	Skipped     int          `json:"skipped"`
 	SkippedRows []skippedRow `json:"skipped_rows"`
+	// KeptRows are rows imported without the change they asked of a
+	// do-not-contact mark or a withdrawn consent.
+	KeptRows []skippedRow `json:"kept_rows"`
 }
 
-// skippedRow is a row the import left out, and why.
+// skippedRow is a row the import left out (or a part of it it kept), and why.
 type skippedRow struct {
 	Row    int    `json:"row"`
 	Reason string `json:"reason"`
@@ -32,6 +35,10 @@ type skippedRow struct {
 func (r *importReport) skip(row int, reason string) {
 	r.Skipped++
 	r.SkippedRows = append(r.SkippedRows, skippedRow{Row: row, Reason: reason})
+}
+
+func (r *importReport) keep(row int, reason string) {
+	r.KeptRows = append(r.KeptRows, skippedRow{Row: row, Reason: reason})
 }
 
 // print writes the report as text.
@@ -43,6 +50,9 @@ func (r importReport) print(w io.Writer) {
 	}
 	for _, s := range r.SkippedRows {
 		fmt.Fprintf(w, "  row %d skipped: %s\n", s.Row, s.Reason)
+	}
+	for _, k := range r.KeptRows {
+		fmt.Fprintf(w, "  row %d: %s\n", k.Row, k.Reason)
 	}
 }
 
@@ -138,8 +148,11 @@ func (w *personWrite) set(col string, v interface{}) {
 // applyContact adds the contact fields of c to w, merged into stored (nil
 // for a new person): emails, phones and custom fields are a union with what
 // the person has; the rest overwrite when the row names them, except that an
-// unknown consent never replaces a stored one.
-func (w *personWrite) applyContact(c contactRow, stored *storedContact) {
+// unknown consent never replaces a stored one, and a stored do-not-contact
+// mark or withdrawn consent (with its time) is never changed: only `people
+// unsuppress` and `people consent` change them. kept says what the row asked
+// to change of them and did not, "" for nothing.
+func (w *personWrite) applyContact(c contactRow, stored *storedContact) (kept string) {
 	var sEmails, sPhones []string
 	var sCustom map[string]string
 	if stored != nil {
@@ -175,15 +188,30 @@ func (w *personWrite) applyContact(c contactRow, stored *storedContact) {
 		}
 		w.set(col, nullableStr(v))
 	}
-	if c.consentSet && (stored == nil || c.consent != peoplecontact.ConsentUnknown) {
-		w.set("consent", c.consent)
-	}
-	if c.consentAt != nil {
-		w.set("consent_at", *c.consentAt)
+	var keptWhat []string
+	if stored != nil && strings.EqualFold(stored.consent, peoplecontact.ConsentWithdrawn) {
+		if c.consentAtNamed || (c.consentSet && c.consent != peoplecontact.ConsentUnknown && c.consent != peoplecontact.ConsentWithdrawn) {
+			keptWhat = append(keptWhat, "consent withdrawn")
+		}
+	} else {
+		if c.consentSet && (stored == nil || c.consent != peoplecontact.ConsentUnknown) {
+			w.set("consent", c.consent)
+		}
+		if c.consentAt != nil {
+			w.set("consent_at", *c.consentAt)
+		}
 	}
 	if c.suppressedSet {
-		w.set("suppressed", boolInt(c.suppressed))
+		if stored != nil && stored.suppressed && !c.suppressed {
+			keptWhat = append(keptWhat, "suppressed")
+		} else {
+			w.set("suppressed", boolInt(c.suppressed))
+		}
 	}
+	if len(keptWhat) == 0 {
+		return ""
+	}
+	return "kept do-not-contact (" + strings.Join(keptWhat, ", ") + "); use people consent or people unsuppress to change it"
 }
 
 func boolInt(b bool) int {

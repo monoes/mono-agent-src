@@ -158,7 +158,9 @@ func (imp *importer) importRow(raw map[string]interface{}, row int) (*monomind.K
 			w.set(c.col, base[c.key])
 		}
 	}
-	w.applyContact(contact, stored)
+	if kept := w.applyContact(contact, stored); kept != "" {
+		imp.report.keep(row, kept)
+	}
 	w.set("updated_at", imp.now)
 	if stored != nil {
 		if err := w.update(imp.ctx, imp.tx, stored.id); err != nil {

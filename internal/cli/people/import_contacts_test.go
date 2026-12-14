@@ -217,6 +217,51 @@ func TestPeopleImportDryRun(t *testing.T) {
 	}
 }
 
+// The user's own import does not lift a do-not-contact mark nor change a
+// withdrawn consent: the rest of the row is written and the report names the
+// row. Only `people consent` and `people unsuppress` change them.
+func TestPeopleImportKeepsDoNotContact(t *testing.T) {
+	cfg, db := newReviewCLITestDB(t)
+	asOperator(t)
+	if _, err := db.DB.Exec(`INSERT INTO people (id, profile_id, platform, platform_username, emails, consent, consent_at, suppressed) VALUES
+		('w1', 'default', 'GENERIC', 'w@x.example', '["w@x.example"]', 'withdrawn', '2024-05-01 00:00:00', 0),
+		('s1', 'default', 'GENERIC', 's@x.example', '["s@x.example"]', 'unknown', NULL, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	f := writeJSON(t, `[{"emails":"w@x.example","consent":"granted","city":"Bonn"},
+	 {"emails":"s@x.example","suppressed":false,"city":"Köln"},
+	 {"emails":"w@x.example","consent":"withdrawn"}]`)
+	check := func(r importReport) {
+		t.Helper()
+		if r.Merged != 3 || r.Skipped != 0 || len(r.KeptRows) != 2 || r.KeptRows[0].Row != 1 || r.KeptRows[1].Row != 2 {
+			t.Errorf("report = %+v", r)
+		}
+	}
+	out, err := runPeople(t, cfg, "import", "--file", f, "--match-on", "email", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reportOf(t, out))
+	out, err = runPeople(t, cfg, "import", "--file", f, "--match-on", "email")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reportOf(t, out))
+	w := contactOf(t, db, "id = 'w1'")
+	if w.consent != "withdrawn" || w.consentAt != "2024-05-01 00:00:00" || w.city != "Bonn" {
+		t.Errorf("w1 = %+v", w)
+	}
+	if s := contactOf(t, db, "id = 's1'"); !s.suppressed || s.city != "Köln" {
+		t.Errorf("s1 = %+v", s)
+	}
+	cfg.JSONOutput = false
+	text, err := runPeople(t, cfg, "import", "--file", f, "--match-on", "email", "--dry-run")
+	if err != nil || !strings.Contains(text, "row 1: kept do-not-contact") || !strings.Contains(text, "row 2: kept do-not-contact") ||
+		!strings.Contains(text, "people unsuppress") || strings.Contains(text, "row 3:") {
+		t.Errorf("text report = %q, %v", text, err)
+	}
+}
+
 // An invalid consent fails the import, naming the row; nothing is saved.
 func TestPeopleImportRejectsInvalidConsent(t *testing.T) {
 	cfg, db := newReviewCLITestDB(t)
