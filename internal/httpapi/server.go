@@ -224,6 +224,9 @@ func (s *Server) routes() *http.ServeMux {
 		// without an approval card.
 		reg.scoped("POST /profiles/{profile}/documents/{id}/tags", agenttokens.ScopeWrite, s.handleDocumentTagAdd)
 		reg.scoped("DELETE /profiles/{profile}/documents/{id}/tags/{tag}", agenttokens.ScopeWrite, s.handleDocumentTagRemove)
+		// Saving a person sends nothing, and the route is an agent's: it never approves
+		// a person for outreach, records consent or lifts a do-not-contact mark.
+		reg.scoped("POST /profiles/{profile}/people", agenttokens.ScopeWrite, s.handlePersonUpsert)
 	}
 
 	// The routes before profiles were explicit: refused for every method, with

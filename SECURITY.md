@@ -2549,7 +2549,8 @@ that works a task acts on them. The defences:
   raises a grant tier and `workflow delete --force`; `org create-json`, library org import and the
   chat's org tools write without re-signing.
   `people import` and `publication register` use the turn-aware gate for the LIMITED flavour as well: an
-  import run by anything but the user's own terminal may not approve anyone for outreach, and a publication
+  import run by anything but the user's own terminal may not approve anyone for outreach (nor lift a
+  suppression or a withdrawn consent, #1929), and a publication
   register needs a send the user approved (`--approval`, hilsend.ClaimPublicationApproval). A marked agent,
   the chat and a workflow keep exactly the limits and texts they had; a process inside a coder session's
   turn that cleared its markers, and a holder of an agent token, now get them too. The engine node

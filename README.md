@@ -186,7 +186,7 @@ More ready-to-run workflows (RSS→AI→email, Sheets→Gmail, Stripe→Sheets s
 - Contact database with tags, notes, and full message history
 - Unified inbox across sources (Gmail, Outlook sync built in)
 - AI drafts an email → you edit/approve → one-click send (see [example below](#-human-in-the-loop-example-email-outreach-with-review))
-- `people import` (JSON), people search, and per-person status timeline
+- `people import` / `people export` (JSON or CSV, with emails, phones, custom fields and consent), people search, and per-person status timeline
 
 </td>
 <td width="50%">
@@ -397,6 +397,7 @@ Some features are not agent turns. [Jev](AGENTS.md#decision-models-jev) makes fa
 | `system.rss_read` | Fetch items from RSS / Atom feeds |
 | `people.save` | Upsert a contact into the CRM (profile-scoped) |
 | `people.sync_outlook_message` | Sync an Outlook message into People history |
+| `people.import_gmail_contacts` | Turn a Gmail account's senders into People contacts (headers only; also `people import-gmail`) |
 | `vault.secret_get` / `vault.secret_save` | Read or write an entry in the encrypted secrets vault |
 
 > **Jev** (`browser.jev`, `ai.choose`, `ai.decide`, and opt-in features such as `org autonomy set --decider jev`, action-step element fallback, capture/inbox classification, people links, the `auto` model of the [OpenAI-compatible API](examples/openai-api-quickstart.md)) answers typed questions and never generates text. Its default provider is TypeSafe Jev (~0.3 s, many questions per request): store a key in Settings › TypeSafe Jev or with `monoagentcli jev key set` (key on stdin), check it with `monoagentcli jev status`, and switch features on per profile with `monoagentcli jev enable <surface>`.
@@ -540,6 +541,8 @@ monoagentcli --profile work hil reject <id>                        # drop the it
 ```bash
 monoagentcli --profile work people list                            # contacts (--json)
 monoagentcli --profile work people import --file people.json --platform linkedin   # JSON array format
+monoagentcli --profile work people import --file contacts.csv --match-on email --dry-run   # CSV, merge by email
+monoagentcli --profile work people export --file contacts.csv   # CSV for a mail tool (no suppressed contacts)
 monoagentcli --profile work people messages list <person-id>       # message history
 monoagentcli --profile work people messages compose <person-id>    # AI-assisted draft
 monoagentcli --profile work people messages send-draft <message-id>   # send an approved draft

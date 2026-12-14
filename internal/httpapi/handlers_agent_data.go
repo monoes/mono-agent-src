@@ -20,6 +20,8 @@ import (
 	"github.com/monoes/mono-agent/internal/ai/chat"
 	"github.com/monoes/mono-agent/internal/doctags"
 	"github.com/monoes/mono-agent/internal/logging"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
+	"github.com/monoes/mono-agent/internal/peoplereview"
 	"github.com/monoes/mono-agent/internal/peopletags"
 	"github.com/monoes/mono-agent/internal/tasks"
 	"github.com/monoes/mono-agent/internal/taskview"
@@ -151,10 +153,12 @@ func dataFail(w http.ResponseWriter, what string, err error) {
 	switch {
 	case errors.Is(err, peopletags.ErrNotFound), errors.Is(err, tasks.ErrNotFound), errors.Is(err, chat.ErrPersonNotFound):
 		writeError(w, http.StatusNotFound, what+": not found")
-	case errors.Is(err, peopletags.ErrInvalid), errors.Is(err, tasks.ErrInvalid), errors.Is(err, tasks.ErrLimit):
+	case errors.Is(err, peopletags.ErrInvalid), errors.Is(err, tasks.ErrInvalid), errors.Is(err, tasks.ErrLimit), errors.Is(err, chat.ErrInvalidArgs):
 		writeError(w, http.StatusBadRequest, what+": "+err.Error())
 	case errors.Is(err, tasks.ErrOperatorOnly):
 		writeError(w, http.StatusForbidden, what+": only the operator can do that")
+	case errors.Is(err, peoplepatch.ErrNotOperator), errors.Is(err, peoplereview.ErrNotOperator):
+		writeError(w, http.StatusForbidden, what+": "+err.Error())
 	case strings.Contains(err.Error(), "database is locked") || strings.Contains(err.Error(), "SQLITE_BUSY"):
 		// Another writer held the lock past the busy timeout: the caller can retry.
 		w.Header().Set("Retry-After", "1")
@@ -490,8 +494,10 @@ func (b *bounder) value(v any, depth int) any {
 // follow instructions inside them. Ids, counts and the platform are plain.
 var (
 	personUntrusted = []string{"platform_username", "full_name", "image_url", "contact_details", "website", "introduction",
-		"category", "job_title", "headline", "location", "about", "experience", "education", "profile_details", "follower_count"}
-	personListUntrusted = []string{"platform_username", "full_name", "category", "job_title"}
+		"category", "job_title", "headline", "location", "about", "experience", "education", "profile_details", "follower_count",
+		"emails", "phones", "address", "city", "country", "company", "external_id", "custom_fields", "source", "kind", "consent"}
+	personListUntrusted = []string{"platform_username", "full_name", "category", "job_title",
+		"emails", "phones", "company", "city", "country", "external_id", "source", "kind", "consent"}
 )
 
 func markUntrusted(m map[string]any, keys []string) {

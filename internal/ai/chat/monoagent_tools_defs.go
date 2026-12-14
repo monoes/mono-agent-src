@@ -122,14 +122,7 @@ func (mt *MonoagentTools) ToolDefs() []ToolDef {
 		def("get_person", "Get a person's full record", map[string]interface{}{
 			"person_id": strParam("Person ID"),
 		}, []string{"person_id"}),
-		def("upsert_person", "Create a person, or update one if platform_username+platform already exists. An update changes only the fields you pass; an empty string clears one. A new introduction for an approved person puts them back in the review queue.", map[string]interface{}{
-			"platform_username": strParam("Username on the platform"),
-			"platform":          strParam("Platform, e.g. instagram, linkedin"),
-			"full_name":         strParam("Optional full name (omit to leave unchanged)"),
-			"category":          strParam("Optional category (omit to leave unchanged)"),
-			"job_title":         strParam("Optional job title (omit to leave unchanged)"),
-			"introduction":      strParam("Optional drafted outreach message, not the profile bio (omit to leave unchanged)"),
-		}, []string{"platform_username", "platform"}),
+		def("upsert_person", UpsertPersonDescription, UpsertPersonParams(), nil),
 		def("delete_person", "Delete a person from the CRM", map[string]interface{}{
 			"person_id": strParam("Person ID"),
 		}, []string{"person_id"}),
