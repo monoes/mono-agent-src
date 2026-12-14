@@ -24,7 +24,8 @@ const (
 // personContactUpsertSet is the ON CONFLICT update of the contact columns.
 // Like the other fields, an empty value never overwrites a stored one: a
 // re-crawl cannot reset a withdrawn consent to unknown, and an upsert can
-// mark a person suppressed but never clears it.
+// mark a person suppressed but never clears it. A withdrawn consent and its
+// time are never changed by an upsert: only `people consent` changes them.
 const personContactUpsertSet = `
 			emails          = COALESCE(excluded.emails,        people.emails),
 			phones          = COALESCE(excluded.phones,        people.phones),
@@ -35,8 +36,8 @@ const personContactUpsertSet = `
 			external_id     = COALESCE(excluded.external_id,   people.external_id),
 			custom_fields   = COALESCE(excluded.custom_fields, people.custom_fields),
 			source          = COALESCE(excluded.source,        people.source),
-			consent         = CASE WHEN excluded.consent = 'unknown' THEN people.consent ELSE excluded.consent END,
-			consent_at      = COALESCE(excluded.consent_at,    people.consent_at),
+			consent         = CASE WHEN excluded.consent = 'unknown' OR LOWER(people.consent) = 'withdrawn' THEN people.consent ELSE excluded.consent END,
+			consent_at      = CASE WHEN LOWER(people.consent) = 'withdrawn' THEN people.consent_at ELSE COALESCE(excluded.consent_at, people.consent_at) END,
 			suppressed      = COALESCE(NULLIF(excluded.suppressed, 0), people.suppressed),`
 
 // personContactArgs are the values for personContactInsertVals. Emails are

@@ -25,9 +25,10 @@ Fields (JSON keys, or CSV column names):
                      stored consent
   consent_at         RFC 3339 time or YYYY-MM-DD; set to now when consent is
                      granted or withdrawn and no consent_at is given
-  suppressed         true|false: never contact this person. An import run by
-                     an agent, the chat or a workflow may set it but not lift
-                     it, nor replace a withdrawn consent
+  suppressed         true|false: never contact this person. An import sets it
+                     but never lifts it, nor changes a withdrawn consent; the
+                     rest of such a row is imported and the report names it.
+                     people unsuppress and people consent --set change them
 
 A generic contact (no social platform) is keyed on external_id, else its first
 email, phone or website; a row with none of them is skipped and reported.
@@ -42,8 +43,9 @@ profile that already holds one of its emails, phones or its external_id, on
 any platform, instead of creating a new one.
 
 --dry-run runs the import and rolls it back. Both report how many people were
-created, merged and skipped, and why each skipped row was skipped (rows are
-numbered from 1, the CSV header not counted). With --json the report is JSON.
+created, merged and skipped, why each skipped row was skipped, and each row
+whose do-not-contact state was kept (rows are numbered from 1, the CSV header
+not counted). With --json the report is JSON.
 
 Example CSV:
   full_name,kind,emails,phones,website,city,source,consent,custom.tier

@@ -100,6 +100,7 @@ func (d Deps) runPeopleImport(cmd *cobra.Command, o importOptions) error {
 	}
 	imp.report.DryRun = o.dryRun
 	imp.report.SkippedRows = []skippedRow{}
+	imp.report.KeptRows = []skippedRow{}
 	var nodes []monomind.KGNode
 	for i, raw := range rawPeople {
 		node, err := imp.importRow(raw, i+1)
