@@ -174,6 +174,7 @@ func TestAuthenticateRecordsLastUsedAtMostOncePerMinute(t *testing.T) {
 	if _, err := s.Authenticate(ctx, secret); err != nil {
 		t.Fatal(err)
 	}
+	s.Flush()
 	first, _ := s.Get(ctx, "default", key.ID)
 	if first.LastUsedAt == nil || !first.LastUsedAt.Equal(clock) {
 		t.Fatalf("LastUsedAt = %v, want %v", first.LastUsedAt, clock)
@@ -181,6 +182,7 @@ func TestAuthenticateRecordsLastUsedAtMostOncePerMinute(t *testing.T) {
 
 	clock = clock.Add(30 * time.Second)
 	_, _ = s.Authenticate(ctx, secret)
+	s.Flush()
 	again, _ := s.Get(ctx, "default", key.ID)
 	if !again.LastUsedAt.Equal(*first.LastUsedAt) {
 		t.Fatalf("LastUsedAt moved within a minute: %v", again.LastUsedAt)
@@ -188,9 +190,43 @@ func TestAuthenticateRecordsLastUsedAtMostOncePerMinute(t *testing.T) {
 
 	clock = clock.Add(2 * time.Minute)
 	_, _ = s.Authenticate(ctx, secret)
+	s.Flush()
 	later, _ := s.Get(ctx, "default", key.ID)
 	if !later.LastUsedAt.Equal(clock) {
 		t.Fatalf("LastUsedAt = %v, want %v after a minute", later.LastUsedAt, clock)
+	}
+}
+
+// A request must not wait for the database's write lock to record a timestamp.
+func TestAuthenticateDoesNotWaitForTheLastUsedWrite(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	key, secret, err := s.Create(ctx, "default", "svc", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	begin := time.Now()
+	_, err = s.Authenticate(cctx, secret)
+	cancel() // the request is over before its write is
+	if took := time.Since(begin); err != nil || took > 2*time.Second {
+		t.Fatalf("Authenticate took %s under a held write lock (err %v)", took, err)
+	}
+	if _, err := writer.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	if got, _ := s.Get(ctx, "default", key.ID); got.LastUsedAt == nil {
+		t.Fatal("last_used_at was not written once the lock was free")
 	}
 }
 
