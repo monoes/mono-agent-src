@@ -86,38 +86,3 @@ func TestInitWorkspaceOnceRefusesBinaryInFolder(t *testing.T) {
 		t.Fatalf("ran: %s", b)
 	}
 }
-
-func TestPreferOfflineMCP(t *testing.T) {
-	const pinned = `{"mcpServers":{"monomind":{"command":"npx","args":["-y","--package=@monoes/monomindcli@2.29.9","monomind","mcp","start"],"env":{"a":"<&>"}},"other":{"command":"x"}}}`
-	dir := t.TempDir()
-	path := filepath.Join(dir, ".mcp.json")
-	apply := func(in string) string {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := preferOfflineMCP(dir); err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	got := apply(pinned)
-	for _, want := range []string{`"npm_config_prefer_offline": "true"`, "@monoes/monomindcli@2.29.9", `"a": "<&>"`, `"other"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %s in %s", want, got)
-		}
-	}
-	for name, in := range map[string]string{
-		"floating":    `{"mcpServers":{"monomind":{"command":"npx","args":["-y","monomind@latest","mcp","start"]}}}`,
-		"custom":      strings.Replace(pinned, `"npx"`, `"my-npx"`, 1),
-		"already set": strings.Replace(pinned, `"a":"<&>"`, `"npm_config_prefer_offline":"false"`, 1),
-	} {
-		if got := apply(in); got != in {
-			t.Errorf("%s entry rewritten: %s", name, got)
-		}
-	}
-}

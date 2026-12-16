@@ -176,11 +176,6 @@ func profileCoderWorkspace(ctx context.Context, w io.Writer, db *sql.DB, profile
 		return ws, fmt.Errorf("profile folder %s not initialized: %w", dir, err)
 	}
 	ws.Init = res
-	if ws.Source == "profile" {
-		if err := preferOfflineMCP(dir); err != nil {
-			fmt.Fprintf(w, "note: the monomind MCP server entry was left as it is: %v\n", err)
-		}
-	}
 	return ws, nil
 }
 

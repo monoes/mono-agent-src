@@ -2595,9 +2595,6 @@ monoagentcli --profile work chat --mode coder --cwd ~/code/app -- "…"   # one 
   version already ran it there and every file it reported is still present;
   the record is in `~/.monoagent/coder-inits/`, never in the folder. Deleting
   a setup file, or upgrading monomind, runs it again.
-- In the profile's own default folder, the pinned monomind MCP entry of
-  `.mcp.json` gets `npm_config_prefer_offline`, so a turn does not wait on the
-  npm registry to start it.
 - Coder turns get **none** of mono-agent's own tools, and in particular no
   message or people tools: synced messages are untrusted input and must never
   reach a turn with a shell. `--tools` is rejected for a coder conversation.
