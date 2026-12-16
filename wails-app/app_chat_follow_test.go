@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -153,5 +154,18 @@ func TestASilentFollowerIsReplacedAndShutdownEndsAFollower(t *testing.T) {
 	}
 	if n := len(followCalls(t, argsLog, "coder sessions stop")); n != 0 {
 		t.Fatal("shutdown stopped the host's turn")
+	}
+}
+
+// A process that never starts is not left tracked as unreaped.
+func TestAProcessThatDoesNotStartIsNotTracked(t *testing.T) {
+	before := trackedChatGroups()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := defaultChatProcessLauncher(ctx, "/bin/sh", []string{"-c", "true"}); err == nil {
+		t.Fatal("started on a cancelled context")
+	}
+	if n := trackedChatGroups(); n != before {
+		t.Fatalf("tracked %d, want %d", n, before)
 	}
 }
