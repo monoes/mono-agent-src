@@ -35,7 +35,12 @@ type Deps struct {
 	Keys *apikeys.Store
 	Exec ExecFunc
 	// Bin finds the monomind binary. The gateway caches the answer.
-	Bin     func(ctx context.Context) (string, error)
+	Bin func(ctx context.Context) (string, error)
+	// Warm re-reads in the background what Bin and Exec would otherwise look up
+	// during a request, and returns the binary path (warm.go). nil: no refresh.
+	Warm func(ctx context.Context) (string, error)
+	// Gate is what Warm runs behind; nil means account.Require.
+	Gate    func(ctx context.Context) error
 	Catalog CatalogFuncs
 	// Knowledge searches a profile's own knowledge. nil disables context.
 	Knowledge func(ctx context.Context, profileID, query string) ([]monomind.KnowledgeResult, error)
@@ -55,6 +60,7 @@ func DefaultDeps(db *sql.DB, version string) Deps {
 			bin, _, err := monomind.Ensure(ctx)
 			return bin, err
 		},
+		Warm: monomind.RefreshDiscovery,
 		Catalog: CatalogFuncs{
 			Scan:   monomind.Scan,
 			Models: monomind.ListModelsStrict,
@@ -99,6 +105,8 @@ type Gateway struct {
 	// watches it, so closing a listener cannot leave an agent CLI running.
 	shutdownCtx context.Context
 	shutdown    context.CancelFunc
+	// warmDone is closed when the background refresh (warm.go) has stopped.
+	warmDone chan struct{}
 
 	// unlock releases the lock on the scratch root, once the turns are gone.
 	unlock     func()
@@ -138,12 +146,13 @@ func New(d Deps, c Config) (*Gateway, error) {
 		return nil, fmt.Errorf("openaiapi: locking the working folders: %w", err)
 	}
 	g := &Gateway{
-		deps:    d,
-		cfg:     cfg,
-		catalog: NewCatalog(d.Catalog, cfg.CatalogTTL),
-		limiter: newLimiter(cfg.MaxConcurrent),
-		bin:     &binCache{f: d.Bin},
-		unlock:  unlock,
+		deps:     d,
+		cfg:      cfg,
+		catalog:  NewCatalog(d.Catalog, cfg.CatalogTTL),
+		limiter:  newLimiter(cfg.MaxConcurrent),
+		bin:      &binCache{f: d.Bin},
+		warmDone: make(chan struct{}),
+		unlock:   unlock,
 
 		now:      time.Now,
 		breakers: map[string]*autoBreaker{},
@@ -161,6 +170,7 @@ func New(d Deps, c Config) (*Gateway, error) {
 		d.Logf("tool calling is %s", toolsOffBy)
 	}
 	g.catalog.onFirstLoad = g.logImageRuntimes
+	g.startWarm()
 	return g, nil
 }
 
@@ -306,6 +316,10 @@ func (g *Gateway) turnEnded() {
 func (g *Gateway) Shutdown(timeout time.Duration) bool {
 	g.shutdown()
 	drained := g.Drain(timeout)
+	select {
+	case <-g.warmDone: // its processes are killed with shutdownCtx
+	case <-time.After(timeout):
+	}
 	if drained {
 		// Another gateway may use the folders now. With turns still alive the
 		// lock stays until the process ends.

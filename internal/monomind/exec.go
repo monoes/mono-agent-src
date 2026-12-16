@@ -469,6 +469,16 @@ func formatDuration(d time.Duration) string {
 // "unparseable output" JSON error instead of the actionable "monomind X is
 // too old" message every other entry point already gives.
 func Scan(ctx context.Context) (*ScanResult, error) {
+	started := time.Now()
+	res, err := scanAgents(ctx)
+	if err == nil {
+		rememberSandboxModes(res, started) // Exec need not scan again for them
+	}
+	return res, err
+}
+
+// scanAgents is Scan without keeping the sandbox modes.
+func scanAgents(ctx context.Context) (*ScanResult, error) {
 	bin, _, err := Ensure(ctx)
 	if err != nil {
 		return nil, err

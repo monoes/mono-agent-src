@@ -82,6 +82,10 @@ type Host struct {
 	// Stopper stops the leader of a bound (v2) turn that a previous host left (nil: procbind.Stopper).
 	Stopper LeaderStopper
 
+	// WakePoll is how often Run looks for a newly queued command between two
+	// passes (0: wakePoll).
+	WakePoll time.Duration
+
 	mu   sync.Mutex // serializes session changes between the loop and the turn watchers
 	live map[string]Turn
 	held map[string]heldSession // sessions whose bound turn could not be confirmed gone (recover_v2.go)
@@ -582,16 +586,34 @@ func (h *Host) Run(ctx context.Context) error {
 	}
 	tk := time.NewTicker(poll)
 	defer tk.Stop()
+	every := h.WakePoll
+	if every <= 0 {
+		every = wakePoll
+	}
+	wake := time.NewTicker(every)
+	defer wake.Stop()
+	var seen int64 // the newest command a pass has had in view
 	for {
+		if id, ready := h.Store.newestCommand(); ready { // read before the pass: what is queued during it wakes the next
+			seen = id
+		}
 		if err := h.Tick(); err != nil {
 			h.logf("coder host: %v", err)
 		}
 		h.checkinIfDue()
 		h.pursuitIfDue(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tk.C:
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-tk.C:
+				break wait
+			case <-wake.C:
+				if id, ready := h.Store.newestCommand(); ready && id != seen {
+					break wait
+				}
+			}
 		}
 	}
 }
