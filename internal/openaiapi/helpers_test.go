@@ -116,6 +116,16 @@ func evError(code, msg string) monomind.Event {
 	return monomind.Event{V: 1, Type: monomind.EventError, Code: code, ErrMessage: msg, Fatal: true}
 }
 
+// sandboxedOnStart reports the sandbox on the start event, where Exec puts it.
+func sandboxedOnStart(onEvent func(monomind.Event)) func(monomind.Event) {
+	return func(ev monomind.Event) {
+		if ev.Type == monomind.EventStart {
+			ev.SandboxStatus = monomind.SandboxStatusSandboxed
+		}
+		onEvent(ev)
+	}
+}
+
 // besidesTmp lists what is in a turn's folder other than the temp folder the
 // gateway makes for the turn itself.
 func besidesTmp(dir string) []string {

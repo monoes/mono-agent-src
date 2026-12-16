@@ -306,6 +306,7 @@ func (g *Gateway) turnEnded() {
 func (g *Gateway) Shutdown(timeout time.Duration) bool {
 	g.shutdown()
 	drained := g.Drain(timeout)
+	g.deps.Keys.Flush() // the database is closed after this
 	if drained {
 		// Another gateway may use the folders now. With turns still alive the
 		// lock stays until the process ends.

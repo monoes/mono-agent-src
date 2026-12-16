@@ -8,10 +8,16 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/monomind"
 )
 
 // knowledgeTimeout bounds the knowledge search of a context key.
 const knowledgeTimeout = 30 * time.Second
+
+// slotWait is the longest a request waits for a slot that is being cleared
+// away: the time a process has to end by itself and then to be killed.
+func slotWait() time.Duration { return exitGrace + monomind.KillGrace + 5*time.Second }
 
 // handleChat is POST /v1/chat/completions.
 func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, Principal) {
@@ -85,12 +91,13 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 			}
 		}
 
-		slot, release, ok := g.limiter.tryAcquire()
+		lease, release, ok := g.limiter.acquire(r.Context(), slotWait())
 		if !ok {
 			fail(errBusy())
 			return
 		}
 		defer release()
+		slot := lease.slot
 
 		// The slot comes first, so that a request that would be refused for lack of
 		// one never costs a Jev call, and no more than MaxConcurrent picks run at once.
@@ -117,6 +124,7 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 		t := turn{
 			Runtime: m.Runtime, Model: m.Model, Effort: effort, System: tr.System, Prompt: tr.Prompt,
 			Policy: eff, ProfileID: pr.ProfileID, Slot: slot, RequireSandbox: m.Class == Sandboxed,
+			Lease: lease, RequestID: pr.RequestID,
 		}
 
 		w.Header().Set("X-Monoagent-Model", m.ID)

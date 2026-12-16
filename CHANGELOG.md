@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **`/v1` chat completions finish as soon as the turn is done.** The answer and `[DONE]` no longer wait for the monomind process to exit. The turn's slot and folders are held until it has, shutting down still ends and waits for it, and a later failure is logged. An API key's last-used time is now written in the background, so a busy database no longer delays the request.
 - **Chat cards are read faster and in order (#1792).** The 10-second card sync and a chat's card reads now go through an index of the card events alone (migration 177) instead of every event of the chat. A press is one journal entry with the card change it made (an approved send adds its in-progress note), not up to three. Past 4 MB of card history, older cards no longer appear at the bottom of the chat on later reads, and a card that still waits for you is always shown, however old (also in the browser side panel, past its newest 200).
 - **A mission card moves between turns (#1792).** While no turn of the chat runs, the card sync brings a mission's plan card up to date with the mission: its progress, and the running card once you approved the plan.
 - **A team member re-engaged in a later turn can update its own earlier card (#1792).** A kept worker keeps the turn it first ran in (migration 178), so a later turn that brings it back may change the card it made then, and a press on that card answers its question. A new worker that only got the same name still cannot.

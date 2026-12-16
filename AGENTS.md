@@ -1640,6 +1640,13 @@ a key. It lives in `internal/openaiapi/`; the spec is
   answer; `serves /v1 over https` in the text): the address does not tell a
   dedicated loopback listener that has a certificate from one that has not. Read
   [SECURITY.md](SECURITY.md#openai-compatible-api-surface) before exposing it.
+- **When the answer is sent.** A chat turn that ends well is answered when
+  monomind reports it done, without waiting for its process to exit. The turn
+  keeps its slot and folders until the process is gone (one still there 15
+  seconds later is stopped), and a request that only lacks such a slot waits for
+  it instead of getting the 429. A failure after the answer is in the server log,
+  under the request's id. Failed, cancelled and timed-out turns, a leg that ends
+  at a tool call and image requests are answered after the process has exited.
 - **Limits.** 2 MiB request body (64 KiB for an image request), 4 concurrent turns (`--max-concurrent`,
   `MONOAGENT_API_MAX_CONCURRENT`; a full server answers 429 with
   `Retry-After: 2`), a 10 minute turn timeout (`MONOAGENT_API_TURN_TIMEOUT`)
