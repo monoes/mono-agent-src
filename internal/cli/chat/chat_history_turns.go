@@ -118,10 +118,17 @@ func newChatHistoryEventsCmd(cfg *Deps) *cobra.Command {
 	var afterSeq int64
 	var limit int
 	var agent string
+	var follow bool
+	var wait time.Duration
 	cmd := &cobra.Command{
 		Use:   "events <conversation-id> <turn-id>",
 		Short: "Show a turn's events after --after-seq, oldest first, with the turn's status",
-		Args:  cobra.ExactArgs(2),
+		Long: "Show a turn's events after --after-seq, oldest first, with the turn's status. --follow instead " +
+			"writes each event as one line (with --json: one event object per line, and `{}` every few seconds " +
+			"of silence) as it is committed, until the turn ends; the sign-in is checked again before every read. " +
+			"--wait also waits that long for a turn that does not exist yet (exit 2 when it never does). " +
+			"--limit is then the size of one read.",
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			n, err := chatLimit(limit, 500, 1000)
 			if err != nil {
@@ -130,11 +137,20 @@ func newChatHistoryEventsCmd(cfg *Deps) *cobra.Command {
 			if afterSeq < 0 {
 				return clicore.InvalidInput("--after-seq must not be negative")
 			}
+			if wait < 0 || (wait > 0 && !follow) {
+				return clicore.InvalidInput("--wait takes a positive duration and goes with --follow")
+			}
 			store, profileID, closeDB, err := openChatHistory(cfg)
 			if err != nil {
 				return err
 			}
 			defer closeDB()
+			if follow {
+				return followEvents(cmd.Context(), cmd.OutOrStdout(), store, followOptions{
+					profileID: profileID, conversationID: args[0], turnID: args[1], agent: agent,
+					afterSeq: afterSeq, pageSize: n, wait: wait, json: cfg.JSONOutput(),
+				})
+			}
 			t, err := turnInConversation(store, profileID, args[0], args[1])
 			if err != nil {
 				return err
@@ -164,6 +180,8 @@ func newChatHistoryEventsCmd(cfg *Deps) *cobra.Command {
 	cmd.Flags().Int64Var(&afterSeq, "after-seq", 0, "Only events with a higher seq")
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum events (default 500, max 1000); has_more is true when a full page came back")
 	cmd.Flags().StringVar(&agent, "agent", "", "Dynamic org: only this agent's events (a worker id such as w1, or lead)")
+	cmd.Flags().BoolVar(&follow, "follow", false, "Keep writing events as they are committed, until the turn ends")
+	cmd.Flags().DurationVar(&wait, "wait", 0, "With --follow: how long to wait for a turn that does not exist yet (e.g. 1s)")
 	return cmd
 }
 

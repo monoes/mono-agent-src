@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -19,19 +20,27 @@ import (
 // queues it and the coder host (`coder host`) runs it as a detached process, so
 // it keeps going when the app closes. The app only sends commands and follows
 // the turn's journal, emitting each committed event the way relayTurn does for
-// a turn it started itself. Scoped chats keep the old path (startTurn).
+// a turn it started itself. One `chat history events --follow` process per turn
+// delivers them as they are committed; reading the journal once per
+// hostRelayPoll is the fallback for when it cannot (see relayHost). Scoped chats keep the old path (startTurn).
 
 // hostOwnerPrefix starts the owner instance id of every turn the host runs.
 const hostOwnerPrefix = "host-"
 
 func isHostOwner(owner string) bool { return strings.HasPrefix(owner, hostOwnerPrefix) }
 
-// hostRelayPoll is how often a followed turn's journal is read (each read is a
-// CLI call); it backs off to hostRelayIdlePoll when nothing new arrives.
+// hostRelayPoll is how long after a follower ended (or between two reads, with
+// a CLI that cannot follow) the journal is read again; each read is a CLI call,
+// and it backs off to hostRelayIdlePoll when nothing new arrives.
+// hostFollowWait is how long a follower waits for a turn the host has not
+// created yet before the app asks whether the send failed, and hostFollowStall
+// how long one may stay silent (it writes a heartbeat) before it is replaced.
 var (
 	hostRelayPoll      = time.Second
 	hostRelayIdlePoll  = 3 * time.Second
 	hostRelayIdleAfter = 30 * time.Second
+	hostFollowWait     = time.Second
+	hostFollowStall    = 15 * time.Second
 )
 
 // isCoderConversation says whether the conversation is above the scoped level.
@@ -104,8 +113,12 @@ func (sup *chatSupervisor) follow(h *chatTurnHandle, commandID, afterSeq int64) 
 }
 
 // relayHost emits each committed event of the turn, in order, until it
-// finishes. A send that fails before its turn exists (the host refused it)
-// ends with a live-only turn.finished carrying the reason.
+// finishes. A follower process delivers them as they are committed. When it
+// ends without the turn having finished (the turn is not there yet, the CLI
+// crashed or is too old to follow, the account is locked), the journal is read
+// once and another follower is started after a pause. A send that fails before
+// its turn exists (the host refused it) ends with a live-only turn.finished
+// carrying the reason.
 func (sup *chatSupervisor) relayHost(ctx context.Context, h *chatTurnHandle, commandID, seq int64) {
 	defer func() {
 		select {
@@ -115,22 +128,42 @@ func (sup *chatSupervisor) relayHost(ctx context.Context, h *chatTurnHandle, com
 		}
 	}()
 	last := time.Now()
+	canFollow := true
+	// deliver emits one committed event and says whether it ended the turn.
+	deliver := func(r chatevents.Record) bool {
+		if r.Seq > seq {
+			seq = r.Seq
+		}
+		last = time.Now()
+		if sup.emit != nil {
+			sup.emit(r.Event())
+		}
+		return r.Type == chatevents.EventTurnFinished
+	}
 	for {
+		if canFollow {
+			end := sup.followJournal(ctx, h, seq, deliver)
+			if end.finished || ctx.Err() != nil {
+				return
+			}
+			canFollow = !end.unsupported
+			// It waited for the turn and there is none: unless the send
+			// failed, wait on with a new follower at once.
+			if end.exitCode == 2 && commandID > 0 && end.ran >= hostFollowWait {
+				if reason, failed := sup.hostCommandFailed(h.profileID, commandID); failed {
+					sup.emitLiveFinish(h, reason)
+					return
+				}
+				continue
+			}
+		}
 		var page chatEventPage
 		err := sup.cli(h.profileID, &page, "chat", "history", "events", h.conversationID, h.turnID,
 			"--after-seq", strconv.FormatInt(seq, 10), "--limit", "200")
 		switch {
 		case err == nil:
 			for _, r := range page.Items {
-				ev := r.Event()
-				if r.Seq > seq {
-					seq = r.Seq
-				}
-				last = time.Now()
-				if sup.emit != nil {
-					sup.emit(ev)
-				}
-				if r.Type == chatevents.EventTurnFinished {
+				if deliver(r) {
 					return
 				}
 			}
@@ -153,6 +186,57 @@ func (sup *chatSupervisor) relayHost(ctx context.Context, h *chatTurnHandle, com
 		case <-time.After(wait):
 		}
 	}
+}
+
+// followEnd is how a follower process ended.
+type followEnd struct {
+	finished    bool // it delivered turn.finished
+	unsupported bool // the installed monoagentcli has no --follow
+	exitCode    int
+	ran         time.Duration
+}
+
+// followJournal runs `chat history events --follow` for the turn in its own
+// profile and delivers each event after seq, until the turn finishes, the
+// process ends or goes silent, or ctx is cancelled.
+func (sup *chatSupervisor) followJournal(ctx context.Context, h *chatTurnHandle, seq int64, deliver func(chatevents.Record) bool) (end followEnd) {
+	bin, err := sup.findCLI()
+	if err != nil {
+		return end
+	}
+	args, err := scopedCLIArgs(h.profileID, "chat", "history", "events", "--follow", "--wait="+hostFollowWait.String(),
+		"--after-seq="+strconv.FormatInt(seq, 10), "--", h.conversationID, h.turnID)
+	if err != nil {
+		return end
+	}
+	fctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	start := time.Now()
+	proc, err := sup.launcher(fctx, bin, args)
+	if err != nil {
+		return end
+	}
+	out := readTurnOutput(proc)
+	stall := time.AfterFunc(hostFollowStall, proc.Kill)
+	defer stall.Stop()
+	for line := range out.lines {
+		stall.Reset(hostFollowStall)
+		var rec chatevents.Record
+		// Heartbeats have no type; a seq already delivered is not repeated.
+		if end.finished || json.Unmarshal(line, &rec) != nil || rec.Type == "" || rec.Seq <= seq {
+			continue
+		}
+		seq = rec.Seq
+		end.finished = deliver(rec)
+	}
+	waitErr, stderr := out.exited(proc)
+	end.ran = time.Since(start)
+	var exit interface{ ExitCode() int }
+	if errors.As(waitErr, &exit) {
+		end.exitCode = exit.ExitCode()
+	}
+	end.unsupported = waitErr != nil && strings.Contains(stderr, "unknown flag")
+	return end
 }
 
 // hostCommandFailed reports whether the host ended the command as failed, and why.
