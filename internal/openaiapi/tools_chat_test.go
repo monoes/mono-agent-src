@@ -376,7 +376,7 @@ func TestToolsParallelCallsAreAnsweredOneAtATime(t *testing.T) {
 func TestToolsSandboxStatusHeader(t *testing.T) {
 	withStatus := func(inner execFunc) execFunc {
 		return func(ctx context.Context, o monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error) {
-			res, err := inner(ctx, o, onEvent)
+			res, err := inner(ctx, o, sandboxedOnStart(onEvent))
 			if res != nil {
 				res.SandboxStatus = monomind.SandboxStatusSandboxed
 			}

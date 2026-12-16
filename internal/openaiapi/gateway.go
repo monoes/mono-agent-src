@@ -320,6 +320,7 @@ func (g *Gateway) Shutdown(timeout time.Duration) bool {
 	case <-g.warmDone: // its processes are killed with shutdownCtx
 	case <-time.After(timeout):
 	}
+	g.deps.Keys.Flush() // the database is closed after this
 	if drained {
 		// Another gateway may use the folders now. With turns still alive the
 		// lock stays until the process ends.

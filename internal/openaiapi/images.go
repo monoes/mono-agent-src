@@ -56,12 +56,13 @@ func (g *Gateway) handleImages(p Policy) func(http.ResponseWriter, *http.Request
 			return
 		}
 
-		slot, release, ok := g.limiter.tryAcquire()
+		lease, release, ok := g.limiter.acquire(r.Context(), slotWait())
 		if !ok {
 			fail(errBusy())
 			return
 		}
 		defer func() { release() }() // a closure: an image job takes the slot over by replacing release
+		slot := lease.slot
 
 		// The slot comes first, as for chat: a request that would be refused for lack of
 		// one never costs a Jev call.
