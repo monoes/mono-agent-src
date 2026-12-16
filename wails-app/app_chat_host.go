@@ -32,14 +32,18 @@ func isHostOwner(owner string) bool { return strings.HasPrefix(owner, hostOwnerP
 // hostRelayPoll is how long after a follower ended (or between two reads, with
 // a CLI that cannot follow) the journal is read again; each read is a CLI call,
 // and it backs off to hostRelayIdlePoll when nothing new arrives.
-// hostFollowWait is how long a follower waits for a turn the host has not
-// created yet before the app asks whether the send failed, and hostFollowStall
+// hostFollowWait is how long the first follower waits for a turn the host has
+// not created yet before the app asks whether the send failed. A send that is
+// only queued gets a follower that waits twice as long each time, up to
+// hostFollowMaxWait: the follower sees the turn as soon as it is there, so only
+// a failure is noticed later. hostFollowStall is
 // how long one may stay silent (it writes a heartbeat) before it is replaced.
 var (
 	hostRelayPoll      = time.Second
 	hostRelayIdlePoll  = 3 * time.Second
 	hostRelayIdleAfter = 30 * time.Second
 	hostFollowWait     = time.Second
+	hostFollowMaxWait  = 8 * time.Second
 	hostFollowStall    = 15 * time.Second
 )
 
@@ -129,6 +133,7 @@ func (sup *chatSupervisor) relayHost(ctx context.Context, h *chatTurnHandle, com
 	}()
 	last := time.Now()
 	canFollow := true
+	turnWait := hostFollowWait
 	// deliver emits one committed event and says whether it ended the turn.
 	deliver := func(r chatevents.Record) bool {
 		if r.Seq > seq {
@@ -142,18 +147,19 @@ func (sup *chatSupervisor) relayHost(ctx context.Context, h *chatTurnHandle, com
 	}
 	for {
 		if canFollow {
-			end := sup.followJournal(ctx, h, seq, deliver)
+			end := sup.followJournal(ctx, h, seq, turnWait, deliver)
 			if end.finished || ctx.Err() != nil {
 				return
 			}
 			canFollow = !end.unsupported
 			// It waited for the turn and there is none: unless the send
-			// failed, wait on with a new follower at once.
-			if end.exitCode == 2 && commandID > 0 && end.ran >= hostFollowWait {
+			// failed, wait on, longer, with a new follower at once.
+			if end.exitCode == 2 && commandID > 0 && end.ran >= turnWait {
 				if reason, failed := sup.hostCommandFailed(h.profileID, commandID); failed {
 					sup.emitLiveFinish(h, reason)
 					return
 				}
+				turnWait = min(2*turnWait, hostFollowMaxWait)
 				continue
 			}
 		}
@@ -199,12 +205,12 @@ type followEnd struct {
 // followJournal runs `chat history events --follow` for the turn in its own
 // profile and delivers each event after seq, until the turn finishes, the
 // process ends or goes silent, or ctx is cancelled.
-func (sup *chatSupervisor) followJournal(ctx context.Context, h *chatTurnHandle, seq int64, deliver func(chatevents.Record) bool) (end followEnd) {
+func (sup *chatSupervisor) followJournal(ctx context.Context, h *chatTurnHandle, seq int64, wait time.Duration, deliver func(chatevents.Record) bool) (end followEnd) {
 	bin, err := sup.findCLI()
 	if err != nil {
 		return end
 	}
-	args, err := scopedCLIArgs(h.profileID, "chat", "history", "events", "--follow", "--wait="+hostFollowWait.String(),
+	args, err := scopedCLIArgs(h.profileID, "chat", "history", "events", "--follow", "--wait="+wait.String(),
 		"--after-seq="+strconv.FormatInt(seq, 10), "--", h.conversationID, h.turnID)
 	if err != nil {
 		return end

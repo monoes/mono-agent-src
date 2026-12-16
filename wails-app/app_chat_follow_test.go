@@ -169,3 +169,32 @@ func TestAProcessThatDoesNotStartIsNotTracked(t *testing.T) {
 		t.Fatalf("tracked %d, want %d", n, before)
 	}
 }
+
+// A send that stays queued is not followed by a new process every second: each
+// follower waits longer for the turn, and the failure is still looked for.
+func TestAQueuedSendWaitsLongerForItsTurn(t *testing.T) {
+	old, oldMax := hostFollowWait, hostFollowMaxWait
+	hostFollowWait, hostFollowMaxWait = 50*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { hostFollowWait, hostFollowMaxWait = old, oldMax })
+	a, _, argsLog := startHostChat(t,
+		fakeChatReply{match: "chat history events --follow", stderr: "turn not found", code: 2, sleep: "0.3"},
+		fakeChatReply{match: "coder sessions command 9", stdout: `{"id":9,"status":"pending"}`},
+	)
+	deadline := time.Now().Add(10 * time.Second)
+	for len(followCalls(t, argsLog, "--follow")) < 5 {
+		if time.Now().After(deadline) {
+			t.Fatalf("calls = %q", readArgsLog(t, argsLog))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	a.chatSup.stopAll()
+	for i, want := range []string{"50ms", "100ms", "200ms", "200ms", "200ms"} {
+		call := followCalls(t, argsLog, "--follow")[i]
+		if !strings.HasPrefix(call, "--profile default ") || !strings.Contains(call, "--wait="+want+" ") {
+			t.Errorf("follower %d = %q, want --wait=%s", i, call, want)
+		}
+	}
+	if n := len(followCalls(t, argsLog, "--profile default --json coder sessions command 9")); n < 4 {
+		t.Errorf("%d checks of the send", n)
+	}
+}
