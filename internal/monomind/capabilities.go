@@ -135,14 +135,17 @@ func Capabilities(ctx context.Context) (*CapabilitySet, error) {
 	if capCache.set != nil && time.Since(capCache.at) < capabilityTTL {
 		return capCache.set, nil
 	}
-	_, vi, err := Ensure(ctx)
+	// Asked anew, not through Ensure: reusing a handshake here and keeping it for
+	// another capabilityTTL would double the age a set can reach.
+	bin, err := Find()
 	if err != nil {
 		return nil, err
 	}
-	set := &CapabilitySet{Version: vi.Version, caps: map[string]bool{}}
-	for _, c := range vi.Capabilities {
-		set.caps[c] = true
+	vi, err := Handshake(ctx, bin)
+	if err != nil {
+		return nil, err
 	}
+	set := NewCapabilitySet(vi.Version, vi.Capabilities...)
 	capCache.set, capCache.at = set, time.Now()
 	return set, nil
 }
@@ -154,8 +157,9 @@ func ResetCapabilityCache() {
 	capCache.set = nil
 	capCache.Unlock()
 	binCaps.Lock()
-	binCaps.sets, binCaps.at = nil, nil
+	binCaps.m = nil
 	binCaps.Unlock()
+	resetSandboxModes()
 	resetSignTools()
 	resetPins()
 }
