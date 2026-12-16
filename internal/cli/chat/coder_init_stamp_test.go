@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/monoes/mono-agent/internal/testhome"
 )
 
 // stampMonomind is a monomind that logs its inits and, like `init --if-missing`,
@@ -38,7 +40,7 @@ printf '{"created":["CLAUDE.md"],"skipped":["platform claude: .mcp.json","memory
 }
 
 func TestInitWorkspaceOnce(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetHome(t, t.TempDir())
 	bin, log, version := stampMonomind(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -72,7 +74,7 @@ func TestInitWorkspaceOnce(t *testing.T) {
 }
 
 func TestInitWorkspaceOnceRefusesBinaryInFolder(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetHome(t, t.TempDir())
 	bin, log, _ := stampMonomind(t)
 	dir := t.TempDir()
 	if _, err := initWorkspaceOnce(context.Background(), bin, dir, "claude"); err != nil {
