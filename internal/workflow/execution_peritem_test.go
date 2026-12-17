@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/donotcontact"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -29,6 +30,9 @@ func (c callRec) Execute(_ context.Context, in workflow.NodeInput, config map[st
 	q, _ := config["q"].(string)
 	*c.calls = append(*c.calls, q)
 	*c.sizes = append(*c.sizes, len(in.Items))
+	if f, _ := in.Items[0].JSON["dnc"].(bool); f {
+		return nil, workflow.Permanent(donotcontact.Refusal([]*donotcontact.Block{{Name: "Sam Stop"}}))
+	}
 	if f, _ := in.Items[0].JSON["fail"].(bool); f {
 		return nil, errors.New("boom")
 	}
@@ -152,5 +156,33 @@ func TestExecuteOnce_FirstItemOnly(t *testing.T) {
 		if !eqStrs(*app.calls, []string{"a"}) || !eqInts(*app.sizes, []int{1}) {
 			t.Fatalf("%s: calls %v sizes %v, want one call with 1 item", key, *app.calls, *app.sizes)
 		}
+	}
+}
+
+// An item whose person must not be contacted is not sent and the rest of the
+// batch goes on, whatever on_error says of other failures; a plain failure
+// still stops the node, and an explicit on_error still rules.
+func TestPerItem_SuppressedItemIsSkippedNotStopping(t *testing.T) {
+	items := itemsNode{{"n": "a"}, {"n": "b", "dnc": true}, {"n": "c"}}
+	cfg := map[string]interface{}{"q": "{{ $json.n }}", "execute_once_per_item": true}
+	app, after, err := perItemRun(t, items, newCallRec("test.app"), perItemWF(nil, cfg, "test.app"))
+	if err != nil {
+		t.Fatalf("err = %v, want the run to finish", err)
+	}
+	if !eqStrs(*app.calls, []string{"a", "b", "c"}) || len(*after.items) != 3 {
+		t.Fatalf("calls %v, downstream %d items, want 3 calls and 3 items", *app.calls, len(*after.items))
+	}
+	got := (*after.items)[1].JSON
+	if got["skipped"] != true || got["success"] != false || got["message"] != "not sent: Sam Stop is marked do-not-contact" {
+		t.Fatalf("skipped item = %v", got)
+	}
+	if (*after.items)[0].JSON["q"] != "a" || (*after.items)[2].JSON["q"] != "c" {
+		t.Fatalf("the others did not go through: %v", *after.items)
+	}
+	// An explicit on_error keeps its meaning: skip drops the item.
+	cfg["on_error"] = "skip"
+	_, after, _ = perItemRun(t, items, newCallRec("test.app"), perItemWF(nil, cfg, "test.app"))
+	if len(*after.items) != 2 {
+		t.Fatalf("on_error=skip: %d items, want 2", len(*after.items))
 	}
 }
