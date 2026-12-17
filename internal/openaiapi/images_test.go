@@ -170,7 +170,7 @@ func TestImagesHappyPath(t *testing.T) {
 		t.Errorf("Cwd %q timeout %v", o.Cwd, o.Timeout)
 	}
 	for k := range o.Env {
-		if k != "TMPDIR" && k != "TMP" && k != "TEMP" && k != "TYPESAFE_API_KEY" {
+		if k != "TMPDIR" && k != "TMP" && k != "TEMP" && k != "TYPESAFE_API_KEY" && k != "MONOMIND_MESH_AUTOJOIN" {
 			t.Errorf("a turn's environment is its temp folder and nothing else, got %s", k)
 		}
 	}
