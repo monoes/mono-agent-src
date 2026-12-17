@@ -101,4 +101,9 @@ type ExecOptions struct {
 	// started (before any event is read). The agent runtime and every shell and tool server it
 	// starts are its descendants, so a caller can bind a credential to that process tree.
 	OnStart func(pid int)
+	// MeshFromEnv marks a turn of the user's own local chat. Every turn is kept off monomind's
+	// agent mesh (MONOMIND_MESH_AUTOJOIN=0, see meshEnv); a marked one joins it when this
+	// process's environment sets MONOMIND_MESH_AUTOJOIN=1. Never set it for a turn that
+	// answers someone else or runs on its own.
+	MeshFromEnv bool
 }

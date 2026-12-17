@@ -74,6 +74,16 @@ func FilteredEnviron() []string {
 	return ScrubDestinations(out)
 }
 
+// meshEnv is the MONOMIND_MESH_AUTOJOIN entry of a turn. monomind otherwise puts every `agent
+// exec` turn on this machine's agent mesh: other local processes can find it and send it
+// messages, which reach its prompt. opts.Env, appended after this entry, overrides it.
+func meshEnv(opts ExecOptions) string {
+	if opts.MeshFromEnv && os.Getenv("MONOMIND_MESH_AUTOJOIN") == "1" {
+		return "MONOMIND_MESH_AUTOJOIN=1"
+	}
+	return "MONOMIND_MESH_AUTOJOIN=0"
+}
+
 // envSlice flattens a map into KEY=VALUE strings.
 func envSlice(m map[string]string) []string {
 	out := make([]string, 0, len(m))

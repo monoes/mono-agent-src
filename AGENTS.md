@@ -3454,7 +3454,9 @@ monoagentcli --profile work coder host pursuit status --json     # the pursuit l
   starts a turn or grants anything. `mesh_accept` decides who is heard: `subtree` (default: its master and
   children), `project` (any local process that claims this project: the project id is the sender's own
   claim) or `none`. `MONOAGENT_MESH=0` or monomind's `MONOMIND_MESH_AUTOJOIN=0`, set where the host starts, stops the host's
-  presence; a running turn still registers itself through monomind under its own name. A block that would not
+  presence. A running turn registers itself through monomind, under its own name, only when
+  `MONOMIND_MESH_AUTOJOIN=1` is set there: every agent turn is otherwise kept off the mesh, and only your own chat
+  turns (desktop chat, with tools, coder) heed the `1`. A block that would not
   fit under the 256 KiB prompt limit stays unread; a fresh message from an unknown sender is left alone for up to
   10 minutes while a relative has not joined the mesh.
 - **Master tools (child sessions):** every turn the host starts gets a **session token** in

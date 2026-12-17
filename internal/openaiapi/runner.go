@@ -211,6 +211,10 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 		return &monomind.TurnResult{ExitCode: 130, Err: &monomind.ProtocolError{Code: monomind.ErrCancelled, Message: "cancelled by caller", ExitCode: 130}}, nil
 	}
 
+	// MONOMIND_MESH_AUTOJOIN=0: an API turn is nobody's peer. Joining the agent mesh would tell the
+	// model how to message other agents and put their mail into the API caller's prompt. Set here
+	// as well as by Exec's default, so no option of Exec's turns it on for /v1.
+	//
 	// Env blanks the Jev key of the server's environment (the headless way to give
 	// it one): it is for the server, no turn needs it, and one that runs commands
 	// could read it.
@@ -221,7 +225,7 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 		Cwd:              dir,
 		Bin:              bin,
 		TempDir:          tmp,
-		Env:              map[string]string{"TMPDIR": turnTmp, "TMP": turnTmp, "TEMP": turnTmp, "TYPESAFE_API_KEY": ""},
+		Env:              map[string]string{"TMPDIR": turnTmp, "TMP": turnTmp, "TEMP": turnTmp, "TYPESAFE_API_KEY": "", "MONOMIND_MESH_AUTOJOIN": "0"},
 		Sandbox:          monomind.TurnSandboxMode,
 		RequireSandbox:   t.RequireSandbox,
 		WorkspacePurpose: scratchPurpose,

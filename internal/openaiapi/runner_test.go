@@ -53,7 +53,7 @@ func TestRunTurnBuildsTheLockedDownExecOptions(t *testing.T) {
 		t.Errorf("a text turn must not carry access, tools, settings or bash prefixes: %+v", got)
 	}
 	for k := range got.Env {
-		if k != "TMPDIR" && k != "TMP" && k != "TEMP" && k != "TYPESAFE_API_KEY" {
+		if k != "TMPDIR" && k != "TMP" && k != "TEMP" && k != "TYPESAFE_API_KEY" && k != "MONOMIND_MESH_AUTOJOIN" {
 			t.Errorf("a text turn's environment is its temp folder and nothing else, got %s", k)
 		}
 	}

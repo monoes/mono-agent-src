@@ -290,14 +290,15 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 	// precondition for the taxonomy guidance text below to mean
 	// anything (a relative path needs something to be relative to).
 	opts := monomind.ExecOptions{
-		Bin:       bin,
-		Runtime:   runtime,
-		Prompt:    prompt,
-		Model:     model,
-		Effort:    effort,
-		Resume:    resume,
-		Timeout:   timeout,
-		BudgetUSD: budget,
+		MeshFromEnv: true, // the user's own chat turn
+		Bin:         bin,
+		Runtime:     runtime,
+		Prompt:      prompt,
+		Model:       model,
+		Effort:      effort,
+		Resume:      resume,
+		Timeout:     timeout,
+		BudgetUSD:   budget,
 		// A canvas-only or plain turn keeps its empty --cwd unless it
 		// is sandboxed; then it runs in an empty chat workspace (no
 		// guidance files, so none of the overhead described above).
