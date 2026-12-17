@@ -3,8 +3,6 @@ package people
 import (
 	"reflect"
 	"testing"
-
-	"github.com/monoes/mono-agent/internal/peoplecontact"
 )
 
 func TestImportFormat(t *testing.T) {
@@ -44,14 +42,6 @@ func TestStringListAndMerge(t *testing.T) {
 	}
 	if _, err := stringList([]interface{}{1.0}, "emails", 2); err == nil {
 		t.Error("a number in emails accepted")
-	}
-	same := func(s string) string { return s }
-	if m := mergeList([]string{"a", "b"}, []string{"b", "c", "a", "d"}, same); !reflect.DeepEqual(m, []string{"a", "b", "c", "d"}) {
-		t.Errorf("mergeList = %q", m)
-	}
-	phones := mergeList([]string{"+49 30 1234567"}, []string{"+49301234567", "030 99999"}, peoplecontact.NormalizePhone)
-	if !reflect.DeepEqual(phones, []string{"+49 30 1234567", "030 99999"}) {
-		t.Errorf("phones merged = %q", phones)
 	}
 }
 

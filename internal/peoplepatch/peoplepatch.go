@@ -263,6 +263,25 @@ type Stored struct {
 	Consent    string
 }
 
+// KeptNote says what p asked to change of a do-not-contact state that Apply
+// leaves as it is (a withdrawn consent or its time, a suppressed mark), "" for
+// nothing. Only `people consent` and `people unsuppress` change those.
+func KeptNote(st Stored, p Patch) string {
+	var what []string
+	if st.Found && strings.EqualFold(st.Consent, peoplecontact.ConsentWithdrawn) {
+		if p.ConsentAt != nil || (p.Consent != nil && *p.Consent != peoplecontact.ConsentUnknown && *p.Consent != peoplecontact.ConsentWithdrawn) {
+			what = append(what, "consent withdrawn")
+		}
+	}
+	if st.Found && st.Suppressed && p.Suppressed != nil && !*p.Suppressed {
+		what = append(what, "suppressed")
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	return "kept do-not-contact (" + strings.Join(what, ", ") + "); use people consent or people unsuppress to change it"
+}
+
 // GuardNotOperator refuses, for a write by who that is not the user's, a
 // patch that would set consent to granted, move it away from withdrawn,
 // clear suppressed, or set consent_at other than with a withdrawal. Marking

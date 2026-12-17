@@ -159,11 +159,11 @@ func (w *personWrite) applyContact(c contactRow, stored *storedContact) (kept st
 		sEmails, sPhones, sCustom = stored.emails, stored.phones, stored.custom
 	}
 	if len(c.emails) > 0 {
-		b, _ := json.Marshal(mergeList(sEmails, c.emails, peoplecontact.NormalizeEmail))
+		b, _ := json.Marshal(peoplepatch.MergeEmails(sEmails, c.emails))
 		w.set("emails", string(b))
 	}
 	if len(c.phones) > 0 {
-		b, _ := json.Marshal(mergeList(sPhones, c.phones, peoplecontact.NormalizePhone))
+		b, _ := json.Marshal(peoplepatch.MergePhones(sPhones, c.phones))
 		w.set("phones", string(b))
 	}
 	if c.custom != nil {

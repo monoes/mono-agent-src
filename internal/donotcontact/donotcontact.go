@@ -72,6 +72,10 @@ type RefusalError struct {
 
 func (e *RefusalError) Error() string { return e.msg }
 
+// DoNotContact marks the error for the workflow engine, which skips the item
+// of a per-item send that gets it and goes on with the others.
+func (e *RefusalError) DoNotContact() {}
+
 // suppressedRow is the condition of a suppressed person, as peoplecontact
 // rules it.
 const suppressedRow = `(COALESCE(suppressed, 0) != 0 OR LOWER(COALESCE(consent, '')) = '` + peoplecontact.ConsentWithdrawn + `')`
@@ -199,6 +203,18 @@ func Handle(ctx context.Context, q Querier, profileID, platform, ref string) (*B
 	return first(ctx, q, `SELECT id FROM people WHERE profile_id = ? AND `+suppressedRow+
 		` AND (LOWER(platform) = LOWER(?) OR ? = '') AND (LOWER(platform_username) = LOWER(?) OR RTRIM(LOWER(COALESCE(profile_url, '')), '/') = ?)
 		ORDER BY id LIMIT 1`, profileID, platform, platform, user, url)
+}
+
+// ExternalID is the block of a suppressed person of the profile on platform
+// whose stored external id is id (a Telegram chat id kept apart from the
+// username), or nil.
+func ExternalID(ctx context.Context, q Querier, profileID, platform, id string) (*Block, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.TrimSpace(platform) == "" {
+		return nil, nil
+	}
+	return first(ctx, q, `SELECT id FROM people WHERE profile_id = ? AND `+suppressedRow+
+		` AND LOWER(platform) = LOWER(?) AND external_id = ? ORDER BY id LIMIT 1`, profileID, platform, id)
 }
 
 // Message is the block of the person a synced message of the profile with

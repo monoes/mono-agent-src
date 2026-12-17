@@ -21,6 +21,13 @@ const PerItemExecutionSetting = "per_item_execution"
 // nodes work on the whole batch and keep doing so.
 var perItemTypePrefixes = []string{"service.", "comm.", "db.", "queue.", "app."}
 
+// doNotContactError is a send refused because its recipient must not be
+// contacted (donotcontact.RefusalError, which this package cannot import).
+type doNotContactError interface {
+	error
+	DoNotContact()
+}
+
 // perItemPlan is what a per-item run needs to resolve each item's config.
 type perItemPlan struct {
 	config  map[string]interface{} // unresolved, credentials injected
@@ -212,6 +219,16 @@ func (r *runner) runPerItem(t *nodeTask, observe func([]NodeOutput)) ([]NodeOutp
 		}
 		if errors.Is(err, ErrNodePaused) || errors.Is(err, ErrExecutionCancelled) {
 			return outputs, err
+		}
+		var refused doNotContactError
+		if errors.As(err, &refused) && onError != "continue" && onError != "skip" && onError != "error_branch" {
+			// Someone who must not be contacted: that item is not sent and
+			// the others go on, as a browser batch does. Nothing is sent to
+			// them, and the output says so.
+			add("main", []Item{NewItem(map[string]interface{}{
+				"success": false, "skipped": true, "status": "not sent", "message": refused.Error(), "item_index": i,
+			})})
+			continue
 		}
 		switch onError {
 		case "continue":

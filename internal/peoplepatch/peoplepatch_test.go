@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,40 @@ func TestApplyKeepsWithdrawnConsent(t *testing.T) {
 	got, _, err := Load(ctx, db, "prof", "u")
 	if err != nil || got.Consent != "granted" || got.ConsentAt == nil || !got.ConsentAt.Equal(at) {
 		t.Fatalf("unknown person: %+v %v", got, err)
+	}
+}
+
+func TestMergeListKeepsStoredThenNewWithoutRepeats(t *testing.T) {
+	if got := MergeEmails([]string{"a@x.com", "B@x.com"}, []string{"b@X.com", "c@x.com", "bad", "a@x.com"}); !reflect.DeepEqual(got, []string{"a@x.com", "b@x.com", "c@x.com"}) {
+		t.Errorf("emails = %q", got)
+	}
+	if got := MergePhones([]string{"+49 30 1234567"}, []string{"+49301234567", " 030 99999 "}); !reflect.DeepEqual(got, []string{"+49 30 1234567", "030 99999"}) {
+		t.Errorf("phones = %q", got)
+	}
+}
+
+func TestKeptNote(t *testing.T) {
+	str := func(s string) *string { return &s }
+	no := false
+	at := time.Now()
+	w := Stored{Found: true, Consent: "withdrawn"}
+	for name, c := range map[string]struct {
+		st   Stored
+		p    Patch
+		want string
+	}{
+		"grant over withdrawn":   {w, Patch{Consent: str("granted")}, "consent withdrawn"},
+		"date over withdrawn":    {w, Patch{ConsentAt: &at}, "consent withdrawn"},
+		"unknown over withdrawn": {w, Patch{Consent: str("unknown")}, ""},
+		"withdraw again":         {w, Patch{Consent: str("withdrawn")}, ""},
+		"unsuppress":             {Stored{Found: true, Suppressed: true}, Patch{Suppressed: &no}, "suppressed"},
+		"unsuppress, new person": {Stored{}, Patch{Suppressed: &no}, ""},
+		"grant over unknown":     {Stored{Found: true, Consent: "unknown"}, Patch{Consent: str("granted")}, ""},
+		"both":                   {Stored{Found: true, Suppressed: true, Consent: "withdrawn"}, Patch{Consent: str("granted"), Suppressed: &no}, "consent withdrawn, suppressed"},
+	} {
+		got := KeptNote(c.st, c.p)
+		if (c.want == "") != (got == "") || (c.want != "" && !strings.Contains(got, c.want)) {
+			t.Errorf("%s: note %q, want %q", name, got, c.want)
+		}
 	}
 }

@@ -303,11 +303,17 @@ func (n *PeopleSaveNode) Execute(
 		if err != nil {
 			return nil, fmt.Errorf("people.save: upsert %s/%s: %w", platformUpper, username, err)
 		}
+		var keptNote string
 		if !contact.Empty() {
 			id, err := personID(ctx, tx, profileID, platformUpper, username)
 			if err != nil {
 				return nil, fmt.Errorf("people.save: %w", err)
 			}
+			state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
+			if err != nil {
+				return nil, fmt.Errorf("people.save: %w", err)
+			}
+			keptNote = peoplepatch.KeptNote(state, contact)
 			if err := peoplepatch.Apply(ctx, tx, profileID, id, contact); err != nil {
 				return nil, fmt.Errorf("people.save: %w", err)
 			}
@@ -328,6 +334,9 @@ func (n *PeopleSaveNode) Execute(
 		}
 		if introduction != "" {
 			out["introduction"] = introduction
+		}
+		if keptNote != "" {
+			out["people_save_note"] = keptNote
 		}
 		savedItems = append(savedItems, workflow.NewItem(out))
 		if imageURL != "" {

@@ -145,20 +145,3 @@ func boolField(raw map[string]interface{}, key string, row int) (val, ok bool, e
 	}
 	return false, false, fmt.Errorf("row %d: %s %v is not true or false", row, key, raw[key])
 }
-
-// mergeList is stored followed by the values of add it does not hold yet;
-// two values are the same when key gives them the same non-empty key.
-func mergeList(stored, add []string, key func(string) string) []string {
-	out := append([]string(nil), stored...)
-	seen := make(map[string]bool, len(out)+len(add))
-	for _, v := range out {
-		seen[key(v)] = true
-	}
-	for _, v := range add {
-		if k := key(v); k != "" && !seen[k] {
-			seen[k] = true
-			out = append(out, v)
-		}
-	}
-	return out
-}
