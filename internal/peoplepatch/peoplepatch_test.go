@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,5 +203,31 @@ func TestMergeListKeepsStoredThenNewWithoutRepeats(t *testing.T) {
 	}
 	if got := MergePhones([]string{"+49 30 1234567"}, []string{"+49301234567", " 030 99999 "}); !reflect.DeepEqual(got, []string{"+49 30 1234567", "030 99999"}) {
 		t.Errorf("phones = %q", got)
+	}
+}
+
+func TestKeptNote(t *testing.T) {
+	str := func(s string) *string { return &s }
+	no := false
+	at := time.Now()
+	w := Stored{Found: true, Consent: "withdrawn"}
+	for name, c := range map[string]struct {
+		st   Stored
+		p    Patch
+		want string
+	}{
+		"grant over withdrawn":   {w, Patch{Consent: str("granted")}, "consent withdrawn"},
+		"date over withdrawn":    {w, Patch{ConsentAt: &at}, "consent withdrawn"},
+		"unknown over withdrawn": {w, Patch{Consent: str("unknown")}, ""},
+		"withdraw again":         {w, Patch{Consent: str("withdrawn")}, ""},
+		"unsuppress":             {Stored{Found: true, Suppressed: true}, Patch{Suppressed: &no}, "suppressed"},
+		"unsuppress, new person": {Stored{}, Patch{Suppressed: &no}, ""},
+		"grant over unknown":     {Stored{Found: true, Consent: "unknown"}, Patch{Consent: str("granted")}, ""},
+		"both":                   {Stored{Found: true, Suppressed: true, Consent: "withdrawn"}, Patch{Consent: str("granted"), Suppressed: &no}, "consent withdrawn, suppressed"},
+	} {
+		got := KeptNote(c.st, c.p)
+		if (c.want == "") != (got == "") || (c.want != "" && !strings.Contains(got, c.want)) {
+			t.Errorf("%s: note %q, want %q", name, got, c.want)
+		}
 	}
 }

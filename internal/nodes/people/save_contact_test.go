@@ -136,8 +136,22 @@ func TestPeopleSaveUserRunKeepsWithdrawnConsent(t *testing.T) {
 	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "w@y.example", "consent": "withdrawn", "consent_at": "2024-05-01"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveItems(base, map[string]interface{}{}, map[string]interface{}{"emails": "w@y.example", "consent": "granted", "consent_at": "2020-01-01", "city": "Bonn"}); err != nil {
+	out, err := (&PeopleSaveNode{}).Execute(base, workflow.NodeInput{Items: []workflow.Item{workflow.NewItem(map[string]interface{}{
+		"emails": "w@y.example", "consent": "granted", "consent_at": "2020-01-01", "city": "Bonn"})}}, map[string]interface{}{})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if note, _ := out[0].Items[0].JSON["people_save_note"].(string); !strings.Contains(note, "consent withdrawn") {
+		t.Fatalf("output note %q, want it to say the withdrawn consent was kept", note)
+	}
+	// An item that asks for no such change carries no note.
+	out, err = (&PeopleSaveNode{}).Execute(base, workflow.NodeInput{Items: []workflow.Item{workflow.NewItem(map[string]interface{}{
+		"emails": "w@y.example", "city": "Bonn"})}}, map[string]interface{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := out[0].Items[0].JSON["people_save_note"]; has {
+		t.Fatalf("note on an item that changed no do-not-contact state")
 	}
 	var c, at, city string
 	if err := db.QueryRow(`SELECT consent, consent_at, COALESCE(city,'') FROM people WHERE platform_username = 'w@y.example'`).Scan(&c, &at, &city); err != nil {
