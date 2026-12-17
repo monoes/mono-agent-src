@@ -195,3 +195,12 @@ func TestApplyKeepsWithdrawnConsent(t *testing.T) {
 		t.Fatalf("unknown person: %+v %v", got, err)
 	}
 }
+
+func TestMergeListKeepsStoredThenNewWithoutRepeats(t *testing.T) {
+	if got := MergeEmails([]string{"a@x.com", "B@x.com"}, []string{"b@X.com", "c@x.com", "bad", "a@x.com"}); !reflect.DeepEqual(got, []string{"a@x.com", "b@x.com", "c@x.com"}) {
+		t.Errorf("emails = %q", got)
+	}
+	if got := MergePhones([]string{"+49 30 1234567"}, []string{"+49301234567", " 030 99999 "}); !reflect.DeepEqual(got, []string{"+49 30 1234567", "030 99999"}) {
+		t.Errorf("phones = %q", got)
+	}
+}

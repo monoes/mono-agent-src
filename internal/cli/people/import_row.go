@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/peoplecontact"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/storage"
 )
 
@@ -94,9 +95,9 @@ func contactValues(raw map[string]interface{}, row int, plural, singular string)
 		for i, v := range vals {
 			vals[i] = peoplecontact.NormalizeEmail(v)
 		}
-		return mergeList(nil, vals, func(s string) string { return s }), nil
+		return peoplepatch.MergeEmails(nil, vals), nil
 	}
-	return mergeList(nil, vals, peoplecontact.NormalizePhone), nil
+	return peoplepatch.MergePhones(nil, vals), nil
 }
 
 // readConsent reads consent and consent_at. A consent that is granted or
