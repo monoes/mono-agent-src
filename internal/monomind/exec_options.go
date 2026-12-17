@@ -106,4 +106,7 @@ type ExecOptions struct {
 	// process's environment sets MONOMIND_MESH_AUTOJOIN=1. Never set it for a turn that
 	// answers someone else or runs on its own.
 	MeshFromEnv bool
+	// Prewarm, when set, lets the turn run on a pre-booted `monomind agent serve` process (serve.go) where
+	// monomind has CapAgentServe; any other turn runs `agent exec`.
+	Prewarm *Prewarm
 }
