@@ -3,7 +3,6 @@ package people
 import (
 	"reflect"
 	"testing"
-
 )
 
 func TestImportFormat(t *testing.T) {
