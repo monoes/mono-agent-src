@@ -72,6 +72,10 @@ type RefusalError struct {
 
 func (e *RefusalError) Error() string { return e.msg }
 
+// DoNotContact marks the error for the workflow engine, which skips the item
+// of a per-item send that gets it and goes on with the others.
+func (e *RefusalError) DoNotContact() {}
+
 // suppressedRow is the condition of a suppressed person, as peoplecontact
 // rules it.
 const suppressedRow = `(COALESCE(suppressed, 0) != 0 OR LOWER(COALESCE(consent, '')) = '` + peoplecontact.ConsentWithdrawn + `')`

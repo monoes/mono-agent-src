@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/commsync"
-	"github.com/monoes/mono-agent/internal/donotcontact"
 	"github.com/monoes/mono-agent/internal/publication"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -21,6 +20,13 @@ const PerItemExecutionSetting = "per_item_execution"
 // nodes that act on an outside system once per call. Core, data and AI
 // nodes work on the whole batch and keep doing so.
 var perItemTypePrefixes = []string{"service.", "comm.", "db.", "queue.", "app."}
+
+// doNotContactError is a send refused because its recipient must not be
+// contacted (donotcontact.RefusalError, which this package cannot import).
+type doNotContactError interface {
+	error
+	DoNotContact()
+}
 
 // perItemPlan is what a per-item run needs to resolve each item's config.
 type perItemPlan struct {
@@ -214,7 +220,7 @@ func (r *runner) runPerItem(t *nodeTask, observe func([]NodeOutput)) ([]NodeOutp
 		if errors.Is(err, ErrNodePaused) || errors.Is(err, ErrExecutionCancelled) {
 			return outputs, err
 		}
-		var refused *donotcontact.RefusalError
+		var refused doNotContactError
 		if errors.As(err, &refused) && onError != "continue" && onError != "skip" && onError != "error_branch" {
 			// Someone who must not be contacted: that item is not sent and
 			// the others go on, as a browser batch does. Nothing is sent to
