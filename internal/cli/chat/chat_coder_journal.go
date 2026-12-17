@@ -357,6 +357,7 @@ func compactContext(ctx context.Context, journal *turnJournal, opts monomind.Exe
 		opts.BudgetUSD -= spent
 	}
 	opts.Prompt, opts.Resume, opts.Attach = "/compact", res.SessionID, nil
+	opts.MeshFromEnv = false // joining puts a preamble before the prompt, which /compact must start
 	if opts.Timeout <= 0 || opts.Timeout > compactTimeout {
 		opts.Timeout = compactTimeout
 	}
