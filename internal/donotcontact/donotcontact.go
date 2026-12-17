@@ -201,6 +201,18 @@ func Handle(ctx context.Context, q Querier, profileID, platform, ref string) (*B
 		ORDER BY id LIMIT 1`, profileID, platform, platform, user, url)
 }
 
+// ExternalID is the block of a suppressed person of the profile on platform
+// whose stored external id is id (a Telegram chat id kept apart from the
+// username), or nil.
+func ExternalID(ctx context.Context, q Querier, profileID, platform, id string) (*Block, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.TrimSpace(platform) == "" {
+		return nil, nil
+	}
+	return first(ctx, q, `SELECT id FROM people WHERE profile_id = ? AND `+suppressedRow+
+		` AND LOWER(platform) = LOWER(?) AND external_id = ? ORDER BY id LIMIT 1`, profileID, platform, id)
+}
+
 // Message is the block of the person a synced message of the profile with
 // the mailbox id externalID belongs to (what a reply or a draft send
 // reaches), or nil when no such message is known.

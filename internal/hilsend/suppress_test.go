@@ -26,6 +26,7 @@ func suppressDB(t *testing.T) (*sql.DB, context.Context) {
 		`INSERT INTO people (id, profile_id, platform, platform_username, full_name, emails, phones)
 			VALUES ('u', 'default', 'LINKEDIN', 'una', 'Una Known', '["una@ok.example"]', '["+49 30 2222222"]')`,
 		`INSERT INTO people (id, profile_id, platform, platform_username, full_name, consent) VALUES ('t', 'default', 'TELEGRAM', '424242', 'Tess Gone', 'withdrawn')`,
+		`INSERT INTO people (id, profile_id, platform, platform_username, full_name, external_id, suppressed) VALUES ('t2', 'default', 'TELEGRAM', 'tobias_t', 'Tobi Stop', '555001', 1)`,
 		`INSERT INTO person_messages (id, person_id, source, external_id, profile_id) VALUES ('m1', 'w', 'outlook', 'graph-w', 'default')`,
 		`INSERT INTO person_messages (id, person_id, source, external_id, profile_id) VALUES ('m2', 'u', 'outlook', 'graph-u', 'default')`,
 	} {
@@ -74,6 +75,9 @@ func TestGuardRefusesTheOperatorsSendToASuppressedPerson(t *testing.T) {
 		{"comm.whatsapp", map[string]interface{}{"operation": "send_message", "to": "+49302222222", "message": "b"}, ""},
 		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "424242", "text": "b"}, "Tess Gone withdrew consent"},
 		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "777", "text": "b"}, ""},
+		// The chat id is the stored Telegram id, not the username.
+		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "555001", "text": "b"}, "Tobi Stop"},
+		{"comm.telegram", map[string]interface{}{"operation": "send_message", "chat_id": "555002", "text": "b"}, ""},
 		// A public post names no one, whatever its input says.
 		{"linkedin.publish_post", map[string]interface{}{"targets": []interface{}{"stop-me"}, "message": "hi"}, ""},
 		{"linkedin.send_dms", map[string]interface{}{"targets": []interface{}{"https://www.linkedin.com/in/stop-me/"}, "message": "hi"}, "Sam Stop"},

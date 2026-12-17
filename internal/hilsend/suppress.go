@@ -172,7 +172,15 @@ func (s *suppression) value(v string, add func(*donotcontact.Block, error) error
 			return err
 		}
 	}
-	return add(donotcontact.Handle(s.ctx, s.db, s.profile, s.platform(), v))
+	if err := add(donotcontact.Handle(s.ctx, s.db, s.profile, s.platform(), v)); err != nil {
+		return err
+	}
+	if s.nodeType == "comm.telegram" {
+		// A chat id is also the id a person's Telegram record stores, which
+		// need not be their username.
+		return add(donotcontact.ExternalID(s.ctx, s.db, s.profile, s.platform(), v))
+	}
+	return nil
 }
 
 // target is the block of one browser-node target (a profile URL, a username
