@@ -23,7 +23,8 @@ type fakeChatReply struct {
 	stdout string
 	stderr string
 	code   int
-	hang   bool // keep running after the output, until killed
+	hang   bool   // keep running after the output, until killed
+	sleep  string // seconds to run before exiting, as sleep(1) takes them
 }
 
 // chatFakeCLI writes a fake monoagentcli that logs each argv (one line per
@@ -42,6 +43,9 @@ func chatFakeCLI(t *testing.T, replies ...fakeChatReply) (bin, argsLog string) {
 		hang := ""
 		if r.hang {
 			hang = "sleep 30; "
+		}
+		if r.sleep != "" {
+			hang = "sleep " + r.sleep + "; "
 		}
 		fmt.Fprintf(&body, "  *%q*) cat '%s'; cat '%s' >&2; %sexit %d;;\n", r.match, out, errf, hang, r.code)
 	}

@@ -144,8 +144,9 @@ var scanModes struct {
 	at    time.Time
 }
 
-// scanForSandbox is Scan, swappable in tests.
-var scanForSandbox = Scan
+// scanForSandbox is scanAgents, swappable in tests. Not Scan: that one records
+// into scanModes, whose lock is held here.
+var scanForSandbox = scanAgents
 
 // SandboxModesFor returns runtime's sandbox_modes from `agent scan --json`,
 // nil when the scan fails or the runtime isn't listed (callers then pass
@@ -158,21 +159,35 @@ func SandboxModesFor(ctx context.Context, runtime string) []string {
 		if err != nil || res == nil {
 			return nil
 		}
-		m := map[string][]string{}
-		for _, a := range res.Agents {
-			if a.SandboxModes != nil {
-				m[a.ID] = a.SandboxModes
-			}
-		}
-		scanModes.modes, scanModes.at = m, time.Now()
+		scanModes.modes, scanModes.at = sandboxModesOf(res), time.Now()
 	}
 	return scanModes.modes[runtime]
+}
+
+func sandboxModesOf(res *ScanResult) map[string][]string {
+	m := map[string][]string{}
+	for _, a := range res.Agents {
+		if a.SandboxModes != nil {
+			m[a.ID] = a.SandboxModes
+		}
+	}
+	return m
+}
+
+// rememberSandboxModes keeps the modes of a scan that began at started, unless
+// a newer one is already kept.
+func rememberSandboxModes(res *ScanResult, started time.Time) {
+	scanModes.Lock()
+	defer scanModes.Unlock()
+	if !started.Before(scanModes.at) {
+		scanModes.modes, scanModes.at = sandboxModesOf(res), started
+	}
 }
 
 // resetSandboxModes clears the cache (tests).
 func resetSandboxModes() {
 	scanModes.Lock()
-	scanModes.modes = nil
+	scanModes.modes, scanModes.at = nil, time.Time{}
 	scanModes.Unlock()
 }
 
@@ -228,18 +243,47 @@ const (
 // a path (most Exec callers got theirs from Ensure, which fills it).
 var binCaps struct {
 	sync.Mutex
-	sets map[string]*CapabilitySet
-	at   map[string]time.Time
+	m map[string]binHandshake
 }
 
-func rememberCapabilities(bin string, vi *VersionInfo) {
-	set := NewCapabilitySet(vi.Version, vi.Capabilities...)
+// binHandshake is one handshake's answer, when it was asked, and the file that
+// was asked (nil when it could not be read).
+type binHandshake struct {
+	vi   VersionInfo
+	at   time.Time
+	file os.FileInfo
+}
+
+func rememberCapabilities(bin string, vi *VersionInfo, at time.Time, file os.FileInfo) {
 	binCaps.Lock()
 	defer binCaps.Unlock()
-	if binCaps.sets == nil {
-		binCaps.sets, binCaps.at = map[string]*CapabilitySet{}, map[string]time.Time{}
+	if binCaps.m == nil {
+		binCaps.m = map[string]binHandshake{}
 	}
-	binCaps.sets[bin], binCaps.at[bin] = set, time.Now()
+	binCaps.m[bin] = binHandshake{vi: *vi, at: at, file: file}
+}
+
+func forgetCapabilities(bin string) {
+	binCaps.Lock()
+	delete(binCaps.m, bin)
+	binCaps.Unlock()
+}
+
+// recentHandshake is Handshake, answered from the last one of this process when
+// that is younger than capabilityTTL and bin is still the same file. A caller
+// that must know what runs right now (sessionTotalsVersion) uses Handshake.
+func recentHandshake(ctx context.Context, bin string) (*VersionInfo, error) {
+	binCaps.Lock()
+	h, ok := binCaps.m[bin]
+	binCaps.Unlock()
+	if ok && h.file != nil && time.Since(h.at) < capabilityTTL {
+		if now, err := os.Stat(bin); err == nil && os.SameFile(h.file, now) && now.Size() == h.file.Size() && now.ModTime().Equal(h.file.ModTime()) {
+			vi := h.vi
+			vi.Capabilities = slices.Clone(vi.Capabilities)
+			return &vi, nil
+		}
+	}
+	return Handshake(ctx, bin)
 }
 
 func capabilitiesFor(ctx context.Context, bin string) (*CapabilitySet, error) {
@@ -247,10 +291,10 @@ func capabilitiesFor(ctx context.Context, bin string) (*CapabilitySet, error) {
 		return Capabilities(ctx)
 	}
 	binCaps.Lock()
-	set, at := binCaps.sets[bin], binCaps.at[bin]
+	h, ok := binCaps.m[bin]
 	binCaps.Unlock()
-	if set != nil && time.Since(at) < capabilityTTL {
-		return set, nil
+	if ok && time.Since(h.at) < capabilityTTL {
+		return NewCapabilitySet(h.vi.Version, h.vi.Capabilities...), nil
 	}
 	vi, err := Handshake(ctx, bin) // fills binCaps
 	if err != nil {

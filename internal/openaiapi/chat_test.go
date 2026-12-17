@@ -61,9 +61,7 @@ func TestChatCompletionHappyPath(t *testing.T) {
 
 func TestChatSandboxStatusHeader(t *testing.T) {
 	exec := func(ctx context.Context, o monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error) {
-		res, err := okTurn("x")(ctx, o, onEvent)
-		res.SandboxStatus = monomind.SandboxStatusSandboxed
-		return res, err
+		return okTurn("x")(ctx, o, sandboxedOnStart(onEvent))
 	}
 	h := newHarness(t, exec)
 	rec := post(h, anyPolicy, h.key(t, "default", "app", false), `{"model":"codex/gpt-6-astra","messages":[{"role":"user","content":"x"}]}`)
