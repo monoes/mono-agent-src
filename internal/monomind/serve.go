@@ -29,6 +29,16 @@ import (
 // CapAgentServe is advertised by a monomind that has `agent serve`.
 const CapAgentServe = "agent-serve"
 
+// MinServeVersion is the oldest monomind whose `agent serve` is used; an older one that advertises the
+// capability still runs `agent exec`.
+const MinServeVersion = "2.30.2"
+
+// serveUsable reports whether a monomind with these capabilities may run turns on `agent serve`.
+func serveUsable(caps *CapabilitySet) bool {
+	return caps != nil && caps.Has(CapAgentServe) && caps.Has(CapAgentExecTurnCost) &&
+		versionAtLeast(caps.Version, MinServeVersion)
+}
+
 const (
 	// serveTurnID names the one turn a spare ever runs.
 	serveTurnID = "1"
@@ -318,7 +328,7 @@ func serveFor(ctx context.Context, opts ExecOptions, bin, cwd string, args, env 
 		return nil
 	}
 	caps, err := capabilitiesFor(ctx, bin)
-	if err != nil || !caps.Has(CapAgentServe) || !caps.Has(CapAgentExecTurnCost) {
+	if err != nil || !serveUsable(caps) {
 		return nil
 	}
 

@@ -16,9 +16,9 @@ import (
 // serveStub is a monomind that runs `agent serve` and `agent exec`, and logs what it was asked. mode decides
 // what a served turn does.
 type serveStub struct {
-	bin, log, mode string
-	p              *Prewarm
-	cwd, tmp       string
+	bin, log, mode, ver string
+	p                   *Prewarm
+	cwd, tmp            string
 }
 
 func newServeStub(t *testing.T, caps ...string) *serveStub {
@@ -27,13 +27,13 @@ func newServeStub(t *testing.T, caps ...string) *serveStub {
 	t.Cleanup(ResetCapabilityCache)
 	dir := t.TempDir()
 	s := &serveStub{bin: filepath.Join(dir, "monomind"), log: filepath.Join(dir, "log"), mode: filepath.Join(dir, "mode"),
-		cwd: t.TempDir(), tmp: t.TempDir()}
+		cwd: t.TempDir(), tmp: t.TempDir(), ver: "2.30.2"}
 	all := append([]string{"agent-exec", "agent-scan", "org-json-v1"}, caps...)
 	list, _ := json.Marshal(all)
 	script := `#!/bin/sh
 result() { echo "{\"v\":1,\"type\":\"result\",\"text\":\"$1\",\"cost_usd\":0.5,\"turn\":\"1\"}"; echo '{"v":1,"type":"done","exit_code":0,"turn":"1"}'; }
 case "$1 $2" in
-"--version --json") echo '{"v":1,"version":"2.30.0","capabilities":` + string(list) + `}' ;;
+"--version --json") echo '{"v":1,"version":"` + s.ver + `","capabilities":` + string(list) + `}' ;;
 "agent serve")
   echo "serve tmp=$TMPDIR key=${TYPESAFE_API_KEY-unset} mark=${STUB_MARK-unset} args=$*" >> '` + s.log + `'
   echo '{"v":1,"type":"ready","version":"2.30.0","capabilities":` + string(list) + `}'
@@ -294,5 +294,34 @@ func TestPrewarmCloseEndsSpares(t *testing.T) {
 	}
 	if res := s.run(t, s.opts()); res.ResultText != "executed" || s.p.Ready() != 0 {
 		t.Errorf("after Close: %q", res.ResultText)
+	}
+}
+
+func TestServeVersionGate(t *testing.T) {
+	for ver, serves := range map[string]bool{"2.30.1": false, "2.29.9": false, "2.30.2": true, "2.30.10": true, "2.31.0": true, "3.0.0": true, "2.30.2-rc.1": true} {
+		if got := serveUsable(NewCapabilitySet(ver, serveCaps()...)); got != serves {
+			t.Errorf("%s: serveUsable=%v, want %v", ver, got, serves)
+		}
+	}
+	if serveUsable(NewCapabilitySet("2.30.2", CapAgentExecTurnCost)) || serveUsable(nil) {
+		t.Error("serve usable without the capability")
+	}
+}
+
+// An old monomind that advertises agent-serve runs every turn on exec, silently and without starting serve.
+func TestServeOldMonomindFallsBackToExec(t *testing.T) {
+	s := newServeStub(t, serveCaps()...)
+	s.ver = "2.30.1"
+	// the stub script embeds the version at creation, so rebuild it
+	b, _ := os.ReadFile(s.bin)
+	os.WriteFile(s.bin, []byte(strings.ReplaceAll(string(b), `"version":"2.30.2"`, `"version":"2.30.1"`)), 0o755)
+	for range 2 {
+		if res := s.run(t, s.opts()); res.ResultText != "executed" {
+			t.Fatalf("%q", res.ResultText)
+		}
+	}
+	s.p.Close()
+	if got := s.logged("serve "); len(got) != 0 {
+		t.Fatalf("serve started on a too-old monomind: %v", got)
 	}
 }
