@@ -22,6 +22,15 @@ type ActionExecutor struct {
 	// SuccessfulStep observes confirmed steps without changing execution or retry behavior.
 	SuccessfulStep func(StepDef, *StepResult)
 
+	// ItemGate is asked, before each item of a loop that sends and that
+	// chose its items while running (conversations found in an inbox, posts
+	// found by a keyword), whether the person behind the item may be
+	// contacted. A non-empty reason skips the item, nothing being sent to
+	// it, and the run goes on; an error stops the loop, as an answer that is
+	// not known is not a yes. Items from the caller's own target list are
+	// checked before the run, not here.
+	ItemGate func(ctx context.Context, item interface{}) (reason string, err error)
+
 	ctx          context.Context
 	page         browser.PageInterface
 	db           StorageInterface
