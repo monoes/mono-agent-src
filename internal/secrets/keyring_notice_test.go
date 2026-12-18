@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monoes/mono-agent/internal/testhome"
 )
 
 // A passphrase file kept beside the keyring it unlocks makes the wrap cosmetic: the status says so.
 func TestKeyringStatusWarnsWhenPassphraseFileSitsBesideTheKeyring(t *testing.T) {
+	testhome.SetHome(t, t.TempDir()) // its own home, so a repeat run starts with nothing configured
 	if st := KeyringStatus(); st.Notice != "" {
 		t.Fatalf("notice with nothing configured: %q", st.Notice)
 	}

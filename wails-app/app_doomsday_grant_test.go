@@ -444,7 +444,8 @@ func TestATimedOutProbeIsTermedBeforeItIsKilled(t *testing.T) {
 	mark := g.t.TempDir() + "/termed"
 	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, "trap 'echo term > '"+mark+"'; exit 0' TERM\nsleep 5 &\nwait\n"))
 	argv, _ := doomsdayArgv("work", "probe")
-	_, _, _, err := g.a.execDoomsdayGrace(300*time.Millisecond, 3*time.Second, argv, nil)
+	// The timeout must outlast the script's start-up (its trap is not set before then), also on a loaded machine.
+	_, _, _, err := g.a.execDoomsdayGrace(2*time.Second, 3*time.Second, argv, nil)
 	if err == nil {
 		t.Fatal("a timed-out probe did not report an error")
 	}
@@ -523,10 +524,19 @@ func TestStartTakesTheLastJSONLineWhenAnEarlierLineLooksLikeJSON(t *testing.T) {
 func TestACancelledAppContextTermsTheProbeBeforeKilling(t *testing.T) {
 	g := newGrantRig(t)
 	mark := g.t.TempDir() + "/termed"
-	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, "trap 'echo term > '"+mark+"'; exit 0' TERM\nsleep 5 &\nwait\n"))
+	ready := g.t.TempDir() + "/ready"
+	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t, "trap 'echo term > '"+mark+"'; exit 0' TERM\n: > '"+ready+"'\nsleep 5 &\nwait\n"))
 	ctx, cancel := context.WithCancel(context.Background())
 	g.a.ctx = ctx
-	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
+	// Quit only once the script has its trap in place: a SIGTERM before that just kills it.
+	go func() {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+		}
+		cancel()
+	}()
 	argv, _ := doomsdayArgv("work", "probe")
 	g.a.execDoomsdayGrace(time.Minute, 3*time.Second, argv, nil)
 	if b, _ := os.ReadFile(mark); !strings.Contains(string(b), "term") {

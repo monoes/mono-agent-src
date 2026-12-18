@@ -108,10 +108,20 @@ func canonicalPath(p string) string {
 	if r, err := filepath.EvalSymlinks(abs); err == nil {
 		return r
 	}
-	if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
-		return filepath.Join(r, filepath.Base(abs))
+	// Resolve the deepest ancestor that still exists and re-attach the rest, so a path whose
+	// directory is gone (a moved install) still gets the name it was bound under, e.g. when a
+	// symlinked prefix such as macOS's /var -> /private/var is in the way.
+	rest := filepath.Base(abs)
+	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
 	}
-	return abs
 }
 
 // installPath is the canonical path of the database file db is open on, "" for an in-memory or
