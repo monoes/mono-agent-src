@@ -214,15 +214,25 @@ func discoverable(cand, path string) bool {
 
 // Handshake runs `monomind --version --json` and validates the payload
 // against this client's requirements (protocol §2).
-func Handshake(ctx context.Context, bin string) (*VersionInfo, error) {
+func Handshake(ctx context.Context, bin string) (vi *VersionInfo, err error) {
+	at := time.Now()
+	file, _ := os.Stat(bin) // before it runs: a replacement meanwhile is then noticed
+	defer func() {
+		switch {
+		case err == nil:
+			rememberCapabilities(bin, vi, at, file)
+		case ctx.Err() == nil:
+			forgetCapabilities(bin) // it answers no more: nothing older stands in for it
+		}
+	}()
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	out, err := CommandContext(cctx, bin, "--version", "--json").Output()
 	if err != nil {
 		return nil, unusable("handshake with %s failed: %w", bin, err)
 	}
-	var vi VersionInfo
-	if err := json.Unmarshal(JSONBody(out), &vi); err != nil {
+	vi = &VersionInfo{}
+	if err := json.Unmarshal(JSONBody(out), vi); err != nil {
 		return nil, unusable("handshake: %s did not speak the protocol (unparseable --version --json): %w", bin, err)
 	}
 	if vi.V != ProtocolVersion {
@@ -236,18 +246,19 @@ func Handshake(ctx context.Context, bin string) (*VersionInfo, error) {
 			return nil, unusable("monomind %s lacks capability %q — update it: `npm install -g @monoes/monomindcli@latest`", vi.Version, cap)
 		}
 	}
-	rememberCapabilities(bin, &vi)
-	return &vi, nil
+	return vi, nil
 }
 
 // Ensure is Find + Handshake in one call — the standard preamble for every
-// monomind-backed command. Returns the binary path and handshake payload.
+// monomind-backed command. Returns the binary path and handshake payload. A
+// handshake this process made within capabilityTTL with the same file is
+// reused (recentHandshake).
 func Ensure(ctx context.Context) (string, *VersionInfo, error) {
 	bin, err := Find()
 	if err != nil {
 		return "", nil, err
 	}
-	vi, err := Handshake(ctx, bin)
+	vi, err := recentHandshake(ctx, bin)
 	if err != nil {
 		return "", nil, err
 	}

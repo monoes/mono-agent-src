@@ -20,6 +20,7 @@ type Store struct {
 
 	mu      sync.Mutex
 	touched map[string]time.Time // key id -> when last_used_at was last written
+	writing sync.WaitGroup       // last_used_at writes in flight
 }
 
 // NewStore returns a Store over a migrated database.
@@ -261,7 +262,9 @@ func (s *Store) Authenticate(ctx context.Context, token string) (Key, error) {
 	return k, nil
 }
 
-// touch records the key's last use, at most once per lastUsedEvery.
+// touch records the key's last use, at most once per lastUsedEvery. The write
+// is made behind the caller's back: a request must not wait for the database's
+// write lock (up to SQLite's busy_timeout) for a timestamp.
 func (s *Store) touch(ctx context.Context, id string) {
 	now := s.now()
 	s.mu.Lock()
@@ -270,6 +273,19 @@ func (s *Store) touch(ctx context.Context, id string) {
 		return
 	}
 	s.touched[id] = now
+	s.writing.Add(1)
 	s.mu.Unlock()
-	_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now.UTC().Format(timeFmt), id)
+	ctx = context.WithoutCancel(ctx) // the request may be over before the write is
+	go func() {
+		defer s.writing.Done()
+		_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now.UTC().Format(timeFmt), id)
+	}()
+}
+
+// Flush waits for the last_used_at writes in flight. Call it before the
+// database is closed, once no more keys are being authenticated.
+func (s *Store) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock() // no write starts while this waits
+	s.writing.Wait()
 }

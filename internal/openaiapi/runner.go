@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/agentroster"
@@ -17,6 +19,11 @@ import (
 // monomind's own --timeout fires first and reports a clean error. A variable
 // so a test can shorten it.
 var turnGrace = 30 * time.Second
+
+// exitGrace is how long a turn that has been answered may take to end its
+// process before the gateway stops it: the slot is held meanwhile. A variable so
+// a test can shorten it.
+var exitGrace = 15 * time.Second
 
 // errShuttingDown is runTurn's answer once the gateway is shutting down.
 var errShuttingDown = errors.New("the server is shutting down")
@@ -52,6 +59,13 @@ type turn struct {
 	// what the turn left in it is read there, and nowhere else. ctx is the request's:
 	// a caller who left is not waited for.
 	Collect func(ctx context.Context, dir string)
+	// Lease, when set, lets runTurn return as soon as the turn says it ended well,
+	// before its process is gone: the lease keeps the slot until then. A turn with
+	// Collect is never answered early, since its folder is read after it.
+	Lease *slotLease
+	// RequestID names the request in the log line of what goes wrong after it
+	// was answered.
+	RequestID string
 
 	// The rest is for a leg of a conversation with tools (tools_leg.go). Tools
 	// are the functions the request declares and OnToolCall answers their calls.
@@ -154,6 +168,12 @@ func (g *Gateway) turnTempDir() (string, error) {
 // conversation with tools, which declares the request's functions (and, to keep
 // a runtime's own tools out of the way, may ask for read access): see turn.
 //
+// With a Lease, runTurn returns on the done event of a turn that ended without
+// an error. The process, its folders, its slot and its place in Shutdown's count
+// stay until Exec returns, on a goroutine that outlives the request; the caller
+// leaving no longer ends the turn, and what fails from then on is only logged.
+// Any other turn (failed, cancelled, timed out) is answered when Exec returns.
+//
 // Exec's own error (the turn never started) is returned as is. When the
 // start event reports a confinement weaker than the policy allows, the turn
 // is cancelled and errPolicyDenied returned. A turn ended by the gateway's
@@ -162,7 +182,47 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 	if !g.turnStarted() {
 		return nil, errShuttingDown
 	}
-	defer g.turnEnded()
+	if t.Lease == nil || t.Collect != nil {
+		defer g.turnEnded()
+		return g.execTurn(ctx, t, nil)
+	}
+
+	type outcome struct {
+		res *monomind.TurnResult
+		err error
+	}
+	out := make(chan outcome, 1) // one send: the early answer, or Exec's return
+	drop := t.Lease.hold()
+	go func() {
+		answered := false
+		var o outcome
+		func() {
+			defer g.turnEnded()
+			defer drop() // the folders are gone by now: execTurn's own defers have run
+			defer func() {
+				// net/http would have recovered this on the handler's goroutine.
+				if p := recover(); p != nil {
+					o = outcome{err: fmt.Errorf("the turn panicked: %v", p)}
+					g.deps.Logf("req=%s the turn panicked: %v\n%s", t.RequestID, p, debug.Stack())
+				}
+			}()
+			o.res, o.err = g.execTurn(ctx, t, func(res *monomind.TurnResult) {
+				answered = true
+				out <- outcome{res: res}
+			})
+		}()
+		if !answered {
+			out <- o
+		}
+	}()
+	o := <-out
+	return o.res, o.err
+}
+
+// execTurn is runTurn once the turn is counted in. answer, when not nil, is
+// called at most once, from Exec's event goroutine, with the result of a turn
+// that has said it ended well; what execTurn returns after that is for nobody.
+func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.TurnResult)) (*monomind.TurnResult, error) {
 	if t.Subdir != "" && t.Subdir != filepath.Base(t.Subdir) { // a name, not a path that leads out of the working folder
 		return nil, fmt.Errorf("the turn's output folder %q is not a plain name", t.Subdir)
 	}
@@ -197,9 +257,20 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 		}
 	}
 
-	tctx, cancel := context.WithTimeout(ctx, g.cfg.TurnTimeout+turnGrace)
+	// A turn that may be answered early must outlive ctx, which ends with the
+	// request: ctx ends it only until it is answered, through stopWatching.
+	parent := ctx
+	if answer != nil {
+		parent = context.WithoutCancel(ctx)
+	}
+	tctx, cancel := context.WithTimeout(parent, g.cfg.TurnTimeout+turnGrace)
 	defer cancel()
 	defer context.AfterFunc(g.shutdownCtx, cancel)() // the server is stopping: end the turn
+	stopWatching := func() bool { return false }
+	if answer != nil {
+		stopWatching = context.AfterFunc(ctx, cancel)
+		defer stopWatching()
+	}
 	// Between turnStarted and here the server may have begun to stop, or the
 	// client may have left, and tctx is already cancelled. Starting an agent CLI
 	// only to cancel it a moment later wastes a process and holds a shutdown up
@@ -247,11 +318,17 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 	}
 
 	// onEvent runs in Exec's single event goroutine, and Exec returns only
-	// after that goroutine ends, so these two need no lock.
+	// after that goroutine ends, so these need no lock.
 	streams, denied := false, false
+	var seen monomind.TurnResult // the result as of the last event, as Exec builds it
+	answered, unhandledCall := false, false
+	var stuck atomic.Bool
+	var stuckTimer *time.Timer
 	res, err := g.deps.Exec(tctx, opts, func(ev monomind.Event) {
-		if denied {
-			return // monomind may deliver events already in flight; none of them reaches the client
+		if denied || answered {
+			// monomind may deliver events already in flight; none of them reaches the client, and
+			// after an answer nothing may touch what the caller now reads.
+			return
 		}
 		if t.OnEvent != nil {
 			t.OnEvent(ev)
@@ -269,8 +346,34 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 			if streams && t.OnDelta != nil && ev.Text != "" && ev.ParentToolUseID == "" {
 				t.OnDelta(ev.Text)
 			}
+		case monomind.EventToolCall:
+			// Exec fails such a turn itself, outside what the events say.
+			unhandledCall = unhandledCall || t.OnToolCall == nil
+		}
+		if answer == nil || denied {
+			return
+		}
+		monomind.ApplyEventToResult(&seen, ev)
+		// done is the last event of a turn, sent once (protocol §3.2). Only a clean
+		// one is answered now: after a cancel or a timeout monomind sends it without
+		// waiting for the agent CLI to die. stopWatching is false when the caller has
+		// already left or the leg has cancelled itself.
+		if ev.Type == monomind.EventDone && seen.ExitCode == 0 && seen.Err == nil && !unhandledCall && stopWatching() {
+			answered = true
+			t.Lease.answered()
+			stuckTimer = time.AfterFunc(exitGrace, func() {
+				stuck.Store(true)
+				cancel()
+			})
+			snapshot := seen
+			answer(&snapshot)
 		}
 	})
+	if answered {
+		stuckTimer.Stop()
+		g.logAfterAnswer(t, res, err, stuck.Load())
+		return nil, nil
+	}
 	if denied {
 		return nil, errPolicyDenied
 	}
@@ -283,6 +386,20 @@ func (g *Gateway) runTurn(ctx context.Context, t turn) (*monomind.TurnResult, er
 		t.Collect(ctx, dir) // the deferred emptyDir runs after this
 	}
 	return res, err
+}
+
+// logAfterAnswer reports what went wrong with a turn after its success had
+// been sent: the log is the only place left for it.
+func (g *Gateway) logAfterAnswer(t turn, res *monomind.TurnResult, err error, stuck bool) {
+	switch {
+	case stuck:
+		g.deps.Logf("req=%s answered, but monomind was still running %s after its done event and was stopped", t.RequestID, exitGrace)
+	case g.stopping():
+	case err != nil:
+		g.deps.Logf("req=%s answered, then the turn failed: %v", t.RequestID, err)
+	case res != nil && res.Err != nil:
+		g.deps.Logf("req=%s answered, then the turn failed: code=%s %q", t.RequestID, res.Err.Code, monomind.ClassifiableMessage(res.Err.Message))
+	}
 }
 
 // caps is the handshake, nil when it can't be read.

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/agentroster"
 	"github.com/monoes/mono-agent/internal/apikeys"
@@ -139,6 +140,9 @@ func TestEndToEndThroughTheRealExec(t *testing.T) {
 	}
 	if cwd != filepath.Join(home, "scratch", profileFolder("default"), "slot-0") {
 		t.Errorf("--cwd = %q, want the profile's slot folder under the scratch root", cwd)
+	}
+	if !h.g.Drain(10 * time.Second) { // the answer may come before the process is gone
+		t.Fatal("the turn did not end")
 	}
 	if entries, err := os.ReadDir(cwd); err != nil || len(entries) != 0 {
 		t.Errorf("the turn's folder must be left empty afterwards (%d entries, err = %v)", len(entries), err)

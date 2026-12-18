@@ -35,7 +35,9 @@ var (
 // nil, and then shuts down gracefully: requests get shutdownGrace to finish.
 // After that the turns still running are ended, and Serve waits (up to
 // drainGrace) for their processes to be killed, so that none of them outlives
-// the server, before it closes what is left.
+// the server, before it closes what is left. A turn answered before its process
+// was gone has no request left to wait for: whoever stops the server calls
+// Shutdown (apiruntime.Runtime.Drain does) to end it.
 //
 // There is no server-wide WriteTimeout: a turn or a stream can run for
 // minutes, so each response sets its own write deadline.
