@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/account"
 	"github.com/monoes/mono-agent/internal/agentroster"
 	"github.com/monoes/mono-agent/internal/apikeys"
 	"github.com/monoes/mono-agent/internal/daemonhb"
@@ -39,6 +40,9 @@ type Deps struct {
 	// Warm re-reads in the background what Bin and Exec would otherwise look up
 	// during a request, and returns the binary path (warm.go). nil: no refresh.
 	Warm func(ctx context.Context) (string, error)
+	// Prewarm keeps pre-booted `monomind agent serve` processes for the turns (monomind.Prewarm). nil: every
+	// turn is an `agent exec`.
+	Prewarm *monomind.Prewarm
 	// Gate is what Warm runs behind; nil means account.Require.
 	Gate    func(ctx context.Context) error
 	Catalog CatalogFuncs
@@ -60,7 +64,8 @@ func DefaultDeps(db *sql.DB, version string) Deps {
 			bin, _, err := monomind.Ensure(ctx)
 			return bin, err
 		},
-		Warm: monomind.RefreshDiscovery,
+		Warm:    monomind.RefreshDiscovery,
+		Prewarm: defaultPrewarm(),
 		Catalog: CatalogFuncs{
 			Scan:   monomind.Scan,
 			Models: monomind.ListModelsStrict,
@@ -161,6 +166,9 @@ func New(d Deps, c Config) (*Gateway, error) {
 	g.conts = newContStore(func() time.Time { return g.now() })
 	g.jobs = newImageJobs(func() time.Time { return g.now() })
 	g.jobs.stuckAfter = cfg.TurnTimeout + turnGrace + time.Minute
+	if g.deps.Prewarm != nil {
+		g.deps.Prewarm.Dir = filepath.Join(cfg.ScratchRoot, tmpDirName)
+	}
 	g.cleanSlots() // only now: nothing of another process can be running in them
 	_ = os.RemoveAll(filepath.Join(cfg.ScratchRoot, tmpDirName))
 	if cfg.ImagesOff() {
@@ -316,6 +324,7 @@ func (g *Gateway) turnEnded() {
 func (g *Gateway) Shutdown(timeout time.Duration) bool {
 	g.shutdown()
 	drained := g.Drain(timeout)
+	g.deps.Prewarm.Close() // after the turns: one may still be taking a spare
 	select {
 	case <-g.warmDone: // its processes are killed with shutdownCtx
 	case <-time.After(timeout):
@@ -371,4 +380,22 @@ func (b *binCache) get(ctx context.Context) (string, error) {
 	}
 	b.v, b.at = v, time.Now()
 	return v, nil
+}
+
+// prewarmSize is how many `monomind agent serve` processes wait for a turn.
+const prewarmSize = 2
+
+// prewarmEnv set to "off" keeps every /v1 turn on `agent exec`.
+const prewarmEnv = "MONOAGENT_API_AGENT_SERVE"
+
+func defaultPrewarm() *monomind.Prewarm {
+	if os.Getenv(prewarmEnv) == "off" {
+		return nil
+	}
+	return &monomind.Prewarm{Size: prewarmSize, Identity: func() string {
+		if u := account.CurrentStatus().User; u != nil {
+			return u.ID
+		}
+		return ""
+	}}
 }
