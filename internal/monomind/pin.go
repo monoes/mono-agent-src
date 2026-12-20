@@ -195,7 +195,7 @@ func EnsureIn(ctx context.Context, projectRoot string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := Handshake(ctx, bin); err != nil {
+	if _, err := recentHandshake(ctx, bin); err != nil {
 		return "", err
 	}
 	return bin, nil

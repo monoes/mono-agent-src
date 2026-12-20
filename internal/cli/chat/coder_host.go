@@ -471,7 +471,7 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().DurationVar(&poll, "poll", 500*time.Millisecond, "How often the host looks for commands")
+	cmd.Flags().DurationVar(&poll, "poll", 500*time.Millisecond, "How often the host makes a full pass over its sessions; a newly queued command is noticed sooner")
 	return cmd
 }
 

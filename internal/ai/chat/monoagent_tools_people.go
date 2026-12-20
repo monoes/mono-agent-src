@@ -6,14 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
-	"github.com/monoes/mono-agent/internal/dbconn"
+	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/storage"
-
-	"github.com/google/uuid"
-
-	"github.com/monoes/mono-agent/internal/peoplereview"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,6 +22,7 @@ type personSummary struct {
 	FullName         string `json:"full_name,omitempty"`
 	Category         string `json:"category,omitempty"`
 	JobTitle         string `json:"job_title,omitempty"`
+	contactSummary
 }
 
 type listPeopleArgs struct {
@@ -62,7 +58,8 @@ func ListPeople(db *sql.DB, profileID, platform, search string, limit int) ([]Pe
 	if limit <= 0 {
 		limit = 50
 	}
-	query := `SELECT id, platform_username, platform, COALESCE(full_name,''), COALESCE(category,''), COALESCE(job_title,'')
+	query := `SELECT id, platform_username, platform, COALESCE(full_name,''), COALESCE(category,''), COALESCE(job_title,''),
+	          ` + contactListColumns + `
 	          FROM people WHERE profile_id = ?`
 	params := []interface{}{profileID}
 	if platform != "" {
@@ -85,9 +82,12 @@ func ListPeople(db *sql.DB, profileID, platform, search string, limit int) ([]Pe
 	out := make([]personSummary, 0)
 	for rows.Next() {
 		var p personSummary
-		if err := rows.Scan(&p.ID, &p.PlatformUsername, &p.Platform, &p.FullName, &p.Category, &p.JobTitle); err != nil {
+		dest, done := scanContact(&p.contactSummary)
+		if err := rows.Scan(append([]any{&p.ID, &p.PlatformUsername, &p.Platform, &p.FullName, &p.Category, &p.JobTitle},
+			dest...)...); err != nil {
 			return nil, fmt.Errorf("scan person: %w", err)
 		}
+		done()
 		out = append(out, p)
 	}
 	return out, nil
@@ -156,111 +156,10 @@ func GetPerson(db *sql.DB, profileID, personID string) (map[string]interface{}, 
 	if details != "" && json.Unmarshal([]byte(details), &extras) == nil && len(extras) > 0 {
 		p["profile_details"] = extras
 	}
+	if err := addContactFields(db, profileID, personID, p); err != nil {
+		return nil, err
+	}
 	return p, nil
-}
-
-// upsertPersonArgs is a patch: a field the call leaves out (or sends as null)
-// is nil and keeps its stored value; one named empty is cleared.
-type upsertPersonArgs struct {
-	PlatformUsername string  `json:"platform_username"`
-	Platform         string  `json:"platform"`
-	FullName         *string `json:"full_name"`
-	Category         *string `json:"category"`
-	JobTitle         *string `json:"job_title"`
-	Introduction     *string `json:"introduction"`
-}
-
-// upsertPerson is the chat's and the MCP server's way to save a person. A
-// model drives it, so it never approves anyone for outreach: only the user
-// does (peoplereview.NotOperatorCategory).
-func (mt *MonoagentTools) upsertPerson(args string) (string, error) {
-	var a upsertPersonArgs
-	if err := json.Unmarshal([]byte(args), &a); err != nil {
-		return "", fmt.Errorf("invalid args: %w", err)
-	}
-	var id string
-	// One write transaction: the review check reads the row it then changes.
-	err := dbconn.WithWriteTx(context.Background(), mt.db, func(conn *sql.Conn) error {
-		var err error
-		id, err = mt.writePerson(dbconn.ConnTx{Ctx: context.Background(), Conn: conn}, a)
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	return marshalJSON(map[string]interface{}{"person_id": id})
-}
-
-// writePerson creates the person a names, or changes the columns it names.
-func (mt *MonoagentTools) writePerson(tx dbconn.ConnTx, a upsertPersonArgs) (string, error) {
-	// A person stored under another spelling of the platform is the same
-	// person: update that row, keep its spelling; a new one gets the
-	// canonical spelling.
-	platform, err := storage.ResolvePlatform(tx, mt.ProfileID(), a.Platform, a.PlatformUsername)
-	if err != nil {
-		return "", err
-	}
-	stored, err := peoplereview.StoredPerson(tx.Ctx, tx, mt.ProfileID(), platform, a.PlatformUsername)
-	if err != nil {
-		return "", err
-	}
-	// What the row holds after the write.
-	category, intro := stored.Category, stored.Introduction
-	if a.Category != nil {
-		category = *a.Category
-	}
-	if a.Introduction != nil {
-		intro = *a.Introduction
-	}
-	named := a.Category != nil && *a.Category != ""
-	final, err := peoplereview.NotOperatorCategory(stored, category, named, intro, "the chat or an agent's tool call")
-	if err != nil {
-		return "", err
-	}
-	var id string
-	err = tx.QueryRow(
-		`SELECT id FROM people WHERE platform_username = ? AND platform = ? AND profile_id = ?`,
-		a.PlatformUsername, platform, mt.ProfileID(),
-	).Scan(&id)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		id = "person-" + uuid.New().String()
-		if _, err := tx.Exec(
-			`INSERT INTO people (id, platform_username, platform, full_name, category, job_title, introduction, profile_id, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-			id, a.PlatformUsername, platform, deref(a.FullName), final, deref(a.JobTitle), intro, mt.ProfileID()); err != nil {
-			return "", fmt.Errorf("insert person: %w", err)
-		}
-	case err != nil:
-		return "", fmt.Errorf("lookup person: %w", err)
-	default:
-		sets, params := []string{"updated_at = CURRENT_TIMESTAMP"}, []interface{}{}
-		set := func(column string, v *string) {
-			if v != nil {
-				sets, params = append(sets, column+" = ?"), append(params, *v)
-			}
-		}
-		set("full_name", a.FullName)
-		set("job_title", a.JobTitle)
-		set("introduction", a.Introduction)
-		// A new text for an approved person queues them, named or not.
-		if a.Category != nil || final != stored.Category {
-			set("category", &final)
-		}
-		if _, err := tx.Exec(
-			`UPDATE people SET `+strings.Join(sets, ", ")+` WHERE id = ? AND profile_id = ?`,
-			append(params, id, mt.ProfileID())...); err != nil {
-			return "", fmt.Errorf("update person: %w", err)
-		}
-	}
-	return id, nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func (mt *MonoagentTools) deletePerson(args string) (string, error) {
@@ -269,6 +168,11 @@ func (mt *MonoagentTools) deletePerson(args string) (string, error) {
 		return "", fmt.Errorf("invalid args: %w", err)
 	}
 	if err := mt.checkPersonOwnership(a.PersonID); err != nil {
+		return "", err
+	}
+	// Deleting a do-not-contact person and saving them again would lift the
+	// mark: only the user does that.
+	if err := peoplepatch.GuardDelete(context.Background(), mt.db, a.PersonID, "the chat or an agent's tool call"); err != nil {
 		return "", err
 	}
 	rows, err := snapshotRows(mt.db,

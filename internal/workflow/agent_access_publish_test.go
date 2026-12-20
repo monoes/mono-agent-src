@@ -225,6 +225,7 @@ func TestNoDispatchPointReferencesRunExecGuardDirectly(t *testing.T) {
 		"internal/workflow/execution_subnodes.go":                  1, // a tool call: the else branch of RunExecGuardFor
 		"internal/cli/node/run.go":                                 2, // :387 after RunExecGuardFor; the second saves the guarded node's own scraped profiles
 		"internal/cli/people/messages_compose.go":                  1, // after RunExecGuardFor
+		"internal/cli/people/import_gmail.go":                      1, // after RunExecGuardFor
 		"internal/mcp/node_run.go":                                 1, // after RunExecGuardFor
 		"internal/nodes/vector/subnodes.go":                        1, // the document loader inside vector.embed / vector.store, which are publishing and guarded
 		"internal/nodes/evalnode/sheets.go":                        1, // the user's own `workflow evaluate` harness reading a dataset

@@ -173,6 +173,7 @@ func runCoderTurn(cmd *cobra.Command, cfg *Deps, journal *turnJournal, t coderTu
 	}
 	startupTimeout, _ := settings.resolveStartupTimeout()
 	opts := monomind.ExecOptions{
+		MeshFromEnv:    true, // the user's own chat turn
 		Bin:            bin,
 		Runtime:        rt.ID,
 		Prompt:         t.prompt + attachmentPrompt(t.attachments),

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
+	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
 // releaseKeys are the Node.js releasers' public keys, pinned from
@@ -72,8 +75,40 @@ func verifySums(asc []byte, keys openpgp.EntityList) ([]byte, error) {
 	if block == nil {
 		return nil, errors.New("SHASUMS256.txt.asc is not a clearsigned message")
 	}
-	if _, err := block.VerifySignature(keys, nil); err != nil {
+	sig, signer, err := openpgp.VerifyDetachedSignature(keys, bytes.NewReader(block.Bytes), block.ArmoredSignature.Body, nil)
+	// A release keeps its signature after the releaser's key expires, as gpg
+	// checks it: the key has to have been valid when the release was signed.
+	// The library reports an expired key only once the signature itself and
+	// the key's revocations have checked out.
+	if errors.Is(err, pgperrors.ErrKeyExpired) && sig != nil && keyValidAt(signer, sig, time.Now()) {
+		err = nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("SHASUMS256.txt.asc is not signed by a Node.js release key: %w", err)
 	}
 	return block.Bytes, nil
+}
+
+// keyValidAt reports whether the key of e that made sig was valid on the
+// date sig was made, by its current self-signatures, and whether sig and
+// those self-signatures are themselves still valid now.
+func keyValidAt(e *openpgp.Entity, sig *packet.Signature, now time.Time) bool {
+	made := sig.CreationTime
+	self, _ := e.PrimarySelfSignature()
+	if self == nil || sig.IssuerKeyId == nil || sig.SigExpired(now) || self.SigExpired(now) ||
+		e.PrimaryKey.KeyExpired(self, made) {
+		return false
+	}
+	if *sig.IssuerKeyId == e.PrimaryKey.KeyId {
+		return true
+	}
+	for _, k := range e.Subkeys {
+		if k.PublicKey.KeyId != *sig.IssuerKeyId {
+			continue
+		}
+		return k.Sig != nil && !k.Sig.SigExpired(now) &&
+			(k.Sig.EmbeddedSignature == nil || !k.Sig.EmbeddedSignature.SigExpired(now)) &&
+			!k.PublicKey.KeyExpired(k.Sig, made)
+	}
+	return false
 }

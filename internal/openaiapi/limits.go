@@ -1,6 +1,7 @@
 package openaiapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,7 +15,13 @@ import (
 // monomind process and an agent CLI, so an unbounded gateway would exhaust
 // the machine. Each running turn holds one numbered slot, and the number
 // names the folder it works in.
-type limiter struct{ free chan int }
+type limiter struct {
+	free chan int
+
+	mu       sync.Mutex
+	clearing int // slots of answered turns whose process is not gone yet
+	waiting  int // requests waiting for one of those
+}
 
 func newLimiter(n int) *limiter {
 	if n < 1 {
@@ -33,10 +40,101 @@ func newLimiter(n int) *limiter {
 func (l *limiter) tryAcquire() (slot int, release func(), ok bool) {
 	select {
 	case slot = <-l.free:
-		var once sync.Once
-		return slot, func() { once.Do(func() { l.free <- slot }) }, true
+		return slot, l.releaser(slot), true
 	default:
 		return 0, nil, false
+	}
+}
+
+func (l *limiter) releaser(slot int) func() {
+	return sync.OnceFunc(func() { l.free <- slot })
+}
+
+// slotLease is a slot held by more than one owner: the request that took it and,
+// for a turn answered before its process was gone, that process. The slot is
+// free when all of them have let go.
+type slotLease struct {
+	l       *limiter
+	slot    int
+	release func()
+
+	mu       sync.Mutex
+	holds    int
+	clearing bool
+}
+
+// acquire is tryAcquire for a request, except that it does not refuse a caller
+// for a slot that is only being cleared away: a turn that has been answered holds
+// its slot until its process is gone, and a client that sends its next request at
+// once would otherwise be told the server is busy. Such a caller waits, at most
+// wait and no longer than ctx, and only one for each of those slots. done lets go
+// of the request's hold and is safe to call more than once.
+func (l *limiter) acquire(ctx context.Context, wait time.Duration) (lease *slotLease, done func(), ok bool) {
+	slot, release, ok := l.tryAcquire()
+	if !ok {
+		if slot, release, ok = l.await(ctx, wait); !ok {
+			return nil, nil, false
+		}
+	}
+	lease = &slotLease{l: l, slot: slot, release: release, holds: 1}
+	return lease, sync.OnceFunc(lease.drop), true
+}
+
+// await is the wait of acquire.
+func (l *limiter) await(ctx context.Context, wait time.Duration) (int, func(), bool) {
+	l.mu.Lock()
+	if l.clearing <= l.waiting {
+		l.mu.Unlock()
+		return l.tryAcquire() // one may have been freed since the first look
+	}
+	l.waiting++
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.waiting--
+		l.mu.Unlock()
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slot := <-l.free:
+		return slot, l.releaser(slot), true
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return 0, nil, false
+}
+
+// hold adds an owner and returns the function that lets go of it.
+func (s *slotLease) hold() (drop func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holds++
+	return sync.OnceFunc(s.drop)
+}
+
+// answered records that the request has its answer and that the slot is now only
+// being cleared away.
+func (s *slotLease) answered() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearing = true
+	s.l.mu.Lock()
+	s.l.clearing++
+	s.l.mu.Unlock()
+}
+
+func (s *slotLease) drop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.holds--; s.holds > 0 {
+		return
+	}
+	s.release() // before the count falls, so that await never misses the freed slot
+	if s.clearing {
+		s.l.mu.Lock()
+		s.l.clearing--
+		s.l.mu.Unlock()
 	}
 }
 

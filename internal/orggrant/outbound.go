@@ -318,6 +318,8 @@ var outboundNodes = setOf(
 	"data.write_binary_file", // writes any local path
 	"data.read_write_file",   // writes any local path
 	"vault.secret_save",      // overwrites credentials
+	// Reads a Gmail account with its token and writes contacts into People.
+	"people.import_gmail_contacts",
 )
 
 var outboundPrefixes = []string{

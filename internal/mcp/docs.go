@@ -95,7 +95,8 @@ Comms: comm.email_send, comm.email_read (experimental/stub), comm.slack,
 Services (OAuth via 'connect <platform>'): service.google_sheets,
   service.gmail, service.google_drive, service.github, service.notion,
   service.outlook_mail, service.stripe, service.linear, ...
-People/CRM: people.save, people.lookup, people.sync_outlook_message, ...
+People/CRM: people.save, people.lookup, people.sync_outlook_message,
+  people.import_gmail_contacts, ...
 AI/agent: agent.ask (local agent), image.* processing, crawl.* extraction
 Browser/social (instagram./linkedin./x./tiktok.): NOT in the default build —
   need a saved login session (they are left out only of -tags nosocial builds).

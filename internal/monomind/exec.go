@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -55,6 +56,7 @@ func sessionTotalsVersion(ctx context.Context, bin string) string {
 // (spec section 6.2).
 func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResult, error) {
 	if lrErr := requireAccount(ctx); lrErr != nil {
+		opts.Prewarm.Drop() // a locked account keeps no process waiting
 		return nil, lrErr
 	}
 	bin := opts.Bin
@@ -239,7 +241,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 	// user's own Keychain-stored credentials are perfectly valid. Stripping
 	// them here means every chat/agent turn gets a clean environment
 	// regardless of what launched monoagentcli.
-	cmd.Env = PinEnvIn(append(FilteredEnviron(), envSlice(opts.Env)...), bin, opts.Cwd)
+	cmd.Env = PinEnvIn(append(append(FilteredEnviron(), meshEnv(opts)), envSlice(opts.Env)...), bin, opts.Cwd)
 	cmd.Env = SelfFirstOnPath(cmd.Env) // `monoagentcli` in the agent's shell is this build
 	// The run this turn belongs to (a workflow execution, an org run) goes
 	// to monomind as MONOAGENT_RUN_ID, so its lines can be joined with ours.
@@ -252,26 +254,41 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		defer closeBox()
 		cmd = boxed
 	}
-	setProcessGroup(cmd)
-	logging.FromContext(ctx).Debug("monomind exec", "runtime", opts.Runtime, "model", opts.Model, "cwd", cwd)
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
+	var (
+		stdin   io.WriteCloser
+		stdout  io.Reader
+		release func()
+	)
+	// A pre-booted `agent serve` process takes the turn when one is waiting (serve.go): from here on the turn is
+	// the same, but its frames name it and its stdin is closed at done, which ends the process.
+	served := serveFor(ctx, opts, bin, cwd, args, cmd.Env)
+	turnID := ""
+	if served != nil {
+		if _, err := served.stdin.Write(served.frame); err != nil {
+			served.discard() // the frame did not arrive whole, so nothing ran: exec runs it
+			served = nil
+		} else {
+			defer served.cleanup()
+			cmd, stdin, stdout, release, turnID = served.cmd, served.stdin, served.stdout, func() {}, serveTurnID
+		}
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
+	if served == nil {
+		setProcessGroup(cmd)
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+		if stdout, err = cmd.StdoutPipe(); err != nil {
+			return nil, err
+		}
+		cmd.Stderr = os.Stderr // monomind keeps diagnostics off stdout (§3)
+		if opts.Stderr != nil {
+			cmd.Stderr = opts.Stderr
+		}
+		if release, err = startProcessGroup(cmd); err != nil {
+			return nil, fmt.Errorf("start monomind: %w", err)
+		}
 	}
-	cmd.Stderr = os.Stderr // monomind keeps diagnostics off stdout (§3)
-	if opts.Stderr != nil {
-		cmd.Stderr = opts.Stderr
-	}
-
-	release, err := startProcessGroup(cmd)
-	if err != nil {
-		return nil, fmt.Errorf("start monomind: %w", err)
-	}
+	logging.FromContext(ctx).Debug("monomind exec", "runtime", opts.Runtime, "model", opts.Model, "cwd", cwd, "serve", served != nil)
 	defer release()
 	if opts.OnStart != nil {
 		opts.OnStart(cmd.Process.Pid)
@@ -300,6 +317,9 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 	go func() {
 		defer close(readerDone)
 		defer close(events)
+		if served != nil {
+			<-served.spoke
+		}
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for sc.Scan() {
@@ -312,6 +332,9 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 			var ev Event
 			if err := json.Unmarshal(lineCopy, &ev); err != nil {
 				continue // malformed line: skip, keep streaming
+			}
+			if served != nil && ev.Type == EventDone {
+				closeStdin()
 			}
 			select {
 			case events <- ev:
@@ -362,7 +385,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 						Message: fmt.Sprintf("received tool_call %q for %q with no OnToolCall handler configured (Tools not set on this turn)", ev.ID, ev.Name),
 						Fatal:   true,
 					}
-					frame := toolResultFrame{V: ProtocolVersion, Type: "tool_result", ID: ev.ID}
+					frame := toolResultFrame{V: ProtocolVersion, Type: "tool_result", ID: ev.ID, Turn: turnID}
 					frame.OK = false
 					frame.Result.Text = "no tool handler configured for this turn"
 					if b, err := json.Marshal(frame); err == nil {
@@ -374,7 +397,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 				go func(ev Event) {
 					defer toolWg.Done()
 					text, err := opts.OnToolCall(ctx, ev.Name, ev.Args)
-					frame := toolResultFrame{V: ProtocolVersion, Type: "tool_result", ID: ev.ID}
+					frame := toolResultFrame{V: ProtocolVersion, Type: "tool_result", ID: ev.ID, Turn: turnID}
 					if err != nil {
 						frame.OK = false
 						frame.Result.Text = err.Error()
@@ -412,7 +435,11 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 	select {
 	case <-ctx.Done():
 		// Graceful first (cancel frame + EOF), bounded by a group kill.
-		writeLine([]byte(`{"v":1,"type":"cancel"}`))
+		if served != nil {
+			writeLine([]byte(`{"v":1,"type":"cancel","turn":"` + turnID + `"}`))
+		} else {
+			writeLine([]byte(`{"v":1,"type":"cancel"}`))
+		}
 		closeStdin()
 		grace := KillGrace
 		if opts.Access == AccessFull || opts.Access == AccessRead {
@@ -420,7 +447,14 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 			// full- or read-access turn (a dynamic-org worker) is stopped by
 			// SIGTERM, which monomind turns into a kill of the agent's whole
 			// process tree.
-			terminateProcessGroup(cmd)
+			if served == nil {
+				terminateProcessGroup(cmd)
+			} else {
+				// serve is cancelled by the frame. It is signalled only if it has not exited by then, so that
+				// it can still take the agent's own process group with it.
+				term := time.AfterFunc(grace, func() { terminateProcessGroup(cmd) })
+				defer term.Stop()
+			}
 			grace = max(grace, FullAccessKillGrace)
 		}
 		killTimer := time.AfterFunc(grace, func() { killProcessGroup(cmd, cmd.Process.Pid) })
@@ -440,6 +474,10 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		<-loopDone
 		toolWg.Wait()
 		closeStdin()
+		if served != nil && !res.SawDone && res.Err == nil && err == nil {
+			// The turn frame was sent, so the turn may have run: it is failed, never run again.
+			err = errors.New("agent serve ended without finishing the turn")
+		}
 		if res.ExitCode == 0 && res.Err == nil && err != nil {
 			res.Err = &ProtocolError{Code: ErrRunnerError, Message: fmt.Sprintf("monomind exited: %v", err), ExitCode: 1}
 			res.ExitCode = 1
@@ -469,6 +507,16 @@ func formatDuration(d time.Duration) string {
 // "unparseable output" JSON error instead of the actionable "monomind X is
 // too old" message every other entry point already gives.
 func Scan(ctx context.Context) (*ScanResult, error) {
+	started := time.Now()
+	res, err := scanAgents(ctx)
+	if err == nil {
+		rememberSandboxModes(res, started) // Exec need not scan again for them
+	}
+	return res, err
+}
+
+// scanAgents is Scan without keeping the sandbox modes.
+func scanAgents(ctx context.Context) (*ScanResult, error) {
 	bin, _, err := Ensure(ctx)
 	if err != nil {
 		return nil, err

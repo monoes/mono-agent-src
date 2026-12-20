@@ -96,7 +96,15 @@ var cliDocs = []cmdDoc{
 		Flags: `  list                              List people in the database
   get <id>                          Show detailed information about a person
   delete <id>                       Delete a person
-  import <file>                     Import people from CSV/JSON
+  import <file>                     Import people and contacts from CSV/JSON
+                                    (--platform, --format json|csv, --match-on email|phone|external_id, --dry-run)
+  import-gmail [--connection C]     Make a Gmail account's senders contacts (--query, --label, --max, --dry-run)
+  export                            Export people with their contact fields as CSV/JSON
+                                    (--file, --format, --filter, --platform, --search, --include-suppressed)
+  suppress <id>...                  Mark people do-not-contact: every send refuses them
+  unsuppress <id>...                Lift the mark (the user's own terminal only)
+  consent <id>... --set S [--at T]  Record consent unknown|granted|withdrawn; anyone may
+                                    withdraw, only the user sets granted or unknown
   messages add <person-id>          Record a single message/interaction
   messages list <person-id>         List a person's messages (Files column = attachment count)
   messages show <message-id>        Full text + where it came from + attachment file paths
@@ -121,10 +129,43 @@ live under ~/.monoagent/attachments/<message>/.
   messages compose <person-id>      Send/draft an email to a person (recorded on their history)
   messages drafts                   List draft messages awaiting confirmation
   messages send-draft <msg-id>      Send a previously-created draft
-  messages reject-draft <msg-id>    Discard a draft`,
+  messages reject-draft <msg-id>    Discard a draft
+
+Import/export schema ('people import --help' has the full list): JSON is an
+array of objects, CSV a header row. Fields: platform_username (or username),
+platform (default generic), id, full_name, kind (person|company), company,
+job_title, website, address, city, country, location, external_id, source,
+image_url, contact_details, introduction, category, content_count,
+follower_count, following_count, is_verified, emails and phones (a JSON array
+or one string; in CSV several values joined with ";" or "|"), custom_fields (a
+JSON object; in CSV one column per field, named custom.<key>), consent
+(unknown|granted|withdrawn), consent_at (RFC 3339 or YYYY-MM-DD; now when
+consent is set without it) and suppressed (true|false). A generic contact is
+keyed on external_id, else its first email, phone or website; a row without
+one is skipped and reported. On update a named field overwrites, a field left
+out (or an empty CSV cell) keeps the stored value, and emails, phones and
+custom fields are merged. --match-on merges a row into the person that already
+holds one of its emails, phones or its external_id, on any platform. Every
+import prints created / merged / skipped counts and each skipped row with its
+reason; --dry-run rolls the import back. export leaves out suppressed and
+consent-withdrawn contacts unless --include-suppressed; its CSV columns are
+id, full_name, kind, company, job_title, emails, phones, website, address,
+city, country, location, external_id, source, consent, consent_at,
+suppressed, platform, platform_username and custom.<key>, and it imports back.
+
+Do-not-contact: a person who is suppressed, or whose consent is withdrawn, is
+never sent to (workflow nodes, approved sends, people messages, review --send);
+unknown consent does not block. An agent, the chat or an AI-started run may
+suppress or withdraw (with its consent_at), never lift either, set consent
+granted, or date a consent otherwise; the user does that with unsuppress,
+consent or an import run in their own terminal.`,
 		Examples: []string{
 			"monoagentcli --profile work people list",
 			"monoagentcli --profile work people import leads.csv",
+			"monoagentcli --profile work people import directory.csv --match-on email --dry-run",
+			`monoagentcli --profile work people import-gmail --query "newer_than:1y" --dry-run`,
+			"monoagentcli --profile work people export --file contacts.csv --filter city=Berlin",
+			"monoagentcli --profile work people consent <id> --set withdrawn",
 			"monoagentcli --profile work people messages all --source outlook --limit 50",
 			"monoagentcli --profile work people messages show <message-id>   # body + source + attachment paths",
 			"monoagentcli --profile work people messages all --status pending_approval --json",

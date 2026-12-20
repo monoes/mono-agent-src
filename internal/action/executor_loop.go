@@ -63,6 +63,7 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 
 	loopSteps := ae.getStepsByIDs(allSteps, loop.Steps)
 	targets := ae.iteratesTargets(loop.Iterator)
+	gate := ae.ItemGate != nil && !targets && hasSideEffect(loopSteps)
 
 	ae.logger.Info().
 		Str("loopID", loop.ID).
@@ -127,6 +128,23 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 			Total:    len(collection),
 			Message:  fmt.Sprintf("Loop %s: item %d/%d", loop.ID, idx+1, len(collection)),
 		})
+
+		if gate {
+			reason, err := ae.ItemGate(ctx, item)
+			if err != nil {
+				return fmt.Errorf("loop %q: checking who may be contacted: %w", loop.ID, err)
+			}
+			if reason != "" {
+				// Not contacted: nothing runs for this item, it does not
+				// count against the caps, and the output says so.
+				ae.logger.Warn().Str("loopID", loop.ID).Int("index", idx).Str("reason", reason).Msg("item skipped: not to be contacted")
+				ae.execCtx.AddRecord(map[string]interface{}{
+					"success": false, "skipped": true, "status": "not sent", "message": "Not sent: " + reason + ".", "item_index": idx,
+				})
+				ae.reachedIndexByLoop[loop.ID] = idx + 1
+				continue
+			}
+		}
 
 		stepErr := ae.runTarget(targets, idx, func() error { return ae.executeSteps(ctx, loopSteps) })
 		if stepErr != nil {
@@ -357,4 +375,14 @@ func (ae *ActionExecutor) getStepsByIDs(allSteps []StepDef, ids []string) []Step
 		}
 	}
 	return result
+}
+
+// hasSideEffect reports whether any of the steps writes, sends or deletes.
+func hasSideEffect(steps []StepDef) bool {
+	for _, s := range steps {
+		if s.SideEffect {
+			return true
+		}
+	}
+	return false
 }

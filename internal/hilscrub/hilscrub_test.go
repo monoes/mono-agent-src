@@ -249,7 +249,9 @@ func TestEveryRawReaderOfMessagesIsAccountedFor(t *testing.T) {
 		"internal/commsync/stale.go":                 "doctor's stale-sending list; reads ids, hil_ref, metadata timestamps and created_at, no message text",
 		"internal/commsync/multinode.go":             "multi-node send bookkeeping; reads only the metadata JSON (target and finished nodes) by hil_ref, no message text",
 		"internal/summary/inbox.go":                  "counts only",
-		"internal/peopledupes/peopledupes.go":        "storage.EnsureMessagesScrubbed before the undo file reads a message; re-pointed messages are saved without text",
+		"internal/donotcontact/donotcontact.go":      "the do-not-contact check; reads the person_id of a synced message by its external id, no message text",
+		"internal/peopledupes/peopledupes.go":        "counts a person's messages only",
+		"internal/peopledupes/merge.go":              "storage.EnsureMessagesScrubbed before the undo file reads a message; re-pointed messages are saved without text",
 		"internal/hilscrub/hilscrub.go":              "the scrub itself",
 	}
 	root, _ := filepath.Abs("../..")
@@ -277,7 +279,7 @@ func TestEveryRawReaderOfMessagesIsAccountedFor(t *testing.T) {
 		"internal/ai/chat/monoagent_tools_people.go": "storage.EnsureMessagesScrubbed(",
 		"internal/cli/application/assets.go":         "storage.EnsureMessagesScrubbed(",
 		"internal/cli/people/messages_classify.go":   "storage.EnsureMessagesScrubbed(",
-		"internal/peopledupes/peopledupes.go":        "storage.EnsureMessagesScrubbed(",
+		"internal/peopledupes/merge.go":              "storage.EnsureMessagesScrubbed(",
 	} {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
 		if err != nil || !strings.Contains(string(b), call) {

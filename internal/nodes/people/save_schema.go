@@ -13,5 +13,7 @@ package peoplenodes
 type PeopleSaveNodeSchema struct {
 	Platform string `json:"platform" schema:"label=Platform Override,type=select,options=|linkedin|instagram|x|tiktok,default=,help=Force a specific platform. Leave blank to use the platform field from each input item."`
 
+	MatchOn string `json:"match_on" schema:"label=Match On,type=select,options=|email|phone|external_id,default=,help=Optional. Update the stored person whose email or phone or external id matches the item's instead of matching by platform and username."`
+
 	ProfileID string `json:"profile_id" schema:"label=Profile ID,type=text,help=Optional. Must match the workflow's profile (leave blank to use it)."`
 }

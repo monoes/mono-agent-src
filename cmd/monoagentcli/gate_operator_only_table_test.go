@@ -23,6 +23,9 @@ type opRow struct {
 func operatorOnlyRows() []opRow {
 	return append(append(append(append(append(append(operatorOnlyRowsPR2(), operatorOnlyRowsPR3()...), operatorOnlyRowsPR4()...), operatorOnlyRowsPR5()...), operatorOnlyRowsPR6()...), operatorOnlyRowsOrgProposal()...), []opRow{
 		{path: "hil expire", build: newHILCmd, args: []string{"expire", "no-such-send"}},
+		// Lifting a do-not-contact mark or granting consent lets sends reach a person again (#1929).
+		{path: "people unsuppress", build: newPeopleCmd, args: []string{"unsuppress", "no-such-person"}},
+		{path: "people consent", build: newPeopleCmd, args: []string{"consent", "no-such-person", "--set", "granted"}},
 		{path: "nodejs remove", build: newNodejsCmd, args: []string{"remove", "--yes"}},
 		{path: "api key create", build: newAPICmd, args: []string{"key", "create", "--name", "x"}},
 		{path: "api key update", build: newAPICmd, args: []string{"key", "update", "k1", "--name", "y"}},

@@ -51,7 +51,7 @@ type coderWorkspace struct {
 
 // initWorkspace sets a folder up for coder turns; a var so tests can skip
 // the monomind subprocess.
-var initWorkspace = monomind.InitWorkspace
+var initWorkspace = initWorkspaceOnce
 
 // newCoderWorkspace creates a fresh, randomly named folder under root
 // (<yyyymmdd>-<adjective>-<noun>), git-inits it so every change the agent

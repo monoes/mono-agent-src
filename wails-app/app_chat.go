@@ -73,6 +73,12 @@ type chatProcessLauncher func(ctx context.Context, cliBin string, args []string)
 func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []string) (chatProcess, error) {
 	cmd := exec.CommandContext(ctx, cliBin, args...)
 	setChatProcessGroup(cmd)
+	started := false
+	defer func() {
+		if !started { // no Wait will come to forget it
+			chatGroupReaped.Delete(cmd)
+		}
+	}()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -84,6 +90,7 @@ func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []strin
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	started = true
 	return &realChatProcess{cmd: cmd, stdout: stdout, stderr: stderr}, nil
 }
 

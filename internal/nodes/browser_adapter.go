@@ -3,6 +3,7 @@ package nodes
 import (
 	"context"
 	"fmt"
+	"github.com/monoes/mono-agent/internal/hilsend"
 	"io"
 	"os"
 	"strings"
@@ -189,6 +190,12 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		}
 	}
 
+	// A send never acts on a suppressed person's target (browser_suppress.go).
+	selectedListItems, skippedTargets, err := dropSuppressedTargets(ctx, b.Type(), config, selectedListItems)
+	if err != nil {
+		return nil, fmt.Errorf("nodes: %s/%s: %w", b.platform, b.actionType, err)
+	}
+
 	// Build a Params map from all remaining config keys (excluding reserved keys).
 	reserved := map[string]struct{}{
 		"username": {},
@@ -248,7 +255,7 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		progress = newTargetProgress(ctx, selectedListItems)
 		if selectedListItems = progress.remaining(selectedListItems); len(selectedListItems) == 0 {
 			progress.finish()
-			return passThroughOutputs(input), nil
+			return withSkipped(passThroughOutputs(input), skippedTargets), nil
 		}
 	}
 
@@ -295,6 +302,11 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		botAdapter,
 		logger,
 	)
+	// Items the run finds itself (an inbox's conversations, a keyword's posts)
+	// are checked one by one before they are sent to (browser_suppress.go).
+	executor.ItemGate = func(ctx context.Context, item interface{}) (string, error) {
+		return hilsend.SuppressedItem(ctx, b.Type(), config, item)
+	}
 	// Record each confirmed publishing step immediately: later waits or other
 	// targets can fail, and merged output cannot preserve per-target text.
 	sequence := 0
@@ -408,5 +420,5 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 	}
 	// 7. Convert the result to the node's outputs.
 	outs, _ := b.outputs(input, executor, result)
-	return outs, nil
+	return withSkipped(outs, skippedTargets), nil
 }
