@@ -122,6 +122,9 @@ func pinRuntime(name, override, searchPath string) string {
 		return p.path
 	}
 	path, err := pinPath(found, name)
+	if err == nil && runtime.GOOS == "windows" {
+		path = windowsNativeRuntime(name, path)
+	}
 	if err != nil || !isExecutableFile(path) {
 		path = ""
 	}
@@ -159,4 +162,26 @@ func lookPathIn(name, searchPath string) string {
 		}
 	}
 	return ""
+}
+
+// windowsNativeRuntime maps an npm shim of codex (the extensionless script
+// or its .cmd wrapper, neither of which Node can spawn without a shell: spawn
+// EINVAL, #6) to the native codex.exe the package ships, when that file
+// exists next to it. Any other path is returned unchanged, so the pin is never
+// weaker than before: it still names a file under the npm prefix the shim
+// itself lives in.
+func windowsNativeRuntime(name, path string) string {
+	if name != "codex" {
+		return path
+	}
+	base := strings.ToLower(filepath.Base(path))
+	if base != "codex" && base != "codex.cmd" && base != "codex.bat" {
+		return path
+	}
+	native := filepath.Join(filepath.Dir(path), "node_modules", "@openai", "codex",
+		"node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe")
+	if st, err := os.Stat(native); err == nil && st.Mode().IsRegular() {
+		return native
+	}
+	return path
 }
