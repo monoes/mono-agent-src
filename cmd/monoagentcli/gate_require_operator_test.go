@@ -38,6 +38,7 @@ func underRoot(use string, build func(*globalConfig) []*cobra.Command) func(*glo
 
 func requireOperatorRows() []reqOpRow {
 	return []reqOpRow{
+		{name: "instructions set", file: "agentcontext.go", build: newInstructionsCmd, args: []string{"set", "--text", "x"}},
 		{name: "aitask submit", file: "aitask_adapter.go", build: newAitaskCmd, args: []string{"submit"}},
 		{name: "application fill start", file: "application_fill_wire.go", build: newApplicationCmd, args: []string{"fill", "start", "no-such-application"}},
 		{name: "chat coder set --send-approval", file: "chat_adapter.go", build: newCoderSetCmd, args: []string{"--send-approval=true"}},
