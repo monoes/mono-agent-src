@@ -61,6 +61,15 @@ type Config struct {
 	// defaultToolRuntimes, and a list with nothing in it switches tool calling
 	// off; read it through ToolRuntimeList.
 	ToolRuntimes []string
+	// ImageInputRuntimes are the runtimes whose models are shown images sent inline
+	// (data: URLs) in a chat request. nil means defaultImageInputRuntimes; a list with
+	// nothing in it switches image input off.
+	ImageInputRuntimes []string
+	// MaxInputImages is the most images one chat request may carry, and
+	// MaxInputImageBytes the most one image may weigh once decoded. Zero means the
+	// defaults. The request body limit (BodyLimit) applies on top.
+	MaxInputImages     int
+	MaxInputImageBytes int64
 }
 
 // defaultImageRuntimes make images when MONOAGENT_API_IMAGE_RUNTIMES is not
