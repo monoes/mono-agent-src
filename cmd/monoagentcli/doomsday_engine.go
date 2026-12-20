@@ -191,7 +191,7 @@ func cheapOpenModeCheck(shared *globalConfig) (bool, string) {
 		if started.Valid && started.Int64 > 0 {
 			age = " (running for " + runAgeText(time.Since(time.Unix(started.Int64, 0))) + ")"
 		}
-		return false, "an open-ended run is already active in this profile" + age + ": only one runs at a time. End it with `monoagentcli --profile " +
+		return false, coderhost.OpenRunActiveReason + age + ": only one runs at a time. End it with `monoagentcli --profile " +
 			cfg.ProfileID + " doomsday stop` (only you can run it, not an agent) or the Stop run button in Chat mode"
 	}
 	return true, ""
