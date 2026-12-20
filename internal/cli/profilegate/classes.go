@@ -51,6 +51,10 @@ var classes = map[string]string{
 
 	"api config": ClassGlobal,
 
+	// The global instructions layer is machine state; `instructions --profile P`
+	// resolves and checks its own profile. `context show` stays scoped.
+	"instructions": ClassGlobal,
+
 	// The agent roster is machine state, but which of its models each purpose
 	// may use is a setting of one profile: `agent purposes` names its profile.
 	"agent purposes": ClassScoped,
