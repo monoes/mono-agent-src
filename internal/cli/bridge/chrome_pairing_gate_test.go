@@ -11,10 +11,13 @@ import (
 // The refusal reaches both wait loops of EnsureConnected (a browser already running, and one it
 // launches): nothing is opened and no nonce is minted for a non-operator; the operator's open stays.
 func TestEnsureConnected_PairingGateInBothWaitLoops(t *testing.T) {
-	prevInst, prevRun, prevFind := isExtensionInstalled, isChromeRunning, findLocalChromePath
-	t.Cleanup(func() { isExtensionInstalled, isChromeRunning, findLocalChromePath = prevInst, prevRun, prevFind })
+	prevInst, prevRun, prevFind, prevStart := isExtensionInstalled, isChromeRunning, findLocalChromePath, startBrowser
+	t.Cleanup(func() {
+		isExtensionInstalled, isChromeRunning, findLocalChromePath, startBrowser = prevInst, prevRun, prevFind, prevStart
+	})
 	isExtensionInstalled = func() bool { return true }
-	findLocalChromePath = func() string { return "/bin/true" } // the "launched browser" exits at once
+	findLocalChromePath = func() string { return "/fake/browser" }
+	startBrowser = func(string) error { return nil } // no real process: /bin/true is not on every OS
 
 	for _, running := range []bool{true, false} {
 		for _, operator := range []bool{false, true} {

@@ -31,6 +31,10 @@ func (g *Gateway) startWarm() {
 		var last time.Time
 		failing := false
 		for {
+			// A sign-out by another process: the waiting processes go within warmLook.
+			if g.deps.Prewarm.Ready() > 0 && g.gate()(g.shutdownCtx) != nil {
+				g.deps.Prewarm.Drop()
+			}
 			if time.Since(last) >= warmEvery-warmLook/2 {
 				ran, err := g.warm(g.shutdownCtx)
 				if ran {
@@ -53,11 +57,7 @@ func (g *Gateway) startWarm() {
 // warm runs one refresh, and reports whether it did. It does not while the
 // account is locked, nor while no API key exists (no request could be served).
 func (g *Gateway) warm(ctx context.Context) (bool, error) {
-	gate := g.deps.Gate
-	if gate == nil {
-		gate = account.Require
-	}
-	if gate(ctx) != nil {
+	if g.gate()(ctx) != nil {
 		return false, nil
 	}
 	if keys, err := g.deps.Keys.ListAll(ctx, false); err != nil || len(keys) == 0 {
@@ -69,6 +69,13 @@ func (g *Gateway) warm(ctx context.Context) (bool, error) {
 		g.bin.set(bin, started)
 	}
 	return true, err
+}
+
+func (g *Gateway) gate() func(context.Context) error {
+	if g.deps.Gate != nil {
+		return g.deps.Gate
+	}
+	return account.Require
 }
 
 // set keeps v, found at at, unless a newer answer is already kept.

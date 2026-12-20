@@ -203,6 +203,7 @@ type toolResultFrame struct {
 	V      int    `json:"v"`
 	Type   string `json:"type"`
 	ID     string `json:"id"`
+	Turn   string `json:"turn,omitempty"` // agent serve only
 	OK     bool   `json:"ok"`
 	Result struct {
 		Text string `json:"text"`

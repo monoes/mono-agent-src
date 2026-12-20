@@ -306,6 +306,7 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 		Resume:           t.Resume,
 		Access:           t.Access,
 		MaxTurns:         t.MaxTurns,
+		Prewarm:          g.deps.Prewarm,
 	}
 	if t.Model != "" && t.Model != agentroster.DefaultModel {
 		opts.Model = t.Model

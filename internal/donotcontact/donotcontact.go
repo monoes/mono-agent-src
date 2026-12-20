@@ -205,6 +205,20 @@ func Handle(ctx context.Context, q Querier, profileID, platform, ref string) (*B
 		ORDER BY id LIMIT 1`, profileID, platform, platform, user, url)
 }
 
+// Name is the block of a suppressed person of the profile on platform whose
+// full name is name, for a conversation or a post known only by the name it
+// shows. A name is not unique: two people who share it are both matched, so
+// the one who may be contacted is skipped too. Not reaching someone is the
+// safe side of that.
+func Name(ctx context.Context, q Querier, profileID, platform, name string) (*Block, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, nil
+	}
+	return first(ctx, q, `SELECT id FROM people WHERE profile_id = ? AND `+suppressedRow+
+		` AND (LOWER(platform) = LOWER(?) OR ? = '') AND LOWER(TRIM(full_name)) = LOWER(?) ORDER BY id LIMIT 1`, profileID, platform, platform, name)
+}
+
 // ExternalID is the block of a suppressed person of the profile on platform
 // whose stored external id is id (a Telegram chat id kept apart from the
 // username), or nil.
