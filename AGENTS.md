@@ -2424,7 +2424,7 @@ event.
   `operator`'s two chat maps; a new command goes into one of them or into
   `cmd/monoagentcli/testdata/chat_runs_refused.txt`),
   and `set_workflow_active` only switches off. The desktop app's assistant is
-  different: Settings › "Assistant tool access" has both toggles (tools,
+  different: Settings › "Assistant Tool Access" (checkbox "Enable monoagent tools …") has both toggles (tools,
   and run execution) **on by default**; turning tools off also turns runs
   off.
 - Tool responses never expose secret values: vault tooling returns
