@@ -1139,7 +1139,7 @@ picks no profile: workflows and HIL items live under `/profiles/{profile}/...`
 registered when started with `--allow-mutations` or
 `MONOAGENT_HTTPAPI_ALLOW_MUTATIONS=1` — otherwise those paths 404 rather
 than 403, so a probe can't distinguish "opted out" from "doesn't exist".
-Requests whose `Host` header is not a loopback spelling of the bound port (`127.0.0.1`, `localhost`, `[::1]`) get 421 before routing or any token check; other names are served only when listed in `MONOAGENT_HTTPAPI_ALLOWED_HOSTS` (comma-separated `host:port`).
+Requests whose `Host` header is not a loopback spelling of the bound port (`127.0.0.1`, `localhost`, `[::1]`) get 421 before routing or any token check (this also applies to a loopback-bound dedicated `/v1` listener via `LoopbackHostGuard`, which logs its accepted `Host` values at startup; off-loopback `/v1` binds and the webhook listener do not filter `Host`). Other names are served only when listed in `MONOAGENT_HTTPAPI_ALLOWED_HOSTS` (comma-separated exact `Host` header values, `host[:port]`, case-insensitive): behind an nginx or other TLS reverse proxy on `:443` or `:80`, clients omit the default port so `Host` is bare `example.com` — list `example.com` (or `example.com,example.com:443` if clients may send either), or configure the proxy to send `Host: 127.0.0.1:<port>`.
 Every request needs `Authorization: Bearer <token>` except `GET /health`;
 each profile has its own token, created when the server starts and stored in
 that profile's secrets vault (`--profile <p> secret list`, name

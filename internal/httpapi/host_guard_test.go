@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +100,7 @@ func TestEnvListedHostAndWildcardBind(t *testing.T) {
 
 func TestNonLoopbackWarning(t *testing.T) {
 	w := nonLoopbackWarning("0.0.0.0:9322", nil)
-	for _, want := range []string{"0.0.0.0:9322", "421", allowedHostsEnv + "=host:port"} {
+	for _, want := range []string{"0.0.0.0:9322", "421", allowedHostsEnv + "=host[:port]"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("warning %q lacks %q", w, want)
 		}
@@ -144,7 +146,100 @@ func TestRefusalBodyNamesTheSetting(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), allowedHostsEnv) {
-		t.Errorf("421 body does not say how to allow a host: %s", b)
+	body := string(b)
+	for _, want := range []string{allowedHostsEnv + "=host[:port]", "example.com", "443"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("421 body %q lacks %q", body, want)
+		}
 	}
+}
+
+func TestLoopbackHostGuardAllowsBareReverseProxyHost(t *testing.T) {
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	t.Run("bare host behind TLS proxy on 443", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "api.example.com")
+		h := LoopbackHostGuard("127.0.0.1:9444", okHandler)
+
+		for _, tc := range []struct {
+			host string
+			want int
+		}{
+			{"api.example.com", http.StatusOK},
+			{"API.EXAMPLE.COM", http.StatusOK},
+			{"127.0.0.1:9444", http.StatusOK},
+			{"localhost:9444", http.StatusOK},
+			{"api.example.com:443", http.StatusMisdirectedRequest},
+			{"evil.example", http.StatusMisdirectedRequest},
+		} {
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9444/v1/models", nil)
+			req.Host = tc.host
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("Host %q: status %d, want %d (body: %s)", tc.host, rec.Code, tc.want, rec.Body.String())
+			}
+			if tc.want == http.StatusMisdirectedRequest && !strings.Contains(rec.Body.String(), allowedHostsEnv+"=host[:port]") {
+				t.Errorf("Host %q: 421 body %q lacks %s=host[:port]", tc.host, rec.Body.String(), allowedHostsEnv)
+			}
+		}
+	})
+
+	t.Run("both bare host and host:port listed", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "api.example.com, api.example.com:443")
+		h := LoopbackHostGuard("127.0.0.1:9444", okHandler)
+		for _, host := range []string{"api.example.com", "api.example.com:443"} {
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9444/v1/models", nil)
+			req.Host = host
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("Host %q: status %d, want 200", host, rec.Code)
+			}
+		}
+	})
+
+	t.Run("off-loopback bind does not filter Host", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "")
+		h := LoopbackHostGuard("0.0.0.0:9444", okHandler)
+		req := httptest.NewRequest(http.MethodGet, "http://0.0.0.0:9444/v1/models", nil)
+		req.Host = "any.example.com"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("off-loopback bind: status %d, want 200", rec.Code)
+		}
+	})
+}
+
+func TestLoopbackAllowedHosts(t *testing.T) {
+	t.Run("loopback default sorted", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "")
+		got := LoopbackAllowedHosts("127.0.0.1:9444")
+		want := []string{"127.0.0.1:9444", "[::1]:9444", "localhost:9444"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("LoopbackAllowedHosts = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("loopback with configured extras sorted and deduplicated", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "Z.example.com, a.example.com:8443 , , A.EXAMPLE.COM:8443")
+		got := LoopbackAllowedHosts("127.0.0.1:9444")
+		want := []string{"127.0.0.1:9444", "[::1]:9444", "a.example.com:8443", "localhost:9444", "z.example.com"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("LoopbackAllowedHosts = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("off-loopback returns nil", func(t *testing.T) {
+		t.Setenv(allowedHostsEnv, "example.com")
+		if got := LoopbackAllowedHosts("0.0.0.0:9444"); got != nil {
+			t.Errorf("LoopbackAllowedHosts(0.0.0.0:9444) = %v, want nil", got)
+		}
+		if got := LoopbackAllowedHosts("[::]:9444"); got != nil {
+			t.Errorf("LoopbackAllowedHosts([::]:9444) = %v, want nil", got)
+		}
+	})
 }

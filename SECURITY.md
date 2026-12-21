@@ -436,8 +436,17 @@ supported way to run a coding agent that you do not fully trust:
 
 The API server answers 421 to any request whose `Host` header is not a loopback spelling of
 the port it is bound to (`127.0.0.1`, `localhost`, `[::1]`), before routing and before any token
-check, so a web page cannot reach it under another name. A server bound to a non-loopback address
-serves other names (a LAN IP, a hostname) only when you list them in `MONOAGENT_HTTPAPI_ALLOWED_HOSTS=host:port,...`; without it that server prints a warning at start and answers those requests with 421. This check covers the control API; the webhook listener and the OpenAI-compatible `/v1` listener can be reached by any Host and rely on their own authentication.
+check, so a web page cannot reach it under another name. This check covers the control API and
+any loopback-bound OpenAI-compatible `/v1` listener (`--v1-addr 127.0.0.1:...`, via
+`httpapi.LoopbackHostGuard`, which logs the accepted `Host` values at startup); off-loopback
+`/v1` binds and the webhook listener do not filter `Host` and rely on their own authentication.
+To serve other names (a LAN IP, a hostname, or a reverse-proxied domain), list the exact `Host`
+header values in `MONOAGENT_HTTPAPI_ALLOWED_HOSTS=host[:port],...` (comma-separated,
+case-insensitive); a non-loopback control API without it prints a warning at start and answers
+those requests with 421. Note that behind an nginx or other TLS reverse proxy on `:443` or `:80`,
+clients omit the default port so `Host` is bare `example.com`: list `example.com` (or
+`example.com,example.com:443` if clients may send either), or configure the proxy to send
+`Host: 127.0.0.1:<port>`.
 
 Limits: the operator check (the markers and process-ancestry test that decide whether a command
 is the user's own terminal) is a convenience guard, not a security boundary; an OS sandbox as above is
