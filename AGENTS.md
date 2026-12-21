@@ -2712,7 +2712,11 @@ its traffic") for any process that is not the operator's own terminal, except,
 inside a coder turn, the exact values its coder host recorded from its own
 environment at start (the host's coder-hosts registry entry); every
 new `os/exec` of the runner builds its environment through it or
-`monomind.ScrubDestinations`. A `result` event's `unexpected_models` and
+`monomind.ScrubDestinations`. A coder host started from a non-operator process
+also takes its runner config-location variables (`HOME`, plus Windows profile
+directories) from the OS account (`account.SystemHome`) and drops
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` (`hostProcessEnv`,
+#1899). A `result` event's `unexpected_models` and
 `context_warning` (monomind 2.24.4) appear as `coder.result` warnings in the
 turn journal. For a claude coder turn the context warning is not shown: the
 turn ends by compacting the session (`/compact` on the resumed session, which

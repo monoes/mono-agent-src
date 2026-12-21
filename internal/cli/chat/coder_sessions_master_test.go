@@ -266,7 +266,7 @@ func TestEnvHandlingKeepsSessionTokensOutOfHostsAndTurns(t *testing.T) {
 	if got := turnEnv(env); strings.Join(got, ",") != "A=1,MONOAGENT_SESSION_TOKENX=keep,B=2" {
 		t.Fatalf("turnEnv = %v", got)
 	}
-	got := hostProcessEnv(env)
+	got := hostProcessEnv(env, true)
 	for _, kv := range got {
 		if strings.HasPrefix(kv, coderhost.SessionTokenEnv+"=") {
 			t.Fatalf("the host would carry a session token: %v", got)
@@ -281,7 +281,7 @@ func TestEnvHandlingKeepsSessionTokensOutOfHostsAndTurns(t *testing.T) {
 // inherit it.
 func TestEnvHandlingKeepsMissionTokensOutOfHostsAndTurns(t *testing.T) {
 	env := []string{"A=1", agenttokens.EnvMissionToken + "=tok", "B=2"}
-	for name, got := range map[string][]string{"turn": turnEnv(env), "host": hostProcessEnv(env)} {
+	for name, got := range map[string][]string{"turn": turnEnv(env), "host": hostProcessEnv(env, true)} {
 		if strings.Join(got, ",") != "A=1,B=2" {
 			t.Errorf("%s env = %v", name, got)
 		}

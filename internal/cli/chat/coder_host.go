@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/account"
 	"github.com/monoes/mono-agent/internal/agenttokens"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
@@ -168,18 +170,70 @@ var startHostProcess = func(cfg *Deps) error {
 	return clicore.DetachStart(cmd)
 }
 
+// accountHomeDir returns the OS user's home directory from the system user database (never $HOME).
+// A variable so tests can replace it deterministically.
+var accountHomeDir = account.SystemHome
+
+// isOperatorCaller says whether cfg's caller is the operator's own terminal. A nil cfg or unwired
+// OperatorRefusal fails closed (not the operator).
+func isOperatorCaller(cfg *Deps) bool {
+	if cfg == nil {
+		return false
+	}
+	return clicore.OperatorRefusal(cfg.OperatorRefusal) == ""
+}
+
 // hostCommand is the command that runs the detached host. A host started from a session's shell
-// must not carry that session's identity.
+// must not carry that session's identity, and a host started from a non-operator process takes its
+// runner config-location variables from the OS account rather than from its starter (#1899).
 func hostCommand(exe string, cfg *Deps) *exec.Cmd {
 	cmd := exec.Command(exe, "--db-path", cfg.DBPath(), "--profile", cfg.ProfileID(), "coder", "host", "run")
-	cmd.Env = hostProcessEnv(os.Environ())
+	cmd.Env = hostProcessEnv(os.Environ(), isOperatorCaller(cfg))
 	return cmd
 }
 
 // hostProcessEnv is the environment the detached host starts with: a host started from a session's
-// shell must not carry that session's identity.
-func hostProcessEnv(env []string) []string {
-	return withoutEnv(env, coderhost.SessionTokenEnv, agenttokens.EnvMissionToken)
+// shell must not carry that session's identity. When operator is false (the caller is not the
+// operator's own terminal), runner config-location variables are taken from the OS account instead
+// of the starter's environment (#1899).
+func hostProcessEnv(env []string, operator bool) []string {
+	out := withoutEnv(env, coderhost.SessionTokenEnv, agenttokens.EnvMissionToken)
+	if operator {
+		return out
+	}
+	return hostAccountConfigEnv(out, runtime.GOOS, accountHomeDir)
+}
+
+// hostAccountConfigEnv replaces runner config-location variables in env with the OS account's own
+// defaults for goos: it strips HOME and the runner config-dir overrides (plus Windows profile
+// directory variables on Windows) and, when homeFn returns the OS account's home directory, sets
+// the account home variables from it. When homeFn fails or returns "", the stripped variables stay
+// absent so the starter's values never reach the host.
+func hostAccountConfigEnv(env []string, goos string, homeFn func() (string, error)) []string {
+	drop := []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"}
+	if goos == "windows" {
+		drop = append(drop, "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA")
+	}
+	out := withoutEnvOS(env, goos, drop...)
+	if homeFn == nil {
+		return out
+	}
+	home, err := homeFn()
+	if err != nil || home == "" {
+		return out
+	}
+	if goos != "windows" {
+		return append(out, "HOME="+home)
+	}
+	out = append(out, "HOME="+home, "USERPROFILE="+home)
+	if len(home) >= 2 && home[1] == ':' {
+		out = append(out, "HOMEDRIVE="+home[:2], "HOMEPATH="+home[2:])
+	}
+	base := strings.TrimRight(home, `\/`)
+	return append(out,
+		"APPDATA="+base+`\AppData\Roaming`,
+		"LOCALAPPDATA="+base+`\AppData\Local`,
+	)
 }
 
 // EnsureHost is ensureHost for the open-ended mode, which needs the host before its run exists (the host makes the run's process
