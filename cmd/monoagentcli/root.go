@@ -129,6 +129,8 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 		newConnectCmd(cfg),
 		newRefCmd(),
 		newProfileCmd(cfg),
+		newInstructionsCmd(cfg),
+		newContextCmd(cfg),
 		newSecretCmd(cfg),
 		newApplicationCmd(cfg),
 		newDocumentsCmd(cfg),

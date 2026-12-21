@@ -6,7 +6,7 @@ import (
 	"github.com/monoes/mono-agent/internal/testdb"
 )
 
-func TestApplyKindDefaultsToAsk(t *testing.T) {
+func TestApplyKindChatsToAsk(t *testing.T) {
 	p := DefaultPermissions()
 	if got := p.Level(KindApply); got != LevelAsk {
 		t.Fatalf("apply default level = %q, want ask", got)

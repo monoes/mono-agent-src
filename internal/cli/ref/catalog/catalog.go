@@ -23,7 +23,7 @@ var NodeDocs = buildNodeDocs()
 // CommandDocs is the `ref commands` catalogue, in order.
 var CommandDocs = joinCommandDocs(
 	cliDocs, dbCommandDocs, accountCommandDocs, integrationCommandDocs,
-	libraryCommandDocs, taskCommandDocs, taskOSCommandDocs, taskSessionCommandDocs, coderCommandDocs, agentCommandDocs,
+	libraryCommandDocs, taskCommandDocs, taskOSCommandDocs, taskSessionCommandDocs, coderCommandDocs, agentCommandDocs, contextCommandDocs,
 )
 
 func buildNodeDocs() []nodeDoc {

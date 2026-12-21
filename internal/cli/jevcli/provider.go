@@ -182,7 +182,7 @@ func newJevProviderAddCmd(d Deps) *cobra.Command {
 			p.Name = args[0]
 			// The kind's default host is filled in first, so the consent below
 			// names the host the record is saved with.
-			p = jevconf.WithKindDefaults(p)
+			p = jevconf.WithKindChats(p)
 			if p.Kind == "" || p.BaseURL == "" {
 				return clicore.InvalidInput("--kind and --base-url are required (--base-url may be left out for openai-decisions and "+
 					"gemini-decisions; kinds in this build: %s)", strings.Join(jevconf.Kinds(), ", "))

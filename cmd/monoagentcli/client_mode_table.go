@@ -73,6 +73,8 @@ var clientModeClasses = map[string]string{
 
 	// No agent API route yet.
 	"aitask list":      cmRefused,
+	"instructions":     cmRefused,
+	"context":          cmRefused,
 	"action":           cmRefused,
 	"agent":            cmRefused,
 	"application":      cmRefused,

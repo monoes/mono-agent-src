@@ -92,7 +92,7 @@ func PutProviderKey(ctx context.Context, db *sql.DB, p Provider, key, notes stri
 	if !MayNameHost(ctx) {
 		return false, ErrOperatorOnly
 	}
-	p = WithKindDefaults(p)
+	p = WithKindChats(p)
 	if p.SecretName == "" {
 		return false, fmt.Errorf("jev: provider %q names no vault entry for its key", p.Name)
 	}

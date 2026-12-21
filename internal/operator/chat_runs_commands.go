@@ -12,6 +12,7 @@ import "slices"
 // chatNoRunsReads read, or stop something.
 var chatNoRunsReads = map[string]string{
 	"version": "", "task digest": "",
+	"instructions get": "", "context show": "",
 	"ref": "", "ref account": "", "ref api": "", "ref browser": "", "ref commands": "", "ref connections": "",
 	"ref crawling": "", "ref examples": "", "ref expressions": "", "ref node": "", "ref nodes": "", "ref org": "",
 	"ref publication": "", "ref tasks": "", "ref templates": "",
