@@ -53,9 +53,12 @@ func validateChat(req *ChatRequest) *apiError {
 			return errUnsupported(fmt.Sprintf("%s.content[%d].type", param, m.Content.UnsupportedIndex),
 				"content parts of type "+strconv.Quote(clipRunes(m.Content.Unsupported, 32))+" are not supported: text only")
 		}
+		if m.Role != "user" && len(m.Content.Images) > 0 {
+			return errUnsupported(fmt.Sprintf("%s.content[%d].type", param, m.Content.Images[0].Index), "image parts are accepted in user messages only")
+		}
 		if m.Role == "user" {
 			hasUser = true
-			if strings.TrimSpace(m.Content.Text) == "" {
+			if strings.TrimSpace(m.Content.Text) == "" && len(m.Content.Images) == 0 {
 				return errInvalid("invalid_value", param+".content", "a user message must not be empty")
 			}
 		}
