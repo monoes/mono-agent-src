@@ -91,6 +91,27 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 			}
 		}
 
+		var images []inputImage
+		if parts, _ := requestImages(&req); len(parts) > 0 {
+			switch {
+			case isAuto || req.toolsActive():
+				fail(errUnsupported("messages", "images are not supported with the auto model or with tools: choose a model that reads images and send no tools"))
+				return
+			case !g.cfg.CanReadImages(m):
+				fail(errNoImageInput(&req)) // the text-only answer of a model without image input
+				return
+			}
+			var e *apiError
+			if images, e = g.cfg.decodeInputImages(&req); e != nil {
+				fail(e)
+				return
+			}
+			if !g.caps(r.Context()).Has(monomind.CapAgentExecAttachments) {
+				fail(errUnsupported("messages", errNoAttachments.Error()))
+				return
+			}
+		}
+
 		lease, release, ok := g.limiter.acquire(r.Context(), slotWait())
 		if !ok {
 			fail(errBusy())
@@ -124,7 +145,7 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 		t := turn{
 			Runtime: m.Runtime, Model: m.Model, Effort: effort, System: tr.System, Prompt: tr.Prompt,
 			Policy: eff, ProfileID: pr.ProfileID, Slot: slot, RequireSandbox: m.Class == Sandboxed,
-			Lease: lease, RequestID: pr.RequestID,
+			Lease: lease, RequestID: pr.RequestID, Images: images,
 		}
 
 		w.Header().Set("X-Monoagent-Model", m.ID)
@@ -139,6 +160,10 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 		}
 		if req.hasToolHistory() { // earlier tool rounds, and nothing the model may call: they are text
 			t.Prompt = replayPrompt(&req, false)
+		}
+
+		if len(images) > 0 {
+			t.Prompt += imagesPromptNote(len(images))
 		}
 
 		if req.Stream {
