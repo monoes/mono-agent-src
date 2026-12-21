@@ -106,6 +106,10 @@ var OpenModeAvailability = func() (ok bool, reason string) {
 	return openModeCheck()
 }
 
+// OpenRunActiveReason starts the reason the open mode's check gives while the profile has an open-ended run. It is about the
+// profile, so a chat whose own mode is already open (the chat that run stands behind) must not read it as "another run".
+const OpenRunActiveReason = "an open-ended run is already active in this profile"
+
 // ErrChatModeLocked is what a change of the mode answers once the conversation has a message.
 var ErrChatModeLocked = errors.New("the chat mode is chosen before the first message and cannot change afterwards")
 
