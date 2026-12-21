@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -23,16 +25,26 @@ func agentCtxGlobalDir() (string, error) {
 
 // agentCtxProfileDir resolves cfg.ProfileID (id or name) to <profile folder>/.monoagent.
 func agentCtxProfileDir(cfg *globalConfig) (string, error) {
+	dir, _, err := agentCtxProfile(cfg, false)
+	return dir, err
+}
+
+// agentCtxProfile is agentCtxProfileDir, and with snapshot also the profile's
+// state snapshot (counts and names only).
+func agentCtxProfile(cfg *globalConfig, snapshot bool) (dir, state string, err error) {
 	db, err := initDB(cfg)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer db.Close()
 	id, err := resolveProfileID(db.DB, cfg.ProfileID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return filepath.Join(profiledir.Root(db.DB, id), ".monoagent"), nil
+	if snapshot {
+		state = agentctx.Snapshot(db.DB, id)
+	}
+	return filepath.Join(profiledir.Root(db.DB, id), ".monoagent"), state, nil
 }
 
 // newInstructionsCmd is `instructions get|set`: the user-written layers of the
@@ -100,7 +112,61 @@ func newInstructionsCmd(cfg *globalConfig) *cobra.Command {
 	set.Flags().StringVar(&text, "text", "", "the instructions text")
 	set.Flags().StringVar(&file, "file", "", "read the instructions from this file")
 	cmd.AddCommand(set)
+	cmd.AddCommand(&cobra.Command{
+		Use: "edit", Short: "Edit the instructions in $VISUAL or $EDITOR", Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := cfg.requireOperator("change the instructions every chat starts with"); err != nil {
+				return err
+			}
+			editor := os.Getenv("VISUAL")
+			if editor == "" {
+				editor = os.Getenv("EDITOR")
+			}
+			if strings.TrimSpace(editor) == "" {
+				return errInvalidInput("set $VISUAL or $EDITOR, or use `instructions set`")
+			}
+			d, err := dir()
+			if err != nil {
+				return err
+			}
+			body, err := editInstructions(editor, agentctx.Read(d), c.OutOrStdout(), c.ErrOrStderr())
+			if err != nil {
+				return errInvalidInput("%v", err)
+			}
+			if err := agentctx.Write(d, body); err != nil {
+				return errInvalidInput("%v", err)
+			}
+			_, err = fmt.Fprintf(c.OutOrStdout(), "saved %d bytes (%s)\n", len(body), scopeName(cfg))
+			return err
+		},
+	})
 	return cmd
+}
+
+// editInstructions runs editor (a command line, split on spaces) on a private
+// temporary copy of text and returns what it left there. The editor is the
+// operator's own choice from their environment; the command is operator-only.
+func editInstructions(editor, text string, stdout, stderr io.Writer) (string, error) {
+	tmp, err := os.MkdirTemp("", "monoagent-instructions-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	path := filepath.Join(tmp, agentctx.InstructionsFile)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return "", err
+	}
+	parts := strings.Fields(editor)
+	cmd := exec.Command(parts[0], append(parts[1:], path)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("the editor failed: %v (nothing was saved)", err)
+	}
+	b, err := io.ReadAll(io.LimitReader(mustOpen(path), agentctx.MaxLayerBytes+1))
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func scopeName(cfg *globalConfig) string {
@@ -131,7 +197,7 @@ func newContextCmd(cfg *globalConfig) *cobra.Command {
 	show := &cobra.Command{
 		Use: "show", Short: "Print the resolved context bundle with each layer's size", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			pd, err := agentCtxProfileDir(cfg)
+			pd, state, err := agentCtxProfile(cfg, true)
 			if err != nil {
 				return err
 			}
@@ -139,7 +205,7 @@ func newContextCmd(cfg *globalConfig) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, err := agentctx.Resolve(agentctx.Options{Kind: kind, GlobalDir: gd, ProfileDir: pd, RepoDir: repo})
+			b, err := agentctx.Resolve(agentctx.Options{Kind: kind, GlobalDir: gd, ProfileDir: pd, RepoDir: repo, State: state})
 			if err != nil {
 				return errInvalidInput("%v", err)
 			}
