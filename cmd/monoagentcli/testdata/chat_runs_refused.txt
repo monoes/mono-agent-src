@@ -296,6 +296,8 @@ hil sends
 hil show
 httpapi
 init
+instructions edit
+instructions set
 integration import-openapi
 integration list
 integration show
