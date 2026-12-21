@@ -1055,11 +1055,7 @@ outer:
 	return out
 }
 
-// hasEnvName says whether the KEY=value entry kv is the variable n (names are case-insensitive on Windows).
-func hasEnvName(kv, n string) bool {
-	return hasEnvNameOS(kv, n, runtime.GOOS)
-}
-
+// hasEnvNameOS says whether the KEY=value entry kv is the variable n (names are case-insensitive on Windows).
 func hasEnvNameOS(kv, n, goos string) bool {
 	if len(kv) <= len(n) || kv[len(n)] != '=' {
 		return false
