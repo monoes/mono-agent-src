@@ -689,6 +689,7 @@ Every command, tool and request that acts on a profile now names that profile. T
   - On Linux, a monomind child that `monoagentcli` stops itself (`org events`, `org run`, `org serve`, agent turns) now gets SIGTERM when `monoagentcli` dies for any reason.
   - `monoagentcli` cancels on SIGHUP. `org events` stops when its reader goes away (a write fails with EPIPE) instead of dying of SIGPIPE.
   - The panel's stop and start of a tail no longer race: each tail has an id, and a stop that arrives before its tail is registered ends that tail as soon as it starts.
+- **Fixed: the assistant now names the real place of the tool-access setting.** When a chat has no tools, the assistant told people to enable "Assistant tool access", which is not how the app labels it. It now gives the path (Settings → section "Assistant Tool Access" → checkbox "Enable monoagent tools …") and says that the setting does not apply to coder conversations or open-ended runs, and that the assistant cannot change it. A test keeps the text equal to the app's label. No default changes.
 
 ## [0.107.0] - 2026-10-06
 
