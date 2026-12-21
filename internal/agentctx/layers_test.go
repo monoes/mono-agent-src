@@ -29,7 +29,7 @@ func TestLayerOrderAndScoping(t *testing.T) {
 		t.Fatalf("layers %v, want %v", names, want)
 	}
 	// Another profile's folder is not read; non-coder kinds ignore the repo.
-	b2, _ := Resolve(Options{Kind: KindDefault, GlobalDir: g, ProfileDir: t.TempDir(), RepoDir: r})
+	b2, _ := Resolve(Options{Kind: KindChat, GlobalDir: g, ProfileDir: t.TempDir(), RepoDir: r})
 	if strings.Contains(b2.Prompt(), "PROFILE") || strings.Contains(b2.Prompt(), "REPO") {
 		t.Fatalf("leaked a layer:\n%s", b2.Prompt())
 	}
@@ -79,7 +79,7 @@ func TestLinkedFileIsNotRead(t *testing.T) {
 }
 
 func TestEveryDomainHasARow(t *testing.T) {
-	m := AppMap(KindDefault)
+	m := AppMap(KindChat)
 	for _, name := range []string{"People", "Communication", "Applications", "Publications", "Tasks", "Documents", "Media vault", "Vault (secrets)", "Profile info", "Workflows / Orgs"} {
 		if !strings.Contains(m, "- "+name+":") {
 			t.Errorf("App map lacks %s", name)

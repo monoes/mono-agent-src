@@ -154,7 +154,7 @@ func newContextCmd(cfg *globalConfig) *cobra.Command {
 			return err
 		},
 	}
-	show.Flags().StringVar(&kind, "kind", agentctx.KindDefault, "chat kind: default, coder or org")
+	show.Flags().StringVar(&kind, "kind", agentctx.KindChat, "chat kind: chat, coder or org")
 	show.Flags().StringVar(&repo, "repo", "", "coder chats: the folder whose AGENTS.md / CLAUDE.md is read")
 	cmd.AddCommand(show)
 	return cmd

@@ -17,9 +17,9 @@ import (
 
 // Chat kinds.
 const (
-	KindDefault = "default"
-	KindCoder   = "coder"
-	KindOrg     = "org"
+	KindChat  = "chat"
+	KindCoder = "coder"
+	KindOrg   = "org"
 )
 
 // Size caps, in bytes. A layer past its cap is cut at a rune boundary and
@@ -76,16 +76,16 @@ type Options struct {
 }
 
 // ValidKind reports whether k is a chat kind.
-func ValidKind(k string) bool { return k == KindDefault || k == KindCoder || k == KindOrg }
+func ValidKind(k string) bool { return k == KindChat || k == KindCoder || k == KindOrg }
 
 // Resolve builds the bundle. A missing file is not an error; an unreadable
 // or non-regular one is skipped and named in the layer's source.
 func Resolve(o Options) (Bundle, error) {
 	if o.Kind == "" {
-		o.Kind = KindDefault
+		o.Kind = KindChat
 	}
 	if !ValidKind(o.Kind) {
-		return Bundle{}, fmt.Errorf("unknown chat kind %q (want default, coder or org)", o.Kind)
+		return Bundle{}, fmt.Errorf("unknown chat kind %q (want chat, coder or org)", o.Kind)
 	}
 	b := Bundle{Kind: o.Kind}
 	add := func(name, source, text string) {

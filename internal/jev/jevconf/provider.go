@@ -115,7 +115,7 @@ func SaveProvider(ctx context.Context, db *sql.DB, p Provider) error {
 	if !MayNameHost(ctx) {
 		return ErrOperatorOnly
 	}
-	p = WithKindDefaults(p)
+	p = WithKindChats(p)
 	if err := checkProvider(p); err != nil {
 		return err
 	}

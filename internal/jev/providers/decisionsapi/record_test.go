@@ -18,11 +18,11 @@ func TestTheKindsFillTheVendorsHost(t *testing.T) {
 		KindOpenAI: "https://api.openai.com",
 		KindGemini: "https://generativelanguage.googleapis.com",
 	} {
-		if got := jevconf.WithKindDefaults(jevconf.Provider{Kind: " " + kind + " "}).BaseURL; got != host {
+		if got := jevconf.WithKindChats(jevconf.Provider{Kind: " " + kind + " "}).BaseURL; got != host {
 			t.Errorf("%s: base_url %q, want %q", kind, got, host)
 		}
 		named := jevconf.Provider{Kind: kind, BaseURL: "https://proxy.example/"}
-		if got := jevconf.WithKindDefaults(named).BaseURL; got != "https://proxy.example" {
+		if got := jevconf.WithKindChats(named).BaseURL; got != "https://proxy.example" {
 			t.Errorf("%s: a named base_url became %q", kind, got)
 		}
 	}

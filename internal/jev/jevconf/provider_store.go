@@ -21,7 +21,7 @@ type Builder func(p Provider, key string) (jev.Backend, error)
 // record must be.
 type KindSpec struct {
 	// DefaultBaseURL completes a record added with no base_url
-	// (WithKindDefaults); "" = the kind has no default.
+	// (WithKindChats); "" = the kind has no default.
 	DefaultBaseURL string
 	// NeedsKey refuses a record with no key, on this computer too.
 	NeedsKey bool
@@ -87,11 +87,11 @@ func specFor(kind string) KindSpec {
 	return kinds[kind].spec
 }
 
-// WithKindDefaults is p as SaveProvider and PutProviderKey read it: trimmed,
+// WithKindChats is p as SaveProvider and PutProviderKey read it: trimmed,
 // and with its kind's default base_url when it names none. A caller that
 // shows or compares a record before saving it uses this, so what it shows is
 // what is saved. A stored record is never completed on use.
-func WithKindDefaults(p Provider) Provider {
+func WithKindChats(p Provider) Provider {
 	p = normaliseProvider(p)
 	if p.BaseURL == "" {
 		p.BaseURL = specFor(p.Kind).DefaultBaseURL
