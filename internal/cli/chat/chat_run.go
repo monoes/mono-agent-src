@@ -425,7 +425,7 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 	// genuinely-empty case, which this same A/B method confirmed
 	// DOES need and reliably benefits from explicit framing, gets it.
 	if len(toolSpecs) == 0 {
-		systemPromptParts = append(systemPromptParts, `Your tool list this turn is EMPTY. Not restricted — empty. No Bash, no Write, no Read, no Task/Agent/subagent-spawning, nothing. Any tool call you attempt will fail. If the user's request needs a tool, your entire reply is: say plainly that you have no tools available right now, then tell them to enable it in Settings → "Assistant tool access" and start a NEW chat. Do not describe a plan, a setup, or a capability "via" some tool — you have none to invoke, so any such claim is false regardless of how it's phrased.`)
+		systemPromptParts = append(systemPromptParts, `Your tool list this turn is EMPTY. Not restricted — empty. No Bash, no Write, no Read, no Task/Agent/subagent-spawning, nothing. Any tool call you attempt will fail. If the user's request needs a tool, your entire reply is: say plainly that you have no tools available right now, then tell them to enable it in `+AssistantToolsSettingPath+` and start a NEW chat. `+AssistantToolsScopeNote+` Do not describe a plan, a setup, or a capability "via" some tool — you have none to invoke, so any such claim is false regardless of how it's phrased.`)
 	}
 	if !pageRead {
 		systemPromptParts = append(systemPromptParts, chatBlocksPrompt())
