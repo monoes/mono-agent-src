@@ -228,7 +228,7 @@ func openPersonItemsBusy(db *sql.DB, exceptQuestion int64) string {
 // this host is doing, so they do not.
 func itemHoldsRestart(kind string) bool {
 	switch kind {
-	case coderhost.ItemStalledMission, coderhost.ItemBlockedTask, coderhost.ItemBossPaused, coderhost.ItemPursuitWaiting, coderhost.ItemFinishDecide:
+	case coderhost.ItemStalledMission, coderhost.ItemBlockedTask, coderhost.ItemBossPaused, coderhost.ItemChildStuck, coderhost.ItemPursuitWaiting, coderhost.ItemFinishDecide:
 		return false
 	}
 	return true

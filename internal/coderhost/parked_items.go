@@ -41,6 +41,7 @@ var itemKinds = map[string]itemKind{
 	ItemBlockedTask:      {open: (*Store).openBlockedTaskItems},
 	ItemStalledMission:   {open: (*Store).openStalledItems},
 	ItemBossPaused:       {open: (*Store).openBossPausedItems},
+	ItemChildStuck:       {open: (*Store).openChildStuckItems},
 	ItemPursuitWaiting:   {open: (*Store).openPursuitWaitItems},
 	ItemFinishDecide:     {open: (*Store).openFinishDecideItems},
 }
