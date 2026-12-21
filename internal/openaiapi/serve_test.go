@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -152,4 +154,37 @@ func TestServeWaitsForTheTurnsItCancelledOnShutdown(t *testing.T) {
 	if !ended.Load() {
 		t.Fatal("Serve returned while a turn it had cancelled was still running")
 	}
+}
+
+func TestServeLogsAllowedHostsOnLoopback(t *testing.T) {
+	t.Setenv("MONOAGENT_HTTPAPI_ALLOWED_HOSTS", "api.example.com")
+	h := newHarness(t, okTurn("x"))
+	var (
+		mu   sync.Mutex
+		logs []string
+	)
+	h.g.deps.Logf = func(format string, args ...any) {
+		mu.Lock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+		mu.Unlock()
+	}
+
+	addr, stop := startServe(t, h, anyPolicy, nil)
+	if code, body := get(t, http.DefaultClient, "http://"+addr+"/health", ""); code != 200 {
+		t.Fatalf("/health: %d %s", code, body)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("Serve returned %v", err)
+	}
+
+	_, port, _ := net.SplitHostPort(addr)
+	want := fmt.Sprintf("/v1 listener on %s accepting Host headers: 127.0.0.1:%s, [::1]:%s, api.example.com, localhost:%s", addr, port, port, port)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, line := range logs {
+		if line == want {
+			return
+		}
+	}
+	t.Fatalf("startup logs %q do not include %q", logs, want)
 }

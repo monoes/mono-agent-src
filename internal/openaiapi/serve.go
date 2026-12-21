@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/httpapi"
@@ -45,6 +46,9 @@ func (g *Gateway) Serve(ctx context.Context, ln net.Listener, p Policy, tlsCfg *
 	bound := ln.Addr().String()
 	if tlsCfg != nil {
 		ln = tls.NewListener(ln, tlsCfg)
+	}
+	if hosts := httpapi.LoopbackAllowedHosts(bound); len(hosts) > 0 {
+		g.deps.Logf("/v1 listener on %s accepting Host headers: %s", bound, strings.Join(hosts, ", "))
 	}
 	srv := &http.Server{
 		// On a loopback bind the Host guard of the HTTP API applies here too.
