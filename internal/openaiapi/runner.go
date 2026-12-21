@@ -25,6 +25,12 @@ var turnGrace = 30 * time.Second
 // a test can shorten it.
 var exitGrace = 15 * time.Second
 
+// inputImagesDir is the folder of the working folder that holds a turn's inline images.
+const inputImagesDir = "input-images"
+
+// errNoAttachments is the answer to a turn with images when monomind cannot attach files.
+var errNoAttachments = errors.New("this machine's monomind cannot show images to a model (it lacks the agent-exec-attachments capability)")
+
 // errShuttingDown is runTurn's answer once the gateway is shutting down.
 var errShuttingDown = errors.New("the server is shutting down")
 
@@ -63,6 +69,9 @@ type turn struct {
 	// before its process is gone: the lease keeps the slot until then. A turn with
 	// Collect is never answered early, since its folder is read after it.
 	Lease *slotLease
+	// Images are the request's inline images: written into a folder of the working
+	// folder for the turn, passed with --attach, and removed with the turn's files.
+	Images []inputImage
 	// RequestID names the request in the log line of what goes wrong after it
 	// was answered.
 	RequestID string
@@ -257,6 +266,25 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 		}
 	}
 
+	var attach []string
+	if len(t.Images) > 0 {
+		if !g.caps(ctx).Has(monomind.CapAgentExecAttachments) {
+			return nil, errNoAttachments
+		}
+		inDir := filepath.Join(dir, inputImagesDir)
+		defer os.RemoveAll(inDir) // also on failure; emptyDir sweeps the rest
+		if err := os.Mkdir(inDir, 0o700); err != nil {
+			return nil, fmt.Errorf("creating the turn's image folder: %w", err)
+		}
+		for i, img := range t.Images {
+			name := filepath.Join(inDir, fmt.Sprintf("image-%d.%s", i+1, img.ext)) // a name we chose, never one from the request
+			if err := os.WriteFile(name, img.data, 0o600); err != nil {
+				return nil, fmt.Errorf("writing the turn's image: %w", err)
+			}
+			attach = append(attach, name)
+		}
+	}
+
 	// A turn that may be answered early must outlive ctx, which ends with the
 	// request: ctx ends it only until it is answered, through stopWatching.
 	parent := ctx
@@ -307,6 +335,7 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 		Access:           t.Access,
 		MaxTurns:         t.MaxTurns,
 		Prewarm:          g.deps.Prewarm,
+		Attach:           attach,
 	}
 	if t.Model != "" && t.Model != agentroster.DefaultModel {
 		opts.Model = t.Model

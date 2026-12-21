@@ -67,6 +67,18 @@ type Content struct {
 	// when it has no type), "" when every part is text.
 	Unsupported      string
 	UnsupportedIndex int
+	// Images are the image parts, in order. Whether the model may see them is
+	// decided once the model is known (see inputimages.go).
+	Images []ImagePart
+}
+
+// ImagePart is an image content part: an image_url part (a string or an object
+// with a url) or an image part carrying base64 data and its media type.
+type ImagePart struct {
+	Index     int    // position in the content array
+	URL       string // the image_url's url; must be a data: URL
+	Data      string // base64 of an image part
+	MediaType string // media type of an image part
 }
 
 // UnmarshalJSON accepts null, a string or an array of parts.
@@ -85,8 +97,11 @@ func (c *Content) UnmarshalJSON(b []byte) error {
 		return nil
 	case b[0] == '[':
 		var parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type      string          `json:"type"`
+			Text      string          `json:"text"`
+			ImageURL  json.RawMessage `json:"image_url"`
+			Data      string          `json:"data"`
+			MediaType string          `json:"media_type"`
 		}
 		if err := json.Unmarshal(b, &parts); err != nil {
 			return err
@@ -94,6 +109,23 @@ func (c *Content) UnmarshalJSON(b []byte) error {
 		out := Content{UnsupportedIndex: -1}
 		var texts []string
 		for i, p := range parts {
+			if p.Type == "image_url" || p.Type == "image" {
+				ip := ImagePart{Index: i, Data: p.Data, MediaType: p.MediaType}
+				if p.Type == "image_url" {
+					raw := bytes.TrimSpace(p.ImageURL)
+					if len(raw) > 0 && raw[0] == '"' {
+						_ = json.Unmarshal(raw, &ip.URL)
+					} else if len(raw) > 0 && raw[0] == '{' {
+						var o struct {
+							URL string `json:"url"`
+						}
+						_ = json.Unmarshal(raw, &o)
+						ip.URL = o.URL
+					}
+				}
+				out.Images = append(out.Images, ip)
+				continue
+			}
 			if p.Type != "text" {
 				if out.Unsupported == "" {
 					out.Unsupported, out.UnsupportedIndex = p.Type, i
