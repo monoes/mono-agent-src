@@ -1037,11 +1037,16 @@ func turnEnv(env []string) []string {
 
 // withoutEnv returns env without the named variables.
 func withoutEnv(env []string, names ...string) []string {
+	return withoutEnvOS(env, runtime.GOOS, names...)
+}
+
+// withoutEnvOS returns env without the named variables, matching names case-insensitively on Windows.
+func withoutEnvOS(env []string, goos string, names ...string) []string {
 	out := make([]string, 0, len(env))
 outer:
 	for _, kv := range env {
 		for _, n := range names {
-			if hasEnvName(kv, n) {
+			if hasEnvNameOS(kv, n, goos) {
 				continue outer
 			}
 		}
@@ -1050,12 +1055,12 @@ outer:
 	return out
 }
 
-// hasEnvName says whether the KEY=value entry kv is the variable n (names are case-insensitive on Windows).
-func hasEnvName(kv, n string) bool {
+// hasEnvNameOS says whether the KEY=value entry kv is the variable n (names are case-insensitive on Windows).
+func hasEnvNameOS(kv, n, goos string) bool {
 	if len(kv) <= len(n) || kv[len(n)] != '=' {
 		return false
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return strings.EqualFold(kv[:len(n)], n)
 	}
 	return kv[:len(n)] == n

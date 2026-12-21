@@ -3920,10 +3920,18 @@ judges by the agent-context variables in its own environment and keeps none
 for an agent. A test pins every `os/exec` use in the packages that start the
 runner.
 
+- A coder host started from a process that is not the operator's own terminal
+  does not inherit the starter's runner config-location variables (`hostProcessEnv`,
+  issue #1899): it drops `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME`
+  and replaces `HOME` (plus `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`
+  and `LOCALAPPDATA` on Windows) from the OS user database (`account.SystemHome`,
+  never `$HOME`). If the OS account lookup fails, those variables are left unset.
+  An operator-started host keeps the operator's own values.
+
 Limits, stated plainly: the registry is the same courtesy layer as the rest
 of the turn registry, so a process of the same OS user that rewrites its own
 host's entry file (or the database it names) is not stopped by it. A host on
 a platform where the registry does not run (process ancestry cannot be read)
-records nothing, so its turns keep none of these variables. Other routes that
-decide where a runner connects, such as a Claude Code `settings.json` `env`
-block, `HOME` or `CLAUDE_CONFIG_DIR`, are not covered here (issue #1899).
+records nothing, so its turns keep none of these variables. Runner settings
+files inside the OS account's own home directory (such as a Claude Code
+`settings.json` `env` block) are still read as the account's own configuration.
