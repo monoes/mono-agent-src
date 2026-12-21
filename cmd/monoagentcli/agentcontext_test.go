@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -59,5 +61,20 @@ func TestContextShowResolvesProfileLayers(t *testing.T) {
 	if get != "WORK-RULE" {
 		t.Errorf("instructions get --profile = %q", get)
 	}
-	_ = os.Remove
+}
+
+func TestEditInstructionsRunsTheEditorOnACopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh editor")
+	}
+	ed := filepath.Join(t.TempDir(), "ed.sh")
+	os.WriteFile(ed, []byte("#!/bin/sh\necho EDITED >> \"$1\"\n"), 0o700)
+	var out bytes.Buffer
+	got, err := editInstructions(ed, "old\n", &out, &out)
+	if err != nil || got != "old\nEDITED\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := editInstructions("/no/such/editor", "x", &out, &out); err == nil {
+		t.Fatal("a failing editor must not save")
+	}
 }

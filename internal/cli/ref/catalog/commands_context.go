@@ -4,7 +4,7 @@ var contextCommandDocs = []cmdDoc{
 	{
 		Name:     "instructions",
 		Short:    "Read or set the instructions every chat starts with: global, or one profile's with --profile",
-		Usage:    "monoagentcli instructions get|set [--profile P] [--text T | --file F]",
+		Usage:    "monoagentcli instructions get|set|edit [--profile P] [--text T | --file F]",
 		Flags:    "  --text string  the instructions text (empty clears it)\n  --file string  read the text from a file (set reads standard input otherwise)",
 		Examples: []string{"monoagentcli instructions get", "monoagentcli --profile work instructions set --text \"Answer in Spanish.\""},
 	},
