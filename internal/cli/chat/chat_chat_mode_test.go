@@ -245,3 +245,44 @@ func TestHistoryCreateMissionOverridesAnExplicitSoloOrg(t *testing.T) {
 		t.Fatalf("a Mission chat created with --org solo is org %q", got)
 	}
 }
+
+// The chat a run was started from keeps its mode (open) until its first message. While that run is going the cheap check
+// answers "an open-ended run is already active": true of the profile, but for THIS chat it is the run, not another one, so its
+// own mode must not read as unavailable because of it.
+func TestOpenChatOfTheRunThatIsGoingIsNotBlockedByThatRun(t *testing.T) {
+	f := newToggleFixture(t)
+	old := coderhost.OpenModeAvailability
+	coderhost.OpenModeAvailability = func() (bool, string) { return true, "" }
+	t.Cleanup(func() { coderhost.OpenModeAvailability = old })
+	if _, _, code := f.run(t, f.cfg, "settings", "set", f.conv.ID, "--chat-mode", "open"); code != 0 {
+		t.Fatal("choosing open")
+	}
+	const active = "an open-ended run is already active in this profile (running for 3m): only one runs at a time. End it with `doomsday stop`"
+	coderhost.OpenModeAvailability = func() (bool, string) { return false, active }
+	v, _, _ := f.run(t, f.cfg, "settings", "get", f.conv.ID)
+	var open chatModeOption
+	for _, o := range v.ChatMode.Options {
+		if o.Mode == coderhost.ChatModeOpen {
+			open = o
+		}
+	}
+	if v.ChatMode.Mode != "open" || v.ChatMode.Locked {
+		t.Fatalf("fixture: %+v", v.ChatMode)
+	}
+	if !open.Available || strings.Contains(open.Reason, "another") || strings.Contains(open.Reason, "already active") {
+		t.Fatalf("the run's own chat reads its open mode as blocked by the run: %+v", open)
+	}
+	// A chat that is NOT open still sees the guard: only one run at a time.
+	if _, _, code := f.run(t, f.cfg, "settings", "set", f.conv.ID, "--chat-mode", "off"); code != 0 {
+		t.Fatal("back to off")
+	}
+	v, _, _ = f.run(t, f.cfg, "settings", "get", f.conv.ID)
+	for _, o := range v.ChatMode.Options {
+		if o.Mode == coderhost.ChatModeOpen && (o.Available || !strings.Contains(o.Reason, "already active")) {
+			t.Fatalf("a chat that is not the run's keeps the single-run guard: %+v", o)
+		}
+	}
+	if _, _, code := f.run(t, f.cfg, "settings", "set", f.conv.ID, "--chat-mode", "open"); code == 0 {
+		t.Fatal("a second chat was allowed to choose open while a run is going")
+	}
+}

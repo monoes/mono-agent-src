@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
@@ -226,5 +227,14 @@ func chatModeOf(ctx context.Context, db tasks.Queryer, profileID string, conv ai
 		return v
 	}
 	v.Options = chatModeOptions(conv.EffectiveAccess())
+	if mode == coderhost.ChatModeOpen {
+		// This chat is the open-ended one: a run going in the profile is its own, not another, so the single-run reason is not
+		// shown against it. Any other reason (access, binding, platform) stays; every other chat keeps the guard.
+		for i, o := range v.Options {
+			if o.Mode == coderhost.ChatModeOpen && !o.Available && strings.HasPrefix(o.Reason, coderhost.OpenRunActiveReason) {
+				v.Options[i].Available, v.Options[i].Reason = true, ""
+			}
+		}
+	}
 	return v
 }
