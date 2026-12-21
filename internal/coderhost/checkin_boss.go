@@ -42,12 +42,13 @@ const ItemBossPaused = "boss_paused"
 
 // bossFact is what the host knows of the boss's tree at a look: numbers, states and ids from its own rows.
 type bossFact struct {
-	Session int64              `json:"session"`
-	Nodes   map[int64]bossNode `json:"nodes,omitempty"`   // the task sessions below the boss
-	Waiting []string           `json:"waiting,omitempty"` // requests waiting for the boss: plan:<session>, budget:<request>, ask:<ask>
-	Person  []string           `json:"person,omitempty"`  // requests below the boss the charter keeps for the person (forThePerson)
-	Idle    int                `json:"idle,omitempty"`    // wakes in a row that started a turn and were followed by no progress
-	Pending string             `json:"pending,omitempty"` // the turn of the last wake, queued with no progress: it counts once it started
+	Session int64                 `json:"session"`
+	Nodes   map[int64]bossNode    `json:"nodes,omitempty"`   // the task sessions below the boss
+	Waiting []string              `json:"waiting,omitempty"` // requests waiting for the boss: plan:<session>, budget:<request>, ask:<ask>
+	Person  []string              `json:"person,omitempty"`  // requests below the boss the charter keeps for the person (forThePerson)
+	Stalls  map[string]childStall `json:"stalls,omitempty"`  // sessions below the boss that sit stalled, with the mentions made (checkin_boss_supervise.go)
+	Idle    int                   `json:"idle,omitempty"`    // wakes in a row that started a turn and were followed by no progress
+	Pending string                `json:"pending,omitempty"` // the turn of the last wake, queued with no progress: it counts once it started
 }
 
 // bossCTE is the task sessions below a boss (parameters: profile, boss session, profile).
@@ -275,7 +276,11 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if h.Store.bossWakeBlocked(m.ProfileID, boss) != "" {
 		return
 	}
+	keep, next, stallEvents, escalate := superviseChildren(before.Boss.Stalls, before.Children, cur.Children, now)
+	cur.Boss.Stalls = keep
+	h.escalateStalled(m.ProfileID, boss, cur.Children, escalate)
 	events := bossEvents(before, cur)
+	events = append(events, stallEvents...)
 	if lastFailed || before.EnqFail {
 		events = nil // after a wake that did not complete, or one that could not be queued, only the timer brings the next
 	}
@@ -313,6 +318,7 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if !progress {
 		cur.Boss.Pending, shown = turnID, idle+1
 	}
+	cur.Boss.Stalls = next // the mentions of this wake count once it is queued
 	curJSON, _ := json.Marshal(cur)
 	if _, err := h.Store.EnqueueWithCheckin(Command{
 		ProfileID: m.ProfileID, ConversationID: m.ConversationID, Kind: KindSend,
