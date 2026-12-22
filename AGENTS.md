@@ -1317,7 +1317,7 @@ a key. It lives in `internal/openaiapi/`; the spec is
   (`<hash>` is a hash of the profile id; never the profile's own folder;
   emptied before and after every turn), with no tools (but the functions a
   request declares, see **Tool calling**), no settings and the
-  workspace-write sandbox where the runtime has one. The folders are fixed
+  workspace-write (or read-only) sandbox where the runtime has one. The folders are fixed
   because agent CLIs keep per-folder session state that a folder per request
   would pile up, and per profile so that state is never shared between
   profiles. Requests are stateless. A folder that cannot be emptied (a tree
@@ -1335,10 +1335,12 @@ a key. It lives in `internal/openaiapi/`; the spec is
   that finds them taken does. A listener that cannot bind never keeps the
   folders.
 - **Confinement.** A runtime's class is `chat-only` (claude: monomind's
-  allow-list gate is the only tool gate), `sandboxed` (codex: writes confined
-  to the turn's folder and the system temp directory, reads and the runtime's
-  own MCP tools open) or
-  `unconfined` (antigravity: its native tools run as the OS user). `api models`
+  allow-list gate is the only tool gate), `sandboxed` (codex under
+  `workspace-write`: writes confined to the turn's folder and the system temp
+  directory, reads and the runtime's own MCP tools open; or a runtime such as
+  antigravity under `read-only` when monomind advertises a non-rule-based
+  `read-only` mode) or `unconfined` (hermes, or any runtime whose sandbox
+  monomind cannot vouch for: its native tools run as the OS user). `api models`
   shows each model's class, and a successful non-streaming response's
   `X-Monoagent-Sandbox` header how monomind sandboxed the turn (`sandboxed`,
   `scoped`, `unsupported`, `awaiting-monomind`, `needs-monomind` or `off`; a

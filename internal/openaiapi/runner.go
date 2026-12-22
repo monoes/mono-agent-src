@@ -49,6 +49,9 @@ type turn struct {
 	// profile's is the turn's working directory, and nothing else runs in it
 	// meanwhile.
 	Slot int
+	// Sandbox is the sandbox mode Exec asks for on this turn ("workspace-write"
+	// or "read-only"). Empty defaults to monomind.TurnSandboxMode.
+	Sandbox string
 	// RequireSandbox makes Exec refuse to start the turn when the sandbox the
 	// model's class depends on cannot be applied right now, instead of
 	// running it unconfined.
@@ -171,7 +174,7 @@ func (g *Gateway) turnTempDir() (string, error) {
 
 // runTurn runs t through monomind.Exec in its profile's slot folder, with exactly the
 // posture of agent.ask and chat without tools: default (scoped) access, the
-// workspace-write sandbox where the runtime has one, no caller tools, no
+// workspace-write (or read-only) sandbox where the runtime has one, no caller tools, no
 // settings, nothing from the client but the prompt, the model and the effort
 // (all validated before this point). The one widening is a leg of a
 // conversation with tools, which declares the request's functions (and, to keep
@@ -317,6 +320,10 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 	// Env blanks the Jev key of the server's environment (the headless way to give
 	// it one): it is for the server, no turn needs it, and one that runs commands
 	// could read it.
+	sandbox := t.Sandbox
+	if sandbox == "" {
+		sandbox = monomind.TurnSandboxMode
+	}
 	opts := monomind.ExecOptions{
 		Runtime:          t.Runtime,
 		Prompt:           t.Prompt,
@@ -325,7 +332,7 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 		Bin:              bin,
 		TempDir:          tmp,
 		Env:              map[string]string{"TMPDIR": turnTmp, "TMP": turnTmp, "TEMP": turnTmp, "TYPESAFE_API_KEY": "", "MONOMIND_MESH_AUTOJOIN": "0"},
-		Sandbox:          monomind.TurnSandboxMode,
+		Sandbox:          sandbox,
 		RequireSandbox:   t.RequireSandbox,
 		WorkspacePurpose: scratchPurpose,
 		Timeout:          g.cfg.TurnTimeout,

@@ -64,6 +64,93 @@ func TestClassifyRuntimeFailsClosed(t *testing.T) {
 	}
 }
 
+func TestTurnSandboxForAndClassifyReadOnlyRuntime(t *testing.T) {
+	caps := monomind.NewCapabilitySet("2.32.2", monomind.CapAgentExecSandbox)
+	readOnlyReport := map[string]monomind.SandboxReport{
+		monomind.SandboxReadOnly: {NativeSandbox: "read-only", Approvals: "off"},
+	}
+	ruleBasedReadOnly := map[string]monomind.SandboxReport{
+		monomind.SandboxReadOnly: {NativeSandbox: "read-only", Approvals: "on"},
+	}
+
+	for name, c := range map[string]struct {
+		e         monomind.ScanEntry
+		caps      *monomind.CapabilitySet
+		wantMode  string
+		wantClass Class
+	}{
+		"antigravity with read-only sandbox": {
+			e: monomind.ScanEntry{
+				ID:                 "antigravity",
+				SandboxModes:       []string{monomind.SandboxReadOnly, "restricted", monomind.SandboxFull},
+				SandboxModeReports: readOnlyReport,
+				NativeSandbox:      "none",
+			},
+			caps:      caps,
+			wantMode:  monomind.SandboxReadOnly,
+			wantClass: Sandboxed,
+		},
+		"antigravity with older monomind (restricted and full only)": {
+			e: monomind.ScanEntry{
+				ID:            "antigravity",
+				SandboxModes:  []string{"restricted", monomind.SandboxFull},
+				NativeSandbox: "none",
+			},
+			caps:      caps,
+			wantMode:  "",
+			wantClass: Unconfined,
+		},
+		"antigravity without agent-exec-sandbox": {
+			e: monomind.ScanEntry{
+				ID:                 "antigravity",
+				SandboxModes:       []string{monomind.SandboxReadOnly, "restricted", monomind.SandboxFull},
+				SandboxModeReports: readOnlyReport,
+				NativeSandbox:      "none",
+			},
+			caps:      monomind.NewCapabilitySet("2.20.0"),
+			wantMode:  "",
+			wantClass: Unconfined,
+		},
+		"rule-based read-only stays unconfined": {
+			e: monomind.ScanEntry{
+				ID:                 "antigravity",
+				SandboxModes:       []string{monomind.SandboxReadOnly, monomind.SandboxFull},
+				SandboxModeReports: ruleBasedReadOnly,
+				NativeSandbox:      "none",
+			},
+			caps:      caps,
+			wantMode:  "",
+			wantClass: Unconfined,
+		},
+		"workspace-write preferred over read-only": {
+			e: monomind.ScanEntry{
+				ID:           "codex",
+				SandboxModes: []string{monomind.SandboxReadOnly, monomind.SandboxWorkspaceWrite, monomind.SandboxFull},
+			},
+			caps:      caps,
+			wantMode:  monomind.SandboxWorkspaceWrite,
+			wantClass: Sandboxed,
+		},
+		"claude with read-only stays chat-only": {
+			e: monomind.ScanEntry{
+				ID:            "claude",
+				SandboxModes:  []string{monomind.SandboxReadOnly, monomind.SandboxFull},
+				NativeSandbox: "monomind",
+			},
+			caps:      caps,
+			wantMode:  monomind.SandboxReadOnly,
+			wantClass: ChatOnly,
+		},
+	} {
+		if got := TurnSandboxFor(c.e, c.caps); got != c.wantMode {
+			t.Errorf("%s: TurnSandboxFor = %q, want %q", name, got, c.wantMode)
+		}
+		if got := ClassifyRuntime(c.e, c.caps); got != c.wantClass {
+			t.Errorf("%s: ClassifyRuntime = %v, want %v", name, got, c.wantClass)
+		}
+	}
+}
+
 func TestClassFromNativeSandbox(t *testing.T) {
 	for native, want := range map[string]Class{
 		"monomind":        ChatOnly,

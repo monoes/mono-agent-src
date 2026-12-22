@@ -17,10 +17,12 @@ const (
 	// ChatOnly: monomind's allow-list gate is the only tool gate, so with no
 	// caller tools nothing native is reachable (claude).
 	ChatOnly Class = iota + 1
-	// Sandboxed: writes are confined to the turn's folder, but reads and the
-	// network stay open (codex under workspace-write).
+	// Sandboxed: writes are confined to the turn's folder (codex under
+	// workspace-write) or blocked altogether (antigravity under read-only),
+	// while reads and the network may stay open.
 	Sandboxed
-	// Unconfined: the runtime's native tools run as the OS user (antigravity).
+	// Unconfined: the runtime's native tools run as the OS user (hermes, or
+	// any runtime whose sandbox monomind cannot vouch for).
 	Unconfined
 )
 
@@ -34,22 +36,35 @@ func (c Class) String() string {
 	return "unconfined"
 }
 
+// TurnSandboxFor returns the sandbox mode Exec should ask for on a chat turn
+// of runtime e: workspace-write when monomind can apply it without relying on
+// the CLI's own approval rules, otherwise read-only by the same test, or ""
+// when neither applies.
+func TurnSandboxFor(e monomind.ScanEntry, caps *monomind.CapabilitySet) string {
+	for _, mode := range []string{monomind.SandboxWorkspaceWrite, monomind.SandboxReadOnly} {
+		if _, status := monomind.SandboxArgs(caps, e.SandboxModes, e.ID, mode); status == monomind.SandboxStatusSandboxed && !e.RuleBasedSandbox(mode) {
+			return mode
+		}
+	}
+	return ""
+}
+
 // ClassifyRuntime decides a runtime's class from its `agent scan` entry and
 // the handshake, before any turn runs. It fails closed: anything it cannot
 // vouch for is Unconfined.
 //
 //   - native_sandbox "monomind": monomind enforces the access mode itself, so
 //     claude's default scoped access exposes no native tool: ChatOnly.
-//   - otherwise, when Exec would apply the workspace-write sandbox to this
-//     runtime (monomind.SandboxArgs says "sandboxed"): Sandboxed, unless the
-//     scan reports that mode as rule-based (copilot's allow/deny rules), which
-//     is no boundary.
+//   - otherwise, when TurnSandboxFor finds a non-rule-based sandbox mode
+//     (workspace-write or read-only) that Exec can apply to this runtime:
+//     Sandboxed. Rule-based modes (copilot's allow/deny rules, approvals "on")
+//     are not a boundary.
 //   - otherwise Unconfined.
 func ClassifyRuntime(e monomind.ScanEntry, caps *monomind.CapabilitySet) Class {
 	if e.NativeSandbox == "monomind" {
 		return ChatOnly
 	}
-	if _, status := monomind.SandboxArgs(caps, e.SandboxModes, e.ID, monomind.SandboxWorkspaceWrite); status == monomind.SandboxStatusSandboxed && !e.RuleBasedSandbox(monomind.SandboxWorkspaceWrite) {
+	if TurnSandboxFor(e, caps) != "" {
 		return Sandboxed
 	}
 	return Unconfined

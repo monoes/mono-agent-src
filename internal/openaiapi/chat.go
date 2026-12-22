@@ -144,7 +144,8 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 		tr := translateChat(&req, ctxBlock)
 		t := turn{
 			Runtime: m.Runtime, Model: m.Model, Effort: effort, System: tr.System, Prompt: tr.Prompt,
-			Policy: eff, ProfileID: pr.ProfileID, Slot: slot, RequireSandbox: m.Class == Sandboxed,
+			Policy: eff, ProfileID: pr.ProfileID, Slot: slot,
+			Sandbox: m.SandboxMode, RequireSandbox: m.Class == Sandboxed,
 			Lease: lease, RequestID: pr.RequestID, Images: images,
 		}
 
