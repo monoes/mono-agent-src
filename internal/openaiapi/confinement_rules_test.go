@@ -13,6 +13,7 @@ func TestClassifyRuntimeDemotesRuleBasedSandbox(t *testing.T) {
 	modes := []string{monomind.SandboxReadOnly, monomind.SandboxWorkspaceWrite, monomind.SandboxFull}
 	report := func(approvals string) map[string]monomind.SandboxReport {
 		return map[string]monomind.SandboxReport{
+			monomind.SandboxReadOnly:       {NativeSandbox: "read-only", Approvals: approvals},
 			monomind.SandboxWorkspaceWrite: {NativeSandbox: "workspace-write", Approvals: approvals},
 		}
 	}

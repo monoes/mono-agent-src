@@ -83,7 +83,7 @@ func (c Config) toolsRefusal(m ModelInfo) *apiError {
 	case m.Class != ChatOnly && !m.ReadAccess:
 		return errUnsupported("tools", fmt.Sprintf("tool calling is not available on model %s here: it needs the runtime to run read-only, which this machine's monomind cannot do for it (monomind's agent-exec-access-read)", m.ID))
 	case !m.Sandboxable:
-		return errUnsupported("tools", fmt.Sprintf("tool calling is not available on model %s here: a turn with tools requires monomind's sandbox, which this machine's monomind cannot apply to its runtime (monomind's agent-exec-sandbox, and the %s mode in the runtime's scan entry)", m.ID, monomind.TurnSandboxMode))
+		return errUnsupported("tools", fmt.Sprintf("tool calling is not available on model %s here: a turn with tools requires monomind's sandbox, which this machine's monomind cannot apply to its runtime (monomind's agent-exec-sandbox, and %s or %s in the runtime's scan entry)", m.ID, monomind.SandboxWorkspaceWrite, monomind.SandboxReadOnly))
 	}
 	return nil
 }

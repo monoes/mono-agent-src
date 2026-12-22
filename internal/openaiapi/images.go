@@ -119,9 +119,11 @@ func (g *Gateway) makeImages(ctx context.Context, m ModelInfo, eff Policy, pr Pr
 	folder := newImageFolder()
 	t := turn{
 		Runtime: m.Runtime, Model: m.Model, System: imageSystemPrompt(folder), Prompt: imagePrompt(prompt, n, size),
-		Policy: eff, ProfileID: pr.ProfileID, Slot: slot, RequireSandbox: m.Class == Sandboxed,
-		Subdir:  folder,
-		Collect: func(ctx context.Context, dir string) { found = collectImages(ctx, dir, folder, n) },
+		Policy: eff, ProfileID: pr.ProfileID, Slot: slot,
+		Sandbox:        monomind.TurnSandboxMode,
+		RequireSandbox: m.Class == Sandboxed && m.SandboxMode == monomind.SandboxWorkspaceWrite,
+		Subdir:         folder,
+		Collect:        func(ctx context.Context, dir string) { found = collectImages(ctx, dir, folder, n) },
 	}
 	res, err := g.runTurn(ctx, t)
 	release() // the turn is over and its folder is empty: writing the answer is not what the slot is for

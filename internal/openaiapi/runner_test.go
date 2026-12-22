@@ -94,6 +94,93 @@ func TestRunTurnPassesRequireSandbox(t *testing.T) {
 	}
 }
 
+func TestRunTurnUsesExplicitSandboxAndDefaultsToTurnSandboxMode(t *testing.T) {
+	var got monomind.ExecOptions
+	h := newHarness(t, func(ctx context.Context, opts monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error) {
+		got = opts
+		return okTurn("ok")(ctx, opts, onEvent)
+	})
+	if _, err := h.g.runTurn(context.Background(), turn{
+		Runtime: "antigravity", Model: "default", Prompt: "p", Policy: Policy{Max: Sandboxed},
+		Sandbox: monomind.SandboxReadOnly, RequireSandbox: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Sandbox != monomind.SandboxReadOnly || !got.RequireSandbox {
+		t.Errorf("explicit read-only turn: Sandbox=%q RequireSandbox=%v, want %q true", got.Sandbox, got.RequireSandbox, monomind.SandboxReadOnly)
+	}
+	if _, err := h.g.runTurn(context.Background(), turn{
+		Runtime: "codex", Model: "default", Prompt: "p", Policy: anyPolicy,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Sandbox != monomind.TurnSandboxMode {
+		t.Errorf("empty Sandbox must default to %q, got %q", monomind.TurnSandboxMode, got.Sandbox)
+	}
+}
+
+func TestReadOnlyRuntimeChatAndImagesSandboxBehavior(t *testing.T) {
+	withReadOnlyAntigravity := func(d *Deps, _ *Config) {
+		scan := d.Catalog.Scan
+		d.Catalog.Scan = func(ctx context.Context) (*monomind.ScanResult, error) {
+			res, err := scan(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := *res
+			out.Agents = append([]monomind.ScanEntry(nil), res.Agents...)
+			for i := range out.Agents {
+				if out.Agents[i].ID == "antigravity" {
+					out.Agents[i].SandboxModes = []string{monomind.SandboxReadOnly, "restricted", monomind.SandboxFull}
+					out.Agents[i].SandboxModeReports = map[string]monomind.SandboxReport{
+						monomind.SandboxReadOnly: {NativeSandbox: "read-only", Approvals: "off"},
+					}
+				}
+			}
+			return &out, nil
+		}
+	}
+
+	var chatOpts monomind.ExecOptions
+	hChat := newHarness(t, func(ctx context.Context, o monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error) {
+		chatOpts = o
+		return scriptedExec(evStart(false, "read-only"), evText("ok"), evResult("ok", monomind.StopEndTurn), evDone(0))(ctx, o, onEvent)
+	}, withReadOnlyAntigravity)
+
+	m, err := hChat.g.catalog.Resolve(context.Background(), "antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Class != Sandboxed || !m.Sandboxable || m.SandboxMode != monomind.SandboxReadOnly {
+		t.Fatalf("antigravity catalog entry = %+v, want Sandboxed / Sandboxable / read-only", m)
+	}
+
+	secret := hChat.key(t, "work", "app", false)
+	rec := post(hChat, Policy{Max: Sandboxed}, secret, `{"model":"antigravity","messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != 200 {
+		t.Fatalf("chat with read-only antigravity under sandboxed policy: %d %s", rec.Code, rec.Body)
+	}
+	if chatOpts.Sandbox != monomind.SandboxReadOnly || !chatOpts.RequireSandbox {
+		t.Errorf("chat ExecOptions: Sandbox=%q RequireSandbox=%v, want %q true", chatOpts.Sandbox, chatOpts.RequireSandbox, monomind.SandboxReadOnly)
+	}
+
+	// Image generation needs file writes, so a read-only runtime must keep
+	// workspace-write and must NOT require the sandbox.
+	imgLog := &execLog{}
+	hImg := newHarness(t, imgLog.imageExec("a.png", onePNG("a.png")), withReadOnlyAntigravity)
+	imgSecret := hImg.key(t, "work", "app", false)
+	imgRec := postImages(hImg, anyPolicy, imgSecret, `{"model":"antigravity","prompt":"a circle"}`)
+	if imgRec.Code != 200 {
+		t.Fatalf("images with read-only antigravity: %d %s", imgRec.Code, imgRec.Body)
+	}
+	if imgLog.count() != 1 {
+		t.Fatalf("image turns = %d, want 1", imgLog.count())
+	}
+	if o := imgLog.opts[0]; o.Sandbox != monomind.TurnSandboxMode || o.RequireSandbox {
+		t.Errorf("images ExecOptions for read-only runtime: Sandbox=%q RequireSandbox=%v, want %q false", o.Sandbox, o.RequireSandbox, monomind.TurnSandboxMode)
+	}
+}
+
 func TestRunTurnDefaultModelPassesNoModelFlag(t *testing.T) {
 	var got monomind.ExecOptions
 	h := newHarness(t, func(ctx context.Context, opts monomind.ExecOptions, onEvent func(monomind.Event)) (*monomind.TurnResult, error) {

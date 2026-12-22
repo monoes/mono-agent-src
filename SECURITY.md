@@ -2962,7 +2962,7 @@ in a slot folder of its profile, `~/.monoagent/workspaces/api/p-<hash>/slot-N`
 (`<hash>` is a hash of the profile id, so two profiles never share a folder;
 never the profile's own folder; emptied before and after every turn), with no
 tools (the functions a request declares aside: see **Tool calling**), no
-settings and the workspace-write sandbox where the runtime has
+settings and the workspace-write (or read-only) sandbox where the runtime has
 one. What that confines depends on the runtime, and
 `monoagentcli api models` reports it per model instead of pretending
 otherwise:
@@ -2970,8 +2970,8 @@ otherwise:
 | Class | Meaning | For example |
 |---|---|---|
 | `chat-only` | monomind's allow-list gate is the only tool gate, and a request carries no caller tools, so no native tool is reachable | claude |
-| `sandboxed` | writes are confined to the turn's folder and the system temp directory; reads and the network are open, and the runtime's own configuration still applies | codex |
-| `unconfined` | the runtime's native tools run as the OS user | antigravity, and any runtime monomind does not vouch for |
+| `sandboxed` | writes are confined to the turn's folder and the system temp directory (`workspace-write`), or blocked altogether (`read-only`); reads and the network may stay open, and the runtime's own configuration still applies | codex, antigravity (with a monomind that provides `read-only`) |
+| `unconfined` | the runtime's native tools run as the OS user | hermes, and any runtime monomind does not vouch for |
 
 Which runtime lands in which class follows what monomind reports, so it can
 change with a monomind upgrade. `sandboxed` confines writes, nothing more: a

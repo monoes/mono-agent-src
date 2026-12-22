@@ -145,7 +145,8 @@ func TestToolsAreOnlyOfferedWhereTheSandboxCanBeApplied(t *testing.T) {
 		{"monomind 2.22", nil, true},
 		{"claude lists the mode among others", claudeModes([]string{"read-only", "workspace-write"}), true},
 		{"claude lists only full (monomind 2.19)", claudeModes([]string{"full"}), false},
-		{"claude lists read-only but not workspace-write", claudeModes([]string{"read-only", "full"}), false},
+		{"claude lists restricted and full", claudeModes([]string{"restricted", "full"}), false},
+		{"claude lists read-only but not workspace-write", claudeModes([]string{"read-only", "full"}), true},
 		{"the scan lists no modes for claude", claudeModes(nil), false},
 		{"the handshake has no agent-exec-sandbox", noFlag, false},
 	} {
