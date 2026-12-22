@@ -36,10 +36,10 @@ require (
 	github.com/twmb/franz-go v1.22.4
 	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261013022759-7b6cac30a57a
 	github.com/ysmood/gson v0.7.3
-	github.com/yuin/goldmark v1.8.7
+	github.com/yuin/goldmark v1.8.8
 	github.com/zalando/go-keyring v0.2.9
 	go.mongodb.org/mongo-driver/v2 v2.11.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
