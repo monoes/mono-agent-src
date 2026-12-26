@@ -88,6 +88,7 @@ func testCancelWaitsForTreeKill(t *testing.T, access string) {
 	// Stands in for monomind: on SIGTERM it "kills the agent tree" (takes
 	// 1s), records that it finished, and exits.
 	script := "#!/bin/sh\n" +
+		"[ \"$1\" = \"--version\" ] && exit 1\n" + // the handshake before the turn
 		"trap 'sleep 1; touch " + marker + "; exit 130' TERM\n" +
 		`echo '{"v":1,"type":"start","runtime":"claude","cwd":"/w","pid":1,"access":"full"}'` + "\n" +
 		"touch " + ready + "\n" +

@@ -33,13 +33,7 @@ func executeWithRetry(
 	policy RetryPolicy,
 	observers ...func([]NodeOutput),
 ) (outputs []NodeOutput, err error) {
-	maxRetries := policy.MaxRetries
-	if maxRetries < 0 {
-		maxRetries = 0
-	}
-	if maxRetries > 10 {
-		maxRetries = 10
-	}
+	maxRetries := clampRetries(policy.MaxRetries)
 	timeout := extractNodeTimeout(config)
 	items := &itemRetry{orig: input}
 
@@ -120,6 +114,13 @@ func executeWithRetry(
 	}
 	return nil, lastErr
 }
+
+// MaxRetries is how many retries config's retry_policy gives a node run.
+func MaxRetries(config map[string]interface{}) int {
+	return clampRetries(extractRetryPolicy(config).MaxRetries)
+}
+
+func clampRetries(n int) int { return min(max(n, 0), 10) }
 
 // errorOutputFailure reports whether an attempt routed items to the "error"
 // output, with the message the node's failure would carry.
