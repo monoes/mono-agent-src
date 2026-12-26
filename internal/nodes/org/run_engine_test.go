@@ -320,3 +320,37 @@ func TestEngineOrgRunNestedLoopsStartEveryPass(t *testing.T) {
 		t.Fatalf("starts = %d, want 4 (2 outer passes × 2 items): %v", got, r.startLines())
 	}
 }
+
+// --- exclusive ---
+
+func TestEngineOrgRunExclusiveInALoop(t *testing.T) {
+	r := newEngineRig(t)
+	r.flow([]workflow.WorkflowNode{
+		wfNode("e", "test.emit", nil),
+		wfNode("s", workflow.LoopNodeType, map[string]interface{}{"batch_size": 1}),
+		wfNode("o", "org.run", orgRunConfig("exclusive", true)),
+	}, "t>e", "e>s", "s:loop>o", "o>s")
+	r.wantPause(1)
+	r.complete("run-1")
+	// The operator starts a run before the second iteration.
+	r.status("run-external", "running", "")
+	r.wantFailure(1, "exclusive")
+}
+
+func TestEngineOrgRunExclusiveAfterAnotherNodeOfTheExecution(t *testing.T) {
+	for name, first := range map[string]workflow.WorkflowNode{
+		"org.run wait:false": wfNode("a", "org.run", orgRunConfig("wait", false)),
+		"org.send":           wfNode("a", "org.send", orgRunConfig("message", "hello")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newEngineRig(t)
+			r.flow([]workflow.WorkflowNode{first, wfNode("b", "org.run", orgRunConfig("exclusive", true))}, "t>a", "a>b")
+			starts := 1
+			if first.Type == "org.send" {
+				r.status("run-external", "running", "")
+				starts = 0
+			}
+			r.wantFailure(starts, "exclusive")
+		})
+	}
+}

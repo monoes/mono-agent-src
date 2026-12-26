@@ -45,7 +45,7 @@ type orgStatus struct {
 //	  one after the other.
 //	"output_key" (string): key to store the run report under (default "org_result").
 //	"exclusive" (bool, default false): refuse when the org is already running a
-//	  run this node did not start, instead of joining it (C-8).
+//	  run this node call did not start, instead of joining it (C-8).
 //
 //	"wait" (bool, default true): false returns as soon as the run has started,
 //	  with the org's status, instead of pausing until it completes.
@@ -126,7 +126,9 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		return nil, fmt.Errorf("org.run (%s): run %s failed and the org has not stopped yet", orgName, failedRun)
 
 	case st.Status == "running":
-		if exclusive && !startedHere {
+		// A watched run returned above. Here only an older monoagent's pause
+		// may join a run that this execution started.
+		if exclusive && !(oldPause && startedHere) {
 			return nil, fmt.Errorf("org.run (%s): the org is already running a run this node did not start (exclusive is on)", orgName)
 		}
 		if !wait {
