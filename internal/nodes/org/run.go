@@ -23,6 +23,7 @@ type orgStatus struct {
 	Status   string `json:"status"`
 	ClosedBy string `json:"closed_by"`
 	Error    string `json:"error"`
+	Run      string `json:"run"`
 }
 
 // OrgRunNode starts (or resumes waiting on) a monomind org run and pauses
@@ -50,12 +51,11 @@ type orgStatus struct {
 // has its own `schedule` while monomind's `org serve` is live yields (the item
 // passes through with _org_skipped); monomind fires that org, not the workflow.
 //
-// Resilience: idempotency is derived purely from the org's own live status
-// (no separate pending-run table) — if it's already "running" this node
-// just keeps waiting; if idle, it starts a run. This is intentionally
-// simple rather than restart-proof like core.human_in_loop's DB-row
-// tracking: the workflow engine's resume checks are several seconds apart
-// in practice, so the check-then-start race is a non-issue day to day.
+// Resilience: the node joins a running org, or else starts a run, and saves
+// that run's id in its node state (runWatch), which survives a restart. Only
+// that run's end completes or fails the node: an earlier run's end, still in
+// `org status`, is ignored. monomind gives no run id at start, so the started
+// run is the first new one `org status` shows.
 type OrgRunNode struct{}
 
 // orgRunPollWindow is how long a paused org.run waits before the engine's
@@ -83,48 +83,23 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	root := env.root
 	ledger := orgbridge.NewLedger(env.db)
 	startedHere, _ := ledger.HasCrossing(ctx, input.ExecutionID, orgbridge.DirWorkflowOut, orgName)
-	// A resumed execution must keep waiting on the run it already started.
-	if !startedHere && monomindOwnsSchedule(ctx, root, orgName) {
+	watch := loadRunWatch(ctx, orgName, input.RunIndex)
+	oldPause := workflow.NodeStateFromContext(ctx) == nil && pausedWithoutWatch(ctx, env.db, input.ExecutionID, input.NodeID)
+	// A resumed execution must keep waiting on the run it already watches.
+	if watch == nil && !oldPause && !startedHere && monomindOwnsSchedule(ctx, root, orgName) {
 		out := copyItemJSON(firstItem(input.Items))
 		out["_org_skipped"] = "monomind org serve already schedules " + orgName + " (one scheduler per org)"
 		return []workflow.NodeOutput{{Handle: "main", Items: []workflow.Item{{JSON: out}}}}, nil
 	}
-	raw, err := monomind.OrgStatus(ctx, root, orgName)
+	raw, st, err := readOrgStatus(ctx, root, orgName)
 	if err != nil {
-		return nil, fmt.Errorf("org.run (%s): %w", orgName, monomind.MarkNotSetup(err))
+		return nil, fmt.Errorf("org.run (%s): %w", orgName, err)
 	}
-	var st orgStatus
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return nil, fmt.Errorf("org.run (%s): unreadable status: %w", orgName, err)
+	if watch != nil {
+		return watch.follow(ctx, root, input, outputKey, st)
 	}
 
 	switch {
-	case st.ClosedBy == "org-complete":
-		report, err := monomind.OrgReport(ctx, root, orgName, false, "")
-		if err != nil {
-			return nil, fmt.Errorf("org.run (%s): completed but report fetch failed: %w", orgName, err)
-		}
-		var reportVal interface{}
-		if err := json.Unmarshal(report, &reportVal); err != nil {
-			reportVal = string(report)
-		}
-		outJSON := copyItemJSON(firstItem(input.Items))
-		outJSON[outputKey] = reportVal
-		outJSON["_org_closed_by"] = st.ClosedBy
-		return []workflow.NodeOutput{{Handle: "main", Items: []workflow.Item{{JSON: outJSON}}}}, nil
-
-	// crashed first: since monomind 2.21 a killed run is closed with
-	// closed_by=liveness-check AND the reason in error ("pid N gone").
-	case st.Status == "crashed":
-		msg := st.Error
-		if msg == "" {
-			msg = "org crashed"
-		}
-		return nil, fmt.Errorf("org.run (%s): %s", orgName, msg)
-
-	case st.ClosedBy != "":
-		return nil, fmt.Errorf("org.run (%s): run ended without completing (closed_by=%s)", orgName, st.ClosedBy)
-
 	case st.Status == "running":
 		if exclusive && !startedHere {
 			return nil, fmt.Errorf("org.run (%s): the org is already running a run this node did not start (exclusive is on)", orgName)
@@ -132,7 +107,13 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if !wait {
 			return startedOutput(input, outputKey, orgName, raw), nil
 		}
-		return nil, workflow.PauseFor(orgRunPollWindow, "waiting for org "+orgName)
+		if st.Run == "" {
+			return nil, errNoRunID(orgName)
+		}
+		saveRunWatch(ctx, &runWatch{Org: orgName, Index: input.RunIndex, Run: st.Run})
+
+	case oldPause:
+		return nil, fmt.Errorf("org.run (%s): an older monoagent paused this execution without saving which run it waited on; see `monomind org report %s`, then run the workflow again", orgName, orgName)
 
 	default:
 		item := firstItem(input.Items)
@@ -157,8 +138,28 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if !wait {
 			return startedOutput(input, outputKey, orgName, nil), nil
 		}
-		return nil, workflow.PauseFor(orgRunPollWindow, "waiting for org "+orgName)
+		started := &runWatch{Org: orgName, Index: input.RunIndex, Prev: st.Run, Since: time.Now()}
+		// Pin the run now when its record is already there, so a later run
+		// cannot be taken for it. A failed read is retried on resume.
+		if _, now, err := readOrgStatus(ctx, root, orgName); err == nil && now.Run != st.Run {
+			started.Run = now.Run
+		}
+		saveRunWatch(ctx, started)
 	}
+	return nil, workflow.PauseFor(orgRunPollWindow, "waiting for org "+orgName)
+}
+
+// readOrgStatus is `org status <name>`, raw and parsed.
+func readOrgStatus(ctx context.Context, root, orgName string) (json.RawMessage, orgStatus, error) {
+	var st orgStatus
+	raw, err := monomind.OrgStatus(ctx, root, orgName)
+	if err != nil {
+		return nil, st, monomind.MarkNotSetup(err)
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, st, fmt.Errorf("unreadable status: %w", err)
+	}
+	return raw, st, nil
 }
 
 // startedOutput is org.run's result with wait:false.

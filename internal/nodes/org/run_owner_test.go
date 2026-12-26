@@ -140,7 +140,7 @@ func TestOrgRunResumeKeepsWaitingWhenServeStarts(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "monomind")
 	script := "#!/bin/sh\n" +
 		`if [ "$1" = "--version" ]; then echo '{"v":1,"version":"2.24.1","min_caller":"1.0.0","capabilities":["agent-exec","agent-scan","org-json-v1"]}'; exit 0; fi` + "\n" +
-		`echo '{"name":"sec","status":"running"}'` + "\n"
+		`echo '{"name":"sec","status":"running","run":"run-1"}'` + "\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

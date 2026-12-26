@@ -1,0 +1,147 @@
+package org
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/workflow"
+)
+
+// runWatch is the org run a paused org.run node waits on, kept in the node's
+// state by org name. `org status` keeps the last run's closed_by until the
+// next start, so an end only counts for this run.
+type runWatch struct {
+	Org   string    `json:"org"`
+	Index int       `json:"index,omitempty"` // the loop iteration ($runIndex) it belongs to
+	Run   string    `json:"run,omitempty"`   // "" until the run this node started shows up
+	Prev  string    `json:"prev,omitempty"`  // the org's last run before this node started one
+	Since time.Time `json:"since"`           // when this node started it
+}
+
+// startGrace bounds the wait for a started run to show up in `org status`
+// (monomind gives no run id at start; `org serve` records it a little later).
+const startGrace = 5 * time.Minute
+
+func runWatches(ctx context.Context) map[string]*runWatch {
+	m := map[string]*runWatch{}
+	_ = json.Unmarshal(workflow.NodeStateFromContext(ctx), &m) // none or unreadable: empty
+	return m
+}
+
+// loadRunWatch is the node's saved watch, or nil when it has none for this
+// org and loop iteration.
+func loadRunWatch(ctx context.Context, orgName string, index int) *runWatch {
+	if w := runWatches(ctx)[orgName]; w != nil && w.Index == index {
+		return w
+	}
+	return nil
+}
+
+// saveRunWatch keeps w for the node's next run. Outside an execution there is
+// no next run, so there is nothing to keep.
+func saveRunWatch(ctx context.Context, w *runWatch) {
+	m := runWatches(ctx)
+	m[w.Org] = w
+	_ = workflow.SetNodeState(ctx, m)
+}
+
+// pausedWithoutWatch reports whether this run of the node resumes a pause of
+// an older monoagent, which saved no watch: the node's record before the
+// current one is PAUSED.
+func pausedWithoutWatch(ctx context.Context, db *sql.DB, executionID, nodeID string) bool {
+	if db == nil {
+		return false
+	}
+	var status string
+	err := db.QueryRowContext(ctx, `SELECT status FROM workflow_execution_nodes
+		WHERE execution_id = ? AND node_id = ? ORDER BY rowid DESC LIMIT 1 OFFSET 1`, executionID, nodeID).Scan(&status)
+	return err == nil && status == "PAUSED"
+}
+
+func errNoRunID(orgName string) error {
+	return fmt.Errorf("org.run (%s): monomind reports no run id in org status, so this run cannot be told from an earlier one; update monomind", orgName)
+}
+
+// follow checks the watched run and pauses until it has ended.
+func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeInput, outputKey string, st orgStatus) ([]workflow.NodeOutput, error) {
+	pause := func() error {
+		saveRunWatch(ctx, w)
+		return workflow.PauseFor(orgRunPollWindow, "waiting for org "+w.Org)
+	}
+	if w.Run == "" {
+		switch {
+		case st.Run != "" && st.Run != w.Prev:
+			w.Run = st.Run
+		case st.Run == "" && st.Status != "never run":
+			return nil, errNoRunID(w.Org)
+		case time.Since(w.Since) > startGrace:
+			return nil, fmt.Errorf("org.run (%s): the run this node started never showed up in org status; see `monomind org logs %s`", w.Org, w.Org)
+		default:
+			return nil, pause()
+		}
+	}
+	if st.Run != w.Run {
+		// The org has moved on: the watched run's own report says how it ended.
+		report, err := monomind.OrgReport(ctx, root, w.Org, false, w.Run)
+		if err != nil {
+			return nil, fmt.Errorf("org.run (%s): run %s is no longer the org's current run and its report could not be read: %w", w.Org, w.Run, err)
+		}
+		var end struct {
+			ClosedBy string `json:"closed_by"`
+		}
+		_ = json.Unmarshal(report, &end)
+		if end.ClosedBy != "org-complete" {
+			return nil, fmt.Errorf("org.run (%s): run %s ended without completing (closed_by=%s)", w.Org, w.Run, end.ClosedBy)
+		}
+		return completedOutput(ctx, input, outputKey, report), nil
+	}
+
+	switch {
+	case st.ClosedBy == "org-complete":
+		report, err := monomind.OrgReport(ctx, root, w.Org, false, w.Run)
+		if err != nil {
+			return nil, fmt.Errorf("org.run (%s): completed but report fetch failed: %w", w.Org, err)
+		}
+		return completedOutput(ctx, input, outputKey, report), nil
+
+	// crashed first: since monomind 2.21 a killed run is closed with
+	// closed_by=liveness-check AND the reason in error ("pid N gone").
+	case st.Status == "crashed":
+		msg := st.Error
+		if msg == "" {
+			msg = "org crashed"
+		}
+		return nil, fmt.Errorf("org.run (%s): %s", w.Org, msg)
+
+	case st.ClosedBy != "":
+		return nil, fmt.Errorf("org.run (%s): run ended without completing (closed_by=%s)", w.Org, st.ClosedBy)
+
+	case st.Status == "running":
+		return nil, pause()
+
+	// `org stop` ends a run without recording a closed_by.
+	default:
+		return nil, fmt.Errorf("org.run (%s): run %s ended without completing (status=%s)", w.Org, w.Run, st.Status)
+	}
+}
+
+// completedOutput is org.run's result for a completed run. The node is done,
+// so its watch is cleared, except in a per-item run (ItemKeys set): a resume
+// runs every item again, and a finished item must still find its run.
+func completedOutput(ctx context.Context, input workflow.NodeInput, outputKey string, report json.RawMessage) []workflow.NodeOutput {
+	if len(input.ItemKeys) == 0 {
+		_ = workflow.SetNodeState(ctx, nil)
+	}
+	var reportVal interface{}
+	if err := json.Unmarshal(report, &reportVal); err != nil {
+		reportVal = string(report)
+	}
+	outJSON := copyItemJSON(firstItem(input.Items))
+	outJSON[outputKey] = reportVal
+	outJSON["_org_closed_by"] = "org-complete"
+	return []workflow.NodeOutput{{Handle: "main", Items: []workflow.Item{{JSON: outJSON}}}}
+}
