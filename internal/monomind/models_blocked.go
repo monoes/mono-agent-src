@@ -3,6 +3,7 @@ package monomind
 import (
 	"context"
 	"slices"
+	"strings"
 )
 
 // ErrModelBlocked is `agent exec`'s error code for a model monomind never
@@ -18,13 +19,21 @@ type filteredModel struct {
 }
 
 // isBlocked reports whether one of filtered blocks the model named by any of
-// names: the same id, or the family a blocked alias stands for.
+// names. Both sides are compared by blockKey: monomind may name a blocked
+// model by an alias or by one of its ids.
 func isBlocked(runtimeID string, filtered []filteredModel, names ...string) bool {
 	return slices.ContainsFunc(filtered, func(f filteredModel) bool {
 		return f.Reason == "blocked" && slices.ContainsFunc(names, func(name string) bool {
-			return name != "" && (name == f.ID || name == f.ResolvedID || ModelFamily(runtimeID, name) == f.ID)
+			key := blockKey(runtimeID, name)
+			return key != "" && (key == blockKey(runtimeID, f.ID) || key == blockKey(runtimeID, f.ResolvedID))
 		})
 	})
+}
+
+// blockKey is what a block covers: the model's family, for any case, version,
+// alias or [1m] form of its name. A name with no known family is only itself.
+func blockKey(runtimeID, name string) string {
+	return ModelFamily(runtimeID, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), "[1m]"))
 }
 
 // withoutBlocked drops the models filtered blocks, so a built-in list never

@@ -50,3 +50,38 @@ func TestListModelsDoesNotAddBackABlockedModel(t *testing.T) {
 		})
 	}
 }
+
+// filtered may hold full ids: a block holds for every name of the model, its
+// alias, older versions, the [1m] form and any case, and for no other family.
+func TestBlockedModelMatchesEveryNameOfTheModel(t *testing.T) {
+	for _, filtered := range []string{
+		`[{"id":"claude-fable-5-1","reason":"blocked"}]`,
+		`[{"id":"Claude-Fable-5-1[1m]","reason":"blocked"}]`,
+		`[{"id":"fable","reason":"blocked"}]`,
+	} {
+		t.Run(filtered, func(t *testing.T) {
+			blockedModelsMonomind(t, filtered)
+			ctx := context.Background()
+			for _, name := range []string{"fable", "Fable", "fable[1m]", "claude-fable-5", "claude-fable-5-1",
+				"claude-fable-5-1[1m]", "Claude-Fable-5-1", "claude-fable-5-1-20260101"} {
+				if !ModelBlocked(ctx, "claude", name) {
+					t.Errorf("%q is not reported as blocked", name)
+				}
+			}
+			for _, name := range []string{"opus", "claude-opus-5-5", "sonnet", "claude-haiku-5-5", "some-gateway-model", ""} {
+				if ModelBlocked(ctx, "claude", name) {
+					t.Errorf("%q is reported as blocked", name)
+				}
+			}
+			got, err := ListModels(ctx, "claude", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range got {
+				if ModelFamily("claude", m.ID) == "fable" || ModelFamily("claude", m.ResolvedID) == "fable" {
+					t.Errorf("the blocked model is offered: %+v", m)
+				}
+			}
+		})
+	}
+}
