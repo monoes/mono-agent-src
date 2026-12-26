@@ -286,3 +286,37 @@ func TestEngineOrgRunResumeDoesNotRestartAFailedItem(t *testing.T) {
 		t.Fatalf("starts = %d, want 2: %v", got, r.startLines())
 	}
 }
+
+// --- items and loops ---
+
+func TestEngineOrgRunEachItemGetsItsOwnRun(t *testing.T) {
+	r := newEngineRig(t)
+	r.flow([]workflow.WorkflowNode{
+		wfNode("e", "test.emit", nil),
+		wfNode("o", "org.run", orgRunConfig("execute_once_per_item", true, "task", "{{$json.task}}")),
+	}, "t>e", "e>o")
+	if got := r.finishEachRun(); got != 2 {
+		t.Fatalf("starts = %d, want 2: %v", got, r.startLines())
+	}
+	for i, line := range r.startLines() {
+		if !strings.Contains(line, "task-"+strconv.Itoa(i)) {
+			t.Errorf("start %d = %q, want task-%d", i, line, i)
+		}
+	}
+}
+
+// Two outer passes over an inner loop whose org.run takes both items of the
+// batch: the second pass must not take the first one's runs.
+func TestEngineOrgRunNestedLoopsStartEveryPass(t *testing.T) {
+	r := newEngineRig(t)
+	r.flow([]workflow.WorkflowNode{
+		wfNode("e", "test.emit", nil),
+		wfNode("outer", workflow.LoopNodeType, map[string]interface{}{"batch_size": 1}),
+		wfNode("e2", "test.emit", nil),
+		wfNode("inner", workflow.LoopNodeType, map[string]interface{}{"batch_size": 2}),
+		wfNode("o", "org.run", orgRunConfig("execute_once_per_item", true)),
+	}, "t>e", "e>outer", "outer:loop>e2", "e2>inner", "inner:loop>o", "o>inner", "inner:done>outer")
+	if got := r.finishEachRun(); got != 4 {
+		t.Fatalf("starts = %d, want 4 (2 outer passes × 2 items): %v", got, r.startLines())
+	}
+}

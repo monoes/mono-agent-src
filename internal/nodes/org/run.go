@@ -40,7 +40,9 @@ type orgStatus struct {
 //	"org_name"   (string, required): the target org's name.
 //	"task"       (string): initial message/goal override for this run.
 //	  Supports {{$json.FIELD}} placeholders, expanded from the first input
-//	  item — one org run corresponds to one node invocation, not one per item.
+//	  item — one org run corresponds to one node invocation, not one per item
+//	  unless execute_once_per_item is on: then each item gets its own run,
+//	  one after the other.
 //	"output_key" (string): key to store the run report under (default "org_result").
 //	"exclusive" (bool, default false): refuse when the org is already running a
 //	  run this node did not start, instead of joining it (C-8).
@@ -87,7 +89,12 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	ledger := orgbridge.NewLedger(env.db)
 	startedHere, _ := ledger.HasCrossing(ctx, input.ExecutionID, orgbridge.DirWorkflowOut, orgName)
 	at, before := nodeRecords(ctx, env.db, input.ExecutionID, input.NodeID)
-	watch := loadRunWatch(ctx, orgName, input.RunIndex)
+	dropEarlierPasses(ctx, at, before)
+	itemKey := "" // set when the node runs once per item
+	if len(input.ItemKeys) > 0 {
+		itemKey = input.ItemKeys[0]
+	}
+	watch := loadRunWatch(ctx, orgName, itemKey, input.RunIndex)
 	// An older monoagent paused without saving a watch.
 	oldPause := workflow.NodeStateFromContext(ctx) == nil && before == "PAUSED"
 	// An ended watch is never followed again: a retry (the same node record)
@@ -128,7 +135,7 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if st.Run == "" {
 			return nil, errNoRunID(orgName)
 		}
-		saveRunWatch(ctx, &runWatch{Org: orgName, Index: input.RunIndex, Run: st.Run, At: at, Fails: fails})
+		saveRunWatch(ctx, &runWatch{Org: orgName, Item: itemKey, Index: input.RunIndex, Run: st.Run, At: at, Fails: fails})
 
 	case oldPause:
 		return nil, fmt.Errorf("org.run (%s): an older monoagent paused this execution without saving which run it waited on; see `monomind org report %s`, then run the workflow again", orgName, orgName)
@@ -156,7 +163,7 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if !wait {
 			return startedOutput(input, outputKey, orgName, nil), nil
 		}
-		started := &runWatch{Org: orgName, Index: input.RunIndex, Prev: st.Run, Since: time.Now(), At: at, Fails: fails}
+		started := &runWatch{Org: orgName, Item: itemKey, Index: input.RunIndex, Prev: st.Run, Since: time.Now(), At: at, Fails: fails}
 		// Pin the run now when its record is already there, so a later run
 		// cannot be taken for it. A failed read is retried on resume.
 		if _, now, err := readOrgStatus(ctx, root, orgName); err == nil && now.Run != st.Run {

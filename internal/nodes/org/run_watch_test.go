@@ -285,32 +285,3 @@ func TestOrgRunResumeOfAPauseWithoutASavedRun(t *testing.T) {
 		r.wantReport("run-live")
 	})
 }
-
-// With execute_once_per_item the items share the node's state and are all run
-// again on each resume: one run per org, never another start.
-func TestOrgRunPerItemStartsOnce(t *testing.T) {
-	r := newWatchRig(t)
-	r.status("run-old", "stopped", "org-complete")
-	r.startShows("run-new", "running", "")
-	perItem := func() (done int, err error) {
-		ctx := workflow.WithNodeState(r.ctx, r.state)
-		defer func() { r.state = workflow.NodeStateFromContext(ctx) }()
-		for i, key := range []string{"0", "1"} {
-			if _, err := (&OrgRunNode{}).Execute(ctx, workflow.NodeInput{
-				ExecutionID: "exec-1", NodeID: "n1", ItemKeys: []string{key},
-				Items: []workflow.Item{{JSON: map[string]interface{}{"i": i}}},
-			}, r.config); err != nil {
-				return i, err
-			}
-		}
-		return 2, nil
-	}
-	if _, err := perItem(); !errors.Is(err, workflow.ErrNodePaused) {
-		t.Fatalf("want a pause, got %v", err)
-	}
-	r.status("run-new", "stopped", "org-complete")
-	r.report("run-new", "org-complete")
-	if done, err := perItem(); err != nil || done != 2 || r.starts() != 1 {
-		t.Fatalf("done=%d starts=%d err=%v, want both items done and one start", done, r.starts(), err)
-	}
-}

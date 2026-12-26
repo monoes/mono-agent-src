@@ -12,10 +12,12 @@ import (
 )
 
 // runWatch is the org run a paused org.run node waits on, kept in the node's
-// state by org name. `org status` keeps the last run's closed_by until the
-// next start, so an end only counts for this run.
+// state by org name and, when the node runs once per item, item. `org status`
+// keeps the last run's closed_by until the next start, so an end only counts
+// for this run.
 type runWatch struct {
 	Org   string    `json:"org"`
+	Item  string    `json:"item,omitempty"`  // the item's key when run once per item
 	Index int       `json:"index,omitempty"` // the loop iteration ($runIndex) it belongs to
 	Run   string    `json:"run,omitempty"`   // "" until the run this node started shows up
 	Prev  string    `json:"prev,omitempty"`  // the org's last run before this node started one
@@ -35,10 +37,17 @@ func runWatches(ctx context.Context) map[string]*runWatch {
 	return m
 }
 
+func watchKey(orgName, item string) string {
+	if item == "" {
+		return orgName
+	}
+	return orgName + "\n" + item
+}
+
 // loadRunWatch is the node's saved watch, or nil when it has none for this
-// org and loop iteration.
-func loadRunWatch(ctx context.Context, orgName string, index int) *runWatch {
-	if w := runWatches(ctx)[orgName]; w != nil && w.Index == index {
+// org, item and loop iteration.
+func loadRunWatch(ctx context.Context, orgName, item string, index int) *runWatch {
+	if w := runWatches(ctx)[watchKey(orgName, item)]; w != nil && w.Index == index {
 		return w
 	}
 	return nil
@@ -48,8 +57,32 @@ func loadRunWatch(ctx context.Context, orgName string, index int) *runWatch {
 // no next run, so there is nothing to keep.
 func saveRunWatch(ctx context.Context, w *runWatch) {
 	m := runWatches(ctx)
-	m[w.Org] = w
+	m[watchKey(w.Org, w.Item)] = w
 	_ = workflow.SetNodeState(ctx, m)
+}
+
+// dropEarlierPasses forgets the watches of the node's earlier passes. A record
+// before this one that ended, rather than paused, closed a pass: the next
+// iteration of a loop, inner or outer, must not find the last one's runs.
+// ($runIndex counts the innermost loop only.)
+func dropEarlierPasses(ctx context.Context, at int64, before string) {
+	if before != "SUCCESS" && before != "FAILED" && before != "SKIPPED" {
+		return
+	}
+	m := runWatches(ctx)
+	n := len(m)
+	for key, w := range m {
+		if w.At != at {
+			delete(m, key)
+		}
+	}
+	switch {
+	case len(m) == n:
+	case len(m) == 0:
+		_ = workflow.SetNodeState(ctx, nil)
+	default:
+		_ = workflow.SetNodeState(ctx, m)
+	}
 }
 
 // nodeRecords is the id of the node's record for this run of it, and the
@@ -154,7 +187,8 @@ func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeI
 
 // completedOutput is org.run's result for a completed run. The node is done,
 // so its watch is cleared, except in a per-item run (ItemKeys set): a resume
-// runs every item again, and a finished item must still find its run.
+// runs every item again, and a finished item must still find its run, until
+// the node's next pass (dropEarlierPasses).
 func completedOutput(ctx context.Context, input workflow.NodeInput, outputKey string, report json.RawMessage) []workflow.NodeOutput {
 	if len(input.ItemKeys) == 0 {
 		_ = workflow.SetNodeState(ctx, nil)
