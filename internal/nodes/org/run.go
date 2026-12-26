@@ -5,6 +5,7 @@ package org
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -55,7 +56,9 @@ type orgStatus struct {
 // that run's id in its node state (runWatch), which survives a restart. Only
 // that run's end completes or fails the node: an earlier run's end, still in
 // `org status`, is ignored. monomind gives no run id at start, so the started
-// run is the first new one `org status` shows.
+// run is the first new one `org status` shows. A watched run that failed is
+// never taken up again: the node's retry_policy starts a new one, at most
+// max_retries times, unless it was stopped by hand.
 type OrgRunNode struct{}
 
 // orgRunPollWindow is how long a paused org.run waits before the engine's
@@ -83,8 +86,19 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	root := env.root
 	ledger := orgbridge.NewLedger(env.db)
 	startedHere, _ := ledger.HasCrossing(ctx, input.ExecutionID, orgbridge.DirWorkflowOut, orgName)
+	at, before := nodeRecords(ctx, env.db, input.ExecutionID, input.NodeID)
 	watch := loadRunWatch(ctx, orgName, input.RunIndex)
-	oldPause := workflow.NodeStateFromContext(ctx) == nil && pausedWithoutWatch(ctx, env.db, input.ExecutionID, input.NodeID)
+	// An older monoagent paused without saving a watch.
+	oldPause := workflow.NodeStateFromContext(ctx) == nil && before == "PAUSED"
+	// An ended watch is never followed again: a retry (the same node record)
+	// starts a new run, and a resume that runs a failed item again fails it.
+	fails, failedRun := 0, ""
+	if watch != nil && watch.Err != "" {
+		if watch.At != at {
+			return nil, workflow.Permanent(errors.New(watch.Err))
+		}
+		fails, failedRun = watch.Fails, watch.Run
+	}
 	// A resumed execution must keep waiting on the run it already watches.
 	if watch == nil && !oldPause && !startedHere && monomindOwnsSchedule(ctx, root, orgName) {
 		out := copyItemJSON(firstItem(input.Items))
@@ -95,11 +109,15 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	if err != nil {
 		return nil, fmt.Errorf("org.run (%s): %w", orgName, err)
 	}
-	if watch != nil {
-		return watch.follow(ctx, root, input, outputKey, st)
+	if watch != nil && watch.Err == "" {
+		watch.At = at
+		return watch.follow(ctx, root, input, outputKey, st, workflow.MaxRetries(config))
 	}
 
 	switch {
+	case st.Status == "running" && failedRun != "" && st.Run == failedRun:
+		return nil, fmt.Errorf("org.run (%s): run %s failed and the org has not stopped yet", orgName, failedRun)
+
 	case st.Status == "running":
 		if exclusive && !startedHere {
 			return nil, fmt.Errorf("org.run (%s): the org is already running a run this node did not start (exclusive is on)", orgName)
@@ -110,7 +128,7 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if st.Run == "" {
 			return nil, errNoRunID(orgName)
 		}
-		saveRunWatch(ctx, &runWatch{Org: orgName, Index: input.RunIndex, Run: st.Run})
+		saveRunWatch(ctx, &runWatch{Org: orgName, Index: input.RunIndex, Run: st.Run, At: at, Fails: fails})
 
 	case oldPause:
 		return nil, fmt.Errorf("org.run (%s): an older monoagent paused this execution without saving which run it waited on; see `monomind org report %s`, then run the workflow again", orgName, orgName)
@@ -138,7 +156,7 @@ func (n *OrgRunNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 		if !wait {
 			return startedOutput(input, outputKey, orgName, nil), nil
 		}
-		started := &runWatch{Org: orgName, Index: input.RunIndex, Prev: st.Run, Since: time.Now()}
+		started := &runWatch{Org: orgName, Index: input.RunIndex, Prev: st.Run, Since: time.Now(), At: at, Fails: fails}
 		// Pin the run now when its record is already there, so a later run
 		// cannot be taken for it. A failed read is retried on resume.
 		if _, now, err := readOrgStatus(ctx, root, orgName); err == nil && now.Run != st.Run {

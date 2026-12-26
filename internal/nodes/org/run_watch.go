@@ -20,6 +20,9 @@ type runWatch struct {
 	Run   string    `json:"run,omitempty"`   // "" until the run this node started shows up
 	Prev  string    `json:"prev,omitempty"`  // the org's last run before this node started one
 	Since time.Time `json:"since"`           // when this node started it
+	At    int64     `json:"at,omitempty"`    // the node record (one run of the node) it was last saved in
+	Fails int       `json:"fails,omitempty"` // runs that ended without completing
+	Err   string    `json:"err,omitempty"`   // set once Run ended without completing
 }
 
 // startGrace bounds the wait for a started run to show up in `org status`
@@ -49,17 +52,32 @@ func saveRunWatch(ctx context.Context, w *runWatch) {
 	_ = workflow.SetNodeState(ctx, m)
 }
 
-// pausedWithoutWatch reports whether this run of the node resumes a pause of
-// an older monoagent, which saved no watch: the node's record before the
-// current one is PAUSED.
-func pausedWithoutWatch(ctx context.Context, db *sql.DB, executionID, nodeID string) bool {
+// nodeRecords is the id of the node's record for this run of it, and the
+// status of the record before: PAUSED when this run resumes that pause. Zero
+// values when there is none. The engine's retries share one record.
+func nodeRecords(ctx context.Context, db *sql.DB, executionID, nodeID string) (at int64, before string) {
 	if db == nil {
-		return false
+		return 0, ""
 	}
-	var status string
-	err := db.QueryRowContext(ctx, `SELECT status FROM workflow_execution_nodes
-		WHERE execution_id = ? AND node_id = ? ORDER BY rowid DESC LIMIT 1 OFFSET 1`, executionID, nodeID).Scan(&status)
-	return err == nil && status == "PAUSED"
+	_ = db.QueryRowContext(ctx, `SELECT rowid FROM workflow_execution_nodes
+		WHERE execution_id = ? AND node_id = ? ORDER BY rowid DESC LIMIT 1`, executionID, nodeID).Scan(&at)
+	_ = db.QueryRowContext(ctx, `SELECT status FROM workflow_execution_nodes
+		WHERE execution_id = ? AND node_id = ? ORDER BY rowid DESC LIMIT 1 OFFSET 1`, executionID, nodeID).Scan(&before)
+	return at, before
+}
+
+// end records that the watched run ended without completing, with err: the
+// node's retry starts a new run, a later resume gets err again. The error is
+// permanent when retry is false or the node has had its max_retries new runs
+// (the engine counts retries afresh after each pause).
+func (w *runWatch) end(ctx context.Context, maxRetries int, retry bool, err error) error {
+	w.Err = err.Error()
+	w.Fails++
+	saveRunWatch(ctx, w)
+	if !retry || w.Fails > maxRetries {
+		return workflow.Permanent(err)
+	}
+	return err
 }
 
 func errNoRunID(orgName string) error {
@@ -67,7 +85,11 @@ func errNoRunID(orgName string) error {
 }
 
 // follow checks the watched run and pauses until it has ended.
-func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeInput, outputKey string, st orgStatus) ([]workflow.NodeOutput, error) {
+func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeInput, outputKey string, st orgStatus, maxRetries int) ([]workflow.NodeOutput, error) {
+	// A run stopped by hand is not started again.
+	ended := func(retry bool, format string, args ...interface{}) ([]workflow.NodeOutput, error) {
+		return nil, w.end(ctx, maxRetries, retry, fmt.Errorf(format, args...))
+	}
 	pause := func() error {
 		saveRunWatch(ctx, w)
 		return workflow.PauseFor(orgRunPollWindow, "waiting for org "+w.Org)
@@ -79,7 +101,7 @@ func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeI
 		case st.Run == "" && st.Status != "never run":
 			return nil, errNoRunID(w.Org)
 		case time.Since(w.Since) > startGrace:
-			return nil, fmt.Errorf("org.run (%s): the run this node started never showed up in org status; see `monomind org logs %s`", w.Org, w.Org)
+			return ended(true, "org.run (%s): the run this node started never showed up in org status; see `monomind org logs %s`", w.Org, w.Org)
 		default:
 			return nil, pause()
 		}
@@ -95,7 +117,7 @@ func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeI
 		}
 		_ = json.Unmarshal(report, &end)
 		if end.ClosedBy != "org-complete" {
-			return nil, fmt.Errorf("org.run (%s): run %s ended without completing (closed_by=%s)", w.Org, w.Run, end.ClosedBy)
+			return ended(end.ClosedBy != "", "org.run (%s): run %s ended without completing (closed_by=%s)", w.Org, w.Run, end.ClosedBy)
 		}
 		return completedOutput(ctx, input, outputKey, report), nil
 	}
@@ -115,17 +137,18 @@ func (w *runWatch) follow(ctx context.Context, root string, input workflow.NodeI
 		if msg == "" {
 			msg = "org crashed"
 		}
-		return nil, fmt.Errorf("org.run (%s): %s", w.Org, msg)
+		return ended(true, "org.run (%s): %s", w.Org, msg)
 
 	case st.ClosedBy != "":
-		return nil, fmt.Errorf("org.run (%s): run ended without completing (closed_by=%s)", w.Org, st.ClosedBy)
+		return ended(true, "org.run (%s): run ended without completing (closed_by=%s)", w.Org, st.ClosedBy)
 
 	case st.Status == "running":
 		return nil, pause()
 
-	// `org stop` ends a run without recording a closed_by.
+	// `org stop` ends a run without recording a closed_by; so does a killed
+	// process, which `org status` then shows as stopped.
 	default:
-		return nil, fmt.Errorf("org.run (%s): run %s ended without completing (status=%s)", w.Org, w.Run, st.Status)
+		return ended(monomind.OrgRunDead(root, w.Org), "org.run (%s): run %s ended without completing (status=%s)", w.Org, w.Run, st.Status)
 	}
 }
 
