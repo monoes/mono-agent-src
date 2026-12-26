@@ -58,9 +58,10 @@ func (env *orgEnv) checkDeciderAvailable(ctx context.Context, db *sql.DB, profil
 // Seams for checkDeciderModel's tests: both shell out to a runtime binary,
 // which a unit test has no business doing.
 var (
-	scanAgentRuntimes = monomind.Scan
-	listRuntimeModels = monomind.ListModels
-	orgStatusJSON     = monomind.OrgStatus
+	scanAgentRuntimes   = monomind.Scan
+	listRuntimeModels   = monomind.ListModels
+	runtimeModelBlocked = monomind.ModelBlocked
+	orgStatusJSON       = monomind.OrgStatus
 )
 
 // checkDeciderModel rejects a model the decider's runtime does not have.
@@ -103,12 +104,18 @@ func (env *orgEnv) checkDeciderModel(ctx context.Context, a *orgdecide.Autonomy)
 	}
 	names := make([]string, 0, len(models))
 	for _, m := range models {
-		// Claude lists aliases with the model each resolves to ("fable" →
-		// "claude-fable-5-1"); either name reaches the same model.
-		if m.ID == model || m.ResolvedID == model {
+		// Claude lists aliases with the model each resolves to ("opus" →
+		// "claude-opus-5-5"); either name reaches the same model, and so does
+		// an older id of its family, which the turn moves to the newest.
+		if m.ID == model || m.ResolvedID == model || monomind.SameModel(runtimeID, m.ID, model) ||
+			m.ResolvedID != "" && monomind.SameModel(runtimeID, m.ResolvedID, model) {
 			return nil
 		}
 		names = append(names, m.ID)
+	}
+	if runtimeModelBlocked(ctx, runtimeID, model) {
+		return env.d.InvalidInput("monomind blocks decider model %q and will not run it; choose another with --decider-model (available: %s)",
+			model, strings.Join(names, ", "))
 	}
 	return env.d.InvalidInput("decider model %q is not one %s offers; available: %s",
 		model, runtimeID, strings.Join(names, ", "))

@@ -166,6 +166,9 @@ func (d *ModelDecider) Decide(ctx context.Context, p Prompt) (Outcome, error) {
 	}
 	out.CostUSD = res.CostUSD
 	if res.Err != nil {
+		if modelBlocked(res.Err) {
+			return out, fmt.Errorf("decider %s: %s. monomind will not run model %q; the saved setting is kept: choose another with `monoagentcli org autonomy set <org> --decider-model <model>`", resolver, res.Err.Error(), d.Model)
+		}
 		return out, fmt.Errorf("decider %s: %s", resolver, res.Err.Error())
 	}
 	// Parse every assistant delta joined first: older mono-agent builds kept
@@ -182,6 +185,11 @@ func (d *ModelDecider) Decide(ctx context.Context, p Prompt) (Outcome, error) {
 	}
 	out.Verdict = v
 	return out, nil
+}
+
+// modelBlocked reports monomind's refusal of a model it never runs.
+func modelBlocked(e *monomind.ProtocolError) bool {
+	return e.Code == monomind.ErrModelBlocked || e.Code == "unsafe" && strings.Contains(e.Message, "is blocked")
 }
 
 // deciderDir returns ~/.monoagent/decider, the folder model deciders run

@@ -367,7 +367,9 @@ func serveFor(ctx context.Context, opts ExecOptions, bin, cwd string, args, env 
 			i++
 			continue
 		}
-		frameArgs = append(frameArgs, args[i])
+		if args[i] != "--stdin-cancel" { // serve reads its cancel frames itself
+			frameArgs = append(frameArgs, args[i])
+		}
 	}
 	if spec.file, err = os.Stat(bin); err != nil {
 		return nil

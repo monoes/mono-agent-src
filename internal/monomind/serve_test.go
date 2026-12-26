@@ -325,3 +325,15 @@ func TestServeOldMonomindFallsBackToExec(t *testing.T) {
 		t.Fatalf("serve started on a too-old monomind: %v", got)
 	}
 }
+
+// A served turn is cancelled by serve's own frame: the flag is `agent exec`'s.
+func TestServeTurnOmitsStdinCancel(t *testing.T) {
+	s := newServeStub(t, append(serveCaps(), "exec-stdin-cancel")...)
+	s.warmUp(t)
+	if res := s.run(t, s.opts()); res.ResultText != "served" {
+		t.Fatalf("second turn: %q", res.ResultText)
+	}
+	if exec, turn := s.logged("exec ")[0], s.logged("turn ")[0]; !strings.Contains(exec, "--stdin-cancel") || strings.Contains(turn, "--stdin-cancel") {
+		t.Errorf("exec %q\nserved %q", exec, turn)
+	}
+}

@@ -106,7 +106,8 @@ var curatedModels = map[string][]RuntimeModel{
 
 // ListModels returns the models selectable for runtimeID's --model flag, for
 // a picker. For claude that is the live list plus the built-in models it lacks
-// (withBuiltinClaude); ListModelsStrict is the runtime's list as it is.
+// (withBuiltinClaude) and does not block; ListModelsStrict is the runtime's
+// list as it is.
 // antigravity and codex both have a real discovery command (see
 // listAntigravityModels/listCodexModels); claude falls back to the curated
 // list above. binary is the runtime's own resolved path (from a ScanEntry)
@@ -114,12 +115,12 @@ var curatedModels = map[string][]RuntimeModel{
 // returns a nil, nil slice so callers can fall back to a plain free-text
 // model field.
 func ListModels(ctx context.Context, runtimeID, binary string) ([]RuntimeModel, error) {
-	models, err := ListModelsStrict(ctx, runtimeID, binary)
+	models, filtered, err := listModelsAll(ctx, runtimeID, binary)
 	if errors.Is(err, ErrBuiltinModels) {
 		err = nil
 	}
 	if err == nil {
-		models = currentModels(runtimeID, withBuiltinClaude(runtimeID, models))
+		models = currentModels(runtimeID, withoutBlocked(runtimeID, withBuiltinClaude(runtimeID, models), filtered))
 	}
 	return models, err
 }
@@ -137,8 +138,8 @@ var ErrBuiltinModels = errors.New("the runtime's model listing failed: these are
 // a failure: its built-in list is the answer. A model whose replacement is
 // listed too is left out.
 func ListModelsStrict(ctx context.Context, runtimeID, binary string) ([]RuntimeModel, error) {
-	models, err := listModelsAll(ctx, runtimeID, binary)
-	return currentModels(runtimeID, models), err
+	models, filtered, err := listModelsAll(ctx, runtimeID, binary)
+	return currentModels(runtimeID, withoutBlocked(runtimeID, models, filtered)), err
 }
 
 // currentModels drops the models, and the aliases standing for them, that a
@@ -166,27 +167,30 @@ func currentModels(runtimeID string, models []RuntimeModel) []RuntimeModel {
 	return out
 }
 
-// listModelsAll is the runtime's list, or the built-in one standing in for it.
-func listModelsAll(ctx context.Context, runtimeID, binary string) ([]RuntimeModel, error) {
+// listModelsAll is the runtime's list, or the built-in one standing in for it,
+// and what `agent models` left out of it.
+func listModelsAll(ctx context.Context, runtimeID, binary string) ([]RuntimeModel, []filteredModel, error) {
 	if set, err := Capabilities(ctx); err == nil && set.Has(CapAgentModels) {
-		models, supported, err := listAgentModels(ctx, runtimeID)
+		models, supported, filtered, err := listAgentModels(ctx, runtimeID)
 		switch {
 		case err == nil && (!supported || len(models) == 0):
 			// No listing command (cline, aider, dsh, pi have none in
 			// monomind's agent models): the curated list, if any.
-			return builtinModels(ctx, runtimeID, binary)
+			m, err := builtinModels(ctx, runtimeID, binary)
+			return m, filtered, err
 		case err == nil:
-			return models, nil
+			return models, filtered, nil
 		}
 		// A failed listing (runtime not logged in, timed out) falls back to
 		// the built-in sources rather than leaving the picker empty.
 		fallback, berr := builtinModels(ctx, runtimeID, binary)
 		if berr == nil && len(fallback) > 0 && hasStaticList(runtimeID) {
-			return fallback, ErrBuiltinModels
+			return fallback, nil, ErrBuiltinModels
 		}
-		return fallback, berr
+		return fallback, nil, berr
 	}
-	return builtinModels(ctx, runtimeID, binary)
+	m, err := builtinModels(ctx, runtimeID, binary)
+	return m, nil, err
 }
 
 // withBuiltinClaude adds the built-in claude models that the live list lacks.
@@ -386,7 +390,8 @@ const CapAgentModels = "agent-models"
 
 // agentModelsResult is `monomind agent models --json` (protocol §12).
 type agentModelsResult struct {
-	Supported bool `json:"supported"`
+	Supported bool            `json:"supported"`
+	Filtered  []filteredModel `json:"filtered"`
 	Models    []struct {
 		ID           string   `json:"id"`
 		ResolvedID   string   `json:"resolved_id"`
@@ -409,10 +414,10 @@ var agentModelsTimeout = 45 * time.Second
 // runtime's own model list (for claude, what Claude Code's /model picker
 // shows for this account). supported is false for a runtime with no
 // listing command.
-func listAgentModels(ctx context.Context, runtimeID string) (models []RuntimeModel, supported bool, err error) {
+func listAgentModels(ctx context.Context, runtimeID string) (models []RuntimeModel, supported bool, filtered []filteredModel, err error) {
 	bin, err := Find()
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, agentModelsTimeout)
 	defer cancel()
@@ -422,15 +427,15 @@ func listAgentModels(ctx context.Context, runtimeID string) (models []RuntimeMod
 	var res agentModelsResult
 	if err := json.Unmarshal(lastJSONDocument(out), &res); err != nil {
 		if runErr != nil {
-			return nil, false, fmt.Errorf("monomind agent models: %w", runErr)
+			return nil, false, nil, fmt.Errorf("monomind agent models: %w", runErr)
 		}
-		return nil, false, fmt.Errorf("monomind agent models: unparseable output: %w", err)
+		return nil, false, nil, fmt.Errorf("monomind agent models: unparseable output: %w", err)
 	}
 	if res.Error != nil {
-		return nil, false, fmt.Errorf("monomind agent models: %s: %s", res.Error.Code, res.Error.Message)
+		return nil, false, nil, fmt.Errorf("monomind agent models: %s: %s", res.Error.Code, res.Error.Message)
 	}
 	if runErr != nil {
-		return nil, false, fmt.Errorf("monomind agent models: %w", runErr)
+		return nil, false, nil, fmt.Errorf("monomind agent models: %w", runErr)
 	}
 	for _, m := range res.Models {
 		if m.ID == "" {
@@ -445,7 +450,7 @@ func listAgentModels(ctx context.Context, runtimeID string) (models []RuntimeMod
 			ResolvedID:   m.ResolvedID,
 		})
 	}
-	return models, res.Supported, nil
+	return models, res.Supported, res.Filtered, nil
 }
 
 // modelLabel names a listed model for a picker. Claude's aliases carry a

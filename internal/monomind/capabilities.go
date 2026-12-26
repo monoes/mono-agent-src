@@ -53,7 +53,20 @@ const (
 	// session, which before reported the session's running total (protocol rev
 	// 35, monomind#860).
 	CapAgentExecTurnCost = "agent-exec-turn-cost"
+
+	// `agent exec --stdin-cancel`: the cancel frame is read from a plain pipe
+	// on a turn without --tools stdio too.
+	CapExecStdinCancel = "exec-stdin-cancel"
 )
+
+// stdinCancelArgs makes a turn without --tools stdio hear Exec's cancel
+// frame, on a monomind (bin) that only reads it when asked.
+func stdinCancelArgs(ctx context.Context, bin string) []string {
+	if caps, err := capabilitiesFor(ctx, bin); err == nil && caps.Has(CapExecStdinCancel) {
+		return []string{"--stdin-cancel"}
+	}
+	return nil
+}
 
 // ErrFeatureNeedsMonomind reports that the installed monomind lacks a
 // capability a feature needs.
