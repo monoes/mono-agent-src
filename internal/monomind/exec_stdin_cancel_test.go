@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/monoes/mono-agent/internal/agentbox"
 )
 
 // execArgv runs one turn against a monomind advertising caps and returns the
@@ -58,5 +60,25 @@ func TestExecAsksForStdinCancel(t *testing.T) {
 				t.Fatalf("--stdin-cancel passed = %v, want %v: %q", got, c.want, args)
 			}
 		})
+	}
+}
+
+// A boxed turn does not ask: the question would run monomind outside the box.
+// Without a sandbox on this machine Exec refuses the turn, which is fine here.
+func TestExecBoxedTurnAsksNothingOutsideTheBox(t *testing.T) {
+	ResetCapabilityCache()
+	t.Cleanup(ResetCapabilityCache)
+	dir, home, proj := t.TempDir(), t.TempDir(), t.TempDir()
+	bin, asked := filepath.Join(dir, "monomind"), filepath.Join(dir, "asked")
+	script := "#!/bin/sh\ntouch '" + asked + "' 2>/dev/null\n" + `echo '{"v":1,"type":"done","exit_code":0}'` + "\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = Exec(context.Background(), ExecOptions{
+		Bin: bin, Runtime: "claude", Prompt: "hi", Cwd: proj, Access: AccessFull,
+		Box: &agentbox.Box{Mode: agentbox.Strict, Cwd: proj, Home: home, StateDir: t.TempDir()},
+	}, nil)
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("monomind ran outside the box")
 	}
 }

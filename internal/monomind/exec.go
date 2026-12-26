@@ -214,7 +214,10 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		cleanup = append(cleanup, func() { os.Remove(name) })
 		args = append(args, "--tools", "stdio", "--tools-file", name)
 	} else {
-		args = append(append(args, "--tools", "none"), stdinCancelArgs(ctx, bin)...)
+		args = append(args, "--tools", "none")
+		if opts.Box == nil { // asking runs monomind, and nothing of a boxed turn runs outside its box
+			args = append(args, stdinCancelArgs(ctx, bin)...)
+		}
 	}
 
 	// Earlier turns may be taken from a resumed claude run's cost only when the monomind running it is shown to
