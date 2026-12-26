@@ -214,7 +214,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		cleanup = append(cleanup, func() { os.Remove(name) })
 		args = append(args, "--tools", "stdio", "--tools-file", name)
 	} else {
-		args = append(args, "--tools", "none")
+		args = append(append(args, "--tools", "none"), stdinCancelArgs(ctx, bin)...)
 	}
 
 	// Earlier turns may be taken from a resumed claude run's cost only when the monomind running it is shown to
@@ -443,7 +443,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		closeStdin()
 		grace := KillGrace
 		if opts.Access == AccessFull || opts.Access == AccessRead {
-			// Under --tools none monomind doesn't read the cancel frame; a
+			// Under --tools none an older monomind doesn't read the cancel frame; a
 			// full- or read-access turn (a dynamic-org worker) is stopped by
 			// SIGTERM, which monomind turns into a kill of the agent's whole
 			// process tree.
