@@ -27,6 +27,7 @@ type engineRig struct {
 	t     *testing.T
 	ctx   context.Context
 	dir   string
+	root  string // the profile's project folder
 	store *workflow.SQLiteWorkflowStore
 	wf    *workflow.Workflow
 }
@@ -57,8 +58,9 @@ func newEngineRig(t *testing.T) *engineRig {
 	if err := db.ApplyMigrations(); err != nil {
 		t.Fatal(err)
 	}
+	root := t.TempDir()
 	if _, err := db.DB.Exec(`INSERT INTO profiles (id, name, root_dir) VALUES ('default', 'default', ?)
-		ON CONFLICT(id) DO UPDATE SET root_dir = excluded.root_dir`, t.TempDir()); err != nil {
+		ON CONFLICT(id) DO UPDATE SET root_dir = excluded.root_dir`, root); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -81,7 +83,7 @@ esac
 	monomind.ResetCapabilityCache()
 	t.Cleanup(monomind.ResetCapabilityCache)
 	ctx := vault.ContextWithProfileID(vault.ContextWithDB(context.Background(), db.DB), "default")
-	r := &engineRig{t: t, ctx: ctx, dir: dir, store: workflow.NewSQLiteWorkflowStore(db.DB)}
+	r := &engineRig{t: t, ctx: ctx, dir: dir, root: root, store: workflow.NewSQLiteWorkflowStore(db.DB)}
 	r.status("", "never run", "")
 	return r
 }
@@ -256,6 +258,32 @@ func TestEngineOrgRunStoppedByHandIsNotRetried(t *testing.T) {
 	r.wantPause(1)
 	r.stopByHand("run-1")
 	r.wantFailure(1, "without completing")
+}
+
+// A killed run has no closed_by either: `org status` shows it stopped, and its
+// runtime record still says running. It is retried, unlike a hand stop.
+func TestEngineOrgRunRetriesAKilledRun(t *testing.T) {
+	r := newEngineRig(t)
+	oneRun(orgRunConfig("retry_policy", retryTwice))(r)
+	r.wantPause(1)
+	dir := filepath.Join(r.root, ".monomind", "orgs", "sec")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runtime.json"), []byte(`{"status":"running","pid":2147480000}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.status("run-1", "running", "")
+	r.wantPause(2)
+}
+
+// A run that failed but has not stopped yet is not joined by the retry.
+func TestEngineOrgRunRetryDoesNotJoinTheFailedRun(t *testing.T) {
+	r := newEngineRig(t)
+	oneRun(orgRunConfig("retry_policy", retryTwice))(r)
+	r.wantPause(1)
+	r.end("run-1", "running", "idle-watchdog")
+	r.wantFailure(1, "has not stopped yet")
 }
 
 // max_retries bounds the new runs of one node, across its pauses too.
