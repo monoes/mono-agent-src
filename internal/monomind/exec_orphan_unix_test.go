@@ -54,6 +54,7 @@ func TestExecKillsProcessGroupAfterWait(t *testing.T) {
 		// SIGTERM and does not hold monomind's stdout pipe open, then timing
 		// out: sending SIGTERM to the grandchild and exiting immediately.
 		bin := writeInlineFakeBin(t, `
+if [ "$1" != "agent" ]; then exit 0; fi
 sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 60' _ "`+pidFile+`" </dev/null >/dev/null 2>&1 &
 while [ ! -s "`+pidFile+`" ]; do sleep 0.02; done
 kill -TERM "$(cat "`+pidFile+`")" 2>/dev/null || true
@@ -90,6 +91,7 @@ exit 124
 		// grandchild (which ignores it), and exiting immediately — well before
 		// KillGrace would fire.
 		bin := writeInlineFakeBin(t, `
+if [ "$1" != "agent" ]; then exit 0; fi
 sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 60' _ "`+pidFile+`" </dev/null >/dev/null 2>&1 &
 while [ ! -s "`+pidFile+`" ]; do sleep 0.02; done
 echo '{"v":1,"type":"start","runtime":"antigravity","cwd":"/tmp","pid":1}'
