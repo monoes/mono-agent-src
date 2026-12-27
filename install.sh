@@ -459,7 +459,7 @@ fi
 
 $SUDO mkdir -p "$INSTALL_DIR" || err "cannot create ${INSTALL_DIR}"
 STAGED="${INSTALL_DIR}/.${BIN}.tmp.$$"
-$SUDO cp "$SRC" "$STAGED" || { $SUDO rm -f "$STAGED"; err "cannot stage into ${INSTALL_DIR}"; }
+$SUDO mv "$SRC" "$STAGED" || { $SUDO rm -f "$STAGED"; err "cannot stage into ${INSTALL_DIR}"; }
 $SUDO chmod 0755 "$STAGED" || { $SUDO rm -f "$STAGED"; err "cannot chmod ${STAGED}"; }
 if ! "$STAGED" version >/dev/null 2>&1; then
   $SUDO rm -f "$STAGED"
