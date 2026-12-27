@@ -127,10 +127,12 @@ func TestSupervisedTurnLetsCompletedTaskFinishItsTurn(t *testing.T) {
 	turnFinishGrace = 5 * time.Second
 	t.Cleanup(func() { turnPollInterval, turnFinishGrace = oldPoll, oldGrace })
 
-	sentinel := filepath.Join(t.TempDir(), "finished")
-	// Script traps INT so any premature interrupt fails immediately; otherwise sleeps past
-	// several poll intervals and writes the sentinel before exiting 0.
-	fakeSelf(t, `trap 'exit 99' INT; sleep 0.5; echo done > '`+sentinel+`'; exit 0`)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	sentinel := filepath.Join(dir, "finished")
+	// Script signals startup, traps INT so any premature interrupt fails immediately,
+	// sleeps past several poll intervals, and writes the sentinel before exiting 0.
+	fakeSelf(t, `trap 'exit 99' INT; echo up > '`+started+`'; sleep 0.5; echo done > '`+sentinel+`'; exit 0`)
 	d := deps(t, nil)
 	svc, closeDB, task := runningTask(t, d)
 	defer closeDB()
@@ -142,7 +144,16 @@ func TestSupervisedTurnLetsCompletedTaskFinishItsTurn(t *testing.T) {
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
 		done <- cmd.Execute()
 	}()
-	time.Sleep(150 * time.Millisecond)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervised child process never started")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if _, err := svc.Store.DB.Exec(`UPDATE ai_tasks SET status = ? WHERE id = ?`, aitask.StatusComplete, task.ID); err != nil {
 		t.Fatal(err)
 	}
