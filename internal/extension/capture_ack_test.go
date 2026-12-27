@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +18,10 @@ func TestUnsolicitedCaptureSendsAckAndDeduplicates(t *testing.T) {
 	srv := NewServer("127.0.0.1:0", zerolog.Nop())
 	srv.SetCaptureInbox(t.TempDir())
 
-	writes := 0
+	var writes atomic.Int32
 	srv.OnCapture(func(res *capture.Result, err error) {
 		if err == nil {
-			writes++
+			writes.Add(1)
 		}
 	})
 
@@ -94,8 +95,8 @@ func TestUnsolicitedCaptureSendsAckAndDeduplicates(t *testing.T) {
 	if ack2.Type != captureAckType || ack2.ID != "cap-1" || !ack2.Success {
 		t.Fatalf("unexpected ack 2: %+v", ack2)
 	}
-	if writes != 1 {
-		t.Fatalf("expected duplicate capture to be written once, got %d", writes)
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("expected duplicate capture to be written once, got %d", got)
 	}
 
 	// 3. Error frame → capture_ack success: false.
