@@ -25,7 +25,7 @@ import (
 // Defaults (plan Q8, Q10, Q11).
 const (
 	DefaultDeciderRuntime = "claude"
-	DefaultDeciderModel   = "claude-fable-5-1"
+	DefaultDeciderModel   = "claude-opus-5-5"
 	DefaultDeciderTimeout = 120
 	DefaultMaxDecisions   = 200
 	DefaultMaxDeciderUSD  = 2.0

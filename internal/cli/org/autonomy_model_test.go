@@ -12,6 +12,31 @@ import (
 	"github.com/monoes/mono-agent/internal/orgdesign"
 )
 
+// A saved model monomind blocks stays as typed; raising the level says why it
+// cannot be used. The default decider is accepted by a listing that already
+// has a newer version of its family, which the turn then runs on.
+func TestCheckDeciderModelExplainsABlockedModel(t *testing.T) {
+	bin := "/usr/bin/claude"
+	stubRuntimes(t, []monomind.ScanEntry{{ID: "claude", Installed: true, Binary: &bin}}, []monomind.RuntimeModel{
+		{ID: "opus", ResolvedID: "claude-opus-9"},
+	}, nil)
+	old := runtimeModelBlocked
+	runtimeModelBlocked = func(_ context.Context, _, model string) bool { return model == "claude-fable-5-1" }
+	t.Cleanup(func() { runtimeModelBlocked = old })
+
+	a := modelDecider("claude", "claude-fable-5-1")
+	err := depsEnv().checkDeciderModel(context.Background(), a)
+	if err == nil || !strings.Contains(err.Error(), "monomind blocks") || !strings.Contains(err.Error(), "--decider-model") {
+		t.Fatalf("err = %v", err)
+	}
+	if a.Decider.Model != "claude-fable-5-1" {
+		t.Fatalf("the saved model was rewritten to %q", a.Decider.Model)
+	}
+	if err := depsEnv().checkDeciderModel(context.Background(), modelDecider("claude", orgdecide.DefaultDeciderModel)); err != nil {
+		t.Fatalf("default: %v", err)
+	}
+}
+
 // stubRuntimes points checkDeciderModel at a fixed catalog instead of a real
 // runtime binary, and restores the real ones afterwards.
 func stubRuntimes(t *testing.T, entries []monomind.ScanEntry, models []monomind.RuntimeModel, listErr error) {
@@ -186,7 +211,7 @@ func TestIdleDeadlineReadsWhatMonomindReports(t *testing.T) {
 func TestOrgAutonomyManualDoesNotNeedTheDecider(t *testing.T) {
 	f := newOrgCLIFixture(t)
 	bin := "/usr/bin/claude"
-	stubRuntimes(t, []monomind.ScanEntry{{ID: "claude", Installed: true, Binary: &bin}}, []monomind.RuntimeModel{{ID: "opus"}}, nil)
+	stubRuntimes(t, []monomind.ScanEntry{{ID: "claude", Installed: true, Binary: &bin}}, []monomind.RuntimeModel{{ID: "sonnet"}}, nil)
 
 	got := f.mustRun(t, "autonomy", "set", "growth", "--level", "manual")
 	if got["level"] != orgdesign.LevelManual {
