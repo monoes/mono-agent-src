@@ -2,6 +2,9 @@ package extension
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +78,108 @@ func TestAnExtensionBelowTheFullSetIsOnlyMentionedWhenAVerbIsMissing(t *testing.
 	}
 	if got := withUpdateNote(base, FullExtension); got != base {
 		t.Errorf("a current extension got a note: %v", got)
+	}
+	// 1.12.0 supports profile sets, but lacks dialog/select_option (added in 1.13.0).
+	if !SupportsProfileSets("1.12.0") {
+		t.Error("1.12.0 must still support profile sets")
+	}
+	if SupportsProfileSets("1.11.9") {
+		t.Error("1.11.9 must not support profile sets")
+	}
+	dialogErr := errors.New("extension error: Unknown command type: dialog")
+	if got := withUpdateNote(dialogErr, "1.12.0"); !errors.Is(got, dialogErr) || !strings.Contains(got.Error(), FullExtension) {
+		t.Errorf("1.12.0 missing dialog verb must get update note naming %s, got: %v", FullExtension, got)
+	}
+}
+
+// TestBackgroundVerbsCoveredByFullExtension parses every command verb handled
+// by chrome-extension/background.js and verifies each is listed in the
+// verb-to-version table with a version <= FullExtension. Adding a new verb in
+// background.js without bumping FullExtension (and recording its version here)
+// will fail this test.
+func TestBackgroundVerbsCoveredByFullExtension(t *testing.T) {
+	verbVersion := map[string]string{
+		"create_tab":         "1.8.0",
+		"close_tab":          "1.8.0",
+		"navigate":           "1.8.0",
+		"reload":             "1.8.0",
+		"page_info":          "1.8.0",
+		"eval":               "1.8.0",
+		"wait_load":          "1.8.0",
+		"set_cookies":        "1.8.0",
+		"get_cookies":        "1.8.0",
+		"element":            "1.8.0",
+		"elements":           "1.8.0",
+		"has":                "1.8.0",
+		"click":              "1.8.0",
+		"input":              "1.8.0",
+		"text":               "1.8.0",
+		"attribute":          "1.8.0",
+		"scroll":             "1.8.0",
+		"keyboard_type":      "1.8.0",
+		"keyboard_press":     "1.8.0",
+		"wait_element":       "1.8.0",
+		"race":               "1.8.0",
+		"focus":              "1.8.0",
+		"html":               "1.8.0",
+		"property":           "1.8.0",
+		"scroll_into_view":   "1.8.0",
+		"insert_text":        "1.8.0",
+		"select_option":      "1.13.0",
+		"type_cdp":           "1.8.0",
+		"eval_cdp":           "1.8.0",
+		"cdp":                "1.8.0",
+		"cdp_attach":         "1.8.0",
+		"cdp_detach":         "1.8.0",
+		"page_capture":       "1.8.0",
+		"pick_element":       "1.8.0",
+		"get_rect":           "1.8.0",
+		"set_files":          "1.8.0",
+		"query_count":        "1.8.0",
+		"query_text":         "1.8.0",
+		"fetch_image_base64": "1.8.0",
+		"form_run":           "1.12.0",
+		"set_binding":        "1.12.0",
+		"list_tabs":          "1.8.0",
+		"tab_group":          "1.8.0",
+		"screenshot":         "1.8.0",
+		"emulate":            "1.8.0",
+		"watch_tab":          "1.8.0",
+		"read_console":       "1.8.0",
+		"read_network":       "1.8.0",
+		"a11y_tree":          "1.8.0",
+		"submit_guard":       "1.12.0",
+		"submit_prompt":      "1.12.0",
+		"dialog":             "1.13.0",
+	}
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chrome-extension", "background.js"))
+	if err != nil {
+		t.Fatalf("read background.js: %v", err)
+	}
+	src := string(raw)
+	unknownIdx := strings.Index(src, "Unknown command type:")
+	if unknownIdx < 0 {
+		t.Fatal("could not locate command switch in background.js")
+	}
+	switchIdx := strings.LastIndex(src[:unknownIdx], "switch (")
+	if switchIdx < 0 {
+		t.Fatal("could not locate switch start before Unknown command type")
+	}
+	re := regexp.MustCompile(`case\s+"([^"]+)"\s*:`)
+	matches := re.FindAllStringSubmatch(src[switchIdx:unknownIdx], -1)
+	if len(matches) == 0 {
+		t.Fatal("no command cases found in background.js")
+	}
+	for _, m := range matches {
+		verb := m[1]
+		ver, ok := verbVersion[verb]
+		if !ok {
+			t.Errorf("verb %q in chrome-extension/background.js is missing from verbVersion table (add it and bump FullExtension if newer than %s)", verb, FullExtension)
+			continue
+		}
+		if olderThan(FullExtension, ver) {
+			t.Errorf("verb %q requires extension %s, which is newer than FullExtension=%s", verb, ver, FullExtension)
+		}
 	}
 }

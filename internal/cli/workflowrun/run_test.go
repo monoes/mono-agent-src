@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/browserctl/browserctltest"
@@ -111,11 +112,11 @@ func TestRunRefusals(t *testing.T) {
 		want string
 	}{
 		{[]string{"run", "w", "--input", "[1]"}, 3, "invalid --input JSON"},
-		{[]string{"run", "off"}, 3, "activate it first: monoagentcli workflow activate off"},
-		{[]string{"run", "nope"}, 2, `workflow "nope" not found — list them with: monoagentcli workflow list`},
+		{[]string{"run", "off"}, 3, "activate it first: monoagentcli --profile default workflow activate off"},
+		{[]string{"run", "nope"}, 2, `workflow "nope" not found — list them with: monoagentcli --profile default workflow list`},
 		{[]string{"execution", "nope"}, 2, `execution "nope" not found`},
 		{[]string{"cancel", "nope"}, 2, `execution "nope" not found`},
-		{[]string{"templates", "run", "no-such-template"}, 1, `unknown template "no-such-template"`},
+		{[]string{"templates", "run", "no-such-template"}, 2, `unknown template "no-such-template"`},
 	}
 	for _, c := range cases {
 		out, err := runWorkflowCmdIn(t, cfg, "", c.args...)
@@ -392,4 +393,88 @@ func TestRunSaysOnStderrWhenTheProcessCannotBePlaced(t *testing.T) {
 	if n := strings.Count(string(buf), "marked as an agent's run"); n != 1 {
 		t.Errorf("stderr has the unplaced line %d times, want once:\n%s", n, buf)
 	}
+}
+
+// TestRunTimeoutZeroMeansNoLimit verifies --timeout 0 waits without expiring
+// immediately (used by the desktop app for long-running workflows).
+func TestRunTimeoutZeroMeansNoLimit(t *testing.T) {
+	cfg := runDB(t, true)
+	out, err := runWorkflowCmdIn(t, cfg, "", "run", "w", "--timeout", "0", "--input", `{"who":"Ada"}`)
+	if err != nil {
+		t.Fatalf("run --timeout 0 failed: %v\n%s", err, out)
+	}
+	var rec executionSummaryJSON
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if rec.Status != "SUCCESS" {
+		t.Fatalf("status = %s, want SUCCESS", rec.Status)
+	}
+}
+
+// TestRunPositiveTimeoutRecordsTimeoutCause verifies that when a positive
+// --timeout elapses while a run is in flight, the execution is recorded as
+// CANCELLED with "timed out after ..." rather than ErrEngineStopping.
+func TestRunPositiveTimeoutRecordsTimeoutCause(t *testing.T) {
+	cfg := runDB(t, true)
+	db, err := openTestDB(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := workflow.NewSQLiteWorkflowStore(db.DB)
+	wf := &workflow.Workflow{
+		ID:        "slow",
+		Name:      "slow",
+		ProfileID: "default",
+		Nodes: []workflow.WorkflowNode{
+			{ID: "slow-t", WorkflowID: "slow", Type: "trigger.manual", Name: "Start"},
+			{ID: "slow-w", WorkflowID: "slow", Type: "core.wait", Name: "Sleep", Config: map[string]interface{}{
+				"mode": "duration", "duration": 30, "unit": "seconds",
+			}},
+		},
+		Connections: []workflow.WorkflowConnection{
+			{ID: "slow-c", WorkflowID: "slow", SourceNodeID: "slow-t", SourceHandle: "main", TargetNodeID: "slow-w", TargetHandle: "main"},
+		},
+	}
+	for i := range wf.Nodes {
+		if err := wf.Nodes[i].MarshalConfig(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CreateWorkflow(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkflowNodes(ctx, "slow", wf.Nodes); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkflowConnections(ctx, "slow", wf.Connections); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetWorkflowActive(ctx, "slow", true); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	out, err := runWorkflowCmdIn(t, cfg, "", "run", "slow", "--timeout", "100ms")
+	if err == nil {
+		t.Fatalf("expected timeout error, got nil; stdout:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "timed out waiting for execution") {
+		t.Fatalf("err = %v, want timeout error", err)
+	}
+	var rec executionSummaryJSON
+	if jerr := json.Unmarshal([]byte(out), &rec); jerr != nil {
+		t.Fatalf("unmarshal json summary: %v\n%s", jerr, out)
+	}
+	if rec.Status != "CANCELLED" {
+		t.Fatalf("recorded status = %s, want CANCELLED", rec.Status)
+	}
+	if !strings.Contains(rec.Error, "timed out after 100ms") {
+		t.Fatalf("recorded error = %q, want 'timed out after 100ms'", rec.Error)
+	}
+	if strings.Contains(rec.Error, "daemon stopping") {
+		t.Fatalf("recorded error = %q should not mention daemon stopping", rec.Error)
+	}
+	_ = time.Second
 }

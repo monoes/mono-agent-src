@@ -63,7 +63,7 @@ func automationDeps(cfg *globalConfig) automationcli.Deps {
 		EnsureConnected: func(bridge browserpkg.ExtensionBridge, timeout time.Duration) error {
 			return ensureExtensionConnected(bridge, timeout)
 		},
-		Refusal: opgate.Refusal,
+		Refusal: opgate.RefusalFunc("automation"),
 	}
 }
 

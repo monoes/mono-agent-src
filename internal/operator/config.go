@@ -73,6 +73,7 @@ var reservedConfigs = []string{
 	"coder.mission_children_enabled",
 	"coder.pursuit_loop",
 	"coder.pursuit_judge",
+	"opgate.disabled",
 }
 
 // ReservedConfigPrefixes are the reserved families of config rows: a name that

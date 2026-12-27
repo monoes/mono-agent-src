@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
+	"github.com/monoes/mono-agent/internal/nodes/comm"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -344,50 +345,21 @@ func gmailMessageOptsFromConfig(config map[string]interface{}) gmailMessageOpts 
 
 // gmailBuildRFC2822 constructs an RFC 2822 email message and returns it as a base64url-encoded string.
 func gmailBuildRFC2822(opts gmailMessageOpts) (string, error) {
-	contentType := "text/plain"
-	if opts.BodyType == "html" {
-		contentType = "text/html"
+	raw, err := comm.BuildMIMEMessage(comm.MIMEOptions{
+		From:       opts.From,
+		To:         opts.To,
+		Cc:         opts.Cc,
+		Bcc:        opts.Bcc,
+		Subject:    opts.Subject,
+		Body:       opts.Body,
+		BodyType:   opts.BodyType,
+		InReplyTo:  opts.InReplyTo,
+		References: opts.References,
+	})
+	if err != nil {
+		return "", err
 	}
-
-	// Strip CR/LF from header values to prevent header injection: a value like
-	// "Invoice\r\nBcc: attacker@evil.com" would otherwise inject extra headers.
-	from := gmailSanitizeHeader(opts.From)
-	to := gmailSanitizeHeader(opts.To)
-	cc := gmailSanitizeHeader(opts.Cc)
-	bcc := gmailSanitizeHeader(opts.Bcc)
-	subject := gmailSanitizeHeader(opts.Subject)
-	inReplyTo := gmailSanitizeHeader(opts.InReplyTo)
-	references := gmailSanitizeHeader(opts.References)
-
-	var sb strings.Builder
-	if from != "" {
-		sb.WriteString("From: " + from + "\r\n")
-	}
-	if to != "" {
-		sb.WriteString("To: " + to + "\r\n")
-	}
-	if cc != "" {
-		sb.WriteString("Cc: " + cc + "\r\n")
-	}
-	if bcc != "" {
-		sb.WriteString("Bcc: " + bcc + "\r\n")
-	}
-	if subject != "" {
-		sb.WriteString("Subject: " + subject + "\r\n")
-	}
-	if inReplyTo != "" {
-		sb.WriteString("In-Reply-To: " + inReplyTo + "\r\n")
-	}
-	if references != "" {
-		sb.WriteString("References: " + references + "\r\n")
-	}
-	sb.WriteString("MIME-Version: 1.0\r\n")
-	sb.WriteString("Content-Type: " + contentType + "; charset=\"UTF-8\"\r\n")
-	sb.WriteString("\r\n")
-	sb.WriteString(opts.Body)
-
-	encoded := base64.URLEncoding.EncodeToString([]byte(sb.String()))
-	return encoded, nil
+	return base64.URLEncoding.EncodeToString(raw), nil
 }
 
 // gmailSanitizeHeader removes CR and LF characters from an email header value

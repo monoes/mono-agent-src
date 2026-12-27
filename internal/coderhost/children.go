@@ -82,7 +82,7 @@ type SpawnRequest struct {
 	Access    string  // coding or workspace, at most the parent's; "" = the parent's, capped at workspace
 	Cwd       string  // a folder inside the parent's (default: the parent's)
 	BudgetUSD float64 // carved out of the parent's remaining budget (0 = no cap of its own, only when the parent has none)
-	Scoped    bool    // the child runs scoped (the sandboxed assistant: no folder, read only); a research session
+	Scoped    bool    // the child runs scoped (text-only assistant: no folder, no shell/CLI/file tools)
 	Runtime   string  // only the parent's own runtime ("" = the parent's): another one is refused (childRuntime)
 	Model     string  // only the parent's own model ("" = the parent's): another one is refused; the provider is inherited
 }

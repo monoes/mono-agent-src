@@ -121,6 +121,22 @@ func removeTree(ctx context.Context, repo, base, path, branch string) TreeCleanu
 					". Commit them on a branch there to keep them, or drop them with `git worktree remove --force " + path + "`"
 				return r
 			}
+			// Even with a clean tree, commitAll fails on a detached HEAD or wrong branch.
+			// Keep the worktree if HEAD holds commits not reachable from any local branch.
+			headSHA, herr := gitRun(ctx, path, "rev-parse", "--verify", "HEAD")
+			if herr != nil {
+				r.Error = "its HEAD could not be resolved: " + herr.Error()
+				return r
+			}
+			headSHA = strings.TrimSpace(headSHA)
+			if !commitContainedInAnyBranch(ctx, repo, headSHA) {
+				short := headSHA
+				if len(short) > 12 {
+					short = short[:12]
+				}
+				r.Error = fmt.Sprintf("it has commits on a detached HEAD (%s) not on any local branch (%v). Create a branch there to keep them, or drop the worktree with `git worktree remove --force %s`", short, err, path)
+				return r
+			}
 		}
 		r.Ignored = ignoredFiles(ctx, path)
 		if _, err := gitRun(ctx, repo, "worktree", "remove", "--force", path); err != nil {
@@ -147,6 +163,18 @@ func removeTree(ctx context.Context, repo, base, path, branch string) TreeCleanu
 		r.BranchKept = true
 	}
 	return r
+}
+
+// commitContainedInAnyBranch reports whether any local branch contains sha.
+func commitContainedInAnyBranch(ctx context.Context, repo, sha string) bool {
+	if sha == "" {
+		return false
+	}
+	out, err := gitRun(ctx, repo, "for-each-ref", "--format=%(refname)", "--contains", sha, "refs/heads/")
+	if err != nil {
+		return false
+	}
+	return len(strings.Fields(out)) > 0
 }
 
 // containedElsewhere reports whether another local branch holds every

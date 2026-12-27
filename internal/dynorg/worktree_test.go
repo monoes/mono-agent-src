@@ -292,6 +292,51 @@ func TestMergeConflictIsAToolErrorAndLeavesTheTreeClean(t *testing.T) {
 	}
 }
 
+func TestMergeRefusesWhenUserMergeIsInProgress(t *testing.T) {
+	repo := newRepo(t)
+	c, _ := newWriterConductor(t, &fileExec{}, repo, WritersIsolated, "t3b")
+	defer c.Close()
+	spawnWriter(t, c, "write worker.txt from-worker")
+	c.Wait(context.Background(), nil, 10*time.Second)
+
+	// User creates a side branch and starts a conflicting merge in the chat folder.
+	gitT(t, repo, "checkout", "-b", "user-side")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("user-side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, repo, "commit", "--quiet", "-am", "user-side")
+	userSideTip := strings.TrimSpace(gitT(t, repo, "rev-parse", "HEAD"))
+	gitT(t, repo, "checkout", "-")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("user-main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, repo, "commit", "--quiet", "-am", "user-main")
+	// Start conflicting merge (expected to fail with conflict, leaving MERGE_HEAD).
+	if _, err := gitRun(context.Background(), repo, "merge", "user-side"); err == nil {
+		t.Fatal("expected user merge to conflict")
+	}
+	// User edits a.txt with their manual conflict resolution.
+	const resolution = "hand-resolved\n"
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte(resolution), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := c.Handle(context.Background(), ToolMerge, json.RawMessage(`{"agent_id":"w1"}`))
+	if err == nil || !strings.Contains(err.Error(), "already in progress") {
+		t.Fatalf("err = %v, want refusal about in-progress merge", err)
+	}
+	// MERGE_HEAD must still point to user-side, and the user's manual resolution must survive intact.
+	mh, merr := gitRun(context.Background(), repo, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+	if merr != nil || strings.TrimSpace(mh) != userSideTip {
+		t.Fatalf("MERGE_HEAD = %q (err %v), want %q", strings.TrimSpace(mh), merr, userSideTip)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(b) != resolution {
+		t.Fatalf("user conflict resolution lost: a.txt = %q, want %q", b, resolution)
+	}
+	// Clean up user merge so defer c.Close() is happy.
+	gitT(t, repo, "merge", "--abort")
+}
+
 func TestMergeRefusals(t *testing.T) {
 	repo := newRepo(t)
 	c, _ := newWriterConductor(t, &fileExec{hold: time.Second}, repo, WritersIsolated, "t4")

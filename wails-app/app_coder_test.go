@@ -174,8 +174,8 @@ func TestApp_CoderCLIErrorsKeepTheCode(t *testing.T) {
 // A coder conversation's turn runs without --tools (the CLI refuses it);
 // the frontend starts it with tools=false.
 func TestChatTurnArgs_CoderTurnHasNoToolsFlag(t *testing.T) {
-	got := strings.Join(chatTurnArgs("default", "conv-1", "turn-1", "inst", "write a program", false, false), " ")
-	want := "--profile default --json chat --conversation conv-1 --turn turn-1 --instance inst -- write a program"
+	got := strings.Join(chatTurnArgs("default", "conv-1", "turn-1", "inst", false, false), " ")
+	want := "--profile default --json chat --conversation conv-1 --turn turn-1 --instance inst --prompt-stdin"
 	if got != want {
 		t.Errorf("chatTurnArgs = %q\nwant %q", got, want)
 	}

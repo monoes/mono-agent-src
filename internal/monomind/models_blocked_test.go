@@ -14,7 +14,7 @@ func blockedModelsMonomind(t *testing.T, filtered string) {
 	bin := filepath.Join(t.TempDir(), "monomind")
 	script := "#!/bin/sh\n" +
 		`if [ "$1" = "--version" ]; then echo '{"v":1,"version":"9.0.0","min_caller":"1.0.0","capabilities":["agent-exec","agent-scan","org-json-v1","agent-models"]}'; exit 0; fi` + "\n" +
-		`echo '{"v":1,"runtime":"claude","supported":true,"models":[{"id":"opus","resolved_id":"claude-opus-5-5","label":"Opus"}],"filtered":` + filtered + `}'` + "\n"
+		`echo '{"v":1,"runtime":"claude","supported":true,"models":[{"id":"opus","resolved_id":"claude-opus-5-6","label":"Opus"}],"filtered":` + filtered + `}'` + "\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestListModelsDoesNotAddBackABlockedModel(t *testing.T) {
 			if seen["claude-fable-5-1"] {
 				t.Errorf("the blocked model is offered: %+v", got)
 			}
-			if !seen["claude-sonnet-5-5"] || !seen["claude-haiku-5-5"] || !seen["opus"] {
+			if !seen["claude-sonnet-5-6"] || !seen["claude-haiku-5-5"] || !seen["opus"] {
 				t.Errorf("the other built-in and live models must stay: %+v", got)
 			}
 		})

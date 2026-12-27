@@ -492,6 +492,61 @@ func TestSweepPromptsRemovesOnlyOldFiles(t *testing.T) {
 	}
 }
 
+func TestSweepTurnLogsRemovesOldLogs(t *testing.T) {
+	dir := t.TempDir()
+	oldLog := filepath.Join(dir, "old-turn.log")
+	newLog := filepath.Join(dir, "new-turn.log")
+	other := filepath.Join(dir, "keep.txt")
+	for _, f := range []string{oldLog, newLog, other} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-8 * 24 * time.Hour)
+	os.Chtimes(oldLog, past, past)
+	os.Chtimes(other, past, past)
+
+	sweepTurnLogs(dir, 7*24*time.Hour)
+	for f, want := range map[string]bool{oldLog: false, newLog: true, other: true} {
+		if _, err := os.Stat(f); (err == nil) != want {
+			t.Errorf("%s exists=%v, want %v", filepath.Base(f), err == nil, want)
+		}
+	}
+}
+
+func TestOpenHostLogRotatesOversizedLog(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "host.log")
+	// Write a file larger than DaemonLogMaxBytes (10 MiB).
+	f, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate((10 << 20) + 1); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	lf, err := openHostLog(dir)
+	if err != nil {
+		t.Fatalf("openHostLog: %v", err)
+	}
+	_, _ = lf.WriteString("new start\n")
+	lf.Close()
+
+	if _, err := os.Stat(logPath + ".1"); err != nil {
+		t.Fatalf("expected rotated host.log.1: %v", err)
+	}
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "new start\n" {
+		t.Fatalf("new host.log = %q, want %q", string(b), "new start\n")
+	}
+}
+
 // host stop signals only a process it can tell is the host: a host.json with no
 // start time (an older host, or one that could not read it) is refused.
 func TestHostStopRefusesWhatItCannotIdentify(t *testing.T) {

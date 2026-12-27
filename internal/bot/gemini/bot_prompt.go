@@ -13,7 +13,7 @@ import (
 	"github.com/monoes/mono-agent/internal/fsconfine"
 )
 
-func (b *GeminiBot) methodTypePrompt(_ context.Context, args ...interface{}) (interface{}, error) {
+func (b *GeminiBot) methodTypePrompt(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "type_prompt")
 	if err != nil {
 		return nil, err
@@ -37,6 +37,9 @@ func (b *GeminiBot) methodTypePrompt(_ context.Context, args ...interface{}) (in
 	if ep, ok := page.(*extension.ExtensionPage); ok {
 		var lastErr error
 		for _, sel := range selectors {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			el, err := ep.Element(sel, 5*time.Second)
 			if err != nil || el == nil {
 				continue
@@ -76,7 +79,9 @@ func (b *GeminiBot) methodTypePrompt(_ context.Context, args ...interface{}) (in
 		return {dismissed: false};
 	}`)
 	if consentResult != nil && consentResult.Get("dismissed").Bool() {
-		time.Sleep(1 * time.Second)
+		if err := sleepCtx(ctx, 1*time.Second); err != nil {
+			return nil, err
+		}
 	}
 
 	// Rod path: inject text into Quill's model, trigger Angular CD, then poll
@@ -158,7 +163,9 @@ func (b *GeminiBot) methodTypePrompt(_ context.Context, args ...interface{}) (in
 		}
 		return nil, fmt.Errorf("type_prompt: could not inject text: %s", reason)
 	}
-	time.Sleep(300 * time.Millisecond)
+	if err := sleepCtx(ctx, 300*time.Millisecond); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{"success": true, "typed": len(prompt), "sent": qr.Get("clicked").Bool()}, nil
 }
 
@@ -286,11 +293,16 @@ func (b *GeminiBot) methodUploadImage(ctx context.Context, args ...interface{}) 
 	}
 	var plusClicked bool
 	for _, sel := range plusBtnSelectors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		el, err := page.Element(sel, 5*time.Second)
 		if err == nil && el != nil {
 			_ = el.Click()
 			plusClicked = true
-			time.Sleep(800 * time.Millisecond)
+			if err := sleepCtx(ctx, 800*time.Millisecond); err != nil {
+				return nil, err
+			}
 			break
 		}
 	}
@@ -305,11 +317,16 @@ func (b *GeminiBot) methodUploadImage(ctx context.Context, args ...interface{}) 
 	}
 	var uploadClicked bool
 	for _, sel := range uploadItemSelectors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		el, err := page.Element(sel, 5*time.Second)
 		if err == nil && el != nil {
 			_ = el.Click()
 			uploadClicked = true
-			time.Sleep(800 * time.Millisecond)
+			if err := sleepCtx(ctx, 800*time.Millisecond); err != nil {
+				return nil, err
+			}
 			break
 		}
 	}
@@ -328,10 +345,15 @@ func (b *GeminiBot) methodUploadImage(ctx context.Context, args ...interface{}) 
 	if ep, ok := page.(*extension.ExtensionPage); ok {
 		// Try SetFiles first (extension reads file on Go side, sends base64).
 		for _, sel := range fileInputSelectors {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			el, err := ep.Element(sel, 5*time.Second)
 			if err == nil && el != nil {
 				if err := el.SetFiles([]string{imagePath}); err == nil {
-					time.Sleep(3 * time.Second)
+					if err := sleepCtx(ctx, 3*time.Second); err != nil {
+						return nil, err
+					}
 					return map[string]interface{}{"success": true, "uploaded": imagePath}, nil
 				}
 			}
@@ -376,7 +398,9 @@ func (b *GeminiBot) methodUploadImage(ctx context.Context, args ...interface{}) 
 		raw, _ := ep.EvalCDP(js)
 		if m, ok := raw.(map[string]interface{}); ok {
 			if s, _ := m["success"].(bool); s {
-				time.Sleep(3 * time.Second)
+				if err := sleepCtx(ctx, 3*time.Second); err != nil {
+					return nil, err
+				}
 				return map[string]interface{}{"success": true, "uploaded": imagePath}, nil
 			}
 			if reason, _ := m["reason"].(string); reason != "" {
@@ -388,10 +412,15 @@ func (b *GeminiBot) methodUploadImage(ctx context.Context, args ...interface{}) 
 
 	// Rod path — standard SetFiles via file input.
 	for _, sel := range fileInputSelectors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		el, err := page.Element(sel, 5*time.Second)
 		if err == nil && el != nil {
 			if err := el.SetFiles([]string{imagePath}); err == nil {
-				time.Sleep(3 * time.Second)
+				if err := sleepCtx(ctx, 3*time.Second); err != nil {
+					return nil, err
+				}
 				return map[string]interface{}{"success": true, "uploaded": imagePath}, nil
 			}
 		}

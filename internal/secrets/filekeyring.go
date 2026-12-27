@@ -200,12 +200,41 @@ func migrateLegacyFileKEK(profileID string, rawKEK []byte) (kek []byte, found bo
 	if err != nil {
 		return nil, false, fmt.Errorf("secrets: migrating file-based KEK: %w", err)
 	}
-	if err := os.WriteFile(fileKeyringPath(profileID), wrapped, 0600); err != nil {
+	if err := writeFileKeyringAtomic(fileKeyringPath(profileID), wrapped); err != nil {
 		fmt.Fprintf(fileKeyringWarnWriter, "WARN: failed to persist migrated file-based KEK for profile %q, will retry next use: %v\n", profileID, err)
 	} else {
 		rememberFilePassphrase(profileID, passphrase)
 	}
 	return rawKEK, true, nil
+}
+
+// writeFileKeyringAtomic writes data to path via a 0600 temp file in the same
+// directory, fsync, and atomic rename so a full disk or crash never truncates
+// the only copy of the KEK in place.
+func writeFileKeyringAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".file-keyring-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after successful rename
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // peekFileKEK is the file-based counterpart of peekKEK (keyring.go), used by

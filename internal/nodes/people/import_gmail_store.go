@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/dbconn"
 	"github.com/monoes/mono-agent/internal/peoplecontact"
 	"github.com/monoes/mono-agent/internal/storage"
 )
@@ -36,18 +37,17 @@ type gmailImportDB interface {
 var errGmailStoredJSON = errors.New("its stored emails or custom fields are not valid JSON; left as it is")
 
 // writeGmailSenders decides each sender's action and, unless dryRun, writes
-// all of them in one transaction.
+// all of them in one BEGIN IMMEDIATE write transaction.
 func writeGmailSenders(ctx context.Context, db *sql.DB, profileID, self string, senders []*gmailSenderAgg, dryRun bool) error {
-	var q gmailImportDB = db
-	var tx *sql.Tx
-	if !dryRun {
-		var err error
-		if tx, err = db.BeginTx(ctx, nil); err != nil {
-			return fmt.Errorf("begin transaction: %w", err)
-		}
-		defer tx.Rollback() // no-op after Commit
-		q = tx
+	if dryRun {
+		return writeGmailSendersOn(ctx, db, profileID, self, senders, true)
 	}
+	return dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		return writeGmailSendersOn(ctx, conn, profileID, self, senders, false)
+	})
+}
+
+func writeGmailSendersOn(ctx context.Context, q gmailImportDB, profileID, self string, senders []*gmailSenderAgg, dryRun bool) error {
 	now := time.Now().UTC()
 	for _, s := range senders {
 		if err := ctx.Err(); err != nil {
@@ -83,11 +83,6 @@ func writeGmailSenders(ctx context.Context, db *sql.DB, profileID, self string, 
 		}
 		if s.PersonID, err = createGmailSender(ctx, q, profileID, s, now); err != nil {
 			return err
-		}
-	}
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit: %w", err)
 		}
 	}
 	return nil

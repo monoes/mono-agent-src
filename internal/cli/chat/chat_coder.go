@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ import (
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/profilectx"
+	"github.com/monoes/mono-agent/internal/tasks"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -112,6 +114,34 @@ func turnBudget(operator float64, turn *float64, runtime string) (float64, error
 	return *turn, nil
 }
 
+// applyResearchReadOnly enforces read-only execution for a research session:
+// --access read when the runtime supports it, else a required read-only sandbox;
+// refuses when neither can be enforced so a research session never runs with
+// unrestricted write access to the workspace.
+func applyResearchReadOnly(st coderStatus, runtimeID string, opts *monomind.ExecOptions) error {
+	e := st.scan.Find(runtimeID)
+	switch {
+	case e != nil && st.caps.Has(monomind.CapAgentExecAccessRead) && slices.Contains(e.AccessModes, monomind.AccessRead):
+		opts.Access = monomind.AccessRead
+		return nil
+	case e != nil && readOnlySandbox(st, e):
+		opts.Sandbox = monomind.SandboxReadOnly
+		opts.RequireSandbox = true
+		return nil
+	default:
+		return &coderError{
+			code: "research_read_only_unenforceable",
+			err: &clicore.Error{
+				Code: 3,
+				Msg: fmt.Sprintf(
+					"research session cannot run read-only on runtime %s (neither --access read nor a read-only sandbox is supported); use a runtime with read-only support or request scoped access",
+					runtimeID,
+				),
+			},
+		}
+	}
+}
+
 // dropKiloOptions clears the options kilo's runner refuses outright
 // (--effort and --budget-usd; it accepts only --access full --settings
 // user,project,local) and names what it cleared, "" when nothing.
@@ -146,6 +176,15 @@ func runCoderTurn(cmd *cobra.Command, cfg *Deps, journal *turnJournal, t coderTu
 	settings = settings.forAccess(t.access)
 	// The profile block is read while the database is open; it never fails.
 	systemPrompt := coderLeadSystemPrompt(ctx, db.DB, cfg, t.cwd, settings.appAccess(), coderWantsMonoagent(settings, t.access))
+	var isResearchSession bool
+	if journal != nil && journal.conversationID != "" {
+		var kind string
+		if qerr := db.DB.QueryRowContext(ctx,
+			`SELECT kind FROM task_sessions WHERE profile_id = ? AND conversation_id = ? AND archived_at = '' ORDER BY id DESC LIMIT 1`,
+			journal.profileID, journal.conversationID).Scan(&kind); qerr == nil && kind == tasks.SessionKindResearch {
+			isResearchSession = true
+		}
+	}
 	db.Close()
 	if err != nil {
 		return err
@@ -199,6 +238,11 @@ func runCoderTurn(cmd *cobra.Command, cfg *Deps, journal *turnJournal, t coderTu
 	}
 	if t.confine != nil {
 		t.confine.apply(&opts)
+	}
+	if isResearchSession {
+		if err := applyResearchReadOnly(st, rt.ID, &opts); err != nil {
+			return err
+		}
 	}
 	kind := t.agentKind
 	if kind == "" {

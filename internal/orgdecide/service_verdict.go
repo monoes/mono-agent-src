@@ -4,10 +4,175 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/orgdesign"
 )
+
+const (
+	maxApplyAttempts    = 4
+	applyRetryBaseDelay = 15 * time.Second
+)
+
+type applySpec struct {
+	approve         bool
+	answer          string
+	resolver        string
+	applyRationale  string
+	finalVerdict    string
+	recordAnswer    string
+	recordRationale string
+	cost            *float64
+	lat             *int64
+	notifyOnDeny    bool
+	failReason      string
+}
+
+type pendingApply struct {
+	decisionID      string
+	level           string
+	approve         bool
+	answer          string
+	resolver        string
+	applyRationale  string
+	finalVerdict    string
+	recordAnswer    string
+	recordRationale string
+	notifyOnDeny    bool
+	failReason      string
+	attempts        int
+	nextRetry       time.Time
+}
+
+func applyRetryKey(profileID, org, kind, ref string) string {
+	return profileID + "\x00" + org + "\x00" + kind + "\x00" + ref
+}
+
+func (s *Service) getPendingApply(key string) *pendingApply {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	if s.applyRetries == nil {
+		return nil
+	}
+	return s.applyRetries[key]
+}
+
+func (s *Service) setPendingApply(key string, p *pendingApply) {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	if s.applyRetries == nil {
+		s.applyRetries = map[string]*pendingApply{}
+	}
+	s.applyRetries[key] = p
+}
+
+func (s *Service) deletePendingApply(key string) {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	delete(s.applyRetries, key)
+}
+
+func (s *Service) notifyDeniedFailure(ctx context.Context, root, org string, it Item, resolver, reason string) {
+	if it.Kind == KindApproval && it.Requester != "" {
+		body := fmt.Sprintf("[decided by %s] %q was denied: no decision could be made (%s). Continue without it, or stop.", resolver, it.Action, reason)
+		if err := s.Client.Notify(ctx, root, org, it.Requester, "denied: "+it.Action, body); err != nil {
+			s.Logf("orgdecide: telling %s why %s was denied: %v", it.Requester, it.Action, err)
+		}
+	}
+}
+
+// applyAndRecord applies a verdict and records the decision. When apply fails,
+// it still records the attempt (and its model cost) as VerdictApplyFailed so
+// Usage counts the spend immediately and subsequent ticks retry applying the
+// stored verdict with backoff instead of re-buying from the model.
+func (s *Service) applyAndRecord(ctx context.Context, profileID, root, org, level string, it Item, record recordFunc, spec applySpec) (*Decision, error) {
+	err := s.apply(ctx, root, org, it, spec.approve, spec.answer, spec.resolver, spec.applyRationale)
+	if err == nil {
+		if spec.notifyOnDeny {
+			s.notifyDeniedFailure(ctx, root, org, it, spec.resolver, spec.failReason)
+		}
+		return record(spec.resolver, spec.finalVerdict, spec.recordAnswer, spec.recordRationale, spec.cost, spec.lat)
+	}
+	failNote := spec.recordRationale
+	if failNote != "" {
+		failNote += "; "
+	}
+	failNote += "apply failed: " + err.Error()
+	d, recErr := record(spec.resolver, VerdictApplyFailed, spec.recordAnswer, failNote, spec.cost, spec.lat)
+	if recErr != nil {
+		return nil, recErr
+	}
+	s.setPendingApply(applyRetryKey(profileID, org, it.Kind, it.Ref), &pendingApply{
+		decisionID:      d.ID,
+		level:           level,
+		approve:         spec.approve,
+		answer:          spec.answer,
+		resolver:        spec.resolver,
+		applyRationale:  spec.applyRationale,
+		finalVerdict:    spec.finalVerdict,
+		recordAnswer:    spec.recordAnswer,
+		recordRationale: spec.recordRationale,
+		notifyOnDeny:    spec.notifyOnDeny,
+		failReason:      spec.failReason,
+		attempts:        1,
+		nextRetry:       s.clock().Add(applyRetryBaseDelay),
+	})
+	return d, err
+}
+
+// handlePendingApply retries a stored verdict whose initial apply failed,
+// backing off between attempts and escalating to a person after repeated
+// failures (or if the in-memory retry state was lost across a restart).
+func (s *Service) handlePendingApply(ctx context.Context, profileID, root, org, level string, it Item, latest *Decision) (*Decision, error) {
+	key := applyRetryKey(profileID, org, it.Kind, it.Ref)
+	p := s.getPendingApply(key)
+	if p == nil || p.level != level {
+		s.deletePendingApply(key)
+		why := "escalated to human: previous apply attempt did not complete"
+		uerr := s.Store.UpdateVerdict(ctx, latest.ID, VerdictEscalated, why)
+		d := &Decision{
+			ID: latest.ID, ProfileID: profileID, OrgName: org,
+			ItemKind: it.Kind, ItemRef: it.Ref, Level: level,
+			Resolver: latest.Resolver, Verdict: VerdictEscalated, Rationale: why,
+		}
+		return s.toPerson(ctx, profileID, org, it)(d, uerr)
+	}
+	now := s.clock()
+	if now.Before(p.nextRetry) {
+		return nil, nil
+	}
+	if err := s.apply(ctx, root, org, it, p.approve, p.answer, p.resolver, p.applyRationale); err == nil {
+		if p.notifyOnDeny {
+			s.notifyDeniedFailure(ctx, root, org, it, p.resolver, p.failReason)
+		}
+		s.deletePendingApply(key)
+		uerr := s.Store.UpdateVerdict(ctx, p.decisionID, p.finalVerdict, p.recordRationale)
+		d := &Decision{
+			ID: p.decisionID, ProfileID: profileID, OrgName: org,
+			ItemKind: it.Kind, ItemRef: it.Ref, Level: level,
+			Resolver: p.resolver, Verdict: p.finalVerdict,
+			AnswerText: p.recordAnswer, Rationale: p.recordRationale,
+		}
+		return d, uerr
+	} else {
+		p.attempts++
+		if p.attempts >= maxApplyAttempts {
+			s.deletePendingApply(key)
+			why := fmt.Sprintf("%s; escalated to human after %d apply failures: %v", p.recordRationale, p.attempts, err)
+			uerr := s.Store.UpdateVerdict(ctx, p.decisionID, VerdictEscalated, why)
+			d := &Decision{
+				ID: p.decisionID, ProfileID: profileID, OrgName: org,
+				ItemKind: it.Kind, ItemRef: it.Ref, Level: level,
+				Resolver: p.resolver, Verdict: VerdictEscalated, Rationale: why,
+			}
+			return s.toPerson(ctx, profileID, org, it)(d, uerr)
+		}
+		delay := applyRetryBaseDelay << (p.attempts - 1)
+		p.nextRetry = now.Add(delay)
+		return nil, err
+	}
+}
 
 type recordFunc func(resolver, verdict, answer, rationale string, cost *float64, latency *int64) (*Decision, error)
 
@@ -21,19 +186,11 @@ func (s *Service) fail(ctx context.Context, root, org, level string, a *Autonomy
 		if it.Kind == KindQuestion {
 			text = fmt.Sprintf("No decision could be made (%s). Continue without this, or stop.", reason)
 		}
-		if err := s.apply(ctx, root, org, it, false, text, resolver, "decider failed: "+reason); err != nil {
-			return nil, err
-		}
-		// A question's answer and a gate's resolution already carry the
-		// reason; monomind's approve/deny carries nothing, so the requester
-		// only sees "DENIED" unless it is also messaged (C-52).
-		if it.Kind == KindApproval && it.Requester != "" {
-			body := fmt.Sprintf("[decided by %s] %q was denied: no decision could be made (%s). Continue without it, or stop.", resolver, it.Action, reason)
-			if err := s.Client.Notify(ctx, root, org, it.Requester, "denied: "+it.Action, body); err != nil {
-				s.Logf("orgdecide: telling %s why %s was denied: %v", it.Requester, it.Action, err)
-			}
-		}
-		return record(resolver, VerdictFailed, "", reason, cost, lat)
+		return s.applyAndRecord(ctx, a.ProfileID, root, org, level, it, record, applySpec{
+			approve: false, answer: text, resolver: resolver, applyRationale: "decider failed: " + reason,
+			finalVerdict: VerdictFailed, recordRationale: reason, cost: cost, lat: lat,
+			notifyOnDeny: true, failReason: reason,
+		})
 	}
 	return s.toPerson(ctx, a.ProfileID, org, it)(record(resolver, VerdictFailed, "", reason, cost, lat))
 }

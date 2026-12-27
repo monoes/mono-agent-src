@@ -83,6 +83,10 @@ type Server struct {
 	// record.* request methods (see recording.go).
 	recordingState
 
+	// ackedCaptures remembers recently written unsolicited capture ids
+	// (protected by pendMu) so a reconnect resend is dropped and re-acked.
+	ackedCaptures map[string]time.Time
+
 	// pairingNonces backs the one-time, loopback-only auto-pairing flow
 	// (see handlePairPage/handlePairExchange): a short-lived, single-use
 	// nonce that exchanges for the real token, so the long-lived secret
@@ -435,9 +439,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad nonce", http.StatusBadRequest)
 			return
 		}
-		if addr, ok := s.Addr(); ok && s.token != "" {
+		if addr, ok := s.Addr(); ok {
 			_, port, _ := net.SplitHostPort(addr)
-			st.Proof = proofFor(s.token, nonce, healthPath, requestHost(r), port)
+			key := s.token
+			if inst := r.URL.Query().Get("instance"); inst != "" {
+				if b, found := PairedBrowserForInstance(inst); found && b.TokenHash != "" {
+					key = b.TokenHash
+				}
+			}
+			if key != "" {
+				st.Proof = proofFor(key, nonce, healthPath, requestHost(r), port)
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")

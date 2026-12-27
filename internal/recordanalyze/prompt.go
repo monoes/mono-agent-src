@@ -86,15 +86,21 @@ func BuildPrompt(a *Analysis, env *Env, snippets map[string]string) (string, err
 		}
 	}
 	for _, s := range a.Steps {
-		ps := promptStep{Step: s, DOM: sanitizeText(trimSnippet(snippets[s.EventID]))}
+		ps := promptStep{Step: s}
+		var maskVals []string
 		if s.Masked {
+			if s.Value != "" {
+				maskVals = append(maskVals, s.Value)
+			}
 			ps.Value = ""
 		} else if personalValue(ps.Value) {
+			maskVals = append(maskVals, ps.Value)
 			ps.Value = ""
 			if ps.Input != "" {
 				ps.Value = "{{" + ps.Input + "}}"
 			}
 		}
+		ps.DOM = sanitizeSnippet(snippets[s.EventID], maskVals, ps.Input)
 		if len(ps.Candidates) > 4 {
 			ps.Candidates = ps.Candidates[:4]
 		}
@@ -151,6 +157,29 @@ func trimSnippet(s string) string {
 		s = s[:maxSnippet] + "…"
 	}
 	return s
+}
+
+// sanitizeSnippet removes all input value attributes and textarea text (which
+// selectors do not need, and which can carry prefilled emails, phones and
+// addresses) and replaces any masked/personal typed value of the step anywhere
+// else in its snippet before applying URL/secret sanitization.
+func sanitizeSnippet(raw string, maskVals []string, inputName string) string {
+	if raw == "" {
+		return ""
+	}
+	cleaned := recording.ScrubHTML(raw, true)
+	repl := "[REDACTED]"
+	if inputName != "" {
+		repl = "{{" + inputName + "}}"
+	}
+	for _, v := range maskVals {
+		v = strings.TrimSpace(v)
+		if len(v) < 3 {
+			continue
+		}
+		cleaned = strings.ReplaceAll(cleaned, v, repl)
+	}
+	return sanitizeText(trimSnippet(cleaned))
 }
 
 func jsonEndpoints(net []recording.NetEntry) []string {

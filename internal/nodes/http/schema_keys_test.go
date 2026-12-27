@@ -37,7 +37,7 @@ func TestSchemasCoverConfigKeys(t *testing.T) {
 		"auth_api_key_in", "auth_api_key_name", "auth_api_key_value", "query_params", "query_array_format", "headers",
 		"body_type", "body", "raw_content_type", "binary_property", "response_format", "full_response", "never_error",
 		"output_property", "lowercase_headers", "follow_redirects", "max_redirects", "send_credentials_on_redirect",
-		"allow_unauthorized_certs", "proxy", "timeout", "pagination_type", "page_field", "page_size",
+		"allow_unauthorized_certs", "proxy", "timeout", "pagination_type", "page_field", "start_page", "page_size",
 		"pagination_parameters", "pagination_next_url", "pagination_complete_when", "pagination_status_codes",
 		"pagination_complete_expression", "max_pages", "pagination_interval_ms", "batch_size", "batch_interval_ms",
 		"propagate_trace", "max_body_mb",

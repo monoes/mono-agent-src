@@ -6,7 +6,7 @@
       "help": "Items where this evaluates to true are passed through.",
       "key": "condition",
       "label": "Keep items where",
-      "placeholder": "{{ $json.age > 18 }}",
+      "placeholder": "{{ gt $json.age 18 }}",
       "required": true,
       "type": "text"
     },

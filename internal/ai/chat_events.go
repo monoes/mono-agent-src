@@ -73,6 +73,8 @@ type Turn struct {
 	LastCommittedSeq int64  `json:"lastCommittedSeq"`
 	CreatedAt        string `json:"createdAt"`
 	UpdatedAt        string `json:"updatedAt"`
+	HolderPID        int    `json:"-"`
+	HolderStamp      string `json:"-"`
 }
 
 const turnStatusActive = "active"

@@ -17,7 +17,7 @@ func newAitaskCmd(cfg *globalConfig) *cobra.Command {
 		ProfileID:       func() string { return cfg.ProfileID },
 		DBPath:          func() string { return cfg.DBPath },
 		OpenDB:          func() (*storage.Database, error) { return initDB(cfg) },
-		RequireOperator: cfg.requireOperator,
+		RequireOperator: cfg.requireOperatorFor("coder"),
 		API:             agentclient.FromEnv,
 	})
 }

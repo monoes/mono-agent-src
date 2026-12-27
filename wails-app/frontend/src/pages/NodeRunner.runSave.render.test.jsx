@@ -14,7 +14,17 @@ const h = vi.hoisted(() => ({
   detail: vi.fn(),
   handlers: {},
 }))
-const WF = { id: 'w1', name: 'Flow', is_active: true, nodes: [{ id: 'n1', node_type: 'core.noop', name: 'Noop', position_x: 10, position_y: 10, config: {} }], connections: [] }
+const WF = {
+  id: 'w1',
+  name: 'Flow',
+  description: 'my description',
+  is_active: true,
+  nodes: [
+    { id: 'n1', node_type: 'core.noop', name: 'Noop', position_x: 10, position_y: 10, config: {}, disabled: false },
+    { id: 'n2', node_type: 'core.noop', name: 'Disabled Step', position_x: 240, position_y: 10, config: {}, disabled: true },
+  ],
+  connections: [],
+}
 vi.mock('../wailsjs/go/main/App', () => new Proxy({
   GetWorkflow: () => Promise.resolve(WF),
   SaveWorkflow: (...a) => h.save(...a),
@@ -80,5 +90,24 @@ describe('NodeRunner run and save', () => {
     const calls = h.detail.mock.calls.length
     await act(async () => { vi.advanceTimersByTime(10000) })
     expect(h.detail.mock.calls.length).toBe(calls)
+  })
+
+  it('preserves description and node disabled flags across load-then-save and dims disabled nodes', async () => {
+    render(<NodeRunner onNavigate={() => {}} navData={null} />)
+    const disabledLabel = await screen.findByText('Disabled Step')
+    const disabledCard = disabledLabel.closest('[data-disabled="true"]')
+    expect(disabledCard).not.toBeNull()
+    expect(disabledCard).toHaveStyle({ opacity: '0.48' })
+
+    fireEvent.click(screen.getByTitle('Save workflow'))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1))
+
+    const payload = h.save.mock.calls[0][0]
+    expect(payload.description).toBe('my description')
+    const byId = Object.fromEntries(payload.nodes.map(n => [n.id, n]))
+    expect(byId.n1.disabled).toBe(false)
+    expect(byId.n2.disabled).toBe(true)
   })
 })

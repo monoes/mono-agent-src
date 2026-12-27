@@ -3,14 +3,33 @@ package monomind
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/daemonhb"
 )
 
-// serveStopGrace is how long OrgServeStop waits after SIGTERM before it
-// kills the serve daemon's process group outright.
-var serveStopGrace = 10 * time.Second
+// serveStopGrace is how long OrgServeStop and foreground org runs wait after
+// SIGTERM before killing the process group outright. Slightly longer than
+// monomind's own 30 s graceful-shutdown window.
+var serveStopGrace = 35 * time.Second
+
+// gracefulStopProcessGroup sends SIGTERM to cmd's process group, waits up to
+// grace for done, and only escalates to SIGKILL if it has not exited.
+func gracefulStopProcessGroup(cmd *exec.Cmd, done <-chan error, grace time.Duration) {
+	terminateProcessGroup(cmd)
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+		if cmd.Process != nil {
+			killProcessGroup(cmd, cmd.Process.Pid)
+		}
+		<-done
+	}
+}
 
 // OrgServeStop stops the `monomind org serve` daemon that owns projectRoot,
 // found through its heartbeat (monomind has no `org serve --stop`). It

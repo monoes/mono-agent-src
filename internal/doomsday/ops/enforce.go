@@ -361,17 +361,19 @@ func (e *Enforcer) finish(ctx context.Context, r Request, act Active, l AskLimit
 	if sub.SpendMicro < 0 || sub.Tasks < 0 || sub.Depth < 0 {
 		return Decision{}, fmt.Errorf("%w: negative facts", ErrBadArguments)
 	}
-	over = askOver(l, sub, over)
+	over = askOver(l, sub, over, act.Constraints.NoCeiling)
 	audit := AuditRow{Profile: r.Profile, CharterID: act.ID, Generation: act.Generation, Op: r.Op, ApprovalID: r.ApprovalID,
 		Limits: act.Constraints, Actual: sub, ArgsHash: hash}
 	if len(over) > 0 {
 		return e.park(ctx, r, audit, label, over)
 	}
+	spends := make([]Spend, 0, 2)
+	if !act.Constraints.NoCeiling {
+		spends = append(spends, Spend{Kind: KindAskSpend, N: sub.SpendMicro, Cap: act.Constraints.Run.SpendMicro})
+	}
+	spends = append(spends, Spend{Kind: KindAskTasks, N: int64(sub.Tasks), Cap: act.Constraints.Run.Tasks})
 	res, err := e.Ledger.Consume(ctx, Consume{Profile: r.Profile, CharterID: act.ID, Generation: act.Generation, ApprovalID: r.ApprovalID,
-		Spends: []Spend{
-			{Kind: KindAskSpend, N: sub.SpendMicro, Cap: act.Constraints.Run.SpendMicro},
-			{Kind: KindAskTasks, N: int64(sub.Tasks), Cap: act.Constraints.Run.Tasks},
-		}, Audit: withResult(audit, "approved", nil)})
+		Spends: spends, Audit: withResult(audit, "approved", nil)})
 	return e.settle(ctx, r, audit, label, hash, res, err, map[string]string{KindAskSpend: LimitRunSpend, KindAskTasks: LimitRunTasks})
 }
 

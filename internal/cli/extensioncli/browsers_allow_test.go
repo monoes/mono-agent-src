@@ -77,3 +77,14 @@ func TestBrowsersAllowIsOperatorOnly(t *testing.T) {
 		t.Fatalf("the limit was lifted: %+v", list[0])
 	}
 }
+
+// The desktop app matches a connected browser to its pairing by instance id.
+func TestBrowsersListJSONCarriesTheInstance(t *testing.T) {
+	pairTestHome(t)
+	home, _ := os.UserHomeDir()
+	seedPaired(t, home, extension.PairedBrowser{ID: "aaaa1111bbbb2222", Label: "Edge Work", Instance: "inst-1", Restricted: true, PairedAt: time.Now()})
+	out, err := runExt(t, testDepsDB(true, filepath.Join(t.TempDir(), "list.db")), "browsers", "list")
+	if err != nil || !strings.Contains(out, `"instance":"inst-1"`) || !strings.Contains(out, `"restricted":true`) {
+		t.Fatalf("list = %q, %v", out, err)
+	}
+}

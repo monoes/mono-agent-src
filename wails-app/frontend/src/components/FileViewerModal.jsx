@@ -5,6 +5,8 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { useEscapeClose } from '../lib/escapeStack.js'
+import { buildSafeHtmlSrcDoc } from '../lib/safeHtmlDoc.js'
+import { SafeMarkdownImage } from './chat/ChatMarkdown.jsx'
 import t from '../lib/i18nOr.js'
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'])
@@ -54,6 +56,7 @@ export const mdComponents = {
   h3: (p) => <h3 style={{ fontSize: 14, margin: '0.6em 0 0.3em', color: '#f1f5f9' }} {...p} />,
   p: (p) => <p style={{ margin: '0.5em 0', lineHeight: 1.6 }} {...p} />,
   a: (p) => <a style={{ color: '#00b4d8' }} target="_blank" rel="noreferrer" {...p} />,
+  img: SafeMarkdownImage,
   ul: (p) => <ul style={{ margin: '0.4em 0', paddingLeft: 22 }} {...p} />,
   ol: (p) => <ol style={{ margin: '0.4em 0', paddingLeft: 22 }} {...p} />,
   li: (p) => <li style={{ margin: '0.2em 0' }} {...p} />,
@@ -90,6 +93,7 @@ export default function FileViewerModal({ doc, onClose }) {
   const overlayRef = useRef(null)
   const [content, setContent] = useState(null) // data URL (image/pdf) or raw text (html/text)
   const [error, setError] = useState(null)
+  const [allowRemoteImages, setAllowRemoteImages] = useState(false)
   const kind = fileViewerKind(doc?.filename)
 
   useEscapeClose(onClose, !!doc)
@@ -98,6 +102,7 @@ export default function FileViewerModal({ doc, onClose }) {
     if (!doc || !kind) return
     setContent(null)
     setError(null)
+    setAllowRemoteImages(false)
     const load = kind === 'image' || kind === 'pdf'
       ? WailsApp.GetProfileDocumentData(doc.id)
       : WailsApp.GetProfileDocumentText(doc.id)
@@ -115,7 +120,7 @@ export default function FileViewerModal({ doc, onClose }) {
       ref={overlayRef}
       onClick={(e) => { if (e.target === overlayRef.current) onClose() }}
       style={{
-        position: 'fixed', inset: 0, zIndex: 1000,
+        position: 'fixed', inset: 0, zIndex: 10000,
         background: 'rgba(0,0,0,0.75)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
@@ -171,12 +176,34 @@ export default function FileViewerModal({ doc, onClose }) {
           ) : kind === 'pdf' ? (
             <embed src={content} type="application/pdf" style={{ width: '100%', height: '70vh', border: 'none' }} />
           ) : kind === 'html' ? (
-            <iframe
-              srcDoc={content}
-              sandbox=""
-              title={doc.filename}
-              style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }}
-            />
+            <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+              {!allowRemoteImages && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                  padding: '6px 12px', background: '#0d1a26', borderBottom: '1px solid #1e3a4f',
+                  fontFamily: 'var(--font-mono)', fontSize: 11, color: '#94a3b8',
+                }}>
+                  <span>{t('ui6PagesViewers.remote_images_blocked')}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAllowRemoteImages(true)}
+                    style={{
+                      background: 'rgba(0,180,216,0.12)', border: '1px solid rgba(0,180,216,0.35)',
+                      borderRadius: 4, padding: '2px 8px', color: '#00b4d8',
+                      fontFamily: 'var(--font-mono)', fontSize: 10, cursor: 'pointer',
+                    }}
+                  >
+                    {t('ui6PagesViewers.load_images')}
+                  </button>
+                </div>
+              )}
+              <iframe
+                srcDoc={buildSafeHtmlSrcDoc(content, { allowRemoteImages })}
+                sandbox=""
+                title={doc.filename}
+                style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }}
+              />
+            </div>
           ) : isMarkdownFile(doc.filename) ? (
             <div style={{
               width: '100%', maxHeight: '70vh', overflow: 'auto', padding: '14px 18px',

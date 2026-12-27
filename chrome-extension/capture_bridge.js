@@ -19,7 +19,51 @@
   // waiting for, so it is routed by type instead — the same type as the
   // command it mirrors (see internal/extension/capture.go's isCaptureResponse).
   const PUSH_TYPE = "page_capture";
+  const ACK_TYPE = "capture_ack";
+  const ACK_TIMEOUT_MS = 15000;
   let deps = null;
+  let ackSupported = false;
+  const pendingAcks = new Map(); // id -> { resolve, timer }
+
+  function setAckSupported(flag) {
+    ackSupported = !!flag;
+  }
+
+  function waitForAck(id) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingAcks.delete(id);
+        resolve({ ok: false, pending: true });
+      }, ACK_TIMEOUT_MS);
+      if (timer && timer.unref) timer.unref();
+      pendingAcks.set(id, { resolve, timer });
+    });
+  }
+
+  function handleFrame(msg) {
+    if (!msg || msg.type !== ACK_TYPE || !msg.id) return false;
+    ackSupported = true;
+    const ok = !!msg.success;
+    const error = msg.error || "";
+    const waiter = pendingAcks.get(msg.id);
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      pendingAcks.delete(msg.id);
+      waiter.resolve({ ok, error });
+    }
+    if (root.MonoCapture && root.MonoCapture.ackCapture && typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      root.MonoCapture.ackCapture(chrome.storage.local, msg.id, ok, error).catch(() => {});
+    }
+    return true;
+  }
+
+  function disconnected() {
+    for (const [id, waiter] of pendingAcks.entries()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ ok: false, pending: true });
+      pendingAcks.delete(id);
+    }
+  }
 
   // Files a capture that names no profile as it is sent (D2: there is no
   // Unassigned pile), or answers null to keep it queued: capture_profile.js.
@@ -179,6 +223,41 @@
       const prepare = preparer();
       const ready = prepare ? await prepare(envelope) : envelope;
       if (ready) {
+        if (ackSupported) {
+          // Keep the capture in captureQueue until the bridge confirms it
+          // landed on disk; a crash or disconnect before ack leaves it queued
+          // for reconnect flush.
+          const preQueued = await root.MonoCapture.queueCapture(chrome.storage.local, ready);
+          const ackP = waitForAck(id);
+          try {
+            sendEnvelope(id, ready, PUSH_TYPE);
+          } catch (err) {
+            const waiter = pendingAcks.get(id);
+            if (waiter) {
+              clearTimeout(waiter.timer);
+              pendingAcks.delete(id);
+              waiter.resolve({ ok: false, pending: true });
+            }
+          }
+          const ack = await ackP;
+          if (ack.ok) {
+            badge(result.warnings.length ? "!" : "ok", result.warnings.length ? "#c98a00" : "#2e8b57");
+            return { ok: true, queued: false, title: result.meta.title, warnings: result.warnings };
+          }
+          if (ack.pending && preQueued.queued) {
+            badge("q", "#c98a00");
+            return { ok: true, queued: true, title: result.meta.title, warnings: result.warnings };
+          }
+          const errMsg = ack.error || preQueued.reason || "bridge did not confirm capture";
+          badge("!", "#c0392b");
+          return {
+            ok: false,
+            queued: false,
+            error: errMsg,
+            title: result.meta.title,
+            warnings: result.warnings.concat([errMsg]),
+          };
+        }
         sendEnvelope(id, ready, PUSH_TYPE);
         badge(result.warnings.length ? "!" : "ok", result.warnings.length ? "#c98a00" : "#2e8b57");
         return { ok: true, queued: false, title: result.meta.title, warnings: result.warnings };
@@ -187,6 +266,9 @@
     }
 
     const queued = await root.MonoCapture.queueCapture(chrome.storage.local, envelope);
+    if (!queued.queued && root.MonoCaptureQueue && root.MonoCaptureQueue.recordFailure) {
+      await root.MonoCaptureQueue.recordFailure(chrome.storage.local, envelope, queued.reason, { keepEnvelope: false });
+    }
     badge(queued.queued ? "q" : "!", queued.queued ? "#c98a00" : "#c0392b");
     return {
       ok: queued.queued,
@@ -207,7 +289,8 @@
       chrome.storage.local,
       (envelope) => sendEnvelope(envelope.id, envelope, PUSH_TYPE),
       // A queued capture may name a profile deleted since (#862).
-      preparer({ verify: true })
+      preparer({ verify: true }),
+      { awaitAck: ackSupported }
     );
   }
 
@@ -318,9 +401,10 @@
     if (!chrome.commands) return;
     chrome.commands.onCommand.addListener((command) => {
       if (command !== "capture-page" && command !== "capture-selection") return;
-      captureActiveTab({ selection: command === "capture-selection" }).catch((err) =>
-        console.error("[monoagent] capture failed:", err.message)
-      );
+      captureActiveTab({ selection: command === "capture-selection" }).catch((err) => {
+        badge("!", "#c0392b");
+        console.error("[monoagent] capture failed:", err.message);
+      });
     });
   }
 
@@ -344,5 +428,5 @@
     chrome.scripting.executeScript({ target: { tabId }, func: pageToast, args: [text, level] }).catch(() => {});
   }
 
-  root.MonoCaptureBridge = { install, handleCommand, handleMenuClick, captureActiveTab, flush, context, toast };
+  root.MonoCaptureBridge = { install, handleCommand, handleFrame, handleMenuClick, captureActiveTab, flush, setAckSupported, disconnected, context, toast };
 })(globalThis);

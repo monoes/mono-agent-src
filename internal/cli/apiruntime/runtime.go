@@ -6,6 +6,7 @@ package apiruntime
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -132,6 +134,14 @@ type Runtime struct {
 	// changing one makes it take: ending the turns (a second interrupt) must not
 	// wait for that, and while the gateway is being built it has no turns.
 	published atomic.Pointer[openaiapi.Gateway]
+
+	// activeTurns counts in-flight /v1 turn requests (chat completions and image
+	// generations). When trackTurnsOnDisk is true (set by the daemon), changes are
+	// persisted beside the heartbeat so `monoagentcli update` treats active turns
+	// as busy and never restarts the daemon mid-turn.
+	activeTurns      atomic.Int64
+	trackTurnsOnDisk atomic.Bool
+	turnsFileMu      sync.Mutex
 }
 
 // New reads the flags, falling back to the environment and then to the settings
@@ -248,6 +258,68 @@ func (a *Runtime) built() *openaiapi.Gateway {
 // config` cannot be used, see NewForDaemon), nil for a runtime that does.
 func (a *Runtime) Disabled() error { return a.disabled }
 
+// ActiveTurns returns the number of in-flight /v1 turn requests.
+func (a *Runtime) ActiveTurns() int {
+	if a == nil {
+		return 0
+	}
+	return int(a.activeTurns.Load())
+}
+
+// EnableTurnTracking persists active turn counts beside the daemon heartbeat so
+// `monoagentcli update` sees in-flight API turns and defers a daemon restart.
+func (a *Runtime) EnableTurnTracking() {
+	if a == nil {
+		return
+	}
+	a.trackTurnsOnDisk.Store(true)
+	a.persistActiveTurns()
+}
+
+// ClearTurnTracking disables disk persistence and removes this process's turn
+// count file on daemon shutdown.
+func (a *Runtime) ClearTurnTracking() {
+	if a == nil {
+		return
+	}
+	a.trackTurnsOnDisk.Store(false)
+	a.turnsFileMu.Lock()
+	RemoveActiveTurns(os.Getpid())
+	a.turnsFileMu.Unlock()
+}
+
+func (a *Runtime) persistActiveTurns() {
+	if !a.trackTurnsOnDisk.Load() {
+		return
+	}
+	a.turnsFileMu.Lock()
+	_ = WriteActiveTurns(os.Getpid(), int(a.activeTurns.Load()))
+	a.turnsFileMu.Unlock()
+}
+
+func isTurnRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	return r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/images/generations"
+}
+
+func (a *Runtime) trackTurn(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isTurnRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		a.activeTurns.Add(1)
+		a.persistActiveTurns()
+		defer func() {
+			a.activeTurns.Add(-1)
+			a.persistActiveTurns()
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ReleaseUnused gives the working folders back when no listener serves the
 // gateway. The HTTP API server takes its routes when it is made, so the gateway
 // exists before the listener it is mounted on is bound: a bind that then fails
@@ -330,7 +402,11 @@ func (a *Runtime) MainMount(mainAddr string) func(*http.ServeMux) {
 		return nil
 	}
 	p := a.Policy(mainAddr)
-	return func(mux *http.ServeMux) { gw.Mount(mux, p) }
+	return func(mux *http.ServeMux) {
+		sub := http.NewServeMux()
+		gw.Mount(sub, p)
+		mux.Handle("/v1/", a.trackTurn(sub))
+	}
 }
 
 // StartV1 binds the dedicated /v1 listener, when one is configured, and
@@ -370,11 +446,50 @@ func (a *Runtime) StartV1(ctx context.Context) (string, error) {
 	a.mu.Unlock()
 	go func() {
 		defer close(done)
-		if err := gw.Serve(lctx, ln, p, tlsCfg); err != nil && lctx.Err() == nil {
+		if err := a.serveV1(lctx, ln, gw, p, tlsCfg); err != nil && lctx.Err() == nil {
 			a.logf("the /v1 listener stopped: %v", err)
 		}
 	}()
 	return ln.Addr().String(), nil
+}
+
+// serveV1 mirrors openaiapi.Gateway.Serve while wrapping Handler(p) with
+// trackTurn so dedicated /v1 listeners report in-flight turns identically to
+// the main loopback listener.
+func (a *Runtime) serveV1(ctx context.Context, ln net.Listener, gw *openaiapi.Gateway, p openaiapi.Policy, tlsCfg *tls.Config) error {
+	bound := ln.Addr().String()
+	if tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
+	if hosts := httpapi.LoopbackAllowedHosts(bound); len(hosts) > 0 {
+		a.logf("/v1 listener on %s accepting Host headers: %s", bound, strings.Join(hosts, ", "))
+	}
+	srv := &http.Server{
+		Handler:           httpapi.LoopbackHostGuard(bound, a.trackTurn(gw.Handler(p))),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ln) }()
+
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			if !gw.Shutdown(20 * time.Second) {
+				a.logf("turns were still running 20s after the server was told to stop")
+			}
+			_ = srv.Close()
+		}
+		return nil
+	}
 }
 
 // apiDrainWait is how long a stopping command waits for the API's turns to be

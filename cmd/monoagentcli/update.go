@@ -6,6 +6,7 @@ import (
 	"os/exec"
 
 	"github.com/monoes/mono-agent/internal/autostart"
+	"github.com/monoes/mono-agent/internal/cli/apiruntime"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/cli/doctor"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
@@ -46,7 +47,7 @@ func updateDeps(cfg *globalConfig) update.Deps {
 		InvalidInput:     errInvalidInput,
 		WriteJSON:        writeJSONTo,
 		StartDetached:    startDetached,
-		Refusal:          opgate.RecoveryRefusal, // update repairs an install
+		Refusal:          opgate.RecoveryRefusalFunc("update"), // update repairs an install
 		RestartBlockers: func(ctx context.Context, pid int) (int, error, error) {
 			return restartBlockers(ctx, cfg, pid)
 		},
@@ -96,6 +97,7 @@ func restartBlockers(ctx context.Context, cfg *globalConfig, pid int) (inFlight 
 	if err != nil {
 		return 0, nil, err
 	}
+	inFlight += apiruntime.ReadActiveTurns(pid)
 	_, settingsErr = savedSettings(ctx, db.DB)
 	return inFlight, settingsErr, nil
 }

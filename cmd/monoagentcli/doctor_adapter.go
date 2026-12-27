@@ -24,15 +24,15 @@ func doctorDeps(cfg *globalConfig) doctorcli.Deps {
 			return doctorcli.NewHealthEnv(healthEnvDeps(cfg), projects)
 		},
 		FinishStreamed: finishStreamed,
-		PreviewRefusal: opgate.Refusal,
-		Refusal:        opgate.RecoveryRefusal, // doctor --fix, doctor fix and setup repair an install
+		PreviewRefusal: opgate.RefusalFunc("doctor"),
+		Refusal:        opgate.RecoveryRefusalFunc("doctor"), // doctor --fix, doctor fix and setup repair an install
 	}
 }
 
 // healthEnvDeps is the real machine's environment on cfg (--db-path, --profile).
 func healthEnvDeps(cfg *globalConfig) doctorcli.EnvDeps {
 	return doctorcli.EnvDeps{
-		RequireOperator: cfg.requireOperator,
+		RequireOperator: cfg.requireOperatorFor("doctor"),
 		OpenModeExtra:   openModeDoctorExtra(cfg),
 		DBPath:          func() string { return cfg.DBPath },
 		ProfileID:       func() string { return cfg.ProfileID },

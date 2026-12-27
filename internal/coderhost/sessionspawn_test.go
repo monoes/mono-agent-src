@@ -517,22 +517,51 @@ func TestASpawnedSessionIsNotGiantByDefault(t *testing.T) {
 	}
 }
 
-func TestAResearchSessionRunsScopedWhateverIsAskedFor(t *testing.T) {
+func TestAResearchSessionGetsCodingAccessByDefaultAndNeverWorkspaceOrFull(t *testing.T) {
 	f := newMC(t, true) // the lead has workspace access and a folder
-	for _, access := range []string{"", "coding", "workspace"} {
+	// Default ("") and explicit "coding" give coding access in the lead's folder so the researcher has read/CLI/file tools.
+	for _, access := range []string{"", "coding"} {
 		r := req("Research "+access, f.bigScope())
 		r.Kind, r.Access = tasks.SessionKindResearch, access
 		out, err := f.spawnSession(r)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("research access %q: %v", access, err)
 		}
 		var got, cwd string
 		if err := f.st.db.QueryRow(`SELECT access, cwd FROM ai_chat_conversations WHERE id = ?`, out.ConversationID).Scan(&got, &cwd); err != nil {
 			t.Fatal(err)
 		}
-		if got != "scoped" || cwd != "" || out.Access != "scoped" {
-			t.Fatalf("a research session asked for %q runs at %q in %q (result %q)", access, got, cwd, out.Access)
+		if got != "coding" || cwd == "" || out.Access != "coding" {
+			t.Fatalf("a research session asked for %q runs at %q in %q (result %q), want coding with a folder", access, got, cwd, out.Access)
 		}
+	}
+	// Explicit "scoped" still creates a text-only scoped session with no folder.
+	rs := req("Research scoped", f.bigScope())
+	rs.Kind, rs.Access = tasks.SessionKindResearch, "scoped"
+	out, err := f.spawnSession(rs)
+	if err != nil {
+		t.Fatalf("research access scoped: %v", err)
+	}
+	var got, cwd string
+	if err := f.st.db.QueryRow(`SELECT access, cwd FROM ai_chat_conversations WHERE id = ?`, out.ConversationID).Scan(&got, &cwd); err != nil {
+		t.Fatal(err)
+	}
+	if got != "scoped" || cwd != "" || out.Access != "scoped" {
+		t.Fatalf("a research session asked for scoped runs at %q in %q (result %q)", got, cwd, out.Access)
+	}
+	// Workspace and full access are refused for research sessions (never write access to the workspace).
+	for _, forbidden := range []string{"workspace", "full"} {
+		r := req("Research "+forbidden, f.bigScope())
+		r.Kind, r.Access = tasks.SessionKindResearch, forbidden
+		if _, err := f.spawnSession(r); !errors.Is(err, ErrAccess) {
+			t.Fatalf("research with access %q: got %v, want ErrAccess", forbidden, err)
+		}
+	}
+	// Unknown access level is refused with ErrInvalid.
+	rb := req("Research bogus", f.bigScope())
+	rb.Kind, rb.Access = tasks.SessionKindResearch, "bogus"
+	if _, err := f.spawnSession(rb); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("research with access bogus: got %v, want ErrInvalid", err)
 	}
 	d, err := f.spawnSession(req("Plain", f.bigScope()))
 	if err != nil {

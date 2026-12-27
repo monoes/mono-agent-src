@@ -251,11 +251,12 @@ func (s *Store) ListOrgs(ctx context.Context, profileID string) ([]string, error
 
 // Verdicts.
 const (
-	VerdictApproved  = "approved"
-	VerdictDenied    = "denied"
-	VerdictAnswered  = "answered"
-	VerdictEscalated = "escalated"
-	VerdictFailed    = "failed"
+	VerdictApproved    = "approved"
+	VerdictDenied      = "denied"
+	VerdictAnswered    = "answered"
+	VerdictEscalated   = "escalated"
+	VerdictFailed      = "failed"
+	VerdictApplyFailed = "apply_failed"
 )
 
 // Decision is one org_decisions row.
@@ -417,6 +418,19 @@ func (s *Store) Usage(ctx context.Context, profileID, org, runID string) (RunUsa
 		profileID, org, runID).Scan(&u.DeciderDecisions, &cost)
 	u.DeciderUSD = cost.Float64
 	return u, err
+}
+
+// UpdateVerdict updates an existing decision row's verdict and rationale
+// (used when a stored verdict whose initial apply failed succeeds on retry
+// or is escalated to a person after repeated failures).
+func (s *Store) UpdateVerdict(ctx context.Context, id, verdict, rationale string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE org_decisions SET verdict = ?, rationale = ? WHERE id = ?`,
+		verdict, nullable(rationale), id)
+	if err != nil {
+		return fmt.Errorf("orgdecide: update decision %s: %w", id, err)
+	}
+	return nil
 }
 
 // DeniedCount counts denials of the same request (item_hash) in a run.

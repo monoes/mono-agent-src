@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -45,7 +47,11 @@ func (n *IfNode) Execute(ctx context.Context, input workflow.NodeInput, config m
 
 		result, err := engine.EvaluateBool(condition, exprCtx)
 		if err != nil {
-			result = false
+			msg := err.Error()
+			if strings.Contains(msg, "cannot convert") {
+				msg = "expression did not evaluate to a boolean (expected true/false, 1/0, or yes/no)"
+			}
+			return nil, fmt.Errorf("if condition error: %s", msg)
 		}
 
 		if result {
@@ -60,7 +66,11 @@ func (n *IfNode) Execute(ctx context.Context, input workflow.NodeInput, config m
 
 			result, err := engine.EvaluateBool(condition, exprCtx)
 			if err != nil {
-				result = false
+				msg := err.Error()
+				if strings.Contains(msg, "cannot convert") {
+					msg = "expression did not evaluate to a boolean (expected true/false, 1/0, or yes/no)"
+				}
+				return nil, fmt.Errorf("if condition error: %s", msg)
 			}
 
 			if result {

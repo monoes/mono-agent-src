@@ -4,7 +4,9 @@ package vault
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -127,13 +129,24 @@ func RegisterDocument(ctx context.Context, db *sql.DB, src, source string, appli
 		return "", fmt.Errorf("vault.RegisterDocument: get next seq: %w", err)
 	}
 
-	id := fmt.Sprintf("doc-%03d", seq)
 	filename := filepath.Base(absSrc)
-	destPath := filepath.Join(docsDir, fmt.Sprintf("%s%s", id, filepath.Ext(filename)))
-
-	if err := copyFileOpt(absSrc, destPath, ctx.Value(noFollowKey{}) != nil); err != nil {
-		_ = os.Remove(destPath)
-		return "", fmt.Errorf("vault.RegisterDocument: copy file: %w", err)
+	ext := filepath.Ext(filename)
+	noFollow := ctx.Value(noFollowKey{}) != nil
+	var id, destPath string
+	for skips := 0; ; skips++ {
+		id = fmt.Sprintf("doc-%03d", seq)
+		destPath = filepath.Join(docsDir, fmt.Sprintf("%s%s", id, ext))
+		err := copyFileOpt(absSrc, destPath, noFollow)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("vault.RegisterDocument: copy file: %w", err)
+		}
+		if skips == maxOrphanSkips {
+			return "", fmt.Errorf("vault.RegisterDocument: %w (%s and the %d before it)", ErrStorageConflict, filepath.Base(destPath), maxOrphanSkips)
+		}
+		seq++
 	}
 	fi, err := os.Stat(destPath)
 	if err != nil {

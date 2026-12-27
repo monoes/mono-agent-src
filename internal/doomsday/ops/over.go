@@ -11,7 +11,7 @@ import (
 const LimitNotEnabled = "not_enabled"
 
 // askOver appends to over every per-ask limit l that the actual values of sub exceed.
-func askOver(l AskLimits, sub Subject, over []string) []string {
+func askOver(l AskLimits, sub Subject, over []string, noCeiling bool) []string {
 	rank := slices.Index(tasks.AccessLevels, sub.Access)
 	switch {
 	case sub.NeverLiftable || sub.Access == "full" || rank < 0:
@@ -19,7 +19,7 @@ func askOver(l AskLimits, sub Subject, over []string) []string {
 	case rank > slices.Index(tasks.AccessLevels, l.Access):
 		over = append(over, LimitAskAccess)
 	}
-	if sub.SpendMicro > l.SpendMicro {
+	if !noCeiling && sub.SpendMicro > l.SpendMicro {
 		over = append(over, LimitAskSpend)
 	}
 	if sub.Tasks > l.Tasks {
@@ -78,7 +78,7 @@ func (e *Enforcer) ForThePerson(ctx context.Context, profile, op string, id int6
 		if err != nil || !sub.Open {
 			return nil, err
 		}
-		return askOver(c.PlanApprove.AskLimits, sub, nil), nil
+		return askOver(c.PlanApprove.AskLimits, sub, nil, c.NoCeiling), nil
 	case OpAskAnswer:
 		if c.AskAnswer == nil {
 			return []string{LimitNotEnabled}, nil
@@ -87,7 +87,7 @@ func (e *Enforcer) ForThePerson(ctx context.Context, profile, op string, id int6
 		if err != nil || !sub.Open {
 			return nil, err
 		}
-		return askOver(c.AskAnswer.AskLimits, sub, classOver(c.AskAnswer, sub)), nil
+		return askOver(c.AskAnswer.AskLimits, sub, classOver(c.AskAnswer, sub), c.NoCeiling), nil
 	case OpSpendGrant:
 		if c.SpendGrant == nil {
 			return []string{LimitNotEnabled}, nil

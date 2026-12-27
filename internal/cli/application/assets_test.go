@@ -251,3 +251,107 @@ func TestStatusSetReachesNewStatuses(t *testing.T) {
 		t.Fatalf("get: %s", out)
 	}
 }
+
+func TestLinkAddFileRegistersAttachesAndUpdatesInPlace(t *testing.T) {
+	dbPath := homeDB(t)
+	id := addJob(t, dbPath)
+	workDir := t.TempDir()
+	cvPath := filepath.Join(workDir, "Acme_CV.pdf")
+	if err := os.WriteFile(cvPath, []byte("%PDF-1.4 draft v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First attach: registers in vault and links immediately (default --kind document).
+	out, err := run(t, dbPath, true, "link", "add", id, "--file", cvPath)
+	if err != nil {
+		t.Fatalf("link add --file: %v (%s)", err, out)
+	}
+	var first struct {
+		ID      string `json:"id"`
+		Kind    string `json:"kind"`
+		RefID   string `json:"refId"`
+		Updated bool   `json:"updated"`
+	}
+	if err := json.Unmarshal([]byte(out), &first); err != nil {
+		t.Fatalf("parse first output: %v (%s)", err, out)
+	}
+	if first.Kind != "document" || first.RefID == "" || first.Updated {
+		t.Fatalf("unexpected first attach result: %+v", first)
+	}
+
+	// Verify it appears immediately in `show --assets`.
+	showOut, err := run(t, dbPath, true, "show", id, "--assets")
+	if err != nil {
+		t.Fatalf("show --assets: %v (%s)", err, showOut)
+	}
+	var got struct{ Assets Assets }
+	if err := json.Unmarshal([]byte(showOut), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Assets.Documents) != 1 {
+		t.Fatalf("documents = %d, want 1: %+v", len(got.Assets.Documents), got.Assets.Documents)
+	}
+	doc := got.Assets.Documents[0]
+	if doc.ID != first.RefID || doc.Filename != "Acme_CV.pdf" || doc.Kind != "cv" || !doc.Attached {
+		t.Fatalf("unexpected attached doc: %+v", doc)
+	}
+
+	// 2. Review revision: update file on disk and re-run --file; updates in place without duplicating.
+	v2 := []byte("%PDF-1.4 reviewed final v2 with extra metrics")
+	if err := os.WriteFile(cvPath, v2, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out2, err := run(t, dbPath, true, "link", "add", id, "--file", cvPath)
+	if err != nil {
+		t.Fatalf("link add --file (v2): %v (%s)", err, out2)
+	}
+	var second struct {
+		RefID   string `json:"refId"`
+		Updated bool   `json:"updated"`
+	}
+	if err := json.Unmarshal([]byte(out2), &second); err != nil {
+		t.Fatalf("parse second output: %v (%s)", err, out2)
+	}
+	if !second.Updated || second.RefID != first.RefID {
+		t.Fatalf("expected in-place update on %s, got %+v", first.RefID, second)
+	}
+
+	showOut2, err := run(t, dbPath, true, "show", id, "--assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got2 struct{ Assets Assets }
+	if err := json.Unmarshal([]byte(showOut2), &got2); err != nil {
+		t.Fatal(err)
+	}
+	if len(got2.Assets.Documents) != 1 {
+		t.Fatalf("documents after revision = %d, want 1 (no duplicates)", len(got2.Assets.Documents))
+	}
+	if got2.Assets.Documents[0].SizeBytes != int64(len(v2)) {
+		t.Fatalf("sizeBytes = %d, want %d", got2.Assets.Documents[0].SizeBytes, len(v2))
+	}
+	vaultBytes, err := os.ReadFile(got2.Assets.Documents[0].Path)
+	if err != nil || string(vaultBytes) != string(v2) {
+		t.Fatalf("vault file content = %q (err=%v), want %q", string(vaultBytes), err, string(v2))
+	}
+}
+
+func TestLinkAddFileValidation(t *testing.T) {
+	dbPath := homeDB(t)
+	id := addJob(t, dbPath)
+	f := filepath.Join(t.TempDir(), "cover_letter.md")
+	os.WriteFile(f, []byte("Dear Hiring Manager"), 0o600)
+
+	if _, err := run(t, dbPath, true, "link", "add", id, "--file", f, "--ref", "doc-001"); code(err) != 3 {
+		t.Errorf("file+ref code = %d, want 3", code(err))
+	}
+	if _, err := run(t, dbPath, true, "link", "add", id, "--file", f, "--kind", "person"); code(err) != 3 {
+		t.Errorf("file+person kind code = %d, want 3", code(err))
+	}
+	if _, err := run(t, dbPath, true, "link", "add", "missing-app", "--file", f); code(err) != 2 {
+		t.Errorf("missing app code = %d, want 2", code(err))
+	}
+	if _, err := run(t, dbPath, true, "link", "add", id, "--file", filepath.Join(t.TempDir(), "nope.pdf")); code(err) != 3 {
+		t.Errorf("missing file code = %d, want 3", code(err))
+	}
+}

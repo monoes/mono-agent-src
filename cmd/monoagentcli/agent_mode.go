@@ -18,7 +18,7 @@ func newAgentModeCmd(cfg *globalConfig) *cobra.Command {
 		NotFound:     errNotFound,
 		InvalidInput: errInvalidInput,
 		WriteJSON:    writeJSONTo,
-		Refusal:      opgate.Refusal,
+		Refusal:      opgate.RefusalFunc("agent"),
 		APIAddr:      func() string { return httpapi.ResolveAddr("") },
 	})
 }

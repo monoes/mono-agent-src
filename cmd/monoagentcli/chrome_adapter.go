@@ -22,5 +22,5 @@ func ensureExtensionConnected(b connChecker, timeout time.Duration) error {
 // extensionHints is what the CLI adds around the wait for the extension. Refusal is the operator
 // gate: a model's turn must not make the wait open the one-time pairing page.
 func extensionHints() bridge.Hints {
-	return bridge.Hints{Route: routeHint, RouteWaitPoll: routeWaitPoll, Lifetime: bridgeLifetimeHint, Refusal: opgate.Refusal}
+	return bridge.Hints{Route: routeHint, RouteWaitPoll: routeWaitPoll, Lifetime: bridgeLifetimeHint, Refusal: opgate.RefusalFunc("browser")}
 }

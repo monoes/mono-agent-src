@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/modelname"
 )
 
 // RuntimeModel is one selectable model for an agent runtime — an id to pass
@@ -42,9 +45,9 @@ type RuntimeModel struct {
 // is the fallback for a monomind without that capability and the source of
 // models the live list is too old to know (see withBuiltinClaude).
 var claudeModels = []RuntimeModel{
-	{ID: "claude-opus-5-5", Label: "Opus 5.5", EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{ID: "claude-opus-5-6", Label: "Opus 5.6", EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{ID: "claude-fable-5-1", Label: "Fable 5.1", EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
-	{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5", EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{ID: "claude-sonnet-5-6", Label: "Sonnet 5.6", EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{ID: "claude-haiku-5-5", Label: "Haiku 5.5"},
 }
 
@@ -193,13 +196,31 @@ func listModelsAll(ctx context.Context, runtimeID, binary string) ([]RuntimeMode
 	return m, nil, err
 }
 
-// withBuiltinClaude adds the built-in claude models that the live list lacks.
-// `agent models` asks the Claude Code that monomind selected, which can be a
-// release or two behind (monomind skips an installed claude it does not
-// trust and runs the SDK's bundled copy), so a model released since then —
-// Haiku 5.5 on Claude Code 2.1.289 — would be missing from the picker. A
-// built-in model counts as listed when its id is a live id or the concrete
-// model a live alias resolves to. Other runtimes' lists are returned as is.
+var claudeIDPattern = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$`)
+
+// claudeModelLabel formats a concrete claude model id into a human-readable
+// picker label (e.g. "claude-opus-5-7" -> "Opus 5.7", "claude-opus-6" -> "Opus 6").
+func claudeModelLabel(id string) string {
+	m := claudeIDPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(id)))
+	if m == nil {
+		return id
+	}
+	family := strings.ToUpper(m[1][:1]) + m[1][1:]
+	if m[3] != "" {
+		return family + " " + m[2] + "." + m[3]
+	}
+	return family + " " + m[2]
+}
+
+// withBuiltinClaude adds the built-in claude models that the live list lacks,
+// upgraded from monomind's ~/.monomind/latest-models.json catalog whenever a
+// family has a newer version than the static fallback. `agent models` asks the
+// Claude Code that monomind selected, which can be a release or two behind
+// (monomind skips an installed claude it does not trust and runs the SDK's
+// bundled copy), so a model released since then would be missing from the
+// picker. A built-in model counts as listed when its id is a live id or the
+// concrete model a live alias resolves to. Other runtimes' lists are returned
+// as is.
 func withBuiltinClaude(runtimeID string, live []RuntimeModel) []RuntimeModel {
 	if runtimeID != "claude" {
 		return live
@@ -213,8 +234,13 @@ func withBuiltinClaude(runtimeID string, live []RuntimeModel) []RuntimeModel {
 	}
 	out := slices.Clone(live)
 	for _, m := range claudeModels {
+		if newest := modelname.Newest("claude", modelname.ModelFamily("claude", m.ID)); newest != "" && newest != m.ID {
+			m.ID = newest
+			m.Label = claudeModelLabel(newest)
+		}
 		if !listed[m.ID] {
 			out = append(out, m)
+			listed[m.ID] = true
 		}
 	}
 	return out

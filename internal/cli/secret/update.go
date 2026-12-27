@@ -234,7 +234,7 @@ func warnDropped(w io.Writer, name string, dropped []string) {
 	if len(dropped) == 1 {
 		what = "1 field"
 	}
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("vault") == "" {
 		quoted := make([]string, len(dropped))
 		for i, f := range dropped {
 			quoted[i] = strconv.Quote(f)

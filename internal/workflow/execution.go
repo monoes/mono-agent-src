@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/fsconfine"
 	"github.com/monoes/mono-agent/internal/imagescan"
 	"github.com/monoes/mono-agent/internal/vault"
 )
@@ -342,11 +343,15 @@ func autoRegisterItemImages(ctx context.Context, outputs []NodeOutput, wfID, exe
 				if kind := imagescan.MediaKind(p); kind == "" || (kind != imagescan.KindImage && !withAV()) {
 					continue
 				}
-				fi, err := os.Stat(p)
+				safePath, err := fsconfine.Path(ctx, p)
+				if err != nil {
+					continue
+				}
+				fi, err := os.Stat(safePath)
 				if err != nil || fi.IsDir() {
 					continue
 				}
-				if vaultID, err := vault.Register(ctx, vaultDB, p, "workflow", wfID, execID); err == nil {
+				if vaultID, err := vault.Register(ctx, vaultDB, safePath, "workflow", wfID, execID); err == nil {
 					item.JSON["vault_id"] = vaultID
 					break
 				}

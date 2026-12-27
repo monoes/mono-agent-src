@@ -152,10 +152,11 @@ func setBindingNames(p map[string]interface{}) []string {
 	return nil
 }
 
-// closeUnauthorized closes c's socket with the 4401 code and a reason.
-func (c *extConn) closeUnauthorized(reason string) {
+// closeProfileForbidden closes c's socket with the 4403 code and a reason
+// so the extension keeps its valid token and shows the profile restriction.
+func (c *extConn) closeProfileForbidden(reason string) {
 	_ = c.ws.WriteControl(websocket.CloseMessage,
-		websocket.FormatCloseMessage(unauthorizedCloseCode, reason), time.Now().Add(time.Second))
+		websocket.FormatCloseMessage(profileForbiddenCloseCode, reason), time.Now().Add(time.Second))
 	_ = c.ws.Close()
 }
 
@@ -314,7 +315,7 @@ func (c *extConn) checkedWrite(ok func() bool, data []byte) (sent bool, err erro
 		afterWrite()
 	}
 	if !ok() {
-		c.closeUnauthorized("this browser is no longer allowed to run that profile")
+		c.closeProfileForbidden(profileForbiddenReason(c.tokenID, c.outsideAllowed(c.boundProfiles())))
 		return false, nil
 	}
 	return true, nil

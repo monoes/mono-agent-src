@@ -136,7 +136,10 @@ func TestDownloadWritesIntoConfinedWorkdir(t *testing.T) {
 	ae := newExtExecutor(t, page)
 	ae.SetDownloadsAllowed(true)
 	ae.SetPackage(&extPkg{id: "site", domains: []string{"*.site.test"}})
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := fsconfine.WithRoot(context.Background(), root)
 	step := ae.resolver.ResolveStepDef(StepDef{ID: "d", Type: "download", URL: "/r", VariableName: "file"})
 
@@ -184,7 +187,7 @@ func TestDownloadHelpers(t *testing.T) {
 	if err != nil || !strings.HasSuffix(dir, filepath.Join(".monoagent", "downloads", "testsite")) {
 		t.Fatalf("dir=%s err=%v", dir, err)
 	}
-	p, err := writeDownload(filepath.Join(t.TempDir(), "x"), "../a.txt", []byte("hi"))
+	p, err := writeDownload(context.Background(), filepath.Join(t.TempDir(), "x"), "../a.txt", []byte("hi"))
 	if err != nil || filepath.Base(p) != "a.txt" {
 		t.Fatalf("p=%s err=%v", p, err)
 	}

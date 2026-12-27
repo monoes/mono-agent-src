@@ -430,6 +430,9 @@ export const api = {
   // Sandbox fallback setting: `monoagentcli sandbox fallback`; a bad value rejects with the CLI's message.
   sandboxFallbackGet: () => GoApp.SandboxFallbackGet().then(parseStreamResult),
   sandboxFallbackSet: (value) => GoApp.SandboxFallbackSet(value).then(parseStreamResult),
+  // Per-name operator gate toggles: `monoagentcli config opgate list|enable|disable <name>` (operator only).
+  opGateList: () => GoApp.OpGateList().then(parseStreamResult),
+  opGateSet: (name, enabled) => GoApp.OpGateSet(name, !!enabled).then(parseStreamResult),
   createCoderConversation: (runtimeID, model, effort, cwd, newWorkspace = false) =>
     GoApp.CreateCoderConversation(runtimeID, model, effort || '', cwd, newWorkspace).then(parseStreamResult),
   // Native folder picker; resolves '' when cancelled.

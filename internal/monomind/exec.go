@@ -316,6 +316,20 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 	}
 
 	// stdout reader: one JSON object per line (§3); closes events on exit.
+	pgid := cmd.Process.Pid
+	var scanErrMu sync.Mutex
+	var scanErr error
+	var doneTimerMu sync.Mutex
+	var doneTimer *time.Timer
+	stopDoneTimer := func() {
+		doneTimerMu.Lock()
+		if doneTimer != nil {
+			doneTimer.Stop()
+		}
+		doneTimerMu.Unlock()
+	}
+	defer stopDoneTimer()
+
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -323,8 +337,9 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		if served != nil {
 			<-served.spoke
 		}
+		const maxScanLineBytes = 4 * 1024 * 1024
 		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		sc.Buffer(make([]byte, 0, 64*1024), maxScanLineBytes)
 		for sc.Scan() {
 			line := sc.Bytes()
 			if len(line) == 0 || line[0] != '{' {
@@ -336,8 +351,20 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 			if err := json.Unmarshal(lineCopy, &ev); err != nil {
 				continue // malformed line: skip, keep streaming
 			}
-			if served != nil && ev.Type == EventDone {
-				closeStdin()
+			if ev.Type == EventDone {
+				if served != nil {
+					closeStdin()
+				}
+				// If a descendant (e.g. orphaned agy) holds stdout open after
+				// monomind emits done, kill the process group after KillGrace
+				// so readerDone/cmd.Wait cannot hang indefinitely (coderhost-4).
+				doneTimerMu.Lock()
+				if doneTimer == nil {
+					doneTimer = time.AfterFunc(KillGrace, func() {
+						killProcessGroup(cmd, pgid)
+					})
+				}
+				doneTimerMu.Unlock()
 			}
 			select {
 			case events <- ev:
@@ -345,14 +372,27 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 				return
 			}
 		}
+		if err := sc.Err(); err != nil && ctx.Err() == nil {
+			scanErrMu.Lock()
+			scanErr = err
+			scanErrMu.Unlock()
+			// Kill the process group and drain stdout so the child doesn't block
+			// writing to a full pipe and Wait() returns promptly (coderhost-5).
+			killProcessGroup(cmd, pgid)
+			_, _ = io.Copy(io.Discard, stdout)
+		}
 	}()
 
 	// Event loop: fan out to the caller, bridge tool calls, capture state.
 	var toolWg sync.WaitGroup
+	var hasBackgroundPids bool
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
 		for ev := range events {
+			if ev.Type == EventDone && len(ev.BackgroundPids) > 0 {
+				hasBackgroundPids = true
+			}
 			if resumedClaude && !costWhole && ev.Type == EventResult {
 				costWhole = sessionTotalsVersion(ctx, bin) != totalsVersion
 			}
@@ -432,7 +472,9 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 	waitCh := make(chan error, 1)
 	go func() {
 		<-readerDone
-		waitCh <- cmd.Wait()
+		stopDoneTimer()
+		err := cmd.Wait()
+		waitCh <- err
 	}()
 
 	select {
@@ -460,11 +502,12 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 			}
 			grace = max(grace, FullAccessKillGrace)
 		}
-		killTimer := time.AfterFunc(grace, func() { killProcessGroup(cmd, cmd.Process.Pid) })
+		killTimer := time.AfterFunc(grace, func() { killProcessGroup(cmd, pgid) })
 		defer killTimer.Stop()
 		<-loopDone
 		<-waitCh
 		toolWg.Wait()
+		killProcessGroup(cmd, pgid)
 		if res.ExitCode == 0 && res.Err == nil {
 			res.Err = &ProtocolError{Code: ErrCancelled, Message: "cancelled by caller", ExitCode: 130}
 			res.ExitCode = 130
@@ -477,6 +520,27 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		<-loopDone
 		toolWg.Wait()
 		closeStdin()
+		// Kill any surviving descendants in the child's process group (e.g. an
+		// agy process that ignored SIGTERM), unless the turn exited cleanly
+		// while explicitly reporting intentional background_pids for the caller
+		// to manage (e.g. `coder stop-background`).
+		if !hasBackgroundPids || err != nil || res.ExitCode != 0 {
+			killProcessGroup(cmd, pgid)
+		}
+		scanErrMu.Lock()
+		se := scanErr
+		scanErrMu.Unlock()
+		if se != nil && res.Err == nil {
+			res.Err = &ProtocolError{
+				Code:     ErrBadFrame,
+				Message:  fmt.Sprintf("monomind stdout line exceeded 4 MiB scanner limit: %v", se),
+				Fatal:    true,
+				ExitCode: 1,
+			}
+			if res.ExitCode == 0 {
+				res.ExitCode = 1
+			}
+		}
 		if served != nil && !res.SawDone && res.Err == nil && err == nil {
 			// The turn frame was sent, so the turn may have run: it is failed, never run again.
 			err = errors.New("agent serve ended without finishing the turn")

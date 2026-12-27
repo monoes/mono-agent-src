@@ -24,6 +24,7 @@ const (
 // Delegation statuses.
 const (
 	DelegationPending  = "pending"
+	DelegationClaimed  = "claimed"
 	DelegationResolved = "resolved"
 	DelegationExpired  = "expired"
 )
@@ -146,6 +147,56 @@ func (s *Store) CloseDelegation(ctx context.Context, id, status string) (bool, e
 	}
 	n, _ := res.RowsAffected()
 	return n == 1, nil
+}
+
+// ClaimDelegation transitions a pending delegation to claimed while its
+// fallback decision runs, recording the claim time in resolved_at so a later
+// sweep can recover it if the process stops mid-decision.
+func (s *Store) ClaimDelegation(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = ? WHERE id = ? AND status = 'pending'`,
+		DelegationClaimed, s.now().UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// FinalizeClaimedDelegation marks a claimed delegation resolved or expired.
+func (s *Store) FinalizeClaimedDelegation(ctx context.Context, id, status string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = ? WHERE id = ? AND status = ?`,
+		status, s.now().UTC().Format(time.RFC3339Nano), id, DelegationClaimed)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ReopenClaimedDelegation returns a claimed delegation to pending with a new
+// deadline (for retry backoff after a transient fallback failure).
+func (s *Store) ReopenClaimedDelegation(ctx context.Context, id string, nextDeadline time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = NULL, deadline_at = ? WHERE id = ? AND status = ?`,
+		DelegationPending, nextDeadline.UTC().Format(time.RFC3339Nano), id, DelegationClaimed)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// RecoverStaleClaimedDelegations returns delegations stuck in 'claimed' past
+// staleBefore back to 'pending' so a subsequent sweep can retry them.
+func (s *Store) RecoverStaleClaimedDelegations(ctx context.Context, profileID string, staleBefore time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE org_delegations SET status = ?, resolved_at = NULL
+		 WHERE profile_id = ? AND status = ? AND resolved_at IS NOT NULL AND resolved_at <= ?`,
+		DelegationPending, profileID, DelegationClaimed, staleBefore.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 // DeciderRole resolves who decides for an org with a boss or parent

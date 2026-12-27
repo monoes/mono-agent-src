@@ -99,6 +99,7 @@ function loadBinding() {
 // turns these into the sentence it shows, and treats an empty reason as
 // "unknown" rather than as any particular cause.
 let connectionReason = "";
+let connectionDetail = "";
 // When the current state began, so the side panel can tell a momentary drop
 // (a service worker being recycled) from a bridge that is really gone.
 let connectionSince = Date.now();
@@ -393,6 +394,11 @@ function markCandidateConnected(url) {
 // "needs pairing" apart from an ordinary disconnect and stop hammering a
 // socket it cannot authenticate to.
 const UNAUTHORIZED_CLOSE_CODE = 4401;
+// PROFILE_FORBIDDEN_CLOSE_CODE mirrors internal/extension/server_auth.go's
+// profileForbiddenCloseCode: the token is valid, but a bound profile is not
+// permitted for this browser. Keep the token and surface the reason instead
+// of looping re-pairing.
+const PROFILE_FORBIDDEN_CLOSE_CODE = 4403;
 
 async function getPairingToken() {
   try {
@@ -571,16 +577,17 @@ async function doConnect() {
   } catch {
     // storage unavailable — probe the default candidates
   }
-  const health = await MonoBridgeHealth.probe({ known });
-  if (!health) {
+  const health = await MonoBridgeHealth.probe({ known, token: pairingSecret, instance: binding && binding.instance });
+  if (!health || !health.proven) {
     setStatus("disconnected", "no_bridge");
     return;
   }
+  MonoCaptureBridge.setAckSupported(Boolean(health.status && health.status.capture_ack));
 
-  // The bridge says where its socket is, which beats guessing between the two
-  // candidate ports. An address the user set explicitly in the side panel still wins.
-  let url = await getWsUrl();
-  if (!known.wsUrl && health.wsUrl) url = health.wsUrl;
+  // Dial only the proven bridge's socket: never send the pairing token to an
+  // unproven listener or follow a redirect to a different host/port.
+  const url = health.wsUrl || (await getWsUrl());
+  const socketProven = true;
 
   try {
     await assertLoopbackAllowed(url);
@@ -639,8 +646,10 @@ async function doConnect() {
     }
     // Ignore pong responses
     if (cmd.type === "pong") return;
+    // Never accept account state or commands from an unproven peer.
+    if (!socketProven) return;
     // What the bridge says about the account rides on its replies (account_state.js).
-    const said = MonoAccount.fromReply(cmd);
+    const said = MonoAccount.fromReply(cmd, { verified: socketProven });
     if (said) account.set(said);
     if (gate.observe(cmd) && !accountHeard) {
       accountHeard = true;
@@ -655,6 +664,8 @@ async function doConnect() {
     if (MonoAsk.handleFrame(cmd)) return;
     // Go's acks for kind:"recording" frames: {id, success, type:"recording"}.
     if (MonoRecorderWiring.handleFrame(cmd)) return;
+    // Go's acks for unsolicited page_capture pushes: {id, success, type:"capture_ack"}.
+    if (MonoCaptureBridge.handleFrame(cmd)) return;
     // Signed out the bridge's commands are refused, whatever they are: none
     // of them may read a page or drive the browser (gate.js). So is anything
     // that arrives before this bridge answered the account ping.
@@ -684,6 +695,16 @@ async function doConnect() {
     // one pinned its tab against the idle sweep below. Left pinned, Chrome's
     // debugging banner sits on the tab until the user clears it by hand.
     MonoCdpProxy.disconnected("the bridge disconnected");
+    // Unacked captures stay in captureQueue so reconnect flush resends them.
+    MonoCaptureBridge.disconnected();
+    if (event.code === PROFILE_FORBIDDEN_CLOSE_CODE) {
+      // Valid token, disallowed profile: keep the token (do NOT mark it stale)
+      // so the extension does not loop re-pairing, and show the bridge's exact
+      // reason and allow command in the side panel.
+      setStatus("disconnected", "profile_not_allowed", event.reason || "");
+      fastRetryCount = FAST_RETRY_MAX;
+      return;
+    }
     if (event.code === UNAUTHORIZED_CLOSE_CODE) {
       // The server rejected our auth frame — retrying with the same
       // (wrong/missing) pairing secret will only fail again. Stop and wait
@@ -814,12 +835,13 @@ function sendResponse(id, success, data, error) {
  * re-broadcast while unchanged does not keep resetting the side panel's sense of
  * how long it has been true.
  */
-function setStatus(status, reason = "") {
+function setStatus(status, reason = "", detail = "") {
   if (status !== connectionStatus || reason !== connectionReason) {
     connectionSince = Date.now();
   }
   connectionStatus = status;
   connectionReason = reason;
+  connectionDetail = detail;
   broadcastStatus();
 }
 
@@ -828,6 +850,7 @@ function statusPayload() {
   return {
     status: connectionStatus,
     reason: connectionReason,
+    detail: connectionDetail,
     // Only while a request waits: what the owner compares before approving.
     code: connectionReason === AUTOPAIR_WAITING ? pairCode : "",
     claimId: connectionReason === AUTOPAIR_WAITING ? pairClaimId : "",
@@ -996,17 +1019,30 @@ async function handleCommand(cmd) {
  * blank, watched, and only then sent to url (a one-time link must not be
  * spent on a load nobody records). watched says whether the watch is on.
  */
-async function createTab({ url, active = true, watch = false }) {
+async function createTab({ url, active = true, watch = false, timeout = 30000 }) {
+  const waitMs = Number(timeout) > 0 ? Number(timeout) : 30000;
   if (!watch) {
     const tab = await chrome.tabs.create({ url, active });
-    // Wait for the tab to finish loading
-    await waitForTabComplete(tab.id);
-    return { tabId: tab.id, url: tab.url };
+    try {
+      await waitForTabComplete(tab.id, waitMs);
+      const now = await chrome.tabs.get(tab.id);
+      return { tabId: now.id, url: now.url, loaded: true };
+    } catch (err) {
+      // If the page already committed a real URL (e.g. a slow image or
+      // long-poll held back 'complete'), return the tabId with loaded: false
+      // instead of throwing and leaking an orphan tab. Otherwise close it.
+      const now = await chrome.tabs.get(tab.id).catch(() => null);
+      if (now && now.url && now.url !== "about:blank") {
+        return { tabId: now.id, url: now.url, loaded: false };
+      }
+      await chrome.tabs.remove(tab.id).catch(() => {});
+      throw err;
+    }
   }
   const tab = await chrome.tabs.create({ url: "about:blank", active });
   let watched = false;
   try {
-    await waitForLoad({ tabId: tab.id });
+    await waitForLoad({ tabId: tab.id, timeout: waitMs });
     MonoAgentCommands.touch(tab.id);
     try {
       await MonoAgentCommands.handle("watch_tab", { tabId: tab.id, on: true });
@@ -1014,16 +1050,24 @@ async function createTab({ url, active = true, watch = false }) {
     } catch (err) {
       console.warn("[monoagent] watching a new tab:", err.message);
     }
-    const loaded = waitForTabComplete(tab.id);
+    const loaded = waitForTabComplete(tab.id, waitMs);
     loaded.catch(() => {}); // awaited below; a failed update must not leave it unhandled
     await chrome.tabs.update(tab.id, { url });
-    await loaded;
+    try {
+      await loaded;
+    } catch (err) {
+      const now = await chrome.tabs.get(tab.id).catch(() => null);
+      if (now && now.url && now.url !== "about:blank") {
+        return { tabId: now.id, url: now.url, watched, loaded: false };
+      }
+      throw err;
+    }
   } catch (err) {
     await chrome.tabs.remove(tab.id).catch(() => {});
     throw err;
   }
   const now = await chrome.tabs.get(tab.id);
-  return { tabId: now.id, url: now.url, watched };
+  return { tabId: now.id, url: now.url, watched, loaded: true };
 }
 
 async function closeTab({ tabId }) {
@@ -1032,19 +1076,21 @@ async function closeTab({ tabId }) {
   return { tabId };
 }
 
-async function navigateTab({ tabId, url }) {
+async function navigateTab({ tabId, url, timeout = 30000 }) {
   if (!tabId) throw new Error("tabId is required");
   if (!url) throw new Error("url is required");
+  const waitMs = Number(timeout) > 0 ? Number(timeout) : 30000;
   await chrome.tabs.update(tabId, { url });
-  await waitForTabComplete(tabId);
+  await waitForTabComplete(tabId, waitMs);
   const tab = await chrome.tabs.get(tabId);
   return { tabId: tab.id, url: tab.url };
 }
 
-async function reloadTab({ tabId }) {
+async function reloadTab({ tabId, timeout = 30000 }) {
   if (!tabId) throw new Error("tabId is required");
+  const waitMs = Number(timeout) > 0 ? Number(timeout) : 30000;
   await chrome.tabs.reload(tabId);
-  await waitForTabComplete(tabId);
+  await waitForTabComplete(tabId, waitMs);
   return { tabId };
 }
 
@@ -1122,14 +1168,97 @@ function waitForTabComplete(tabId, timeout = 30000) {
   });
 }
 
-async function waitForLoad({ tabId, timeout = 30000 }) {
+async function waitForLoad({ tabId, timeout = 30000, mode = "load" }) {
   if (!tabId) throw new Error("tabId is required");
-  const tab = await chrome.tabs.get(tabId);
-  if (tab.status === "complete") {
-    return { tabId, status: "complete" };
+  const waitMs = Number(timeout) > 0 ? Number(timeout) : 30000;
+  const normalizedMode = String(mode || "load").trim().toLowerCase();
+  if (normalizedMode !== "load" && normalizedMode !== "page_load" && normalizedMode !== "dom_stable" && normalizedMode !== "idle") {
+    throw new Error(`unsupported wait_load mode: ${mode}`);
   }
-  await waitForTabComplete(tabId, timeout);
-  return { tabId, status: "complete" };
+  const deadline = Date.now() + waitMs;
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.status !== "complete") {
+    await waitForTabComplete(tabId, Math.max(100, deadline - Date.now()));
+  }
+  if (normalizedMode === "load" || normalizedMode === "page_load") {
+    return { tabId, status: "complete", mode: normalizedMode };
+  }
+  const remaining = Math.max(100, deadline - Date.now());
+  const quietMs = 500;
+  if (normalizedMode === "dom_stable") {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [remaining, quietMs],
+      func: (maxMs, quiet) =>
+        new Promise((resolve) => {
+          let settled = false;
+          let quietTimer = null;
+          let maxTimer = null;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            if (quietTimer) clearTimeout(quietTimer);
+            if (maxTimer) clearTimeout(maxTimer);
+            obs.disconnect();
+            resolve(true);
+          };
+          const reset = () => {
+            if (quietTimer) clearTimeout(quietTimer);
+            quietTimer = setTimeout(finish, quiet);
+          };
+          const obs = new MutationObserver(reset);
+          const root = document.documentElement || document.body;
+          if (root) {
+            obs.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+          }
+          maxTimer = setTimeout(finish, maxMs);
+          reset();
+        }),
+    });
+    return { tabId, status: "complete", mode: "dom_stable" };
+  }
+  // mode === "idle": wait until no new PerformanceResourceTiming entries arrive for quietMs.
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [remaining, quietMs],
+    func: (maxMs, quiet) =>
+      new Promise((resolve) => {
+        let settled = false;
+        let lastCount = performance.getEntriesByType("resource").length;
+        let lastChange = Date.now();
+        const deadlineAt = Date.now() + maxMs;
+        let obs = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          if (obs) {
+            try { obs.disconnect(); } catch {}
+          }
+          resolve(true);
+        };
+        if (typeof PerformanceObserver !== "undefined") {
+          try {
+            obs = new PerformanceObserver(() => {
+              lastChange = Date.now();
+            });
+            obs.observe({ type: "resource", buffered: false });
+          } catch {}
+        }
+        const poll = setInterval(() => {
+          const now = Date.now();
+          const count = performance.getEntriesByType("resource").length;
+          if (count !== lastCount) {
+            lastCount = count;
+            lastChange = now;
+          }
+          if (now - lastChange >= quiet || now >= deadlineAt) {
+            finish();
+          }
+        }, 100);
+      }),
+  });
+  return { tabId, status: "complete", mode: "idle" };
 }
 
 // ---------------------------------------------------------------------------
@@ -1697,7 +1826,7 @@ MonoCaptureBridge.install({
   maxMessageBytes: MonoCapture.DEFAULT_MAX_MESSAGE_BYTES,
   attach: (tabId) => ensureDebuggerAttached({ tabId }, tabId),
   cdp: (tabId, method, params) => debuggerSend({ tabId }, tabId, method, params),
-  detach: (tabId) => detachDebugger(tabId),
+  detach: (tabId) => (debuggerPinned.has(tabId) ? undefined : detachDebugger(tabId)),
 });
 
 // The CDP proxy gets the same debugger helpers the capture bridge does,

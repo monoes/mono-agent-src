@@ -33,8 +33,21 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 		defer func() { g.logRequest(pr, begin, model, status, ctxState, autoBy, detail, toolNote) }()
 
 		var req ChatRequest
-		if e := decodeBody(w, r, g.cfg.BodyLimit, &req); e != nil {
-			fail(e)
+		select {
+		case g.decodeSem <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
+		cr := &countingReadCloser{ReadCloser: r.Body}
+		r.Body = cr
+		decodeErr := decodeBody(w, r, g.cfg.chatBodyLimit(), &req)
+		<-g.decodeSem
+		if decodeErr != nil {
+			fail(decodeErr)
+			return
+		}
+		if cr.n-imagePayloadBytes(&req) > g.cfg.BodyLimit {
+			fail(errTooLarge(g.cfg.BodyLimit))
 			return
 		}
 		if req.Model == "" {

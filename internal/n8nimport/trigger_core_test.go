@@ -331,3 +331,23 @@ func TestRSSTriggerReadsOnlyNewEntries(t *testing.T) {
 	wantConfig(t, node(t, wf, "Trigger"), map[string]interface{}{
 		"url": "https://blog.example/feed", "since_last_run": true, "baseline": true})
 }
+
+// A webhook with Header Auth warns clearly that it is unauthenticated and
+// refuses to activate until auth_header and the vault secret are configured.
+func TestWebhookHeaderAuthWarnsUnauthenticated(t *testing.T) {
+	wf, rep := convertNode(t, "n8n-nodes-base.webhook", 2, map[string]interface{}{
+		"path":           "orders",
+		"httpMethod":     "POST",
+		"authentication": "headerAuth",
+	})
+	n := node(t, wf, "Trigger")
+	if n.Config["auth_header"] != "" {
+		t.Fatalf("auth_header = %#v, want empty string", n.Config["auth_header"])
+	}
+	if n.Config["auth_token"] != "@secret:trigger_token" {
+		t.Fatalf("auth_token = %#v, want @secret:trigger_token", n.Config["auth_token"])
+	}
+	wantIssue(t, rep, "unauthenticated")
+	wantIssue(t, rep, "auth_header")
+	wantIssue(t, rep, "auth_token")
+}

@@ -79,18 +79,19 @@ func (g *Gateway) autoCandidatesFor(ctx context.Context, pr Principal, eff Polic
 	if err != nil {
 		return nil, catalogError(err)
 	}
-	if models = g.withCapability(models, capability); len(models) == 0 {
+	if models = g.withCapabilityFor(models, eff.ForAuto(), capability); len(models) == 0 {
 		return nil, errAutoUnavailable(g.noAutoCandidates(ctx, eff, capability))
 	}
 	return models, nil
 }
 
-// withCapability keeps the models that have the capability.
-func (g *Gateway) withCapability(models []ModelInfo, capability string) []ModelInfo {
+// withCapabilityFor keeps the models that have capability and whose turn class
+// for that capability is allowed by p.
+func (g *Gateway) withCapabilityFor(models []ModelInfo, p Policy, capability string) []ModelInfo {
 	var has func(ModelInfo) bool
 	switch capability {
 	case capImage:
-		has = g.cfg.CanMakeImages
+		has = func(m ModelInfo) bool { return g.cfg.CanMakeImages(m) && p.Allows(m.ImageClass()) }
 	case capTools:
 		has = g.cfg.ServesTools
 	default:
@@ -112,7 +113,7 @@ func (g *Gateway) noAutoCandidates(ctx context.Context, eff Policy, capability s
 		if g.cfg.ToolsOff() {
 			return "a model that calls tools, and tool calling is " + toolsOffBy
 		}
-		if usable, err := g.catalog.Visible(ctx, eff); err == nil && len(g.withCapability(usable, capTools)) > 0 {
+		if usable, err := g.catalog.Visible(ctx, eff); err == nil && len(g.withCapabilityFor(usable, eff, capTools)) > 0 {
 			return fmt.Sprintf("a model that calls tools within what auto may pick (%s here): the models this key may use that call tools run as sandboxed or unconfined, "+
 				"and the operator can raise --auto-confinement (MONOAGENT_API_AUTO_CONFINEMENT) to sandboxed or any", eff.ForAuto())
 		}
@@ -122,7 +123,7 @@ func (g *Gateway) noAutoCandidates(ctx context.Context, eff Policy, capability s
 	if capability != capImage {
 		return "at least one model the server's confinement policy allows auto to pick (chat-only, unless --auto-confinement says more)"
 	}
-	if usable, err := g.catalog.Visible(ctx, eff); err == nil && len(g.withCapability(usable, capImage)) > 0 {
+	if usable, err := g.catalog.Visible(ctx, eff); err == nil && len(g.withCapabilityFor(usable, eff, capImage)) > 0 {
 		return fmt.Sprintf("an image model within what auto may pick (%s here): the image models this key may use run as sandboxed or unconfined, "+
 			"and the operator can raise --auto-confinement (MONOAGENT_API_AUTO_CONFINEMENT) to sandboxed or any", eff.ForAuto())
 	}
@@ -173,7 +174,7 @@ func (g *Gateway) autoObject(eff Policy, visible []ModelInfo) modelObject {
 	capabilities := []string{capText}
 	within := autoWithin(visible, eff.ForAuto())
 	for _, capability := range []string{capImage, capTools} {
-		if len(g.withCapability(within, capability)) > 0 {
+		if len(g.withCapabilityFor(within, eff.ForAuto(), capability)) > 0 {
 			capabilities = append(capabilities, capability)
 		}
 	}

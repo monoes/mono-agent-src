@@ -109,8 +109,8 @@ type WorkflowStore interface {
 	SetExecutionNodeFinished(ctx context.Context, id string, status string, outputItems []Item, errMsg string) error
 
 	// Recovery
-	RecoverStaleExecutions(ctx context.Context) error
-	ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time) error
+	RecoverStaleExecutions(ctx context.Context) ([]string, error)
+	ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time, activeIDs ...string) ([]string, error)
 	CancelQueuedExecution(ctx context.Context, id string) (bool, error)
 	PruneExecutions(ctx context.Context, workflowID string, keepCount int) error
 

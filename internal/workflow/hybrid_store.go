@@ -507,6 +507,28 @@ func (h *HybridWorkflowStore) publishGraph(ctx context.Context, workflowID, orig
 	return err
 }
 
+// EditWorkflowGraph atomically reads the committed workflow, runs edit on a
+// copy of it, and publishes the result through Publish so concurrent graph
+// edits never overwrite each other with stale copies.
+func (h *HybridWorkflowStore) EditWorkflowGraph(ctx context.Context, workflowID, origin string, edit func(next *Workflow) error) (*Workflow, error) {
+	return h.Publish(ctx, Publication{
+		WorkflowID:   workflowID,
+		Origin:       origin,
+		KeepFileless: true,
+		RequireGraph: true,
+		Build: func(cur *Workflow) (*Workflow, error) {
+			if cur == nil {
+				return nil, fmt.Errorf("workflow %s: %w", workflowID, ErrWorkflowNotFound)
+			}
+			next := h.editBase(ctx, cur)
+			if err := edit(&next); err != nil {
+				return nil, err
+			}
+			return &next, nil
+		},
+	})
+}
+
 // SaveWorkflowNodes replaces the workflow's nodes. A connection to a node that is gone goes with
 // it, as it does in the rows.
 func (h *HybridWorkflowStore) SaveWorkflowNodes(ctx context.Context, workflowID string, nodes []WorkflowNode) error {
@@ -595,12 +617,12 @@ func (h *HybridWorkflowStore) SetExecutionNodeFinished(ctx context.Context, id s
 // Maintenance — SQLite
 // ---------------------------------------------------------------------------
 
-func (h *HybridWorkflowStore) RecoverStaleExecutions(ctx context.Context) error {
+func (h *HybridWorkflowStore) RecoverStaleExecutions(ctx context.Context) ([]string, error) {
 	return h.sql.RecoverStaleExecutions(ctx)
 }
 
-func (h *HybridWorkflowStore) ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time) error {
-	return h.sql.ReapStaleRunningExecutions(ctx, olderThan)
+func (h *HybridWorkflowStore) ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time, activeIDs ...string) ([]string, error) {
+	return h.sql.ReapStaleRunningExecutions(ctx, olderThan, activeIDs...)
 }
 
 func (h *HybridWorkflowStore) CancelQueuedExecution(ctx context.Context, id string) (bool, error) {

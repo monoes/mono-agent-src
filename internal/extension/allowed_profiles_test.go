@@ -58,12 +58,34 @@ func stallable(t *testing.T, c *extConn, client *websocket.Conn) {
 	}
 }
 
-// closedUnauthorized reports whether the next read on conn is the 4401 close.
+// closedUnauthorized reports whether the next read on conn is the 4403
+// profile-forbidden close (or 4401 unauthorized close).
 func closedUnauthorized(conn *websocket.Conn, within time.Duration) bool {
 	conn.SetReadDeadline(time.Now().Add(within))
 	_, _, err := conn.ReadMessage()
 	ce, ok := err.(*websocket.CloseError)
-	return ok && ce.Code == unauthorizedCloseCode
+	return ok && (ce.Code == profileForbiddenCloseCode || ce.Code == unauthorizedCloseCode)
+}
+
+func TestAuthFrameOutsideTheAllowedSetClosesWith4403AndAllowHint(t *testing.T) {
+	srv, _, wsURL, _ := startStatusTestServer(t)
+	tok, id := mintRestricted(t, instA, "p-a")
+	conn := dialToken(t, wsURL, tok, instA, "p-a", "p-x")
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	_, _, err := conn.ReadMessage()
+	ce, ok := err.(*websocket.CloseError)
+	if !ok {
+		t.Fatalf("expected CloseError, got %v", err)
+	}
+	if ce.Code != profileForbiddenCloseCode {
+		t.Fatalf("close code = %d, want %d", ce.Code, profileForbiddenCloseCode)
+	}
+	if !strings.Contains(ce.Text, "extension browsers allow "+id+" p-x") {
+		t.Fatalf("close reason %q missing allow command hint", ce.Text)
+	}
+	if got := srv.Browsers(); len(got) != 0 {
+		t.Fatalf("the refused socket was installed: %+v", got)
+	}
 }
 
 func TestAuthFrameOutsideTheAllowedSetIsRefused(t *testing.T) {

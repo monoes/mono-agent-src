@@ -19,6 +19,7 @@ import BrowserPermissionsSection from '../components/settings/BrowserPermissions
 import AiTaskBudgetsSection from '../components/settings/AiTaskBudgetsSection.jsx'
 import AgentPurposesSection from '../components/settings/AgentPurposesSection.jsx'
 import SandboxFallbackSection from '../components/settings/SandboxFallbackSection.jsx'
+import OpGateSection from '../components/settings/OpGateSection.jsx'
 import ProfileSection from '../components/settings/ProfileSection.jsx'
 import RunSetupAgainRow from '../components/settings/RunSetupAgainRow.jsx'
 import AppInfoCard from '../components/settings/AppInfoCard.jsx'
@@ -406,6 +407,14 @@ export default function Settings({ onNavigate, navData, isActive = true }) {
           </div>
 
           <SandboxFallbackSection />
+
+          {/* Per-name operator gates */}
+          <div style={headingStyle}>
+            <span style={headingText}>{t('settings.opGate.sectionTitle')}</span>
+            <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+          </div>
+
+          <OpGateSection />
 
           <div ref={sectionRefs.jev} data-section="jev">
             <JevSection part="machine" jev={jev} collapsible defaultExpanded={section === 'jev'} expandToken={section === 'jev' ? navData : null} />

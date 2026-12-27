@@ -84,11 +84,12 @@ func DefaultDeps(db *sql.DB, version string) Deps {
 // Gateway serves the /v1 endpoints. Mount it on a mux once per listener,
 // each time with that listener's Policy.
 type Gateway struct {
-	deps    Deps
-	cfg     Config
-	catalog *Catalog
-	limiter *limiter
-	bin     *binCache
+	deps      Deps
+	cfg       Config
+	catalog   *Catalog
+	limiter   *limiter
+	decodeSem chan struct{}
+	bin       *binCache
 
 	mu      sync.Mutex
 	running int             // turns in flight
@@ -151,13 +152,14 @@ func New(d Deps, c Config) (*Gateway, error) {
 		return nil, fmt.Errorf("openaiapi: locking the working folders: %w", err)
 	}
 	g := &Gateway{
-		deps:     d,
-		cfg:      cfg,
-		catalog:  NewCatalog(d.Catalog, cfg.CatalogTTL),
-		limiter:  newLimiter(cfg.MaxConcurrent),
-		bin:      &binCache{f: d.Bin},
-		warmDone: make(chan struct{}),
-		unlock:   unlock,
+		deps:      d,
+		cfg:       cfg,
+		catalog:   NewCatalog(d.Catalog, cfg.CatalogTTL),
+		limiter:   newLimiter(cfg.MaxConcurrent),
+		decodeSem: make(chan struct{}, max(cfg.MaxConcurrent, DefaultMaxConcurrent)),
+		bin:       &binCache{f: d.Bin},
+		warmDone:  make(chan struct{}),
+		unlock:    unlock,
 
 		now:      time.Now,
 		breakers: map[string]*autoBreaker{},

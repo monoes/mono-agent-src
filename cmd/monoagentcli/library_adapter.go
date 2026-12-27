@@ -39,7 +39,7 @@ func libraryDeps(cfg *globalConfig) librarycli.Deps {
 		Bundle:          workflowBundleDeps(),
 		LoginRequired:   libraryLoginRequired,
 		IsLoginRequired: isLoginRequired,
-		Refusal:         opgate.Refusal,
+		Refusal:         opgate.RefusalFunc("library"),
 	}
 }
 

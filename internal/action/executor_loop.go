@@ -51,19 +51,28 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		startIdx = ae.action.ReachedIndex
 	}
 
-	// Resolve the per-session item cap (0 or unresolvable → unlimited).
-	maxItems := ae.resolveLoopCap(loop.MaxItems)
-
-	// Resolve the daily cap (0 or unresolvable → unlimited) and the profile
-	// identity it's tracked against. The daily counter persists across
-	// separate action runs (unlike maxItems, which resets every run), so it
-	// requires storage; with no db configured (e.g. some tests) the daily
-	// cap is a no-op, same as the session cap already is in that case.
-	dailyCap := ae.resolveLoopCap(loop.MaxItemsPerDay)
-
 	loopSteps := ae.getStepsByIDs(allSteps, loop.Steps)
 	targets := ae.iteratesTargets(loop.Iterator)
-	gate := ae.ItemGate != nil && !targets && hasSideEffect(loopSteps)
+	sideEffect := hasSideEffect(loopSteps)
+	gate := ae.ItemGate != nil && !targets && sideEffect
+
+	// Resolve the per-session item cap. On side-effect loops, an explicit
+	// cap that resolves to an unparseable or non-positive value is an error
+	// rather than silently becoming unlimited.
+	maxItems, err := ae.resolveLoopCapFor(loop.ID, loop.MaxItems, sideEffect)
+	if err != nil {
+		return err
+	}
+
+	// Resolve the daily cap (same strictness on side-effect loops). The daily
+	// counter persists across separate action runs (unlike maxItems, which
+	// resets every run), so it requires storage; with no db configured (e.g.
+	// some tests) the daily cap is a no-op, same as the session cap already
+	// is in that case.
+	dailyCap, err := ae.resolveLoopCapFor(loop.ID, loop.MaxItemsPerDay, sideEffect)
+	if err != nil {
+		return err
+	}
 
 	ae.logger.Info().
 		Str("loopID", loop.ID).
@@ -75,6 +84,9 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		Msg("starting loop execution")
 
 	processed := 0
+	if targets && ae.InitialProcessed > 0 {
+		processed = ae.InitialProcessed
+	}
 	for idx := startIdx; idx < len(collection); idx++ {
 		select {
 		case <-ctx.Done():
@@ -84,7 +96,7 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 
 		// Per-session cap: stop before processing more items than allowed.
 		if maxItems > 0 && processed >= maxItems {
-			ae.noteLoopCapReached(loop, maxItems, idx)
+			ae.noteLoopCapReached(loop, maxItems, idx, len(collection), processed, targets)
 			ae.reachedIndexByLoop[loop.ID] = idx
 			// Persist the cap boundary so a later run (e.g. with a raised
 			// cap) resumes from here instead of redoing capped items.
@@ -101,9 +113,12 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		if dailyCap > 0 && ae.db != nil && ae.action != nil {
 			count, err := ae.db.GetDailyActionCount(ae.action.Type)
 			if err != nil {
+				if sideEffect {
+					return fmt.Errorf("loop %q: reading daily action count: %w", loop.ID, err)
+				}
 				ae.logger.Warn().Err(err).Msg("failed to read daily action count; treating as unlimited for this iteration")
 			} else if count >= dailyCap {
-				ae.noteDailyCapReached(loop, dailyCap, count, idx)
+				ae.noteDailyCapReached(loop, dailyCap, count, idx, len(collection), processed, targets)
 				ae.reachedIndexByLoop[loop.ID] = idx
 				if err := ae.db.UpdateActionReachedIndex(ae.action.ID, idx); err != nil {
 					ae.logger.Warn().Err(err).Int("index", idx).Msg("failed to update reached index at daily cap")
@@ -146,6 +161,7 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 			}
 		}
 
+		failedBefore := ae.execCtx.FailedItemsCount()
 		stepErr := ae.runTarget(targets, idx, func() error { return ae.executeSteps(ctx, loopSteps) })
 		if stepErr != nil {
 			if isHalt(stepErr) {
@@ -159,9 +175,10 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		}
 
 		// Only a successfully completed iteration counts against the daily
-		// cap — a failed step (e.g. a follow button that never appeared)
-		// didn't actually perform the rate-limited action.
-		if stepErr == nil && dailyCap > 0 && ae.db != nil && ae.action != nil {
+		// cap — a failed step (e.g. a follow button that never appeared, or
+		// a mark_failed onError handler) didn't actually perform the
+		// rate-limited action.
+		if stepErr == nil && ae.execCtx.FailedItemsCount() == failedBefore && dailyCap > 0 && ae.db != nil && ae.action != nil {
 			if _, err := ae.db.IncrementDailyActionCount(ae.action.Type); err != nil {
 				ae.logger.Warn().Err(err).Msg("failed to increment daily action count")
 			}
@@ -184,89 +201,190 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 	return nil
 }
 
-// resolveLoopCap resolves a loop's maxItems template (e.g.
-// "{{maxMessagesPerSession or 30}}") to an integer cap. Empty, missing, or
-// non-numeric values resolve to 0, meaning unlimited.
-func (ae *ActionExecutor) resolveLoopCap(template string) int {
+// resolveLoopCapFor resolves a loop's maxItems / maxItemsPerDay template to
+// an integer cap. On side-effect loops, an explicit template that resolves to
+// an unparseable or non-positive value returns an error instead of silently
+// disabling the limit. On non-side-effect loops, 0 or unparseable values
+// remain unlimited (0).
+func (ae *ActionExecutor) resolveLoopCapFor(loopID, template string, sideEffect bool) (int, error) {
 	if strings.TrimSpace(template) == "" {
-		return 0
+		return 0, nil
 	}
-	return toInt(ae.resolver.ResolveValue(template))
+	val := ae.resolver.ResolveValue(template)
+	n, ok := parseCapInt(val)
+	if sideEffect {
+		if !ok {
+			return 0, fmt.Errorf("loop %q: invalid cap %q (resolved to %q)", loopID, template, truncateForError(val))
+		}
+		if n <= 0 {
+			return 0, fmt.Errorf("loop %q: cap %q must be positive, got %d", loopID, template, n)
+		}
+		return n, nil
+	}
+	if !ok || n <= 0 {
+		return 0, nil
+	}
+	return n, nil
 }
 
 // toInt coerces common numeric types (including numeric strings from CLI
 // params) to an int, returning 0 for anything unrecognised.
 func toInt(v interface{}) int {
+	n, ok := parseCapInt(v)
+	if !ok {
+		return 0
+	}
+	return n
+}
+
+func parseCapInt(v interface{}) (int, bool) {
 	switch n := v.(type) {
 	case int:
-		return n
+		return n, true
 	case int64:
-		return int(n)
+		return int(n), true
 	case float64:
-		return int(n)
+		return int(n), true
 	case string:
 		i, err := strconv.Atoi(strings.TrimSpace(n))
 		if err != nil {
-			return 0
+			return 0, false
 		}
-		return i
+		return i, true
 	default:
-		return 0
+		return 0, false
 	}
+}
+
+// LoopCapInfo describes an early loop stop due to a per-session (maxItems) or
+// daily (maxItemsPerDay) cap.
+type LoopCapInfo struct {
+	LoopID             string `json:"loop_id"`
+	Reason             string `json:"reason"`
+	Cap                int    `json:"cap"`
+	Count              int    `json:"count,omitempty"`
+	StartIndex         int    `json:"start_index"`
+	Total              int    `json:"total"`
+	Processed          int    `json:"processed"`
+	UnprocessedIndexes []int  `json:"unprocessed_indexes"`
+	IteratesTargets    bool   `json:"iterates_targets"`
+}
+
+// LoopCapInfo returns the cap details if any loop stopped early due to a
+// per-session or daily cap, or nil if no loop hit a cap.
+func (ae *ActionExecutor) LoopCapInfo() *LoopCapInfo {
+	if ae == nil || ae.execCtx == nil {
+		return nil
+	}
+	v, ok := ae.execCtx.GetData("loopCapInfo")
+	if !ok {
+		return nil
+	}
+	info, _ := v.(*LoopCapInfo)
+	return info
+}
+
+func unprocessedRange(startIdx, total int) []int {
+	if startIdx >= total {
+		return nil
+	}
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	out := make([]int, 0, total-startIdx)
+	for i := startIdx; i < total; i++ {
+		out = append(out, i)
+	}
+	return out
 }
 
 // noteLoopCapReached records that a loop exited early because its per-session
 // cap was reached. The note is logged, emitted as an event for monitors, and
 // stored in the execution context (Data + Variables) so it surfaces in the
 // action's result metadata.
-func (ae *ActionExecutor) noteLoopCapReached(loop LoopDef, cap, idx int) {
+func (ae *ActionExecutor) noteLoopCapReached(loop LoopDef, cap, idx, total, processed int, iteratesTargets bool) {
+	unprocessed := unprocessedRange(idx, total)
+	info := &LoopCapInfo{
+		LoopID:             loop.ID,
+		Reason:             "per-session cap reached",
+		Cap:                cap,
+		StartIndex:         idx,
+		Total:              total,
+		Processed:          processed,
+		UnprocessedIndexes: unprocessed,
+		IteratesTargets:    iteratesTargets,
+	}
 	note := map[string]interface{}{
-		"loopId":     loop.ID,
-		"cap":        cap,
-		"startIndex": idx,
-		"reason":     "per-session cap reached",
+		"loopId":             loop.ID,
+		"cap":                cap,
+		"startIndex":         idx,
+		"total":              total,
+		"processed":          processed,
+		"unprocessedIndexes": unprocessed,
+		"reason":             info.Reason,
 	}
 	ae.execCtx.SetData("loopCapReached", note)
+	ae.execCtx.SetData("loopCapInfo", info)
 	ae.execCtx.SetVariable("capReached", loop.ID)
 	ae.logger.Info().
 		Str("loopID", loop.ID).
 		Int("cap", cap).
 		Int("index", idx).
+		Int("unprocessed", len(unprocessed)).
 		Msg("loop stopped: per-session cap reached")
 	ae.emitEvent(ExecutionEvent{
 		Type:     "loop_cap_reached",
 		ActionID: ae.action.ID,
 		StepID:   loop.ID,
 		Index:    idx,
-		Message:  fmt.Sprintf("Loop %s stopped at item %d: per-session cap of %d reached", loop.ID, idx, cap),
+		Total:    total,
+		Message:  fmt.Sprintf("Loop %s stopped at item %d/%d: per-session cap of %d reached (%d unprocessed)", loop.ID, idx, total, cap, len(unprocessed)),
 	})
 }
 
 // noteDailyCapReached records that a loop exited early because its
 // persisted daily cap (across action runs, resetting at UTC midnight) was
 // reached — the counterpart to noteLoopCapReached's per-session cap.
-func (ae *ActionExecutor) noteDailyCapReached(loop LoopDef, cap, count, idx int) {
+func (ae *ActionExecutor) noteDailyCapReached(loop LoopDef, cap, count, idx, total, processed int, iteratesTargets bool) {
+	unprocessed := unprocessedRange(idx, total)
+	info := &LoopCapInfo{
+		LoopID:             loop.ID,
+		Reason:             "daily cap reached",
+		Cap:                cap,
+		Count:              count,
+		StartIndex:         idx,
+		Total:              total,
+		Processed:          processed,
+		UnprocessedIndexes: unprocessed,
+		IteratesTargets:    iteratesTargets,
+	}
 	note := map[string]interface{}{
-		"loopId":     loop.ID,
-		"cap":        cap,
-		"count":      count,
-		"startIndex": idx,
-		"reason":     "daily cap reached",
+		"loopId":             loop.ID,
+		"cap":                cap,
+		"count":              count,
+		"startIndex":         idx,
+		"total":              total,
+		"processed":          processed,
+		"unprocessedIndexes": unprocessed,
+		"reason":             info.Reason,
 	}
 	ae.execCtx.SetData("dailyCapReached", note)
+	ae.execCtx.SetData("loopCapInfo", info)
 	ae.execCtx.SetVariable("dailyCapReached", loop.ID)
 	ae.logger.Info().
 		Str("loopID", loop.ID).
 		Int("cap", cap).
 		Int("count", count).
 		Int("index", idx).
+		Int("unprocessed", len(unprocessed)).
 		Msg("loop stopped: daily cap reached")
 	ae.emitEvent(ExecutionEvent{
 		Type:     "loop_cap_reached",
 		ActionID: ae.action.ID,
 		StepID:   loop.ID,
 		Index:    idx,
-		Message:  fmt.Sprintf("daily cap reached: %d/%d %s today", count, cap, ae.action.Type),
+		Total:    total,
+		Message:  fmt.Sprintf("daily cap reached: %d/%d %s today (%d unprocessed)", count, cap, ae.action.Type, len(unprocessed)),
 	})
 }
 

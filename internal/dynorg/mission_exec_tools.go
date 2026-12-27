@@ -65,7 +65,12 @@ func (c *Conductor) handleMissionExec(ctx context.Context, name string, args jso
 	if err != nil {
 		return "", err
 	}
-	sid, err := c.sessionOf(ctx, mc, a.Session)
+	var sid int64
+	if name == ToolMissionReport {
+		sid, err = c.sessionOfReport(ctx, mc, a.Session)
+	} else {
+		sid, err = c.sessionOf(ctx, mc, a.Session)
+	}
 	if err != nil && (name != ToolMissionAssign || c.cfg.Mission != nil) {
 		return "", err
 	}

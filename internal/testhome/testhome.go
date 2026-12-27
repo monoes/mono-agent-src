@@ -97,10 +97,34 @@ func run(m *testing.M) int {
 	return code
 }
 
+// agentMarkers are the environment variables that mark a process as an AI agent
+// or automated caller (kept in sync with internal/orgsign/guard.go and
+// internal/operator/operator.go without importing them, since their tests
+// import testhome). Main clears them so `go test ./...` run from an AI agent's
+// shell acts as the operator by default; tests that need a marker set it with
+// t.Setenv.
+var agentMarkers = []string{
+	"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "MONOMIND_ORG_ROLE", "MONOMIND_SDK_AGENT", "MONOMIND_AGENT_EXEC",
+	"AI_AGENT", "AGENT", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID", "CODEX_CI",
+	"OPENCODE", "OPENCODE_PID", "ANTIGRAVITY_AGENT", "GEMINI_CLI", "GROK_SESSION_ID", "GROK_MANAGED_BY_NPM",
+	"COPILOT_CLI_BINARY_VERSION", "COPILOT_AGENT_SESSION_ID", "CRUSH", "PI_CODING_AGENT", "QWEN_CODE",
+	"PI_SESSION_ID", "DSH_SHELL", "DSH_SESSION_ID", "MONOMIND_CLINE_TURN", "MONOMIND_AIDER",
+	"MONOAGENT_AGENT_CONTEXT", "MONOAGENT_ACTOR",
+	"MONOAGENT_WORKFLOW_RUN", "MONOAGENT_AI_CALLER", "MONOAGENT_AGENT_KIND", "MONOAGENT_AGENT_KIND_TOKEN",
+	"MONOAGENT_RUN_TOKEN",
+}
+
+func clearAgentMarkers() {
+	for _, k := range agentMarkers {
+		_ = os.Unsetenv(k)
+	}
+}
+
 func runIn(m *testing.M) int {
 	if home := os.Getenv("HOME"); os.Getenv(KeepHomeEnv) == "1" && keepable(home) {
 		return m.Run()
 	}
+	clearAgentMarkers()
 	dir, err := os.MkdirTemp("", "monoagent-testhome-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "testhome:", err)

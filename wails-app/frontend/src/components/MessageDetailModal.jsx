@@ -6,6 +6,7 @@ import { statusTimeline } from '../lib/commsStatus.js'
 import SendToCoderButton from './SendToCoderButton.jsx'
 import { selectionText } from './SendToCoderApi.js'
 import { useEscapeClose } from '../lib/escapeStack.js'
+import { buildSafeHtmlSrcDoc } from '../lib/safeHtmlDoc.js'
 import i18nOr from '../lib/i18nOr.js'
 
 // The goal is the app's own words; the text to reply to travels only as the
@@ -22,7 +23,10 @@ function isLikelyHTML(body) {
 export default function MessageDetailModal({ message, personLabel, onClose }) {
   const overlayRef = useRef(null)
   const [replyText, setReplyText] = useState('')
+  const [allowRemoteImages, setAllowRemoteImages] = useState(false)
   const { t } = useTranslation()
+
+  useEffect(() => { setAllowRemoteImages(false) }, [message])
 
   useEscapeClose(onClose, !!message)
 
@@ -90,14 +94,36 @@ export default function MessageDetailModal({ message, personLabel, onClose }) {
         )}
 
         {/* Body */}
-        <div style={{ flex: 1, overflow: 'hidden', background: '#fff' }}>
+        <div style={{ flex: 1, overflow: 'hidden', background: '#fff', display: 'flex', flexDirection: 'column' }}>
           {html ? (
-            <iframe
-              title="message-body"
-              srcDoc={message.body}
-              sandbox=""
-              style={{ width: '100%', height: '100%', border: 'none' }}
-            />
+            <>
+              {!allowRemoteImages && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                  padding: '6px 14px', background: '#0d1a26', borderBottom: '1px solid #1e3a4f',
+                  fontFamily: 'var(--font-mono)', fontSize: 11, color: '#94a3b8', flexShrink: 0,
+                }}>
+                  <span>{i18nOr('ui6PagesViewers.remote_images_blocked')}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAllowRemoteImages(true)}
+                    style={{
+                      background: 'rgba(0,180,216,0.12)', border: '1px solid rgba(0,180,216,0.35)',
+                      borderRadius: 4, padding: '2px 8px', color: '#00b4d8',
+                      fontFamily: 'var(--font-mono)', fontSize: 10, cursor: 'pointer',
+                    }}
+                  >
+                    {i18nOr('ui6PagesViewers.load_images')}
+                  </button>
+                </div>
+              )}
+              <iframe
+                title="message-body"
+                srcDoc={buildSafeHtmlSrcDoc(message.body, { allowRemoteImages })}
+                sandbox=""
+                style={{ width: '100%', flex: 1, border: 'none' }}
+              />
+            </>
           ) : (
             <pre style={{
               margin: 0, padding: 18, height: '100%', overflow: 'auto',

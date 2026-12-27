@@ -1,6 +1,16 @@
 package comm
 
-import "testing"
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/monoes/mono-agent/internal/workflow"
+)
 
 // TestResolveTelegramChatID is a regression test: the schema's chat_id help
 // text documents "@channel_username" as a valid value, but the code
@@ -37,4 +47,81 @@ func TestResolveTelegramChatID(t *testing.T) {
 			t.Errorf("%s: got (%d, %q), want (%d, %q)", tc.name, chatID, username, tc.wantChatID, tc.wantUsername)
 		}
 	}
+}
+
+func TestTelegramErrorScrubsBotToken(t *testing.T) {
+	token := "123456789:AAH_secret_bot_token+test"
+
+	t.Run("create bot connection refused", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+
+		orig := telegramAPIEndpoint
+		telegramAPIEndpoint = "http://" + addr + "/bot%s/%s"
+		t.Cleanup(func() { telegramAPIEndpoint = orig })
+
+		node := &TelegramNode{}
+		_, err = node.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
+			"bot_token": token,
+			"operation": "send_message",
+			"chat_id":   "12345",
+			"message":   "hello",
+		})
+		if err == nil {
+			t.Fatal("expected error against closed port")
+		}
+		msg := err.Error()
+		for _, secret := range []string{token, url.PathEscape(token), url.QueryEscape(token)} {
+			if strings.Contains(msg, secret) {
+				t.Errorf("error leaked bot token (%q): %s", secret, msg)
+			}
+		}
+	})
+
+	t.Run("send_message network failure after getMe succeeds", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/getMe") {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"Test","username":"testbot"}}`))
+				return
+			}
+			// Drop connection on sendMessage to trigger a *url.Error.
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("ResponseWriter does not support Hijacker")
+				return
+			}
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}))
+		defer srv.Close()
+
+		orig := telegramAPIEndpoint
+		telegramAPIEndpoint = srv.URL + "/bot%s/%s"
+		t.Cleanup(func() { telegramAPIEndpoint = orig })
+
+		node := &TelegramNode{}
+		_, err := node.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
+			"bot_token": token,
+			"operation": "send_message",
+			"chat_id":   "12345",
+			"message":   "hello",
+		})
+		if err == nil {
+			t.Fatal("expected error when sendMessage connection is dropped")
+		}
+		msg := err.Error()
+		for _, secret := range []string{token, url.PathEscape(token), url.QueryEscape(token)} {
+			if strings.Contains(msg, secret) {
+				t.Errorf("error leaked bot token (%q): %s", secret, msg)
+			}
+		}
+	})
 }

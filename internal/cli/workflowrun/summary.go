@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
 	"github.com/monoes/mono-agent/internal/storage"
@@ -52,9 +53,14 @@ type executionSummaryJSON struct {
 	Nodes      []executionNodeJSON `json:"nodes"`
 }
 
-// waitingHint explains a WAITING execution: the run is paused at a
+// waitingHintFor explains a WAITING execution: the run is paused at a
 // human-in-the-loop node, not failed.
-const waitingHint = "paused for human review — run `monoagentcli hil list` to approve/reject"
+func waitingHintFor(profileID string) string {
+	return fmt.Sprintf("paused for human review — run `monoagentcli %s hil list` to approve/reject", browserctl.ProfileFlag(profileID))
+}
+
+// waitingHint is the default waiting hint when no profile is known.
+var waitingHint = waitingHintFor("")
 
 // noWaitHint explains what --no-wait leaves behind: the execution is queued
 // in-process and only completes while some engine (e.g. the daemon) stays
@@ -72,14 +78,14 @@ func (d Deps) buildExecutionSummary(ctx context.Context, executionID string) (ex
 	}
 	defer db.Close()
 
-	return executionSummaryFromStore(ctx, db, executionID)
+	return executionSummaryFromStore(ctx, db, executionID, d.ProfileID())
 }
 
 // executionSummaryFromStore is buildExecutionSummary over an already-open DB,
 // split so tests (and future callers with a live handle) can reuse it.
 // Executions and their node records always live in SQLite, so this reads the
 // SQLite store directly; the workflow definition is only needed for node types.
-func executionSummaryFromStore(ctx context.Context, db *storage.Database, executionID string) (executionSummaryJSON, error) {
+func executionSummaryFromStore(ctx context.Context, db *storage.Database, executionID string, profileID ...string) (executionSummaryJSON, error) {
 	store := workflow.NewSQLiteWorkflowStore(db.DB)
 
 	exec, err := store.GetExecution(ctx, executionID)
@@ -105,7 +111,7 @@ func executionSummaryFromStore(ctx context.Context, db *storage.Database, execut
 	// Reply tokens in the run's data are hidden from a marked process, as
 	// in `workflow execution` (workflow.ReplyRedactor).
 	var rr *workflow.ReplyRedactor
-	if opgate.Refusal() != "" {
+	if opgate.RefusalFor("workflows") != "" {
 		rr = workflow.NewReplyRedactor(ctx, db.DB, executionID)
 	}
 	summary := executionSummaryJSON{
@@ -118,7 +124,11 @@ func executionSummaryFromStore(ctx context.Context, db *storage.Database, execut
 		Nodes:       make([]executionNodeJSON, 0, len(nodeOutputs)),
 	}
 	if exec.Status == "WAITING" {
-		summary.Hint = waitingHint
+		pid := ""
+		if len(profileID) > 0 {
+			pid = profileID[0]
+		}
+		summary.Hint = waitingHintFor(pid)
 	}
 	for _, en := range nodeOutputs {
 		summary.Nodes = append(summary.Nodes, executionNodeJSON{
@@ -165,7 +175,7 @@ func truncateOutputItems(items []workflow.Item) []workflow.Item {
 // replyRedactor hides the reply tokens of executionID's data from a marked
 // process (nil for the user's own terminal); done closes what it opened.
 func (d Deps) replyRedactor(ctx context.Context, executionID string) (rr *workflow.ReplyRedactor, done func()) {
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("workflows") == "" {
 		return nil, func() {}
 	}
 	db, err := d.OpenDB()

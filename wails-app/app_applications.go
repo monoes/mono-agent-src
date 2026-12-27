@@ -91,8 +91,7 @@ func (a *App) runCLIArgsCtx(ctx context.Context, stdin string, result interface{
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, cliBin, fullArgs...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, fullArgs...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -269,8 +268,9 @@ func (a *App) GetApplication(id string) (*ApplicationDetail, error) {
 // for "tender", issuingOrg and submissionDeadline are required in
 // addition to url -- the CLI's own validation surfaces a clear error if
 // a required field is missing, this method does not duplicate that
-// validation.
-func (a *App) AddApplication(kind, title, company, url, issuingOrg, submissionDeadline string) (string, error) {
+// validation. When allowDuplicate is true, --allow-duplicate is passed so
+// the user can explicitly add a duplicate job application.
+func (a *App) AddApplication(kind, title, company, url, issuingOrg, submissionDeadline string, allowDuplicate bool) (string, error) {
 	if err := a.signedOut(); err != nil {
 		return "", err
 	}
@@ -281,10 +281,21 @@ func (a *App) AddApplication(kind, title, company, url, issuingOrg, submissionDe
 	if kind == "tender" {
 		args = append(args, "--issuing-org", issuingOrg, "--submission-deadline", submissionDeadline)
 	}
+	if allowDuplicate {
+		args = append(args, "--allow-duplicate")
+	}
 	var result struct {
 		ID string `json:"id"`
 	}
 	if err := a.runMonoCLI("", &result, args...); err != nil {
+		var cliErr struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal([]byte(err.Error()), &cliErr) == nil && cliErr.Code == "duplicate_application" {
+			msg := strings.TrimSpace(strings.ReplaceAll(cliErr.Error, "(pass --allow-duplicate to add anyway)", ""))
+			return "", fmt.Errorf("duplicate_application: %s", msg)
+		}
 		return "", err
 	}
 	return result.ID, nil

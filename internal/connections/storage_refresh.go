@@ -2,12 +2,16 @@ package connections
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/profiledir"
 	"github.com/monoes/mono-agent/internal/secrets"
 )
@@ -24,10 +28,10 @@ import (
 //
 // refreshLockStaleAfter bounds how long a lock row is honored before it's
 // considered abandoned (its holder crashed or was killed mid-refresh) and
-// safe to steal — a token exchange is a single HTTP round trip and never
-// legitimately takes this long.
+// safe to steal. Must exceed the worst-case token exchange (up to two 30s
+// HTTP requests for Microsoft audience fallback plus refreshSaveTimeout).
 // A var so tests can pin it; production code never changes it.
-var refreshLockStaleAfter = 30 * time.Second
+var refreshLockStaleAfter = 90 * time.Second
 
 // refreshLockWaitTimeout is how long a caller that lost the race waits for
 // the current holder to finish before giving up and just using whatever is
@@ -54,7 +58,10 @@ func (s *Store) ensureFreshToken(ctx context.Context, conn *Connection) (*Connec
 	if time.Now().UTC().Before(expiresAt.Add(-60 * time.Second)) {
 		return conn, nil
 	}
-	_ = s.RefreshToken(ctx, conn)
+	if err := s.RefreshToken(ctx, conn); err != nil {
+		logging.FromContext(ctx).Warn("connections: OAuth token refresh failed",
+			"connection_id", conn.ID, "platform", conn.Platform, "err", err)
+	}
 	return conn, nil
 }
 
@@ -69,17 +76,21 @@ func (s *Store) RefreshToken(ctx context.Context, conn *Connection) error {
 	// winner to finish, then re-reads and uses whatever it produced instead
 	// of racing a second exchange of the same (possibly now-rotated) token.
 	if conn.ID != "" {
-		acquired, err := s.acquireRefreshLock(ctx, conn.ID)
+		prevAccess, _ := conn.Data["access_token"].(string)
+		prevExpires, _ := conn.Data["expires_at"].(string)
+		lockVal, acquired, err := s.acquireRefreshLock(ctx, conn.ID)
 		if err != nil {
 			return fmt.Errorf("acquiring refresh lock: %w", err)
 		}
 		if !acquired {
-			if latest, gerr := s.Get(ctx, conn.ID, conn.ProfileID); gerr == nil && latest != nil {
+			latest, gerr := s.Get(ctx, conn.ID, conn.ProfileID)
+			if gerr == nil && latest != nil && tokenWasUpdated(prevAccess, prevExpires, latest.Data) {
 				*conn = *latest
+				return nil
 			}
-			return nil
+			return fmt.Errorf("refresh lock for connection %s is held by another process and token was not updated", conn.ID)
 		}
-		defer s.releaseRefreshLock(context.WithoutCancel(ctx), conn.ID)
+		defer s.releaseRefreshLock(context.WithoutCancel(ctx), conn.ID, lockVal)
 
 		// Re-read the latest tokens: a refresh that completed in another
 		// process between our caller's Get and our lock acquisition may have
@@ -129,6 +140,10 @@ func (s *Store) RefreshToken(ctx context.Context, conn *Connection) error {
 	form.Set("client_id", cfg.ClientID)
 	form.Set("client_secret", cfg.ClientSecret)
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	body, status, err := PostTokenRequestWithAudienceFallback(cfg.PlatformID, cfg.TokenURL, form)
 	if err != nil {
 		return fmt.Errorf("token request: %w", err)
@@ -161,31 +176,97 @@ func (s *Store) RefreshToken(ctx context.Context, conn *Connection) error {
 	}
 	conn.Status = "active"
 
-	return s.Save(ctx, conn)
+	return s.saveRefreshed(ctx, conn)
+}
+
+// refreshSaveTimeout bounds how long saveRefreshed waits to persist rotated
+// OAuth tokens after the token exchange has already succeeded.
+var refreshSaveTimeout = 10 * time.Second
+
+// saveRefreshed persists rotated OAuth tokens using a context detached from
+// caller cancellation so a mid-refresh cancel cannot drop a single-use refresh
+// token that the provider has already rotated, retrying briefly on SQLITE_BUSY.
+func (s *Store) saveRefreshed(ctx context.Context, conn *Connection) error {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshSaveTimeout)
+	defer cancel()
+
+	backoffs := []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = s.Save(saveCtx, conn)
+		if err == nil || !isSQLiteBusyError(err) || attempt >= len(backoffs) {
+			return err
+		}
+		select {
+		case <-saveCtx.Done():
+			return err
+		case <-time.After(backoffs[attempt]):
+		}
+	}
+}
+
+func isSQLiteBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
+}
+
+// tokenWasUpdated reports whether latest carries a newer token than the
+// caller had before waiting on the refresh lock.
+func tokenWasUpdated(prevAccess, prevExpires string, latest map[string]interface{}) bool {
+	if latest == nil {
+		return false
+	}
+	newAccess, _ := latest["access_token"].(string)
+	if newAccess != "" && newAccess != prevAccess {
+		return true
+	}
+	newExpires, _ := latest["expires_at"].(string)
+	if newExpires != "" && newExpires != prevExpires {
+		nt, nerr := time.Parse(time.RFC3339, newExpires)
+		if nerr == nil {
+			pt, perr := time.Parse(time.RFC3339, prevExpires)
+			if perr != nil || nt.After(pt) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// randomLockOwner returns a random hex identifier embedded in locked_at so a
+// holder only deletes its own lock row on release.
+func randomLockOwner() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // acquireRefreshLock atomically claims the refresh lock for connID, stealing
 // it if the existing holder's lock has gone stale (crashed mid-refresh), and
 // otherwise polling briefly for the current holder to release it. Returns
-// false (no error) if the lock is still held by someone else after
-// refreshLockWaitTimeout — the caller is expected to fall back to reading
-// whatever that holder produced instead of blocking forever.
-func (s *Store) acquireRefreshLock(ctx context.Context, connID string) (bool, error) {
+// ("", false, nil) if the lock is still held by someone else after
+// refreshLockWaitTimeout.
+func (s *Store) acquireRefreshLock(ctx context.Context, connID string) (string, bool, error) {
 	deadline := time.Now().Add(refreshLockWaitTimeout)
 	for {
-		acquired, err := s.tryAcquireRefreshLock(ctx, connID)
+		lockVal, acquired, err := s.tryAcquireRefreshLock(ctx, connID)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
 		if acquired {
-			return true, nil
+			return lockVal, true, nil
 		}
 		if time.Now().After(deadline) {
-			return false, nil
+			return "", false, nil
 		}
 		select {
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return "", false, ctx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
@@ -194,31 +275,36 @@ func (s *Store) acquireRefreshLock(ctx context.Context, connID string) (bool, er
 // tryAcquireRefreshLock makes a single atomic attempt to claim connID's
 // refresh lock. It succeeds if no lock row exists, or if the existing row is
 // older than refreshLockStaleAfter (its holder is presumed dead). The
-// INSERT...ON CONFLICT...WHERE form is a single statement, so SQLite's own
-// locking (already tuned with busy_timeout in the DSN) makes the claim
-// atomic across every process sharing this database file.
-func (s *Store) tryAcquireRefreshLock(ctx context.Context, connID string) (bool, error) {
+// locked_at value stores "<RFC3339>#<owner>", which preserves lexicographical
+// timestamp ordering against RFC3339 staleBefore while uniquely identifying
+// the lock owner on release.
+func (s *Store) tryAcquireRefreshLock(ctx context.Context, connID string) (string, bool, error) {
 	now := time.Now().UTC()
 	staleBefore := now.Add(-refreshLockStaleAfter).Format(time.RFC3339)
+	lockVal := now.Format(time.RFC3339) + "#" + randomLockOwner()
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO oauth_refresh_locks (connection_id, locked_at) VALUES (?, ?)
 		 ON CONFLICT(connection_id) DO UPDATE SET locked_at = excluded.locked_at
 		 WHERE oauth_refresh_locks.locked_at < ?`,
-		connID, now.Format(time.RFC3339), staleBefore)
+		connID, lockVal, staleBefore)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	return n > 0, nil
+	if n > 0 {
+		return lockVal, true, nil
+	}
+	return "", false, nil
 }
 
-// releaseRefreshLock drops connID's refresh lock so the next caller (in this
-// process or another) doesn't have to wait out refreshLockStaleAfter.
-func (s *Store) releaseRefreshLock(ctx context.Context, connID string) {
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM oauth_refresh_locks WHERE connection_id = ?`, connID)
+// releaseRefreshLock drops connID's refresh lock only if it still belongs to
+// lockVal, so a slow holder whose lock was stolen never deletes the new
+// holder's lock.
+func (s *Store) releaseRefreshLock(ctx context.Context, connID, lockVal string) {
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM oauth_refresh_locks WHERE connection_id = ? AND locked_at = ?`, connID, lockVal)
 }
 
 // GetOAuthClient returns the OAuth app client_id/client_secret stored for

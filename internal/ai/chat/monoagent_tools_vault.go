@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/applications"
 	"github.com/monoes/mono-agent/internal/captureindex"
 	"github.com/monoes/mono-agent/internal/docscan"
 	"github.com/monoes/mono-agent/internal/imagescan"
@@ -148,8 +149,9 @@ func allowedDocumentExtensionsText() string {
 }
 
 type saveDocumentArgs struct {
-	Filename string `json:"filename"`
-	Content  string `json:"content"`
+	Filename      string `json:"filename"`
+	Content       string `json:"content"`
+	ApplicationID string `json:"application_id,omitempty"`
 }
 
 // saveDocument writes generated content into <profile root>/docs/ and
@@ -227,6 +229,17 @@ func (mt *MonoagentTools) saveDocument(args string) (string, error) {
 	// worth failing the whole tool call over — just omit the id.
 	if docID, _, err := vault.RegisterDiscoveredDocument(context.Background(), mt.db, mt.ProfileID(), dest, name, int64(len(a.Content))); err == nil {
 		resp["vault_document_id"] = docID
+		if appID := strings.TrimSpace(a.ApplicationID); appID != "" {
+			if err := applications.NewStore(mt.db).AddLink(context.Background(), mt.ProfileID(), appID, applications.LinkDocument, docID); err != nil {
+				resp["attach_error"] = err.Error()
+			} else {
+				_, _ = mt.db.ExecContext(context.Background(),
+					`UPDATE vault_documents SET application_id = ? WHERE id = ? AND profile_id = ?`,
+					appID, docID, mt.ProfileID())
+				resp["application_id"] = appID
+				resp["attached"] = true
+			}
+		}
 		mt.indexSaved(resp, docID, dest)
 	}
 	return marshalJSON(resp)

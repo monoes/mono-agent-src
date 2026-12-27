@@ -1,6 +1,7 @@
 package application
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -235,5 +236,76 @@ func TestApplicationExitCodes(t *testing.T) {
 		if _, err := run(t, dbPath, true, c.args...); code(err) != c.want {
 			t.Errorf("%v: exit %d (%v), want %d", c.args, code(err), err, c.want)
 		}
+	}
+}
+
+func TestApplicationAddDuplicatePrevention(t *testing.T) {
+	t.Parallel()
+	dbPath := testdb.Path(t)
+
+	extractID := func(t *testing.T, out string) string {
+		t.Helper()
+		for _, tok := range strings.Split(out, `"`) {
+			if len(tok) == 36 && strings.Count(tok, "-") == 4 {
+				return tok
+			}
+		}
+		t.Fatalf("could not extract id from output: %s", out)
+		return ""
+	}
+
+	addOut, err := run(t, dbPath, true, "add", "--kind", "job", "--title", "Senior Engineer", "--company", "OH-SO Digital", "--url", "https://ohso.example/jobs/1")
+	if err != nil {
+		t.Fatalf("first add: %v (%s)", err, addOut)
+	}
+	firstID := extractID(t, addOut)
+
+	// Duplicate URL (scheme/host case + whitespace variant) is refused with exit code 3, distinct JSON code, and names firstID.
+	_, err = run(t, dbPath, true, "add", "--kind", "job", "--title", "Other Role", "--company", "Other Co", "--url", "  HTTPS://OHSO.EXAMPLE/jobs/1 ")
+	if code(err) != 3 {
+		t.Fatalf("duplicate URL: exit %d (%v), want 3", code(err), err)
+	}
+	if !strings.Contains(err.Error(), firstID) {
+		t.Fatalf("duplicate URL: err = %q, want existing ID %s", err.Error(), firstID)
+	}
+	var coded interface{ JSONErrorFields() map[string]any }
+	if !errors.As(err, &coded) || coded.JSONErrorFields()["code"] != "duplicate_application" {
+		t.Fatalf("duplicate URL: expected JSONErrorFields code=duplicate_application, got %T (%v)", err, err)
+	}
+
+	// Same company+title with a different non-empty URL is allowed (e.g. separate location posting).
+	diffURLOut, err := run(t, dbPath, true, "add", "--kind", "job", "--title", " senior engineer ", "--company", "oh-so digital", "--url", "https://ohso.example/jobs/2")
+	if err != nil {
+		t.Fatalf("same company+title with different URL: %v (%s)", err, diffURLOut)
+	}
+	diffURLID := extractID(t, diffURLOut)
+	if out, err := run(t, dbPath, true, "status", diffURLID, "set", "cancelled"); err != nil {
+		t.Fatalf("cancel diffURL: %v (%s)", err, out)
+	}
+
+	// --allow-duplicate succeeds even while the first application is active.
+	dupOut, err := run(t, dbPath, true, "add", "--kind", "job", "--title", "Senior Engineer", "--company", "OH-SO Digital", "--url", "https://ohso.example/jobs/1", "--allow-duplicate")
+	if err != nil {
+		t.Fatalf("add --allow-duplicate: %v (%s)", err, dupOut)
+	}
+	dupID := extractID(t, dupOut)
+	if dupID == firstID {
+		t.Fatalf("expected distinct ID for --allow-duplicate, got %s", dupID)
+	}
+
+	// Cancel both active applications, then re-adding without --allow-duplicate succeeds.
+	if out, err := run(t, dbPath, true, "status", firstID, "set", "cancelled"); err != nil {
+		t.Fatalf("cancel first: %v (%s)", err, out)
+	}
+	if out, err := run(t, dbPath, true, "status", dupID, "set", "cancelled"); err != nil {
+		t.Fatalf("cancel dup: %v (%s)", err, out)
+	}
+	afterCancelOut, err := run(t, dbPath, true, "add", "--kind", "job", "--title", "Senior Engineer", "--company", "OH-SO Digital", "--url", "https://ohso.example/jobs/1")
+	if err != nil {
+		t.Fatalf("add after cancel: %v (%s)", err, afterCancelOut)
+	}
+	afterCancelID := extractID(t, afterCancelOut)
+	if afterCancelID == firstID || afterCancelID == dupID {
+		t.Fatalf("expected new ID after cancel, got %s", afterCancelID)
 	}
 }

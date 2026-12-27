@@ -298,3 +298,73 @@ func TestImport_RejectsBadVersionOrKDF(t *testing.T) {
 		t.Fatal("expected error for unsupported KDF, got nil")
 	}
 }
+
+func TestImport_FailedRematerializeCountedAsSkipped(t *testing.T) {
+	db := newExportTestDB(t)
+	ctx := context.Background()
+
+	vaultID, err := PutSystemEntry(ctx, db.DB, "default", "connection", "", "GitHub — work",
+		map[string]string{"access_token": "PLACEHOLDER-tok"}, "acct-1", "")
+	if err != nil {
+		t.Fatalf("PutSystemEntry: %v", err)
+	}
+	if _, err := db.DB.Exec(
+		`INSERT INTO connections (id, platform, method, label, account_id, profile_id, vault_ref, created_at, updated_at) VALUES ('conn-1', 'github', 'oauth', 'work', 'acct-1', 'default', ?, 't', 't')`,
+		vaultID); err != nil {
+		t.Fatalf("seeding connections row: %v", err)
+	}
+
+	data, _, _, err := Export(ctx, db.DB, "default", "pw-123")
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+
+	dst := newExportTestDB(t)
+	failingRemat := func(ctx context.Context, db *sql.DB, profileID, vaultID, name string, meta map[string]string) error {
+		return sql.ErrConnDone
+	}
+	imported, skipped, err := Import(ctx, dst.DB, "default", "pw-123", data, failingRemat, nil)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if imported != 0 || skipped != 1 {
+		t.Fatalf("expected failed rematerialize to count as skipped: got imported=%d skipped=%d", imported, skipped)
+	}
+}
+
+func TestExport_IncludesConnectionDataJSON(t *testing.T) {
+	db := newExportTestDB(t)
+	ctx := context.Background()
+
+	vaultID, err := PutSystemEntry(ctx, db.DB, "default", "connection", "", "SMTP — mail",
+		map[string]string{"password": "PLACEHOLDER-pw"}, "", "")
+	if err != nil {
+		t.Fatalf("PutSystemEntry: %v", err)
+	}
+	encData, err := EncryptBlob(ctx, db.DB, "default", []byte(`{"smtp_host":"smtp.example.com","smtp_port":"587"}`))
+	if err != nil {
+		t.Fatalf("EncryptBlob: %v", err)
+	}
+	if _, err := db.DB.Exec(
+		`INSERT INTO connections (id, platform, method, label, account_id, data, profile_id, vault_ref, created_at, updated_at) VALUES ('conn-smtp', 'smtp', 'api_key', 'mail', '', ?, 'default', ?, 't', 't')`,
+		encData, vaultID); err != nil {
+		t.Fatalf("seeding connections row: %v", err)
+	}
+
+	data, _, _, err := Export(ctx, db.DB, "default", "pw-123")
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	dst := newExportTestDB(t)
+	var gotMeta map[string]string
+	_, _, err = Import(ctx, dst.DB, "default", "pw-123", data, func(_ context.Context, _ *sql.DB, _, _, _ string, meta map[string]string) error {
+		gotMeta = meta
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if !strings.Contains(gotMeta["data_json"], `"smtp_host":"smtp.example.com"`) {
+		t.Fatalf("expected exported meta data_json to contain smtp_host, got %+v", gotMeta)
+	}
+}

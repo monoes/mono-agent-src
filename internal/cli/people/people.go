@@ -431,7 +431,7 @@ func (d Deps) newPeopleDeleteCmd() *cobra.Command {
 			}
 			defer db.Close()
 			// Every id is checked before any is deleted: a refusal changes nothing.
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				if err := d.peopleExist(cmd.Context(), db, args); err != nil {
 					return err
 				}

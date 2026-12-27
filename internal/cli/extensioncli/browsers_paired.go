@@ -20,10 +20,13 @@ import (
 // alone still lists the browsers connected right now.
 
 type pairedRow struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	Origin   string `json:"origin"`
-	Agent    string `json:"agent,omitempty"`
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Origin string `json:"origin"`
+	Agent  string `json:"agent,omitempty"`
+	// Instance is the browser's instance id as `extension browsers` reports it;
+	// the desktop app matches the two lists on it.
+	Instance string `json:"instance,omitempty"`
 	PairedAt string `json:"paired_at"`
 	// Restricted browsers may claim only AllowedProfiles; others any profile.
 	Restricted      bool     `json:"restricted"`
@@ -37,7 +40,7 @@ func pairedRows(list []extension.PairedBrowser) []pairedRow {
 		if allowed == nil {
 			allowed = []string{}
 		}
-		rows = append(rows, pairedRow{ID: b.ID, Label: b.Label, Origin: b.Origin, Agent: b.Agent, PairedAt: b.PairedAt.Format(time.RFC3339), Restricted: b.Restricted, AllowedProfiles: allowed})
+		rows = append(rows, pairedRow{ID: b.ID, Label: b.Label, Origin: b.Origin, Agent: b.Agent, Instance: b.Instance, PairedAt: b.PairedAt.Format(time.RFC3339), Restricted: b.Restricted, AllowedProfiles: allowed})
 	}
 	return rows
 }

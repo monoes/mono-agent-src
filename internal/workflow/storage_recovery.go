@@ -8,6 +8,49 @@ import (
 	"time"
 )
 
+// processOwnerAlive reports whether pid is alive and could still be the
+// process that owned an execution created at execCreatedAt. On Unix,
+// process_unix.go refines this via init() to also detect PID reuse (a process
+// started after the execution) and Linux zombies.
+var processOwnerAlive = func(pid int, execCreatedAt time.Time) bool {
+	return processAlive(pid)
+}
+
+// parseRowTime decodes a SQLite timestamp column (time.Time, string, or
+// []byte) into time.Time, returning the zero time if nil or unparseable.
+func parseRowTime(v interface{}) time.Time {
+	switch t := v.(type) {
+	case time.Time:
+		return t
+	case []byte:
+		return parseTimeString(string(t))
+	case string:
+		return parseTimeString(t)
+	default:
+		return time.Time{}
+	}
+}
+
+func parseTimeString(s string) time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
 // ListAdoptableExecutions returns the IDs of QUEUED executions that have no
 // owner (pid 0/NULL) and no resume_state. These are the rows
 // `workflow run --no-wait` persists before exiting, waiting for any live
@@ -20,23 +63,26 @@ import (
 // pid 0 here and listed too: running it is its first and only run.
 func (s *SQLiteWorkflowStore) ListAdoptableExecutions(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, COALESCE(pid, 0) FROM workflow_executions
+		SELECT id, COALESCE(pid, 0), created_at FROM workflow_executions
 		WHERE status = 'QUEUED'
 		  AND COALESCE(resume_state, '') = ''`)
 	if err != nil {
 		return nil, fmt.Errorf("listing adoptable executions: %w", err)
 	}
 	type row struct {
-		id  string
-		pid int
+		id        string
+		pid       int
+		createdAt time.Time
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.pid); err != nil {
+		var rawCreated interface{}
+		if err := rows.Scan(&r.id, &r.pid, &rawCreated); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scanning adoptable execution: %w", err)
 		}
+		r.createdAt = parseRowTime(rawCreated)
 		all = append(all, r)
 	}
 	if err := rows.Close(); err != nil {
@@ -46,7 +92,7 @@ func (s *SQLiteWorkflowStore) ListAdoptableExecutions(ctx context.Context) ([]st
 	var ids []string
 	for _, r := range all {
 		if r.pid != 0 {
-			if r.pid == self || processAlive(r.pid) {
+			if r.pid == self || processOwnerAlive(r.pid, r.createdAt) {
 				continue
 			}
 			released, err := s.releaseDeadOwner(ctx, r.id, r.pid)
@@ -108,15 +154,15 @@ func (s *SQLiteWorkflowStore) ClaimQueuedExecution(ctx context.Context, id strin
 //     persists one and exits; a process that exits with runs still waiting
 //     for a slot leaves its own). It is left QUEUED with pid 0 for a live
 //     engine to claim — failing it here would destroy a run nobody started.
-func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error {
+func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) ([]string, error) {
 	// Only fail executions whose owning process is no longer alive. A concurrent
 	// engine (e.g. the `daemon` process) may legitimately have RUNNING executions;
 	// blindly failing all RUNNING/QUEUED rows corrupts its in-flight state. A
 	// null/zero/dead pid means the row has no live owner and is safe to recover.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, status, COALESCE(pid, 0), COALESCE(resume_state, '') FROM workflow_executions WHERE status IN ('RUNNING', 'QUEUED')`)
+		`SELECT id, status, COALESCE(pid, 0), COALESCE(resume_state, ''), created_at FROM workflow_executions WHERE status IN ('RUNNING', 'QUEUED')`)
 	if err != nil {
-		return fmt.Errorf("recovering stale executions: %w", err)
+		return nil, fmt.Errorf("recovering stale executions: %w", err)
 	}
 	defer rows.Close()
 
@@ -127,13 +173,24 @@ func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error 
 	for rows.Next() {
 		var id, status, resumeState string
 		var pid int
-		if err := rows.Scan(&id, &status, &pid, &resumeState); err != nil {
-			return fmt.Errorf("recovering stale executions: scan: %w", err)
+		var rawCreated interface{}
+		if err := rows.Scan(&id, &status, &pid, &resumeState, &rawCreated); err != nil {
+			return nil, fmt.Errorf("recovering stale executions: scan: %w", err)
 		}
+		dead := false
 		if pid == self {
-			continue // never fail our own in-flight rows
+			// A row stamped with our own PID is only live if an active engine
+			// in this process owns it. Otherwise it was left behind by an
+			// earlier process with the same PID (e.g. PID 1 after a Docker
+			// container restart) and must be recovered.
+			if inProcessOwnedExecution(id) {
+				continue
+			}
+			dead = true
+		} else {
+			dead = !processOwnerAlive(pid, parseRowTime(rawCreated))
 		}
-		if !processAlive(pid) {
+		if dead {
 			if status == "QUEUED" {
 				if resumeState != "" {
 					// Crashed between resume-CAS and the run: flip back to
@@ -151,7 +208,7 @@ func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error 
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("recovering stale executions: %w", err)
+		return nil, fmt.Errorf("recovering stale executions: %w", err)
 	}
 
 	for _, id := range resumableIDs {
@@ -159,7 +216,7 @@ func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error 
 			UPDATE workflow_executions
 			SET status = 'WAITING'
 			WHERE id = ? AND status = 'QUEUED'`, id); err != nil {
-			return fmt.Errorf("recovering resumable execution %s: %w", id, err)
+			return nil, fmt.Errorf("recovering resumable execution %s: %w", id, err)
 		}
 	}
 
@@ -168,19 +225,24 @@ func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error 
 			UPDATE workflow_executions
 			SET pid = 0
 			WHERE id = ? AND status = 'QUEUED' AND COALESCE(resume_state, '') = ''`, id); err != nil {
-			return fmt.Errorf("releasing queued execution %s: %w", id, err)
+			return nil, fmt.Errorf("releasing queued execution %s: %w", id, err)
 		}
 	}
 
+	var failedIDs []string
 	for _, id := range staleIDs {
-		if _, err := s.db.ExecContext(ctx, `
+		res, err := s.db.ExecContext(ctx, `
 			UPDATE workflow_executions
 			SET status = 'FAILED',
 			    error_message = 'recovered: process restart',
 			    finished_at = CURRENT_TIMESTAMP,
 			    resume_state = ''
-			WHERE id = ? AND status IN ('RUNNING', 'QUEUED')`, id); err != nil {
-			return fmt.Errorf("recovering stale execution %s: %w", id, err)
+			WHERE id = ? AND status IN ('RUNNING', 'QUEUED')`, id)
+		if err != nil {
+			return failedIDs, fmt.Errorf("recovering stale execution %s: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			failedIDs = append(failedIDs, id)
 		}
 		// The nodes it was in the middle of died with the process. Best
 		// effort: the run's own status is what recovery must get right.
@@ -191,65 +253,74 @@ func (s *SQLiteWorkflowStore) RecoverStaleExecutions(ctx context.Context) error 
 			    finished_at = CURRENT_TIMESTAMP
 			WHERE execution_id = ? AND status = 'RUNNING'`, id)
 	}
-	return nil
+	return failedIDs, nil
 }
 
 // ReapStaleRunningExecutions fails executions that have been RUNNING longer
-// than olderThan and whose owning process is dead (or is this process, which
-// cannot legitimately have a run that old). A crashed daemon can leave such
-// rows behind when RecoverStaleExecutions missed them (e.g. the pid was
-// recycled); this periodic sweep keeps them from masquerading as active runs.
-func (s *SQLiteWorkflowStore) ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time) error {
+// than olderThan and whose owning process is dead (or is this process, when
+// not in activeIDs). A crashed daemon can leave such rows behind when
+// RecoverStaleExecutions missed them (e.g. the pid was recycled); this
+// periodic sweep keeps them from masquerading as active runs without harming
+// long-lived runs currently in flight in this process.
+func (s *SQLiteWorkflowStore) ReapStaleRunningExecutions(ctx context.Context, olderThan time.Time, activeIDs ...string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, COALESCE(pid, 0) FROM workflow_executions
 		 WHERE status = 'RUNNING' AND started_at IS NOT NULL AND started_at < ?`,
 		olderThan,
 	)
 	if err != nil {
-		return fmt.Errorf("reaping stale running executions: %w", err)
+		return nil, fmt.Errorf("reaping stale running executions: %w", err)
 	}
 	defer rows.Close()
 
+	active := make(map[string]struct{}, len(activeIDs))
+	for _, id := range activeIDs {
+		active[id] = struct{}{}
+	}
 	self := os.Getpid()
 	var ids []string
 	for rows.Next() {
 		var id string
 		var pid int
 		if err := rows.Scan(&id, &pid); err != nil {
-			return fmt.Errorf("reaping stale running executions: scan: %w", err)
+			return nil, fmt.Errorf("reaping stale running executions: scan: %w", err)
 		}
 		if pid <= 0 {
 			continue // unknown owner — can't prove it's dead, stay conservative
+		}
+		if _, live := active[id]; live {
+			continue // still running in this process's queue
 		}
 		if pid == self || !processAlive(pid) {
 			ids = append(ids, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("reaping stale running executions: %w", err)
+		return nil, fmt.Errorf("reaping stale running executions: %w", err)
 	}
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]interface{}, 0, len(ids)+1)
-	args = append(args, olderThan)
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, id)
+	var reapedIDs []string
+	for _, id := range ids {
+		res, err := s.db.ExecContext(ctx, `
+			UPDATE workflow_executions
+			SET status = 'FAILED',
+			    error_message = 'stale: running for over 24h',
+			    finished_at = CURRENT_TIMESTAMP,
+			    resume_state = ''
+			WHERE status = 'RUNNING' AND started_at < ? AND id = ?`,
+			olderThan, id,
+		)
+		if err != nil {
+			return reapedIDs, fmt.Errorf("reaping stale running execution %s: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			reapedIDs = append(reapedIDs, id)
+		}
 	}
-	query := `UPDATE workflow_executions
-		SET status = 'FAILED',
-		    error_message = 'stale: running for over 24h',
-		    finished_at = CURRENT_TIMESTAMP,
-		    resume_state = ''
-		WHERE status = 'RUNNING' AND started_at < ? AND id IN (` +
-		strings.Join(placeholders, ",") + `)`
-	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("reaping stale running executions: %w", err)
-	}
-	return nil
+	return reapedIDs, nil
 }
 
 // CancelQueuedExecution marks a not-yet-dispatched (QUEUED) execution CANCELLED

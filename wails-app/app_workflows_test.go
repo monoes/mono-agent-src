@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/testdb"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -72,6 +73,12 @@ func TestWorkflowBindingsThroughCLI(t *testing.T) {
 		t.Skip("HOME isolation is unix-only")
 	}
 	cliBin := buildTestCLI(t) // before HOME moves, so the build cache stays put
+	// The test drives the desktop app as the operator: an ambient agent marker
+	// inherited from the test runner's shell would make the CLI treat saves as
+	// unapproved agent writes (starting inactive and refusing activation).
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
 	home := t.TempDir()
 	testhome.SetHome(t, home)
 	seedCLIHomeDB(t, home) // the app below names the profile "default"

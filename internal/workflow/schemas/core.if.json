@@ -6,7 +6,7 @@
       "help": "Expression evaluated against the current item. Routes to 'true' or 'false' output.",
       "key": "condition",
       "label": "Condition Expression",
-      "placeholder": "e.g. {{ $json.status == 'active' }}",
+      "placeholder": "e.g. {{ eq $json.status \"active\" }}",
       "required": true,
       "type": "text"
     },

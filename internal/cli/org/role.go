@@ -29,7 +29,7 @@ func (env *orgEnv) newOrgRoleCmd(rootErr func() (string, error)) *cobra.Command 
 				// Not an agent, nor anything a workflow node runs (a chat or an
 				// org can build that workflow), nor a shell inside a coder
 				// session's turn: opgate. First, before the access is validated.
-				if why := opgate.Refusal(); why != "" {
+				if why := opgate.RefusalFor("org"); why != "" {
 					return clicore.OperatorOnly("granting full access is human-only: %s; run it yourself from a terminal or the app", why)
 				}
 			}

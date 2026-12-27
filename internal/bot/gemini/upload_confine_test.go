@@ -37,3 +37,39 @@ func TestUploadImage_RefusesFilesOutsideOrgWorkdir(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadImages_ConfinedToOrgWorkdir(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside")
+	root := filepath.Join(base, "work")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := fsconfine.WithRoot(context.Background(), root)
+
+	// Default downloadDir in a confined run lands inside <root>/downloads/gemini.
+	got, err := resolveDownloadDir(ctx, "")
+	if err != nil {
+		t.Fatalf("resolveDownloadDir default: %v", err)
+	}
+	want := filepath.Join(root, "downloads", "gemini")
+	if got != want {
+		t.Fatalf("resolveDownloadDir default = %q, want %q", got, want)
+	}
+
+	var page browser.PageInterface = browser.NewRodPage(nil)
+	for _, p := range []string{outside, "../outside", "~/.ssh"} {
+		if _, err := (&GeminiBot{}).methodDownloadImages(ctx, page, []string{"data:image/png;base64,AA=="}, p); !errors.Is(err, fsconfine.ErrOutsideWorkdir) {
+			t.Errorf("methodDownloadImages(%q): err = %v, want ErrOutsideWorkdir", p, err)
+		}
+		if _, err := (&GeminiBot{}).methodExtractAndDownloadImages(ctx, page, p); !errors.Is(err, fsconfine.ErrOutsideWorkdir) {
+			t.Errorf("methodExtractAndDownloadImages(%q): err = %v, want ErrOutsideWorkdir", p, err)
+		}
+	}
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("outside dir was created despite confinement")
+	}
+}

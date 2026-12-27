@@ -49,13 +49,12 @@ monoagentcli --profile work workflow run <id> --dry-run
 # 3. Activate the workflow so its triggers are served:
 monoagentcli --profile work workflow activate <id>
 
-# 4. Start the daemon AFTER activation (or restart it) and keep it running:
+# 4. Start the daemon if it is not already running:
 monoagentcli daemon
 ```
 
-Note: an activated workflow's triggers are only served by a daemon started
-(or restarted) **after** the `workflow activate` step — if the daemon was
-already running, restart it.
+Note: an already-running daemon picks up newly activated workflows
+automatically within seconds (no restart needed).
 
 ## Firing the webhook examples
 
@@ -64,9 +63,9 @@ The daemon serves webhook triggers at `http://127.0.0.1:9321/webhook/<path>`
 `<path>` segment is the trigger node's `path` config value, e.g. `"alerts"`
 below.
 
-First activate the workflow (`monoagentcli --profile work workflow activate <id>`), then
-run the daemon — triggers activated while a daemon is already running need
-a daemon restart before they fire.
+Activate the workflow (`monoagentcli --profile work workflow activate <id>`)
+and make sure the daemon is running — a running daemon picks up activated
+triggers automatically within seconds.
 
 With `monoagentcli daemon` running in another terminal:
 

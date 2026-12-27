@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/commsync"
@@ -40,6 +42,12 @@ type WorkflowEngine struct {
 	// outlive ctx (see Stop).
 	runCancel context.CancelCauseFunc
 	stopGrace time.Duration
+
+	// ownedExecs tracks execution IDs enqueued by this engine instance (its
+	// own runs and their sub-workflow children) so a non-daemon engine only
+	// resumes runs it started itself and leaves other engines' paused runs
+	// alone.
+	ownedExecs sync.Map
 }
 
 // EngineConfig holds WorkflowEngine configuration.
@@ -126,6 +134,11 @@ func applyEngineDefaults(cfg *EngineConfig) error {
 	if cfg.MaxExecHistory <= 0 {
 		cfg.MaxExecHistory = 500
 	}
+	if envMax := strings.TrimSpace(os.Getenv("MONOAGENT_MAX_EXEC_HISTORY")); envMax != "" {
+		if n, err := strconv.Atoi(envMax); err == nil && n > 0 {
+			cfg.MaxExecHistory = n
+		}
+	}
 	if cfg.WebhookAddr == "" {
 		cfg.WebhookAddr = defaultWebhookAddr
 	}
@@ -136,6 +149,41 @@ func applyEngineDefaults(cfg *EngineConfig) error {
 		cfg.WebhookAddr = envAddr
 	}
 	return nil
+}
+
+// liveEngines tracks every WorkflowEngine currently started in this process
+// so RecoverStaleExecutions can distinguish genuinely active in-process runs
+// from stale rows left behind by a previous process that happened to share
+// os.Getpid() (such as PID 1 in a restarted Docker container).
+var liveEngines sync.Map
+
+// inProcessOwnedExecution reports whether any started WorkflowEngine in this
+// process currently owns or is running executionID.
+func inProcessOwnedExecution(executionID string) bool {
+	if executionID == "" {
+		return false
+	}
+	owned := false
+	liveEngines.Range(func(k, _ interface{}) bool {
+		eng, ok := k.(*WorkflowEngine)
+		if !ok || eng == nil {
+			return true
+		}
+		if _, found := eng.ownedExecs.Load(executionID); found {
+			owned = true
+			return false
+		}
+		if eng.queue != nil {
+			for _, id := range eng.queue.RunningIDs() {
+				if id == executionID {
+					owned = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return owned
 }
 
 // Start initializes the engine: starts the queue workers, webhook server,
@@ -149,6 +197,7 @@ func (e *WorkflowEngine) Start(ctx context.Context) error {
 	}
 	var runCtx context.Context
 	runCtx, e.runCancel = context.WithCancelCause(runParent)
+	liveEngines.Store(e, struct{}{})
 
 	// 1. Start webhook server. The webhook port is a single fixed port shared by
 	// every monoagent process, so a second engine (a CLI run started while the
@@ -176,7 +225,8 @@ func (e *WorkflowEngine) Start(ctx context.Context) error {
 	e.queue.startWith(e.ctx, runCtx)
 
 	// 3. Recover stale executions left over from a prior crash or restart.
-	if err := e.store.RecoverStaleExecutions(e.ctx); err != nil {
+	recoveredIDs, err := e.store.RecoverStaleExecutions(e.ctx)
+	if err != nil {
 		e.logger.Warn().Err(err).Msg("engine: failed to recover stale executions")
 	}
 
@@ -232,12 +282,48 @@ func (e *WorkflowEngine) Start(ctx context.Context) error {
 	e.watchAccount()
 
 	e.logger.Info().Msg("workflow engine started")
+
+	// Fire error workflows and finish hooks for any runs recovered as FAILED
+	// by this daemon engine on startup.
+	if e.allowAllProfiles && len(recoveredIDs) > 0 {
+		for _, id := range recoveredIDs {
+			e.recordFinishedClass(id, "FAILED", "recovered: process restart")
+			e.afterExecutionFinished(e.logger, id, "FAILED", "recovered: process restart")
+		}
+	}
 	return nil
 }
 
 // ErrEngineStopping is why a run in flight when the daemon (an engine with a
 // stop grace) stops ends CANCELLED: context.Cause of its context.
 var ErrEngineStopping = errors.New("daemon stopping: the run was in flight when monoagent shut down")
+
+// ErrRunTimeout is why a run in flight when a caller's wait timeout elapses
+// ends CANCELLED: context.Cause of its context.
+var ErrRunTimeout = errors.New("timed out")
+
+type runTimeoutError struct {
+	d time.Duration
+}
+
+func (e runTimeoutError) Error() string {
+	if e.d > 0 {
+		return fmt.Sprintf("timed out after %s", e.d)
+	}
+	return ErrRunTimeout.Error()
+}
+
+func (e runTimeoutError) Unwrap() []error {
+	return []error{ErrRunTimeout, ErrExecutionCancelled}
+}
+
+// RunTimeoutError returns a cancel cause for an in-process run stopped because
+// its wait timeout elapsed. It unwraps to both ErrRunTimeout and
+// ErrExecutionCancelled so the execution and any in-flight node record the
+// timeout instead of ErrEngineStopping.
+func RunTimeoutError(d time.Duration) error {
+	return runTimeoutError{d: d}
+}
 
 // SetStopGrace gives the executions in flight when Stop is called up to
 // grace to finish by themselves; the rest then end CANCELLED with
@@ -247,7 +333,24 @@ func (e *WorkflowEngine) SetStopGrace(grace time.Duration) { e.stopGrace = grace
 
 // Stop gracefully shuts down all components.
 func (e *WorkflowEngine) Stop() error {
+	return e.StopWithCause(ErrEngineStopping)
+}
+
+// StopWithCause gracefully shuts down all components, cancelling any
+// still-running executions with cause (defaults to ErrEngineStopping when nil).
+func (e *WorkflowEngine) StopWithCause(cause error) error {
+	if cause == nil {
+		cause = ErrEngineStopping
+	}
+	defer liveEngines.Delete(e)
 	e.logger.Info().Msg("workflow engine stopping")
+
+	// Without a stop grace, runCtx's parent is e.ctx: cancel runCtx with cause
+	// first so context.Cause(runCtx) preserves cause instead of e.ctx's plain
+	// context.Canceled.
+	if e.stopGrace <= 0 && e.runCancel != nil {
+		e.runCancel(cause)
+	}
 
 	// Signal all goroutines driven by e.ctx: the loops and the queue's
 	// dispatcher, and without a stop grace the executions too.
@@ -269,7 +372,7 @@ func (e *WorkflowEngine) Stop() error {
 			Msg("engine: runs still in flight after the stop grace; cancelling them")
 	}
 	if e.runCancel != nil {
-		e.runCancel(ErrEngineStopping)
+		e.runCancel(cause)
 	}
 
 	// Stop the queue — drains in-flight work with a bounded 15s grace period

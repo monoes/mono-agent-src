@@ -26,6 +26,7 @@ func NewCommand(d Deps) *cobra.Command {
 		d.newConfigGetCmd(),
 		d.newConfigSetCmd(),
 		d.newConfigDeleteCmd(),
+		d.newConfigOpGateCmd(),
 	)
 
 	return cmd

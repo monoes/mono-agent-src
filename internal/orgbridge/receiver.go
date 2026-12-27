@@ -161,7 +161,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mu.Unlock()
 
 	if verified {
-		r.dispatch(context.Background(), *row, d)
+		r.dispatchWithRetry(context.Background(), *row, d)
 	}
 	writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{"accepted": true, "verified": verified})
 }
@@ -291,7 +291,7 @@ func (r *Receiver) onEvent(org string, ev Event) {
 	}
 	r.mu.Unlock()
 	if p != nil {
-		r.dispatch(context.Background(), p.row, p.d)
+		r.dispatchWithRetry(context.Background(), p.row, p.d)
 	}
 }
 
@@ -351,9 +351,42 @@ func (r *Receiver) Run(ctx context.Context) {
 	}
 }
 
+const maxDispatchAttempts = 3
+
+// dispatchRetryDelay is the pause between dispatch retries; tests may zero it.
+var dispatchRetryDelay = 100 * time.Millisecond
+
+// dispatchWithRetry runs dispatch up to maxDispatchAttempts times and, if the
+// workflow still cannot be started, sends a failure reply to the sender so it
+// does not wait indefinitely.
+func (r *Receiver) dispatchWithRetry(ctx context.Context, row orggrant.EndpointRow, d EndpointDelivery) {
+	var lastErr error
+	for attempt := 0; attempt < maxDispatchAttempts; attempt++ {
+		if attempt > 0 && dispatchRetryDelay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(dispatchRetryDelay):
+			}
+		}
+		lastErr = r.dispatch(ctx, row, d)
+		if lastErr == nil {
+			return
+		}
+	}
+	var root string
+	if r.RootOf != nil {
+		root = r.RootOf(row.ProfileID)
+	}
+	r.notifyStartFailed(ctx, root, row.OrgName, row.RoleID, d.From, d.Subject, lastErr)
+}
+
 // dispatch applies loop control and starts the automation role's workflow
 // — or, when the message answers an org.ask, stores the reply instead.
-func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d EndpointDelivery) {
+// It returns a non-nil error only when starting the workflow failed (ledger
+// admit error or execution insert error) so the caller can retry and notify
+// the sender.
+func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d EndpointDelivery) error {
 	ref := AskRef(d.Subject, d.Body)
 	var linked *AskMatch
 	if ref == "" {
@@ -374,7 +407,7 @@ func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d End
 			if ok, _ := asks.MarkReplied(ctx, a.ID, reply); ok && r.Resume != nil {
 				_ = r.Resume(a.ExecutionID)
 			}
-			return
+			return nil
 		}
 	}
 	tr, _ := ParseTrace(d.Body)
@@ -382,26 +415,31 @@ func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d End
 	if i := strings.IndexByte(d.From, ':'); i > 0 {
 		origin = d.From[:i]
 	}
+	var root string
+	if r.RootOf != nil {
+		root = r.RootOf(row.ProfileID)
+	}
 	ledger := NewLedger(r.DB)
-	if r.RootOf != nil && senderRefused(r.RootOf(row.ProfileID), row.OrgName, d.From) {
+	if root != "" && senderRefused(root, row.OrgName, d.From) {
 		if r.Logf != nil {
 			r.Logf("orgbridge: endpoint %s:%s: refused message %s — sender %q is no role of any org here", row.OrgName, row.RoleID, d.MessageID, d.From)
 		}
 		_ = ledger.Refuse(ctx, Call{ProfileID: row.ProfileID, Direction: DirEndpointIn, OrgName: row.OrgName,
 			RoleID: row.RoleID, WorkflowID: row.WorkflowID, EndpointID: row.ID}, StatusRefusedGrant)
-		return
+		return nil
 	}
 	adm, err := ledger.Admit(ctx, Call{
 		ProfileID: row.ProfileID, Trace: tr, OriginOrg: origin, Direction: DirEndpointIn, OrgName: row.OrgName,
 		RoleID: row.RoleID, WorkflowID: row.WorkflowID, EndpointID: row.ID, RunID: d.Run,
-	}, Limits{})
+	}, LimitsFor(root, row.OrgName))
 	if err != nil {
 		r.Logf("orgbridge: endpoint %s:%s: %v", row.OrgName, row.RoleID, err)
-		return
+		return err
 	}
 	if !adm.OK() {
 		r.Logf("orgbridge: endpoint %s:%s: %s", row.OrgName, row.RoleID, adm.Reason)
-		return
+		r.notifyRefused(ctx, root, row.OrgName, row.RoleID, d.From, d.Subject, adm.Reason)
+		return nil
 	}
 	trigger := map[string]interface{}{
 		"trigger_type": workflow.TriggerTypeOrgMessage,
@@ -425,9 +463,10 @@ func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d End
 	if err != nil {
 		_ = ledger.SetStatus(ctx, adm.ID, StatusError)
 		r.Logf("orgbridge: endpoint %s:%s: start workflow: %v", row.OrgName, row.RoleID, err)
-		return
+		return err
 	}
 	_ = ledger.SetExecution(ctx, adm.ID, exec.ID)
+	return nil
 }
 
 // askedRoleReplied reports whether sender is the role an ask was sent to

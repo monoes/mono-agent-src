@@ -41,9 +41,10 @@ func TestApprovingOrResumingTaskSessionStartsItsStoredConversation(t *testing.T)
 			}
 			q.mu.Lock()
 			args := strings.Join(q.argvs[0], " ")
+			stdin := q.stdins[0]
 			q.mu.Unlock()
-			if !strings.Contains(args, "--profile work --json chat --conversation stored-conversation --turn mission-7-2") || !strings.Contains(args, "Continue the approved mission session #7") {
-				t.Fatalf("wrong continuation: %s", args)
+			if !strings.Contains(args, "--profile work --json chat --conversation stored-conversation --turn mission-7-2") || !strings.Contains(args, "--prompt-stdin") || !strings.Contains(stdin, "Continue the approved mission session #7") {
+				t.Fatalf("wrong continuation: args=%q stdin=%q", args, stdin)
 			}
 			go func() {
 				proc.writeLine(eventLine("stored-conversation", "mission-7-2", 1, chatevents.EventTurnFinished, chatevents.TurnFinishedPayload{Status: chatevents.StatusCompleted, HistorySaved: true}))

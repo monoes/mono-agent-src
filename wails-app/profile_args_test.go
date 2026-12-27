@@ -53,7 +53,7 @@ func argBuilders(t *testing.T, p string) map[string][]string {
 	out["doctor fix"] = build(healthFixArgs(p, "fix-id"))
 	out["agent install"] = build(agentInstallArgs(p, "hermes", false, ""))
 	if p != "" {
-		out["chat turn"] = chatTurnArgs(p, "c", "t", "i", "hi", false, false)
+		out["chat turn"] = chatTurnArgs(p, "c", "t", "i", false, false)
 	}
 	return out
 }

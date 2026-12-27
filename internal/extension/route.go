@@ -108,7 +108,7 @@ func (s *Server) SendCommandTo(t Target, cmd *Command, timeout time.Duration) (*
 			// while it was in flight, the browser now holds a binding it may not:
 			// drop its socket instead of mirroring it.
 			if !c.whileAllowed(setBindingNames(cmd.Params), func() { c.applyBindingParams(cmd.Params) }) {
-				c.closeUnauthorized("this browser is not allowed to run a profile it was given")
+				c.closeProfileForbidden(profileForbiddenReason(c.tokenID, c.outsideAllowed(c.boundProfiles())))
 				return nil, errNotAllowed(setBindingNames(cmd.Params))
 			}
 		}
@@ -187,7 +187,7 @@ func (s *Server) serveBinding(c *extConn, msg []byte) {
 	profiles := profilesFromWire(f.Profiles, f.Profile)
 	if !c.whileAllowed(profiles, func() { c.setBinding(profiles, f.Label) }) {
 		s.logger.Warn().Str("instance", c.id).Msg("binding frame names a profile outside the browser's allowed set: closing it")
-		c.closeUnauthorized("this browser is not allowed to run a profile it asked for")
+		c.closeProfileForbidden(profileForbiddenReason(c.tokenID, c.outsideAllowed(c.boundProfiles())))
 		return
 	}
 	// Off the read loop: the profile source may take seconds to answer, and

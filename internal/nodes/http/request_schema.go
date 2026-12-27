@@ -74,6 +74,8 @@ type RequestNodeSchema struct {
 
 	PageField string `json:"page_field" schema:"label=Page parameter,type=text,default=page,depends_on_key=pagination_type,depends_on_values=offset"`
 
+	StartPage float64 `json:"start_page" schema:"label=Start page,type=number,default=1,depends_on_key=pagination_type,depends_on_values=offset,help=First page number sent as page_field (1 for 1-based APIs， 0 for 0-based APIs)."`
+
 	PageSize float64 `json:"page_size" schema:"label=Page size,type=number,default=100,depends_on_key=pagination_type,depends_on_values=offset,help=Sent as per_page; a shorter page ends pagination."`
 
 	PaginationParameters string `json:"pagination_parameters" schema:"label=Pagination parameters (JSON),type=textarea,rows=4,depends_on_key=pagination_type,depends_on_values=update_parameter,placeholder=[{ \"type\": \"query\"， \"name\": \"page\"， \"value\": \"{{ add $pageCount 1 }}\" }],help=A list of {type: query｜header｜body， name， value}. value is a template; $response is the previous response (body， headers， statusCode) and $pageCount the pages fetched so far."`

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -82,7 +84,7 @@ func (ae *ActionExecutor) validateRequiredInputs(def *ActionDef) error {
 		}
 	}
 	if len(missing) == 0 {
-		return nil
+		return ae.validateAndClampNumericInputs(def)
 	}
 	for i, name := range missing {
 		if canonical, ok := canonicalInputNames[name]; ok {
@@ -93,6 +95,96 @@ func (ae *ActionExecutor) validateRequiredInputs(def *ActionDef) error {
 		return fmt.Errorf("missing required input '%s'", missing[0])
 	}
 	return fmt.Errorf("missing required inputs '%s'", strings.Join(missing, "', '"))
+}
+
+// validateAndClampNumericInputs validates every declared numeric input that
+// has a value set in the execution context: unparseable values are rejected,
+// and out-of-range values are clamped to the declared [min, max] bounds so
+// advertised hard limits are enforced at runtime.
+func (ae *ActionExecutor) validateAndClampNumericInputs(def *ActionDef) error {
+	if def.Inputs == nil {
+		return nil
+	}
+	all := make([]json.RawMessage, 0, len(def.Inputs.Required)+len(def.Inputs.Optional))
+	all = append(all, def.Inputs.Required...)
+	all = append(all, def.Inputs.Optional...)
+	for _, raw := range all {
+		var obj struct {
+			Name string   `json:"name"`
+			Type string   `json:"type"`
+			Min  *float64 `json:"min"`
+			Max  *float64 `json:"max"`
+		}
+		if json.Unmarshal(raw, &obj) != nil || obj.Name == "" {
+			continue
+		}
+		isNumeric := obj.Type == "number" || obj.Type == "integer" || obj.Min != nil || obj.Max != nil
+		if !isNumeric {
+			continue
+		}
+		v, ok := ae.execCtx.GetVariable(obj.Name)
+		if !ok || v == nil {
+			continue
+		}
+		if s, isStr := v.(string); isStr && strings.TrimSpace(s) == "" {
+			continue
+		}
+		n, parsed := parseStrictNumber(v)
+		if !parsed {
+			return fmt.Errorf("input %q must be a number, got %q", obj.Name, fmt.Sprintf("%v", v))
+		}
+		if obj.Min != nil && n < *obj.Min {
+			n = *obj.Min
+		}
+		if obj.Max != nil && n > *obj.Max {
+			n = *obj.Max
+		}
+		if obj.Type == "integer" || n == math.Trunc(n) {
+			ae.execCtx.SetVariable(obj.Name, int(n))
+		} else {
+			ae.execCtx.SetVariable(obj.Name, n)
+		}
+	}
+	return nil
+}
+
+// parseStrictNumber parses numeric types or numeric strings into a finite float64.
+func parseStrictNumber(v interface{}) (float64, bool) {
+	var f float64
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case int32:
+		f = float64(n)
+	case float64:
+		f = n
+	case float32:
+		f = float64(n)
+	case json.Number:
+		parsed, err := n.Float64()
+		if err != nil {
+			return 0, false
+		}
+		f = parsed
+	case string:
+		s := strings.TrimSpace(n)
+		if s == "" {
+			return 0, false
+		}
+		parsed, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		f = parsed
+	default:
+		return 0, false
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
 }
 
 // canonicalInputNames maps a required input's legacy definition name to

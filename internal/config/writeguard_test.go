@@ -72,6 +72,8 @@ var writeAllowlist = map[string]struct {
 	"internal/browserctl/permissions_store.go":      {"browser permissions/site: operator-only commands", 5},
 	"internal/cli/chat/coder.go":                    {"coder enable/set: operator-only flags", 2},
 	"internal/cli/chat/coder_projects.go":           {"coder projects map/unmap: operator-only", 2},
+	"internal/cli/doomsday/storeengine.go":          {"reads coder_mode only (verifies coder.box is off before starting an open-ended run)", 1},
+	"internal/cli/opgate/named.go":                  {"reads and writes the operator-gated opgate.disabled row", 2},
 	"internal/coderhost/missionconfirm.go":          {"the coder host's signed per-send confirmations, written for the operator's own confirm", 5},
 	"internal/coderhost/mission_children_switch.go": {"the mission child sessions switch (coder.mission_children_enabled): read in Reserve, written only by the operator-only enable|disable command; config set refuses the name", 2},
 	"internal/coderhost/host_pursuit_switch.go":     {"the pursuit switch rows (coder.pursuit_loop, coder.pursuit_judge): written only by the operator-only `coder host pursuit` verbs; config set refuses the names", 2},

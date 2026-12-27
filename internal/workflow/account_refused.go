@@ -88,6 +88,9 @@ func cancelledMessage(ctx context.Context, runErr error) string {
 	if c := context.Cause(ctx); errors.Is(c, errAccountLocked) {
 		return "login_required: " + c.Error() + ": " + runErr.Error()
 	}
+	if c := context.Cause(ctx); errors.Is(c, ErrRunTimeout) {
+		return "cancelled: " + c.Error()
+	}
 	if errors.Is(context.Cause(ctx), ErrEngineStopping) {
 		return "cancelled: " + ErrEngineStopping.Error()
 	}

@@ -223,6 +223,9 @@ coder workspace root
 config delete
 config get
 config list
+config opgate disable
+config opgate enable
+config opgate list
 config set
 connect
 connect for-node

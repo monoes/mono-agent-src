@@ -179,14 +179,14 @@ func TestMigrateConnectionsToVault_SkipsRowLockedByAnotherProcess(t *testing.T) 
 
 	// Simulate another process (e.g. a concurrent RefreshToken) already
 	// holding the refresh lock for this connection.
-	acquired, err := store.acquireRefreshLock(ctx, "locked-row")
+	lockVal, acquired, err := store.acquireRefreshLock(ctx, "locked-row")
 	if err != nil {
 		t.Fatalf("acquireRefreshLock: %v", err)
 	}
 	if !acquired {
 		t.Fatal("expected to acquire the lock as the simulated other process")
 	}
-	defer store.releaseRefreshLock(ctx, "locked-row")
+	defer store.releaseRefreshLock(ctx, "locked-row", lockVal)
 
 	// Pin the lock timing: the lock can never go stale under machine load
 	// and the migration does not sit out the real wait before giving up.
@@ -237,7 +237,7 @@ func TestMigrateConnectionsToVault_DoesNotOverwriteConcurrentRefresh(t *testing.
 	// the migration ever gets to this row, so the migration's ListAll
 	// snapshot (taken next, once MigrateConnectionsToVault starts) will
 	// capture "stale-token" — the pre-refresh data.
-	acquired, err := store.acquireRefreshLock(ctx, "conn-1")
+	lockVal, acquired, err := store.acquireRefreshLock(ctx, "conn-1")
 	if err != nil {
 		t.Fatalf("acquireRefreshLock: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestMigrateConnectionsToVault_DoesNotOverwriteConcurrentRefresh(t *testing.
 	}
 
 	// Release the lock so the blocked migration can proceed.
-	store.releaseRefreshLock(ctx, "conn-1")
+	store.releaseRefreshLock(ctx, "conn-1", lockVal)
 
 	<-migDone
 	if migErr != nil {

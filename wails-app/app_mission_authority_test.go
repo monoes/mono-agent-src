@@ -16,6 +16,7 @@ import (
 // authorityFixture: a fake CLI that logs its arguments, the native dialog answering with yes/err and recording what it said.
 func authorityFixture(t *testing.T, yes bool, dialogErr error) (a *App, log string, dialogs *[]string) {
 	t.Helper()
+	opgate.SetForTest(t, func(bool) string { return "" })
 	log = filepath.Join(t.TempDir(), "args.log")
 	bin := fakeCLI(t, `echo "$*" >> '`+log+"'\n"+`echo '{}'`+"\n")
 	a, _ = newCLIChatApp(t, bin)
@@ -134,14 +135,17 @@ func TestAuthorityRaisingBindingsAskInANativeDialog(t *testing.T) {
 				continue
 			}
 			names = append(names, fd.Name.Name)
-			first := func(name string) token.Pos {
-				cs, _ := callsOf(fd, name)
-				if len(cs) == 0 {
-					return token.NoPos
+			first := func(names ...string) token.Pos {
+				best := token.NoPos
+				for _, name := range names {
+					cs, _ := callsOf(fd, name)
+					if len(cs) > 0 && (best == token.NoPos || cs[0] < best) {
+						best = cs[0]
+					}
 				}
-				return cs[0]
+				return best
 			}
-			gate, ask, run := first("Refusal"), first("authorityConfirm"), first("jsonResult")
+			gate, ask, run := first("Refusal", "RefusalFor"), first("authorityConfirm"), first("jsonResult")
 			if gate == token.NoPos || ask == token.NoPos || run == token.NoPos || !(gate < ask && ask < run) {
 				bad = append(bad, fd.Name.Name)
 			}

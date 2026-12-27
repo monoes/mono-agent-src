@@ -76,20 +76,29 @@ func SandboxFallbackPlan(caps *CapabilitySet, modes []string, runtime, mode, fal
 	if fallback != SandboxFallbackStrictest && fallback != SandboxFallbackFail {
 		return args, effective, false, ""
 	}
-	if mode == "" || mode == SandboxFull || runtime == "claude" || !caps.Has(CapAgentExecSandbox) || modes == nil || slices.Contains(modes, mode) {
+	if mode == "" || mode == SandboxFull || runtime == "claude" || effective == SandboxStatusSandboxed {
 		return args, effective, false, ""
 	}
-	if !caps.Has(CapAgentExecSandboxFallback) {
-		if fallback == SandboxFallbackFail {
-			return args, SandboxStatusUnsupported, false, SandboxFallbackRefusedNote
+	if caps.Has(CapAgentExecSandbox) && modes != nil {
+		if !caps.Has(CapAgentExecSandboxFallback) {
+			if fallback == SandboxFallbackFail {
+				return args, SandboxStatusUnsupported, false, SandboxFallbackRefusedNote
+			}
+			return args, effective, false, SandboxFallbackIgnoredNote
 		}
-		return args, effective, false, SandboxFallbackIgnoredNote
+		args = []string{SandboxFlag, mode, SandboxFallbackFlag, fallback}
+		if fallback == SandboxFallbackFail {
+			return args, SandboxStatusUnsupported, true, ""
+		}
+		return args, SandboxStatusRestricted, true, ""
 	}
-	args = []string{SandboxFlag, mode, SandboxFallbackFlag, fallback}
+	// Handshake failed (caps == nil), monomind lacks CapAgentExecSandbox, or
+	// agent scan failed (modes == nil): SandboxArgs could not apply a sandbox.
+	// Under 'fail', refuse client-side so the turn never runs unsandboxed.
 	if fallback == SandboxFallbackFail {
-		return args, SandboxStatusUnsupported, true, ""
+		return args, effective, false, SandboxFallbackRefusedNote
 	}
-	return args, SandboxStatusRestricted, true, ""
+	return args, effective, false, ""
 }
 
 // SandboxMissing reports a start event's verdict under which the turn runs

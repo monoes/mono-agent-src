@@ -43,7 +43,7 @@ func newHILCmd(cfg *globalConfig) *cobra.Command {
 		InvalidInput:    errInvalidInput,
 		WriteJSON:       writeJSONTo,
 		NewTable:        func(w io.Writer, headers []string) *tablewriter.Table { return newPlainTable(w, headers, nil) },
-		RequireOperator: cfg.requireOperator,
+		RequireOperator: cfg.requireOperatorFor("hil"),
 		SendRunner:      func() hilsend.Runner { return hilSendRunner(cfg) },
 		WorkspaceRoot: func(db *sql.DB) (string, error) {
 			s, err := loadCoderSettings(db)
@@ -112,6 +112,18 @@ func (c *globalConfig) requireOperator(what string) error {
 		return operatorOnlyError("%s%sonly the operator can %s; run it in your own terminal", v.why, v.sep, what)
 	}
 	return nil
+}
+
+// requireOperatorFor is requireOperator scoped to a named opgate: if the operator
+// explicitly disabled that named gate via `config opgate disable <name>`, it returns nil.
+// Gate-config itself (`config`) uses unconditional requireOperator.
+func (c *globalConfig) requireOperatorFor(name string) func(string) error {
+	return func(what string) error {
+		if opgate.IsDisabled(name) {
+			return nil
+		}
+		return c.requireOperator(what)
+	}
 }
 
 // gateVerdict is the answer of the operator gate. why is "" for the operator. err, when set, is the
@@ -311,7 +323,7 @@ func notOperator() string { return operator.Refusal() }
 // registration fails.
 func requirePublicationApproval(cfg *globalConfig, approvalID string, e publication.Entry) (release func(), err error) {
 	release = func() {}
-	why := opgate.Refusal()
+	why := opgate.RefusalFor("hil")
 	if why == "" {
 		return release, nil
 	}

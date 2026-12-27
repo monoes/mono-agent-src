@@ -11,7 +11,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k) => k }) }))
 
 const App = {}
 beforeEach(() => {
-  for (const k of ['GetBrowsers', 'AssignBrowser', 'GetProfiles', 'GetExtensionStatus', 'PairExtension']) App[k] = vi.fn()
+  for (const k of ['GetBrowsers', 'AssignBrowser', 'AllowBrowserProfiles', 'RevokeBrowser', 'GetProfiles', 'GetExtensionStatus', 'PairExtension']) App[k] = vi.fn()
   window.go = { main: { App } }
   App.GetProfiles.mockResolvedValue([
     { id: 'p-work', name: 'Work', is_active: true },

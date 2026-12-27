@@ -362,7 +362,7 @@ var doomsdayStopMu sync.Mutex
 // (cold start while signed out, nothing selected yet) on the last selected profile id read from the local state file
 // (stopProfileID); with neither it answers with the no-profile text that names `doomsday stop --profile <id>`.
 func (a *App) DoomsdayStop() string {
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("doomsday"); why != "" {
 		return stopDoc(false, "", why, "operator_only")
 	}
 	if !doomsdayStopMu.TryLock() {

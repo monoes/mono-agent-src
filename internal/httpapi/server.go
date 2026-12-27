@@ -53,6 +53,9 @@ type Server struct {
 	routeTable []routeClass
 	// warnOut receives the start-up warning (default stderr).
 	warnOut io.Writer
+	// writeTimeout overrides the default 5-minute http.Server.WriteTimeout
+	// (tests set a short value to exercise SetWriteDeadline).
+	writeTimeout time.Duration
 }
 
 // NewServer builds a Server. The runtime (DB, profile, engine) is bootstrapped
@@ -147,13 +150,20 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		s.throttle.on = !tlsserve.IsLoopbackAddr(ln.Addr().String())
 	}
 	extraHosts := configuredHosts(s.opts)
+	if w := nonLoopbackPlaintextWarning(ln.Addr().String()); w != "" {
+		fmt.Fprintln(s.warnOut, w)
+	}
 	if w := nonLoopbackWarning(ln.Addr().String(), extraHosts); w != "" {
 		fmt.Fprintln(s.warnOut, w)
+	}
+	writeTimeout := s.writeTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = 5 * time.Minute // workflow run waits can be long
 	}
 	httpSrv := &http.Server{
 		Handler:      hostGuard(allowedHosts(ln.Addr().String(), extraHosts), s.handler),
 		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 5 * time.Minute, // workflow run waits can be long
+		WriteTimeout: writeTimeout,
 		IdleTimeout:  120 * time.Second,
 	}
 

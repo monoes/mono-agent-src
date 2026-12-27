@@ -45,7 +45,7 @@ func contactPatch(data map[string]interface{}) (peoplepatch.Patch, error) {
 // new person takes all of them, and external_id stays when the save matched
 // on it. kind is never empty once stored ('person' by default), so an item
 // sets it only on a new person.
-func keepStoredIdentity(ctx context.Context, tx *sql.Tx, profileID, platform, username, matchOn string, p peoplepatch.Patch) (peoplepatch.Patch, error) {
+func keepStoredIdentity(ctx context.Context, tx peoplepatch.Querier, profileID, platform, username, matchOn string, p peoplepatch.Patch) (peoplepatch.Patch, error) {
 	if p.Source == nil && p.ExternalID == nil && p.Kind == nil {
 		return p, nil
 	}
@@ -71,7 +71,7 @@ func keepStoredIdentity(ctx context.Context, tx *sql.Tx, profileID, platform, us
 
 // matchedPerson is the platform and username of the person of profileID whose
 // matchOn field matches the item's, or ok false.
-func matchedPerson(ctx context.Context, tx *sql.Tx, profileID, matchOn string, p peoplepatch.Patch) (platform, username string, ok bool, err error) {
+func matchedPerson(ctx context.Context, tx peoplepatch.Querier, profileID, matchOn string, p peoplepatch.Patch) (platform, username string, ok bool, err error) {
 	value := p.Key(matchOn)
 	if matchOn == "" || value == "" {
 		return "", "", false, nil
@@ -86,7 +86,7 @@ func matchedPerson(ctx context.Context, tx *sql.Tx, profileID, matchOn string, p
 }
 
 // personID is the id of the person platform/username of profileID, or "".
-func personID(ctx context.Context, tx *sql.Tx, profileID, platform, username string) (string, error) {
+func personID(ctx context.Context, tx peoplepatch.Querier, profileID, platform, username string) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM people WHERE platform_username = ? AND platform = ? AND profile_id = ?`,
 		username, platform, profileID).Scan(&id)

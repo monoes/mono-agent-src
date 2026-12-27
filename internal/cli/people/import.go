@@ -89,6 +89,13 @@ func (d Deps) runPeopleImport(cmd *cobra.Command, o importOptions) error {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	if !o.dryRun {
+		// Take the SQLite write lock before the first read so a concurrent
+		// committer cannot trigger SQLITE_BUSY_SNAPSHOT (517) on the first write.
+		if _, err := tx.ExecContext(ctx, `UPDATE people SET updated_at = updated_at WHERE id = ''`); err != nil {
+			return fmt.Errorf("acquiring write lock: %w", err)
+		}
+	}
 
 	imp := &importer{
 		d: d, ctx: ctx, tx: tx, profileID: d.ProfileID(),
@@ -96,7 +103,7 @@ func (d Deps) runPeopleImport(cmd *cobra.Command, o importOptions) error {
 		now: time.Now().UTC(),
 		// Run by anyone but the user, the import may not approve anyone
 		// for outreach (peoplereview.NotOperatorCategory).
-		notTheUser: opgate.Refusal(),
+		notTheUser: opgate.RefusalFor("people"),
 	}
 	imp.report.DryRun = o.dryRun
 	imp.report.SkippedRows = []skippedRow{}

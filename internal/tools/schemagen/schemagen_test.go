@@ -23,7 +23,7 @@ func TestGenerateSchema_CoreFilter(t *testing.T) {
 	if condition.Key != "condition" || condition.Type != "text" || !condition.Required {
 		t.Fatalf("unexpected condition field: %+v", condition)
 	}
-	if condition.Placeholder != "{{ $json.age > 18 }}" {
+	if condition.Placeholder != "{{ gt $json.age 18 }}" {
 		t.Fatalf("unexpected placeholder: %q", condition.Placeholder)
 	}
 

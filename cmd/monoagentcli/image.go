@@ -20,7 +20,7 @@ func imageDeps(cfg *globalConfig) imagecli.Deps {
 		JSONOutput:      func() bool { return cfg.JSONOutput },
 		ProfileID:       func() string { return cfg.ProfileID },
 		OpenDB:          func() (*storage.Database, error) { return initDB(cfg) },
-		RequireOperator: cfg.requireOperator,
+		RequireOperator: cfg.requireOperatorFor("vault"),
 		NotFound:        errNotFound,
 		InvalidInput:    errInvalidInput,
 		WriteJSON:       writeJSONTo,

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/browserctl"
 )
 
 // GroupAccounts covers the credentials the named profile has saved.
@@ -244,7 +246,7 @@ func checkConnections(ctx context.Context, env *Env) Result {
 				child.FixID = FixConnectionTryRefresh + ":" + c.ID
 			default:
 				child.FixID = FixReconnect
-				child.FixCommand = "monoagentcli connect " + orDefault(c.Platform, "<platform>") + " (or Connections in the app)"
+				child.FixCommand = fmt.Sprintf("monoagentcli %s connect %s (or Connections in the app)", browserctl.ProfileFlag(env.ProfileID), orDefault(c.Platform, "<platform>"))
 			}
 		}
 		res.Children = append(res.Children, child)
@@ -272,7 +274,7 @@ func checkLogins(ctx context.Context, env *Env) Result {
 		if s.Expiry.Before(now) {
 			expired++
 			child.Status, child.FixID = StatusWarn, FixLogin
-			child.FixCommand = "monoagentcli login " + orDefault(s.Platform, "<platform>")
+			child.FixCommand = fmt.Sprintf("monoagentcli %s login %s", browserctl.ProfileFlag(env.ProfileID), orDefault(s.Platform, "<platform>"))
 			child.Summary = fmt.Sprintf("expired %s", s.Expiry.Format("2006-01-02"))
 		} else {
 			// Only the stored cookie expiry is known; nothing is tested live,

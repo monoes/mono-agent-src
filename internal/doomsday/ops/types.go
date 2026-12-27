@@ -99,6 +99,7 @@ type SpendGrant struct {
 
 // Constraints are what a charter declares for the operations of this package. A nil entry enables nothing.
 type Constraints struct {
+	NoCeiling   bool         `json:"no_ceiling,omitempty"`
 	PlanApprove *PlanApprove `json:"plan_approve,omitempty"`
 	AskAnswer   *AskAnswer   `json:"ask_answer,omitempty"`
 	SpendGrant  *SpendGrant  `json:"spend_grant,omitempty"`

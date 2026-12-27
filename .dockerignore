@@ -1,13 +1,16 @@
 # Keep the image build context small. Anything listed here must NOT be
-# go:embed-ed: data/ (migrations, actions, skills), chrome-extension/ and
-# internal/workflow/{schemas,templates} ARE embedded — do not exclude them.
+# go:embed-ed: data/ (migrations, actions, skills), chrome-extension/,
+# docs/ (embed.go, agent-mode-windows.md) and internal/workflow/{schemas,templates}
+# ARE embedded — do not exclude them.
 
 .git
 .gitignore
 .worktrees
 .github
 wails-app
-docs
+docs/*
+!docs/embed.go
+!docs/agent-mode-windows.md
 examples
 scripts
 tools

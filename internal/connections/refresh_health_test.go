@@ -332,6 +332,71 @@ func TestHealthRefreshTokenWaitsForHeldLock(t *testing.T) {
 	}
 }
 
+// A held lock whose holder has NOT updated the token must return an error
+// rather than reporting success with the unchanged expired token.
+func TestHealthRefreshTokenFailsWhenLockHeldAndTokenUnchanged(t *testing.T) {
+	ctx := context.Background()
+	oldWait := refreshLockWaitTimeout
+	refreshLockWaitTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { refreshLockWaitTimeout = oldWait })
+
+	ts := newHealthTokenServer(t)
+	registerHealthPlatform(t, "health-held-unchanged", ts.URL+"/token", "cid")
+	db := newTestDB(t)
+	s := NewStore(db)
+	c := saveHealthOAuthConn(t, s, "health-held-unchanged", map[string]interface{}{
+		"access_token":  "expired-tok",
+		"refresh_token": "r0",
+		"expires_at":    time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
+	})
+
+	if _, err := db.Exec(`INSERT INTO oauth_refresh_locks (connection_id, locked_at) VALUES (?, ?)`,
+		c.ID, time.Now().UTC().Format(time.RFC3339)+"#other-owner"); err != nil {
+		t.Fatal(err)
+	}
+	err := s.RefreshToken(ctx, c)
+	if err == nil {
+		t.Fatal("RefreshToken returned nil when lock was held and token was unchanged")
+	}
+	if ts.calls() != 0 {
+		t.Errorf("token endpoint called %d times while lock was held", ts.calls())
+	}
+	if lockRows(t, db, c.ID) != 1 {
+		t.Error("failed waiter must not delete holder's lock")
+	}
+}
+
+// A slow holder releasing its stale lock must not delete a new holder's lock,
+// and the default stale limit must exceed the worst-case two-request exchange.
+func TestHealthRefreshLockOwnerCheckAndStaleLimit(t *testing.T) {
+	if refreshLockStaleAfter <= 60*time.Second {
+		t.Fatalf("refreshLockStaleAfter = %v, want > 60s", refreshLockStaleAfter)
+	}
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := NewStore(db)
+
+	oldVal, ok, err := s.tryAcquireRefreshLock(ctx, "conn-owner")
+	if err != nil || !ok {
+		t.Fatalf("first acquire: ok=%v err=%v", ok, err)
+	}
+	// Simulate another process stealing the lock after it went stale.
+	newVal := time.Now().UTC().Format(time.RFC3339) + "#second-owner"
+	if _, err := db.Exec(`UPDATE oauth_refresh_locks SET locked_at = ? WHERE connection_id = ?`, newVal, "conn-owner"); err != nil {
+		t.Fatal(err)
+	}
+	// First holder releases with its own oldVal — must NOT remove second-owner's lock.
+	s.releaseRefreshLock(ctx, "conn-owner", oldVal)
+	if lockRows(t, db, "conn-owner") != 1 {
+		t.Fatal("first holder deleted second holder's lock")
+	}
+	// Second holder releases with its own newVal — removes the lock.
+	s.releaseRefreshLock(ctx, "conn-owner", newVal)
+	if lockRows(t, db, "conn-owner") != 0 {
+		t.Fatal("second holder failed to release its own lock")
+	}
+}
+
 // A lock older than refreshLockStaleAfter belongs to a crashed holder and
 // is taken over.
 func TestHealthRefreshTokenStealsStaleLock(t *testing.T) {

@@ -18,8 +18,13 @@ import (
 // fails (withUpdateNote).
 const MinExtension = "1.8.0"
 
-// FullExtension is the first extension that serves every verb and profile sets.
-const FullExtension = "1.12.0"
+// ProfileSetsExtension is the first extension that supports binding a browser
+// to multiple profiles (see SupportsProfileSets).
+const ProfileSetsExtension = "1.12.0"
+
+// FullExtension is the first extension that serves every verb (including
+// dialog and select_option, added in 1.13.0) and profile sets.
+const FullExtension = "1.13.0"
 
 // parseVersion reads "1.12.0", "v1.12", "1.12.0-beta.1" as numeric parts.
 // ok is false for a blank or non-numeric version.

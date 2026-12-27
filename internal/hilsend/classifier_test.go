@@ -142,8 +142,8 @@ func TestTheCardNamesARecipientThatIsNoAddress(t *testing.T) {
 	db := testDB(t)
 	SetClassifier(fakeClassifier{})
 	t.Cleanup(func() { SetClassifier(nil) })
-	if _, err := db.Exec(`INSERT INTO people (id, platform_username, platform, full_name, contact_details) VALUES
-		('p1', 'inv', 'EMAIL', 'Not a client', 'the client of invoice inv9'), ('p2', 'ada', 'EMAIL', 'Ada Lovelace', 'ada@example.test')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO people (id, profile_id, platform_username, platform, full_name, contact_details) VALUES
+		('p1', 'p1', 'inv', 'EMAIL', 'Not a client', 'the client of invoice inv9'), ('p2', 'p1', 'ada', 'EMAIL', 'Ada Lovelace', 'ada@example.test')`); err != nil {
 		t.Fatal(err)
 	}
 	st := Store{db, "p1"}
@@ -263,6 +263,21 @@ func TestASubjectEditOfACardWithNoSubjectIsRefused(t *testing.T) {
 	if _, err := Resolve(context.Background(), st, mail, true, Edit{Subject: &subject}, false, f.run); err != nil ||
 		len(f.calls) != 1 || f.calls[0].Config["subject"] != subject {
 		t.Errorf("email approve: %v, %+v", err, f.calls)
+	}
+	// Clearing the subject to "" must also clear it in the approved run config
+	// so the sent subject matches the blank subject recorded on the card.
+	mail2 := queue("comm.email_send", map[string]interface{}{"smtp_host": "smtp.example.test", "from": "me@example.test",
+		"to": "ada@example.test", "subject": "Hello", "body": "x"})
+	empty := ""
+	got, err := Resolve(context.Background(), st, mail2, true, Edit{Subject: &empty}, false, f.run)
+	if err != nil {
+		t.Fatalf("approve with cleared subject: %v", err)
+	}
+	if got.Subject != "" {
+		t.Errorf("card subject = %q, want empty", got.Subject)
+	}
+	if len(f.calls) != 2 || f.calls[1].Config["subject"] != "" {
+		t.Errorf("run config subject = %#v, want empty string", f.calls[1].Config["subject"])
 	}
 }
 

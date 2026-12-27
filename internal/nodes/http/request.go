@@ -84,6 +84,7 @@ func (n *RequestNode) Execute(ctx context.Context, input workflow.NodeInput, con
 	}
 
 	var mainItems, errorItems []workflow.Item
+	var failedIndexes []int
 	for i, item := range items {
 		if i > 0 && r.batchSize > 0 && r.batchInterval > 0 && i%r.batchSize == 0 {
 			if err := sleepCtx(ctx, r.batchInterval); err != nil {
@@ -92,7 +93,12 @@ func (n *RequestNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		}
 		m, e := r.runItem(ctx, config, item)
 		mainItems = append(mainItems, m...)
-		errorItems = append(errorItems, e...)
+		if len(e) > 0 {
+			errorItems = append(errorItems, e...)
+			if len(input.Items) > 0 {
+				failedIndexes = append(failedIndexes, i)
+			}
+		}
 	}
 
 	var outputs []workflow.NodeOutput
@@ -100,7 +106,7 @@ func (n *RequestNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		outputs = append(outputs, workflow.NodeOutput{Handle: "main", Items: mainItems})
 	}
 	if len(errorItems) > 0 {
-		outputs = append(outputs, workflow.NodeOutput{Handle: "error", Items: errorItems})
+		outputs = append(outputs, workflow.NodeOutput{Handle: "error", Items: errorItems, FailedIndexes: failedIndexes})
 	}
 	return outputs, nil
 }

@@ -25,7 +25,7 @@ func TestWorkflowRunUnknownIDSaysNotFound(t *testing.T) {
 	root := newRootCmd()
 	root.SetArgs([]string{"--profile", "default", "workflow", "run", "nope", "--db-path", seededDBPath(t, "m.db")})
 	err := root.Execute()
-	want := `workflow "nope" not found — list them with: monoagentcli workflow list`
+	want := `workflow "nope" not found — list them with: monoagentcli --profile default workflow list`
 	if err == nil || err.Error() != want || exitCodeFor(err) != 2 {
 		t.Fatalf("err = %v (exit %d), want %q (exit 2)", err, exitCodeFor(err), want)
 	}
@@ -35,7 +35,7 @@ func TestWorkflowRunUnknownIDSaysNotFound(t *testing.T) {
 	reportCommandError([]string{"--json", "workflow", "run", "nope"}, err, &stdout, &stderr)
 	var doc map[string]string
 	if json.Unmarshal(stdout.Bytes(), &doc) != nil || doc["error"] != want || doc["code"] != "not_found" ||
-		doc["hint"] != "list them with: monoagentcli workflow list" {
+		doc["hint"] != "list them with: monoagentcli --profile default workflow list" {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 	if strings.TrimSpace(stderr.String()) != want {

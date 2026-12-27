@@ -46,7 +46,7 @@ func TestConnectionsCheck(t *testing.T) {
 	}
 	// No refresh token → reconnect, naming the row's platform.
 	if f := got["accounts.connection.bbbbbbbb"].Fix; f == nil || f.ID != FixReconnect || f.Safety != SafetyManual ||
-		!strings.HasPrefix(f.Command, "monoagentcli connect notion") {
+		!strings.HasPrefix(f.Command, "monoagentcli --profile <id> connect notion") {
 		t.Errorf("no refresh token: %+v", f)
 	}
 	if got["accounts.connection.cccccccc"].Status != StatusOK {
@@ -182,7 +182,7 @@ func TestLogins(t *testing.T) {
 	if res.Status != StatusWarn || res.Children[0].FixID != FixLogin || res.Children[1].Status != StatusOK {
 		t.Fatalf("logins: %+v", res)
 	}
-	if res.Children[0].FixCommand != "monoagentcli login x" {
+	if res.Children[0].FixCommand != "monoagentcli --profile <id> login x" {
 		t.Errorf("login fix command = %q", res.Children[0].FixCommand)
 	}
 	// Row ids name the session, not its position.

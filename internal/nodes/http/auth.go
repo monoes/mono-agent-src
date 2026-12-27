@@ -270,6 +270,26 @@ func (p authPlan) applyToQuery(q url.Values) {
 	}
 }
 
+// secrets returns the non-empty secret values carried by this auth plan so
+// transport error messages can redact them (raw and URL-escaped).
+func (p authPlan) secrets() []string {
+	var out []string
+	add := func(s string) {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	add(p.pw)
+	add(p.tok)
+	add(p.hdrVal)
+	add(p.qVal)
+	if p.oauth1 != nil {
+		add(p.oauth1.ConsumerSecret)
+		add(p.oauth1.TokenSecret)
+	}
+	return out
+}
+
 // applyToRequest sets the auth headers; an OAuth 1.0a signature covers
 // body when it is a form. Digest is applied by the sender after the
 // server's challenge.

@@ -117,6 +117,9 @@ func Classify(ctx context.Context, c *jev.Client, in Input) (Result, error) {
 // ErrRecording is LoadInput's refusal for an activity recording.
 var ErrRecording = errors.New("activity recordings are not classified")
 
+// ErrPrivate is LoadInput's refusal for a capture tagged private.
+var ErrPrivate = errors.New("private captures are not classified")
+
 // LoadInput reads a capture envelope: URL and title from meta.json, content
 // from readable.md (transcript.md when there is no readable text).
 func LoadInput(dir string) (Input, error) {
@@ -128,6 +131,11 @@ func LoadInput(dir string) (Input, error) {
 		// Recordings hold typed values; they are never sent to a
 		// classifier (security review M8).
 		return Input{}, ErrRecording
+	}
+	if meta.Private() {
+		// Captures tagged private stay on this machine and are never
+		// sent to a decision provider.
+		return Input{}, ErrPrivate
 	}
 	in := Input{URL: meta.DedupeURL(), Title: strings.TrimSpace(meta.Title)}
 	for _, name := range []string{capture.ArtifactReadable, "transcript.md"} {

@@ -147,7 +147,7 @@ func (d Deps) newHILListCmd() *cobra.Command {
 			if suggest || resuggest {
 				suggestHILItems(cmd.Context(), db.DB, d.ProfileID(), items, resuggest)
 			}
-			if redact || opgate.Refusal() != "" {
+			if redact || opgate.RefusalFor("hil") != "" {
 				hideReplyTokens(cmd.Context(), db.DB, items)
 			}
 

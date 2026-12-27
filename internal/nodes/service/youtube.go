@@ -1,14 +1,9 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
-	"os"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
 	"github.com/monoes/mono-agent/internal/fsconfine"
@@ -37,11 +32,12 @@ type YouTubeNode struct{}
 
 func (n *YouTubeNode) Type() string { return "service.youtube" }
 
-const youtubeUploadURL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
-
-// youtubeAPIBase is declared as a var (not const) so tests can point it at
-// an httptest server.
-var youtubeAPIBase = "https://www.googleapis.com/youtube/v3"
+// youtubeUploadURL and youtubeAPIBase are declared as vars (not consts) so
+// tests can point them at an httptest server.
+var (
+	youtubeUploadURL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
+	youtubeAPIBase   = "https://www.googleapis.com/youtube/v3"
+)
 
 func (n *YouTubeNode) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
 	if extensionOwns("service.youtube", config) {
@@ -175,72 +171,11 @@ func youtubeBuildUploadMetadata(title, description string, tags []string, catego
 	}
 }
 
-// youtubeUploadVideo performs the two-step resumable upload: an initial
-// metadata POST to obtain a session URL (from the Location header), then a
-// PUT of the video file bytes to that session URL.
+// youtubeUploadVideo performs a streamed resumable upload using
+// transferHTTPClient (no 60s total timeout) and resumes via Content-Range on
+// transient interruptions.
 func youtubeUploadVideo(ctx context.Context, accessToken string, metadata map[string]interface{}, videoPath string) (map[string]interface{}, error) {
-	metaBody, err := json.Marshal(metadata)
-	if err != nil {
-		return nil, fmt.Errorf("marshaling metadata: %w", err)
-	}
-
-	initReq, err := http.NewRequestWithContext(ctx, http.MethodPost, youtubeUploadURL, bytes.NewReader(metaBody))
-	if err != nil {
-		return nil, err
-	}
-	initReq.Header.Set("Authorization", "Bearer "+accessToken)
-	initReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	initReq.Header.Set("X-Upload-Content-Type", "video/*")
-
-	initResp, err := httpClient.Do(initReq)
-	if err != nil {
-		return nil, fmt.Errorf("initiating upload session: %w", err)
-	}
-	defer initResp.Body.Close()
-	if initResp.StatusCode < 200 || initResp.StatusCode >= 300 {
-		errBody, _ := io.ReadAll(initResp.Body)
-		return nil, fmt.Errorf("initiating upload session: HTTP %d: %s", initResp.StatusCode, string(errBody))
-	}
-	sessionURL := initResp.Header.Get("Location")
-	if sessionURL == "" {
-		return nil, fmt.Errorf("upload session did not return a Location header")
-	}
-
-	f, err := os.Open(videoPath)
-	if err != nil {
-		return nil, fmt.Errorf("opening video file: %w", err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat video file: %w", err)
-	}
-
-	uploadReq, err := http.NewRequestWithContext(ctx, http.MethodPut, sessionURL, f)
-	if err != nil {
-		return nil, err
-	}
-	uploadReq.ContentLength = info.Size()
-	uploadReq.Header.Set("Content-Type", "video/*")
-
-	uploadResp, err := httpClient.Do(uploadReq)
-	if err != nil {
-		return nil, fmt.Errorf("uploading video bytes: %w", err)
-	}
-	defer uploadResp.Body.Close()
-	respBody, err := io.ReadAll(uploadResp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading upload response: %w", err)
-	}
-	if uploadResp.StatusCode < 200 || uploadResp.StatusCode >= 300 {
-		return nil, fmt.Errorf("uploading video bytes: HTTP %d: %s", uploadResp.StatusCode, string(respBody))
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("parsing upload response: %w", err)
-	}
-	return result, nil
+	return googleResumableUpload(ctx, youtubeUploadURL, accessToken, metadata, videoPath, "video/*")
 }
 
 // youtubeParseVideoStats extracts view/like/comment counts from a

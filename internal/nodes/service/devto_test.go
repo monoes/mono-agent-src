@@ -165,6 +165,64 @@ func TestDevToNode_PublishArticleUnpublished(t *testing.T) {
 	}
 }
 
+func TestDevToNode_PublishArticleStringPublished(t *testing.T) {
+	cases := []struct {
+		name string
+		val  interface{}
+		want bool
+	}{
+		{"string false", "false", false},
+		{"string FALSE with spaces", " FALSE ", false},
+		{"string 0", "0", false},
+		{"string true", "true", true},
+		{"empty string defaults true", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotBody map[string]interface{}
+			withDevtoServer(t, func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&gotBody)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": 1})
+			})
+			devtoExecute(t, map[string]interface{}{
+				"operation":     "publish_article",
+				"api_key":       "test-key",
+				"title":         "Draft",
+				"body_markdown": "Draft body",
+				"published":     tc.val,
+			})
+			article, _ := gotBody["article"].(map[string]interface{})
+			if article["published"] != tc.want {
+				t.Errorf("published(%v) = %v, want %v", tc.val, article["published"], tc.want)
+			}
+		})
+	}
+
+	t.Run("invalid published string fails without sending", func(t *testing.T) {
+		called := false
+		withDevtoServer(t, func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			w.WriteHeader(http.StatusCreated)
+		})
+		n := &DevToNode{}
+		_, err := n.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
+			"operation":     "publish_article",
+			"api_key":       "test-key",
+			"title":         "Draft",
+			"body_markdown": "Draft body",
+			"published":     "not-a-bool",
+		})
+		if err == nil {
+			t.Fatal("expected error for invalid published string")
+		}
+		if called {
+			t.Error("expected no HTTP request for invalid published value")
+		}
+	})
+}
+
 func TestDevToNode_PublishArticleRequiresTitleAndBody(t *testing.T) {
 	n := &DevToNode{}
 	_, err := n.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{

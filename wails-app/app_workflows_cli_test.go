@@ -225,7 +225,7 @@ func TestRunAndCancelWorkflowShellOut(t *testing.T) {
 		"--profile work --json workflow get w-inactive",
 		"--profile work --json workflow get missing",
 		"--profile work --json workflow get w1",
-		`--profile work workflow run w1 --input {"prompt":"hi"}`,
+		`--profile work workflow run w1 --timeout 0 --input {"prompt":"hi"}`,
 		"--profile work --json workflow get w1",
 		"--profile work --json workflow cancel e-run",
 	)

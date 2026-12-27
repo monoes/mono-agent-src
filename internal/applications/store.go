@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -85,10 +87,101 @@ func validateAndDefault(app *Application) error {
 	return nil
 }
 
+// normalizeJobURL trims whitespace and lowercases only the URL scheme and host
+// (preserving case-sensitive paths, query strings, and fragments).
+func normalizeJobURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return s
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	return u.String()
+}
+
+// checkDuplicateJobTx returns an ErrDuplicate (and ErrInvalidInput) wrapped
+// error if a non-cancelled job application already exists in profileID with the
+// same normalized URL (scheme/host case-insensitive, path case-sensitive) or,
+// when either URL is absent, the same trimmed Unicode case-folded company+title.
+// Distinct non-empty URLs for the same company+title are allowed.
+func checkDuplicateJobTx(ctx context.Context, conn *sql.Conn, profileID string, job *JobDetails) error {
+	normURL := normalizeJobURL(job.URL)
+	company := strings.TrimSpace(job.Company)
+	title := strings.TrimSpace(job.Title)
+	if normURL == "" && (company == "" || title == "") {
+		return nil
+	}
+
+	rows, err := conn.QueryContext(ctx,
+		`SELECT a.id, COALESCE(j.url, ''), COALESCE(j.company, ''), COALESCE(j.title, '')
+		 FROM applications a
+		 JOIN job_details j ON j.application_id = a.id
+		 WHERE a.profile_id = ?
+		   AND a.kind = ?
+		   AND a.status != ?
+		 ORDER BY a.created_at DESC`,
+		profileID, string(KindJob), string(StatusCancelled),
+	)
+	if err != nil {
+		return fmt.Errorf("applications.Create: duplicate check: %w", err)
+	}
+	defer rows.Close()
+
+	var companyMatchID string
+	for rows.Next() {
+		var existingID, existingURL, existingCompany, existingTitle string
+		if err := rows.Scan(&existingID, &existingURL, &existingCompany, &existingTitle); err != nil {
+			return fmt.Errorf("applications.Create: duplicate check scan: %w", err)
+		}
+		exNormURL := normalizeJobURL(existingURL)
+		if normURL != "" && exNormURL != "" && exNormURL == normURL {
+			return fmt.Errorf("%w: %w: an active application (%s) already exists for URL %q (pass --allow-duplicate to add anyway)",
+				ErrInvalidInput, ErrDuplicate, existingID, strings.TrimSpace(job.URL))
+		}
+		if companyMatchID == "" && company != "" && title != "" {
+			if strings.EqualFold(strings.TrimSpace(existingCompany), company) &&
+				strings.EqualFold(strings.TrimSpace(existingTitle), title) {
+				// When both postings have URLs and they differ, they are distinct
+				// postings (e.g. different locations) — only match when at least one has no URL.
+				if normURL == "" || exNormURL == "" {
+					companyMatchID = existingID
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("applications.Create: duplicate check rows: %w", err)
+	}
+	if companyMatchID != "" {
+		return fmt.Errorf("%w: %w: an active application (%s) already exists for %q at %q (pass --allow-duplicate to add anyway)",
+			ErrInvalidInput, ErrDuplicate, companyMatchID, title, company)
+	}
+	return nil
+}
+
+// CreateOptions customizes Store.CreateWithOptions.
+type CreateOptions struct {
+	// CheckDuplicate rejects creating a job application when a non-cancelled
+	// job application in the same profile already has the same trimmed,
+	// case-insensitive URL (when non-empty) or the same trimmed,
+	// case-insensitive company+title (when both are non-empty).
+	CheckDuplicate bool
+}
+
 // Create inserts a new application plus its matching detail row and initial
 // status-log entry, all in one transaction. On success app.ID, app.Status,
 // app.CreatedAt, and app.UpdatedAt are populated.
 func (s *Store) Create(ctx context.Context, app *Application) error {
+	return s.CreateWithOptions(ctx, app, CreateOptions{})
+}
+
+// CreateWithOptions behaves like Create with optional controls such as
+// duplicate detection.
+func (s *Store) CreateWithOptions(ctx context.Context, app *Application, opts CreateOptions) error {
 	if err := validateAndDefault(app); err != nil {
 		return err
 	}
@@ -99,11 +192,33 @@ func (s *Store) Create(ctx context.Context, app *Application) error {
 	app.CreatedAt = now
 	app.UpdatedAt = now
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	// BEGIN IMMEDIATE takes the write lock before the duplicate check read:
+	// a deferred transaction that reads and then writes fails immediately
+	// with SQLITE_BUSY when another writer commits in between.
+	tx, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("applications.Create: begin tx: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer tx.Close()
+	if err := beginImmediate(ctx, tx); err != nil {
+		return fmt.Errorf("applications.Create: begin tx: %w", err)
+	}
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		if _, err := tx.ExecContext(context.Background(), `ROLLBACK`); err != nil {
+			// The connection may still be inside the transaction: it must not go back to the pool.
+			_ = tx.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	if opts.CheckDuplicate && app.Kind == KindJob && app.Job != nil {
+		if err := checkDuplicateJobTx(ctx, tx, app.ProfileID, app.Job); err != nil {
+			return err
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO applications (id, profile_id, kind, status, created_at, updated_at)
@@ -149,9 +264,10 @@ func (s *Store) Create(ctx context.Context, app *Application) error {
 		return fmt.Errorf("applications.Create: insert status log: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.ExecContext(ctx, `COMMIT`); err != nil {
 		return fmt.Errorf("applications.Create: commit: %w", err)
 	}
+	committed = true
 	return nil
 }
 

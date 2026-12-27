@@ -458,9 +458,26 @@ if [ "$(id -u)" != "0" ] && ! writable_target "$INSTALL_DIR"; then
 fi
 
 $SUDO mkdir -p "$INSTALL_DIR" || err "cannot create ${INSTALL_DIR}"
-$SUDO mv "$SRC" "${INSTALL_DIR}/${BIN}" || err "cannot install into ${INSTALL_DIR}"
+STAGED="${INSTALL_DIR}/.${BIN}.tmp.$$"
+$SUDO mv "$SRC" "$STAGED" || { $SUDO rm -f "$STAGED"; err "cannot stage into ${INSTALL_DIR}"; }
+$SUDO chmod 0755 "$STAGED" || { $SUDO rm -f "$STAGED"; err "cannot chmod ${STAGED}"; }
+if ! "$STAGED" version >/dev/null 2>&1; then
+  $SUDO rm -f "$STAGED"
+  err "downloaded binary failed version check; existing ${INSTALL_DIR}/${BIN} was left untouched"
+fi
+$SUDO mv -f "$STAGED" "${INSTALL_DIR}/${BIN}" || { $SUDO rm -f "$STAGED"; err "cannot install into ${INSTALL_DIR}"; }
 
 echo "Installed: ${INSTALL_DIR}/${BIN} (${TAG:-unknown version}, ${os}/${arch})"
+
+# Remind the user to restart a registered daemon so it picks up the new binary.
+daemon_service=""
+case "$os" in
+  linux)  daemon_service="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/monoagent-daemon.service" ;;
+  darwin) daemon_service="${HOME}/Library/LaunchAgents/com.monoagent.daemon.plist" ;;
+esac
+if [ -n "$daemon_service" ] && [ -f "$daemon_service" ]; then
+  echo "Note: a daemon service is installed; run '${BIN} daemon restart' so it uses the new version."
+fi
 
 # ── Desktop app (--app) ──────────────────────────────────────────────────────
 # Linux: the tarball's MonoAgent-linux-amd64 and its bundled monoagentcli go

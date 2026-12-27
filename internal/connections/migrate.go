@@ -91,7 +91,7 @@ func MigrateConnectionsToVault(ctx context.Context, db *sql.DB) (migrated, total
 		// freshly-rotated access_token/refresh_token with the stale
 		// pre-refresh values, permanently breaking providers that rotate
 		// single-use refresh tokens.
-		acquired, lockErr := store.acquireRefreshLock(ctx, conns[i].ID)
+		lockVal, acquired, lockErr := store.acquireRefreshLock(ctx, conns[i].ID)
 		if lockErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to acquire refresh lock for connection %s: %v\n", conns[i].ID, lockErr)
 			continue
@@ -110,17 +110,17 @@ func MigrateConnectionsToVault(ctx context.Context, db *sql.DB) (migrated, total
 		// whatever is currently on disk rather than what we saw earlier.
 		fresh, getErr := store.Get(ctx, conns[i].ID, conns[i].ProfileID)
 		if getErr != nil {
-			store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID)
+			store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID, lockVal)
 			fmt.Fprintf(os.Stderr, "warning: failed to re-read connection %s: %v\n", conns[i].ID, getErr)
 			continue
 		}
 		if fresh == nil {
 			// Deleted concurrently — nothing left to migrate.
-			store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID)
+			store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID, lockVal)
 			continue
 		}
 		err := store.Save(ctx, fresh)
-		store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID)
+		store.releaseRefreshLock(context.WithoutCancel(ctx), conns[i].ID, lockVal)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to re-encrypt connection %s: %v\n", conns[i].ID, err)
 			continue

@@ -23,6 +23,7 @@ export function workflowToCanvas(wf, deps) {
     return {
       id: n.id, label: n.name, subtype: nt, category: cat,
       x: n.position_x, y: n.position_y,
+      disabled: !!n.disabled,
       config: n.config || {}, color: catColor(cat),
       schema: n.schema || null,
       configFields: n.schema?.fields ? n.schema.fields : getConfigFields(nt),

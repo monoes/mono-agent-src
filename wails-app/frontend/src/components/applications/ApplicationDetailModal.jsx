@@ -9,11 +9,13 @@ import ApplicationPeopleMessagesSection from './ApplicationPeopleMessagesSection
 import ApplicationTasksSection from './ApplicationTasksSection.jsx'
 import ApplicationStatusHistorySection from './ApplicationStatusHistorySection.jsx'
 import ApplicationCoderTaskSection from './ApplicationCoderTaskSection.jsx'
-import FileViewerModal from '../FileViewerModal.jsx'
+import FileViewerModal, { fileViewerKind } from '../FileViewerModal.jsx'
+import * as WailsApp from '../../wailsjs/go/main/App'
 import { fetchApplicationAssets } from './applicationAssets.js'
 import t from '../../lib/i18nOr.js'
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'
+const MAX_INLINE_PREVIEW_BYTES = 20 * 1024 * 1024
 
 export default function ApplicationDetailModal({
   applicationId,
@@ -101,12 +103,21 @@ export default function ApplicationDetailModal({
 
   const handlePreviewDoc = (doc) => {
     if (!doc) return
-    setPreviewDoc({
-      id: doc.id,
-      filename: doc.filename,
-      path: doc.path,
-      size_bytes: doc.sizeBytes != null ? doc.sizeBytes : doc.size_bytes,
-    })
+    const sizeBytes = doc.sizeBytes != null ? doc.sizeBytes : (doc.size_bytes || 0)
+    if (fileViewerKind(doc.filename) && sizeBytes <= MAX_INLINE_PREVIEW_BYTES) {
+      setPreviewDoc({
+        id: doc.id,
+        filename: doc.filename,
+        path: doc.path,
+        size_bytes: sizeBytes,
+      })
+      return
+    }
+    if (doc.path && WailsApp.OpenPathWithOS) {
+      WailsApp.OpenPathWithOS(doc.path).catch((err) => {
+        console.warn('Failed to open document with OS:', err)
+      })
+    }
   }
 
   if (!detail && !id) return null

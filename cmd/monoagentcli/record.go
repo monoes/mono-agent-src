@@ -110,7 +110,7 @@ func recordDeps(cfg *globalConfig) recordcli.Deps {
 		WriteJSON:       writeJSONTo,
 		WithJSONErrors:  func(cmd *cobra.Command) { withJSONErrors(cfg, cmd) },
 		StdinIsTerminal: stdinIsTerminal,
-		Refusal:         opgate.Refusal,
+		Refusal:         opgate.RefusalFunc("automation"),
 		AnalyzeRunner:   recordcli.ExecRunner,
 		VerifyExec:      recordVerifyExec,
 		ReplayPage:      recordReplayPage,

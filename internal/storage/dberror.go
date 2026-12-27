@@ -52,7 +52,7 @@ func explain(err error, dir string, strict bool) error {
 	case errors.Is(err, syscall.ENOSPC) || has("SQLITE_FULL", "disk is full", "no space left"):
 		hint = fmt.Sprintf("the disk holding %s is full: free disk space, then retry", dir)
 	case has("SQLITE_CORRUPT", "SQLITE_NOTADB", "database disk image is malformed", "file is not a database"):
-		hint = fmt.Sprintf("the database in %s is damaged: restore it from a backup", dir)
+		hint = damagedHint(dir)
 	case errors.Is(err, syscall.EROFS) || has("SQLITE_READONLY", "readonly database", "read-only"):
 		hint = fmt.Sprintf("the database in %s is read-only: check the permissions of that folder and its files", dir)
 	case errors.Is(err, errMigrationLockTimeout):
@@ -73,13 +73,21 @@ func explainCode(err error, dir string, has func(...string) bool) string {
 	case errors.Is(err, syscall.ENOSPC) || has("SQLITE_FULL"):
 		return fmt.Sprintf("the disk holding %s is full: free disk space, then retry", dir)
 	case has("SQLITE_CORRUPT", "SQLITE_NOTADB"):
-		return fmt.Sprintf("the database in %s is damaged: restore it from a backup", dir)
+		return damagedHint(dir)
 	case errors.Is(err, syscall.EROFS) || has("SQLITE_READONLY"):
 		return fmt.Sprintf("the database in %s is read-only: check the permissions of that folder and its files", dir)
 	case has("SQLITE_BUSY") && !errors.Is(err, errMigrationLockTimeout):
 		return fmt.Sprintf("the database in %s is in use by another process: close the app or the daemon that is holding it, then retry", dir)
 	}
 	return ""
+}
+
+func damagedHint(dir string) string {
+	backups := BackupsDir(dir)
+	if latest := LatestBackup(dir); latest != "" {
+		return fmt.Sprintf("the database in %s is damaged: restore it from a backup in %s (newest: %s)", dir, backups, latest)
+	}
+	return fmt.Sprintf("the database in %s is damaged: restore it from a backup in %s", dir, backups)
 }
 
 // The first start after an upgrade may migrate a big database while other calls wait, so the wait is long; a notice

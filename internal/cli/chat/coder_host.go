@@ -23,6 +23,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/daemonhb"
+	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/procbind"
 )
@@ -147,6 +148,17 @@ func hostExecutable() (string, error) {
 	return strings.TrimSuffix(exe, " (deleted)"), err
 }
 
+// openHostLog rotates host.log if it has grown past DaemonLogMaxBytes and
+// opens it for append.
+func openHostLog(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	logPath := filepath.Join(dir, "host.log")
+	_, _ = logging.RotateDaemonLog(logPath)
+	return os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
 // startHostProcess starts `coder host run` detached; a variable so tests do not
 // start a real one.
 var startHostProcess = func(cfg *Deps) error {
@@ -154,10 +166,7 @@ var startHostProcess = func(cfg *Deps) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(hostDir(cfg), 0o700); err != nil {
-		return err
-	}
-	logFile, err := os.OpenFile(filepath.Join(hostDir(cfg), "host.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, err := openHostLog(hostDir(cfg))
 	if err != nil {
 		return err
 	}
@@ -392,7 +401,9 @@ func newCoderHostRunCmd(cfg *Deps) *cobra.Command {
 				return err
 			}
 			defer os.Remove(infoPath) // while the lock is still held (defers run last-in first-out)
-			sweepPrompts(filepath.Join(hostDir(cfg), "turns"), time.Hour)
+			turnsDir := filepath.Join(hostDir(cfg), "turns")
+			sweepPrompts(turnsDir, time.Hour)
+			sweepTurnLogs(turnsDir, 7*24*time.Hour)
 			db, err := cfg.OpenDB()
 			if err != nil {
 				return fmt.Errorf("initializing database: %w", err)

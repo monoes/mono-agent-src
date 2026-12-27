@@ -135,7 +135,9 @@ func pgrepArgs(goos string) []string {
 	return []string{"-i", "-x", "chrome|chromium|chromium-browse|google-chrome|google-chrome-s|brave|brave-browser|msedge|microsoft-edge"}
 }
 
-// ExtensionDir returns the path to the chrome-extension directory to display in instructions.
+// ExtensionDir returns the absolute path to an unpacked MonoAgent chrome-extension
+// directory if one exists (~/.monoagent/extension or the repo's own chrome-extension),
+// or "" when the extension has not been unpacked yet.
 func ExtensionDir() string {
 	// 1. ~/.monoagent/extension, where `monoagentcli extension install` unpacks it
 	home, err := os.UserHomeDir()
@@ -153,51 +155,166 @@ func ExtensionDir() string {
 			return p
 		}
 	}
-	// 3. Fallback
-	return "chrome-extension"
+	// 3. Not unpacked yet — callers must guide the user through
+	// `monoagentcli extension install` rather than naming a bare relative folder.
+	return ""
+}
+
+// BrowserMatch identifies the browser installation whose profile holds the
+// MonoAgent extension.
+type BrowserMatch struct {
+	Name        string
+	UserDataDir string
+	Executable  string
+}
+
+type browserSpec struct {
+	name       string
+	userData   string
+	candidates []string
+	pathNames  []string
+}
+
+func browserSpecs() []browserSpec {
+	var specs []browserSpec
+	if custom := os.Getenv("CHROME_USER_DATA_DIR"); custom != "" {
+		specs = append(specs, browserSpec{
+			name:     "Chrome",
+			userData: custom,
+		})
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return specs
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		specs = append(specs,
+			browserSpec{
+				name:       "Google Chrome",
+				userData:   filepath.Join(home, "Library", "Application Support", "Google", "Chrome"),
+				candidates: []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
+				pathNames:  []string{"google-chrome", "google-chrome-stable"},
+			},
+			browserSpec{
+				name:       "Google Chrome Canary",
+				userData:   filepath.Join(home, "Library", "Application Support", "Google", "Chrome Canary"),
+				candidates: []string{"/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"},
+			},
+			browserSpec{
+				name:       "Chromium",
+				userData:   filepath.Join(home, "Library", "Application Support", "Chromium"),
+				candidates: []string{"/Applications/Chromium.app/Contents/MacOS/Chromium"},
+				pathNames:  []string{"chromium", "chromium-browser"},
+			},
+			browserSpec{
+				name:       "Brave Browser",
+				userData:   filepath.Join(home, "Library", "Application Support", "BraveSoftware", "Brave-Browser"),
+				candidates: []string{"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"},
+				pathNames:  []string{"brave-browser", "brave"},
+			},
+			browserSpec{
+				name:       "Microsoft Edge",
+				userData:   filepath.Join(home, "Library", "Application Support", "Microsoft Edge"),
+				candidates: []string{"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"},
+				pathNames:  []string{"microsoft-edge", "microsoft-edge-stable"},
+			},
+		)
+	case "windows":
+		localAppData := os.Getenv("LOCALAPPDATA")
+		programFiles := os.Getenv("ProgramFiles")
+		programFilesX86 := os.Getenv("ProgramFiles(x86)")
+		if localAppData != "" {
+			specs = append(specs,
+				browserSpec{
+					name:     "Google Chrome",
+					userData: filepath.Join(localAppData, "Google", "Chrome", "User Data"),
+					candidates: []string{
+						filepath.Join(localAppData, `Google\Chrome\Application\chrome.exe`),
+						filepath.Join(programFiles, `Google\Chrome\Application\chrome.exe`),
+						filepath.Join(programFilesX86, `Google\Chrome\Application\chrome.exe`),
+					},
+					pathNames: []string{"chrome.exe"},
+				},
+				browserSpec{
+					name:     "Chromium",
+					userData: filepath.Join(localAppData, "Chromium", "User Data"),
+					candidates: []string{
+						filepath.Join(localAppData, `Chromium\Application\chrome.exe`),
+					},
+					pathNames: []string{"chrome.exe"},
+				},
+				browserSpec{
+					name:     "Microsoft Edge",
+					userData: filepath.Join(localAppData, "Microsoft", "Edge", "User Data"),
+					candidates: []string{
+						filepath.Join(localAppData, `Microsoft\Edge\Application\msedge.exe`),
+						filepath.Join(programFiles, `Microsoft\Edge\Application\msedge.exe`),
+						filepath.Join(programFilesX86, `Microsoft\Edge\Application\msedge.exe`),
+					},
+					pathNames: []string{"msedge.exe"},
+				},
+				browserSpec{
+					name:     "Brave Browser",
+					userData: filepath.Join(localAppData, "BraveSoftware", "Brave-Browser", "User Data"),
+					candidates: []string{
+						filepath.Join(localAppData, `BraveSoftware\Brave-Browser\Application\brave.exe`),
+						filepath.Join(programFiles, `BraveSoftware\Brave-Browser\Application\brave.exe`),
+						filepath.Join(programFilesX86, `BraveSoftware\Brave-Browser\Application\brave.exe`),
+					},
+					pathNames: []string{"brave.exe"},
+				},
+			)
+		}
+	default: // linux, etc.
+		specs = append(specs,
+			browserSpec{
+				name:       "Google Chrome",
+				userData:   filepath.Join(home, ".config", "google-chrome"),
+				candidates: []string{"/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"},
+				pathNames:  []string{"google-chrome", "google-chrome-stable"},
+			},
+			browserSpec{
+				name:       "Google Chrome Beta",
+				userData:   filepath.Join(home, ".config", "google-chrome-beta"),
+				candidates: []string{"/usr/bin/google-chrome-beta"},
+				pathNames:  []string{"google-chrome-beta"},
+			},
+			browserSpec{
+				name:       "Google Chrome Unstable",
+				userData:   filepath.Join(home, ".config", "google-chrome-unstable"),
+				candidates: []string{"/usr/bin/google-chrome-unstable"},
+				pathNames:  []string{"google-chrome-unstable"},
+			},
+			browserSpec{
+				name:       "Chromium",
+				userData:   filepath.Join(home, ".config", "chromium"),
+				candidates: []string{"/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"},
+				pathNames:  []string{"chromium", "chromium-browser"},
+			},
+			browserSpec{
+				name:       "Brave Browser",
+				userData:   filepath.Join(home, ".config", "BraveSoftware", "Brave-Browser"),
+				candidates: []string{"/usr/bin/brave-browser"},
+				pathNames:  []string{"brave-browser", "brave"},
+			},
+			browserSpec{
+				name:       "Microsoft Edge",
+				userData:   filepath.Join(home, ".config", "microsoft-edge"),
+				candidates: []string{"/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable", "/usr/bin/microsoft-edge-beta"},
+				pathNames:  []string{"microsoft-edge", "microsoft-edge-stable"},
+			},
+		)
+	}
+	return specs
 }
 
 // UserDataDirs returns possible Chrome/Chromium user data directories.
 func UserDataDirs() []string {
-	var dirs []string
-
-	if custom := os.Getenv("CHROME_USER_DATA_DIR"); custom != "" {
-		dirs = append(dirs, custom)
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return dirs
-	}
-
-	switch runtime.GOOS {
-	case "darwin":
-		dirs = append(dirs,
-			filepath.Join(home, "Library", "Application Support", "Google", "Chrome"),
-			filepath.Join(home, "Library", "Application Support", "Google", "Chrome Canary"),
-			filepath.Join(home, "Library", "Application Support", "Chromium"),
-			filepath.Join(home, "Library", "Application Support", "BraveSoftware", "Brave-Browser"),
-			filepath.Join(home, "Library", "Application Support", "Microsoft Edge"),
-		)
-	case "windows":
-		localAppData := os.Getenv("LOCALAPPDATA")
-		if localAppData != "" {
-			dirs = append(dirs,
-				filepath.Join(localAppData, "Google", "Chrome", "User Data"),
-				filepath.Join(localAppData, "Chromium", "User Data"),
-				filepath.Join(localAppData, "Microsoft", "Edge", "User Data"),
-				filepath.Join(localAppData, "BraveSoftware", "Brave-Browser", "User Data"),
-			)
-		}
-	default: // linux, etc.
-		dirs = append(dirs,
-			filepath.Join(home, ".config", "google-chrome"),
-			filepath.Join(home, ".config", "google-chrome-beta"),
-			filepath.Join(home, ".config", "google-chrome-unstable"),
-			filepath.Join(home, ".config", "chromium"),
-			filepath.Join(home, ".config", "BraveSoftware", "Brave-Browser"),
-			filepath.Join(home, ".config", "microsoft-edge"),
-		)
+	specs := browserSpecs()
+	dirs := make([]string, 0, len(specs))
+	for _, s := range specs {
+		dirs = append(dirs, s.userData)
 	}
 	return dirs
 }
@@ -213,9 +330,22 @@ func UserDataDirs() []string {
 // that simply isn't installed (no such directory) doesn't count against
 // checked — that candidate has nothing to fail to read.
 func ExtensionInstalled() (found, checked bool) {
-	userDataDirs := UserDataDirs()
+	_, found, checked = ExtensionBrowser()
+	return found, checked
+}
+
+// ExtensionBrowser scans browser profiles like ExtensionInstalled and, when
+// found, also returns the matching browser's name, user data directory, and
+// resolved executable path so callers launch the browser that actually has
+// the extension (e.g. Brave or Edge) rather than always launching Chrome.
+func ExtensionBrowser() (match BrowserMatch, found, checked bool) {
+	return scanExtensionBrowser(browserSpecs())
+}
+
+func scanExtensionBrowser(specs []browserSpec) (match BrowserMatch, found, checked bool) {
 	sawUnreadable := false
-	for _, baseDir := range userDataDirs {
+	for _, spec := range specs {
+		baseDir := spec.userData
 		if _, err := os.Stat(baseDir); err != nil {
 			continue
 		}
@@ -234,18 +364,26 @@ func ExtensionInstalled() (found, checked bool) {
 			for _, prefName := range []string{"Secure Preferences", "Preferences"} {
 				prefPath := filepath.Join(profileDir, prefName)
 				if inPreferencesFile(prefPath) {
-					return true, true
+					return BrowserMatch{
+						Name:        spec.name,
+						UserDataDir: baseDir,
+						Executable:  findBrowser(spec.candidates, spec.pathNames),
+					}, true, true
 				}
 			}
 
 			// 2. Check Extensions directory
 			extDir := filepath.Join(profileDir, "Extensions")
 			if inExtensionsDir(extDir) {
-				return true, true
+				return BrowserMatch{
+					Name:        spec.name,
+					UserDataDir: baseDir,
+					Executable:  findBrowser(spec.candidates, spec.pathNames),
+				}, true, true
 			}
 		}
 	}
-	return false, !sawUnreadable
+	return BrowserMatch{}, false, !sawUnreadable
 }
 
 // manifestIsMonoAgent reports whether the manifest at path is MonoAgent's.

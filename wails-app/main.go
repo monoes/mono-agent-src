@@ -112,9 +112,10 @@ func main() {
 			Assets:  assets,
 			Handler: vaultImageHandler(app),
 		},
-		OnStartup:  app.startup,
-		OnShutdown: app.shutdown,
-		Bind:       []interface{}{app},
+		OnStartup:     app.startup,
+		OnBeforeClose: app.beforeClose,
+		OnShutdown:    app.shutdown,
+		Bind:          []interface{}{app},
 		Debug: options.Debug{
 			OpenInspectorOnStartup: enableDevTools,
 		},

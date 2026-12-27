@@ -164,7 +164,7 @@ func (r *opRun) paginate(ctx context.Context) ([]any, bool, error) {
 			raw := lookupPath(doc, splitPath(pg.CursorPath))
 			c := cursorText(raw)
 			rawCursor = raw
-			more = c != "" && c != cursor && len(results) > 0
+			more = c != "" && c != cursor
 			if pg.HasMorePath != "" {
 				if b, err := toBool(lookupPath(doc, splitPath(pg.HasMorePath))); err != nil || b == nil || !b.(bool) {
 					more = false
@@ -173,7 +173,7 @@ func (r *opRun) paginate(ctx context.Context) ([]any, bool, error) {
 			cursor = c
 		case PageHeaderCursor:
 			c := resp.header.Get(pg.CursorPath)
-			more = c != "" && c != cursor && len(results) > 0
+			more = c != "" && c != cursor
 			cursor = c
 		case PageOffset:
 			more = len(results) > 0 && (pg.LimitParam == "" || len(results) >= pageSize)

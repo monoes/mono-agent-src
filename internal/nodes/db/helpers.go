@@ -157,6 +157,44 @@ func toStringList(v interface{}) []string {
 	return out
 }
 
+// splitQueryReplacement splits a raw query_replacement string into one entry
+// per $N parameter before template rendering:
+//   - A JSON array string (e.g. '["{{ $json.a }}", "{{ $json.b }}"]') is parsed
+//     as a list so commas inside literals or expressions stay intact.
+//   - Otherwise the string is split on top-level commas (outside {{ ... }}),
+//     keeping empty entries so a blank value never shifts later parameters.
+func splitQueryReplacement(raw string) []interface{} {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []interface{}
+		if json.Unmarshal([]byte(trimmed), &arr) == nil {
+			return arr
+		}
+	}
+	var out []interface{}
+	depth, start := 0, 0
+	for i := 0; i < len(trimmed); i++ {
+		switch {
+		case strings.HasPrefix(trimmed[i:], "{{"):
+			depth++
+			i++
+		case strings.HasPrefix(trimmed[i:], "}}"):
+			if depth > 0 {
+				depth--
+			}
+			i++
+		case trimmed[i] == ',' && depth == 0:
+			out = append(out, strings.TrimSpace(trimmed[start:i]))
+			start = i + 1
+		}
+	}
+	out = append(out, strings.TrimSpace(trimmed[start:]))
+	return out
+}
+
 // toMap accepts a JSON object or a string holding one (the UI stores JSON
 // textareas as strings). nil, "" and non-object values yield nil.
 func toMap(v interface{}) (map[string]interface{}, error) {

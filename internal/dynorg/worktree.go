@@ -482,21 +482,25 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 	}); err != nil {
 		return res, err
 	}
-	var before, target string
+	var before, target, targetTip string
 	target = "refs/heads/" + branch
 	if err := mo.run(MergeStepPin, func() error {
 		if err := refuseProgramConfig(ctx, iso.cwd); err != nil {
 			return fmt.Errorf("%s was not merged: %v", branch, err)
 		}
-		before, _ = gitRun(ctx, iso.cwd, "rev-parse", "HEAD")
-		if mo == nil {
-			return nil
+		if op := inProgressGitOp(ctx, iso.cwd); op != "" {
+			return fmt.Errorf("cannot merge %s: %s is already in progress in the chat folder; finish or abort it first", branch, op)
 		}
+		before, _ = gitRun(ctx, iso.cwd, "rev-parse", "HEAD")
 		tip, err := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "refs/heads/"+branch)
 		if err != nil {
 			return fmt.Errorf("the branch %s could not be pinned, so nothing was merged: %v", branch, err)
 		}
-		target = strings.TrimSpace(tip) // the pinned tip, not the branch name
+		targetTip = strings.TrimSpace(tip)
+		if mo == nil {
+			return nil
+		}
+		target = targetTip // the pinned tip, not the branch name
 		return mo.pin(ctx, strings.TrimSpace(before), target, branch, repoFingerprint(ctx, repoTop(iso)))
 	}); err != nil {
 		return res, err
@@ -509,7 +513,8 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 		}
 		out, _ := gitRun(ctx, iso.cwd, "diff", "--name-only", "--diff-filter=U")
 		conflicts := strings.Fields(out)
-		if _, merging := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging == nil {
+		aborted := false
+		if mh, merging := gitRun(ctx, iso.cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging == nil && targetTip != "" && strings.TrimSpace(mh) == targetTip {
 			aerr := refuseProgramConfig(ctx, iso.cwd)
 			if aerr == nil {
 				_, aerr = gitRun(ctx, iso.cwd, "merge", "--abort") // the step's own undo: never a new step
@@ -518,8 +523,9 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 			if aerr != nil {
 				return fmt.Errorf("merging %s failed and the merge could not be aborted (%v); run `git merge --abort` in the chat folder", branch, aerr)
 			}
+			aborted = true
 		}
-		if len(conflicts) > 0 {
+		if aborted && len(conflicts) > 0 {
 			return fmt.Errorf("merging %s conflicts in %d file(s): %s. The merge was aborted and your working tree is as it was; "+
 				"send %s a follow-up to rebase onto your changes, or resolve it yourself", branch, len(conflicts), strings.Join(conflicts, ", "), id)
 		}
@@ -549,4 +555,32 @@ func (c *Conductor) Merge(ctx context.Context, id string) (_ MergeResult, retErr
 		return nil
 	})
 	return res, err
+}
+
+// inProgressGitOp reports a git operation already in progress in cwd (merge,
+// cherry-pick, revert, or rebase), or "" if none is detected.
+func inProgressGitOp(ctx context.Context, cwd string) string {
+	for _, ref := range []struct{ name, label string }{
+		{"MERGE_HEAD", "a merge"},
+		{"CHERRY_PICK_HEAD", "a cherry-pick"},
+		{"REVERT_HEAD", "a revert"},
+	} {
+		if _, err := gitRun(ctx, cwd, "rev-parse", "--verify", "--quiet", ref.name); err == nil {
+			return ref.label
+		}
+	}
+	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
+		p, err := gitRun(ctx, cwd, "rev-parse", "--git-path", dir)
+		if err != nil {
+			continue
+		}
+		p = strings.TrimSpace(p)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		if _, err := os.Stat(p); err == nil {
+			return "a rebase"
+		}
+	}
+	return ""
 }

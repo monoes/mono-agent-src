@@ -101,8 +101,9 @@ EXAMPLE — minimal two-node workflow:
     ]
   }
 
-Import it: monoagentcli --profile <profile> workflow import --file hello-v1.json
-Run: monoagentcli workflow run hello-v1
+Import it:   monoagentcli --profile <profile> workflow import --file hello-v1.json
+Activate it: monoagentcli --profile <profile> workflow activate hello-v1
+Run it:      monoagentcli --profile <profile> workflow run hello-v1
 
 `)
 		},

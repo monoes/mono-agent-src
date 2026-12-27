@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -174,8 +173,7 @@ func (a *App) runProfileCLI(profileID string, timeout time.Duration, result inte
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, full...)
 	stdout, runErr := cmd.Output()
 	out := cliResultJSON(cliBin, stdout, runErr)
 	var e struct {

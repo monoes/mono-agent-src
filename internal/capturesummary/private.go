@@ -2,13 +2,12 @@ package capturesummary
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/monoes/mono-agent/internal/capture"
 )
 
 // PrivateTag marks a capture whose text must stay on this machine.
-const PrivateTag = "private"
+const PrivateTag = capture.PrivateTag
 
 // refusal says why a capture's text may not be sent to the summary runtime
 // (possibly a remote model), or "" when it may. A recording holds typed
@@ -19,10 +18,8 @@ func refusal(meta capture.Meta) string {
 	if meta.Source == capture.SourceRecording {
 		return "not summarized: a recording holds typed values and page DOM, and stays on this machine"
 	}
-	for _, tag := range meta.Tags {
-		if strings.EqualFold(strings.TrimSpace(tag), PrivateTag) {
-			return fmt.Sprintf("not summarized: the capture is tagged %q, so its text stays on this machine", PrivateTag)
-		}
+	if meta.Private() {
+		return fmt.Sprintf("not summarized: the capture is tagged %q, so its text stays on this machine", PrivateTag)
 	}
 	return ""
 }

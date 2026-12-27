@@ -18,6 +18,6 @@ func newJevCmd(cfg *globalConfig) *cobra.Command {
 		OpenDB:          func() (*storage.Database, error) { return initDB(cfg) },
 		ResolveProfile:  resolveProfileID,
 		StdinIsTerminal: stdinIsTerminal,
-		Refusal:         opgate.Refusal,
+		Refusal:         opgate.RefusalFunc("jev"),
 	})
 }

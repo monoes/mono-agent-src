@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronRight, X, Settings2, Copy, RefreshCw,
   AlertCircle, CheckCircle, Clock, Loader, Plus,
   Save, FolderOpen, ToggleLeft, ToggleRight, List, LayoutTemplate,
-  Braces, LayoutDashboard, Upload, UploadCloud, Bot,
+  Braces, LayoutDashboard, Upload, UploadCloud, Bot, Undo2,
 } from 'lucide-react'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { api, notify, reportRunFailure, subscribeEvent } from '../services/api.js'
@@ -210,9 +210,11 @@ function CanvasNode({ node, selected, zoom, onHeaderMouseDown, onOutputPortMouse
 
   return (
     <div
+      data-disabled={node.disabled ? 'true' : undefined}
       style={{
         position: 'absolute', left: node.x, top: node.y,
         width: NODE_W, height: h,
+        opacity: node.disabled ? 0.48 : 1,
         background: 'linear-gradient(160deg,#0d1a28 0%,#091220 100%)',
         border: `1.5px solid ${selected ? color : status === 'error' ? '#ef444444' : status === 'ok' ? '#10b98133' : status === 'skipped' ? '#6b728033' : status === 'waiting' ? '#f59e0b66' : status === 'running' ? '#00b4d866' : 'rgba(0,180,216,0.12)'}`,
         borderRadius: 10,
@@ -1150,6 +1152,10 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   const [nodes, setNodes]           = useState([])
   const [edges, setEdges]           = useState([])
   const [selectedId, setSelectedId] = useState(null)
+  const [selectedEdgeId, setSelectedEdgeId] = useState(null)
+  const [undoStack, setUndoStack]   = useState([])
+  const undoStackRef                = useRef(undoStack)
+  undoStackRef.current              = undoStack
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [camera, setCamera]         = useState({ x: 60, y: 60, zoom: 1 })
   const [pendingEdge, setPendingEdge] = useState(null)
@@ -1162,6 +1168,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     try { return localStorage.getItem('nr2-last-wf-id') || null } catch { return null }
   })
   const [wfName,   setWfName]   = useState('Untitled Workflow')
+  const [wfDescription, setWfDescription] = useState('')
   const [wfActive, setWfActive] = useState(false)
   const [saving,        setSaving]       = useState(false)
   const [saveMsg,       setSaveMsg]       = useState(null) // { ok: bool, text: string }
@@ -1177,7 +1184,13 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   const [triggerInput, setTriggerInput] = useState({ asked: false, fields: [], value: '' })
   const modalOpenRef = useRef(false)
   modalOpenRef.current = !!(showSaveModal || showWfModal || triggerInput.asked)
-  const [isDirty, setIsDirty] = useState(false)
+  const [isDirty, setIsDirtyState] = useState(false)
+  const editSeqRef = useRef(0)
+  const loadSeqRef = useRef(0)
+  const setIsDirty = useCallback((dirty) => {
+    if (dirty) editSeqRef.current += 1
+    setIsDirtyState(dirty)
+  }, [])
 
   // Persist last loaded workflow ID so it restores on next visit
   useEffect(() => {
@@ -1291,20 +1304,27 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   // component, so not callable from here) rather than reordering it.
   useEffect(() => {
     if (!navData?.workflowId || navData?.executionId) return
+    if (navData.workflowId === wfId && nodes.length > 0 && !navData.reload) return
     let cancelled = false
+    const seq = ++loadSeqRef.current
     ;(async () => {
       try {
+        if (isDirty && !(await confirm(t('nodeRunner.dialogs.discardChanges'), { title: t('nodeRunner.dialogs.loadTitle'), confirmLabel: t('nodeRunner.dialogs.discardLoad') }))) return
+        if (cancelled || loadSeqRef.current !== seq) return
         const wf = await loadWorkflowChecked({ id: navData.workflowId, getWorkflow: WailsApp.GetWorkflow, stopPolling, notify })
-        if (cancelled || !wf) return
+        if (cancelled || loadSeqRef.current !== seq || !wf) return
         const { nodes: loadedNodes, edges: loadedEdges } = toCanvas(wf)
         setGlobalStatus(null)
         setWfId(wf.id)
         setWfName(wf.name || 'Untitled Workflow')
+        setWfDescription(wf.description || '')
         setWfActive(!!wf.is_active)
         canvasIds.advancePast([...loadedNodes, ...loadedEdges].map(x => x.id))
         setNodes(loadedNodes)
         setEdges(loadedEdges)
         setSelectedId(null)
+        setSelectedEdgeId(null)
+        setUndoStack([])
         setIsDirty(false)
         setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
       } catch (e) {
@@ -1313,7 +1333,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       }
     })()
     return () => { cancelled = true }
-  }, [navData?.workflowId, navData?.executionId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navData]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The onboarding's catalogue cards (Social automations, Library) send { openTemplates: true }.
   useEffect(() => { if (navData?.openTemplates) setShowWfModal('templates') }, [navData])
@@ -1322,28 +1342,32 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   useEffect(() => {
     if (!navData?.executionId) return
     let cancelled = false
+    const seq = ++loadSeqRef.current
     ;(async () => {
       try {
         const detail = await api.getExecutionDetail(navData.executionId)
-        if (cancelled || !detail) return
+        if (cancelled || loadSeqRef.current !== seq || !detail) return
         // Load workflow if needed
         const needLoad = !!detail.workflow_id && (detail.workflow_id !== wfId || nodes.length === 0)
         const opened = await openRunWorkflow({
           detail, wfId, needLoad, isDirty, getWorkflow: WailsApp.GetWorkflow, notify,
           confirmDiscard: () => confirm(t('nodeRunner.dialogs.discardChanges'), { title: t('nodeRunner.dialogs.openRunTitle'), confirmLabel: t('nodeRunner.dialogs.discardOpen') }),
         })
-        if (opened.cancelled || cancelled) return
+        if (opened.cancelled || cancelled || loadSeqRef.current !== seq) return
         if (needLoad) {
           const wf = opened.wf
           if (wf) {
             const { nodes: loadedNodes, edges: loadedEdges } = toCanvas(wf)
             setWfId(wf.id)
             setWfName(wf.name || 'Untitled Workflow')
+            setWfDescription(wf.description || '')
             setWfActive(!!wf.is_active)
             canvasIds.advancePast([...loadedNodes, ...loadedEdges].map(x => x.id))
             setNodes(loadedNodes)
             setEdges(loadedEdges)
             setSelectedId(null)
+            setSelectedEdgeId(null)
+            setUndoStack([])
             setIsDirty(false)
             setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
           }
@@ -1512,17 +1536,48 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  // ── Delete selected node ──────────────────────────────────────────────────
+  const pushUndo = useCallback(() => {
+    const snap = { nodes: [...nodesRef.current], edges: [...edgesRef.current] }
+    setUndoStack(prev => [...prev.slice(-49), snap])
+  }, [])
+
+  const handleUndo = useCallback(() => {
+    const stack = undoStackRef.current
+    if (stack.length === 0) return
+    const prev = stack[stack.length - 1]
+    setUndoStack(stack.slice(0, -1))
+    setNodes(prev.nodes)
+    setEdges(prev.edges)
+    setSelectedId(null)
+    setSelectedEdgeId(null)
+    setIsDirty(true)
+  }, [setIsDirty])
+
+  const deleteEdge = useCallback((id) => {
+    pushUndo()
+    setEdges(prev => prev.filter(e => e.id !== id))
+    setSelectedEdgeId(cur => (cur === id ? null : cur))
+    setIsDirty(true)
+  }, [pushUndo, setIsDirty])
+
+  // ── Keyboard shortcuts: delete selected node/edge & undo ──────────────────
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) {
-        if (e.target.isContentEditable || e.target.closest?.('[role=dialog]') || modalOpenRef.current) return
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+      if (e.target.isContentEditable || e.target.closest?.('[role=dialog]') || modalOpenRef.current) return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        handleUndo()
+        return
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedId) deleteNode(selectedId)
+        else if (selectedEdgeId) deleteEdge(selectedEdgeId)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedId]) // eslint-disable-line
+  }, [selectedId, selectedEdgeId, deleteEdge, handleUndo]) // eslint-disable-line
 
   // ── Add node ──────────────────────────────────────────────────────────────
   // A palette drag drops the node where it was released. A palette click
@@ -1555,6 +1610,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     else if (subEdgeIn) Object.assign(node, placeBelow(anchor, nodesRef.current, edgesRef.current, node, { nodeW: NODE_W, nodeH }))
     else if (anchor) Object.assign(node, placeAfter(anchor, nodesRef.current, node, { nodeW: NODE_W, nodeH }))
     else Object.assign(node, { x: (rect.width / 2 - cam.x) / cam.zoom - NODE_W / 2, y: (rect.height / 2 - cam.y) / cam.zoom - 60 })
+    pushUndo()
     setNodes(prev => [...prev, node])
     // Keep a node placed off-screen in view.
     if (anchor) setCamera(c => panToShow(c, { x: node.x, y: node.y, w: NODE_W, h: nodeH(node) }, rect))
@@ -1562,8 +1618,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     if (edge) setEdges(prev => [...prev, { id: uid(new Set(prev.map(e => e.id))), ...edge }])
     lastAddedRef.current = id
     setSelectedId(id)
+    setSelectedEdgeId(null)
     setIsDirty(true)
-  }, [])
+  }, [pushUndo, setIsDirty])
 
   // Keep addNode accessible from mouseup closure via ref
   const addNodeRef = useRef(null)
@@ -1578,9 +1635,11 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   }, [])
 
   const deleteNode = (id) => {
+    pushUndo()
     setNodes(prev => prev.filter(n => n.id !== id))
     setEdges(prev => prev.filter(e => e.source !== id && e.target !== id))
     if (id === selectedId) { setSelectedId(null); setInspectorOpen(false) }
+    setSelectedEdgeId(null)
     setIsDirty(true)
   }
 
@@ -1633,6 +1692,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       if (check.reason !== 'duplicate') notify(t('nodeRunnerMore.op_connectNodes'), check.message)
       return
     }
+    pushUndo()
     setEdges(prev => [...prev, { id: uid(new Set(prev.map(e => e.id))), ...subEdge(sNode.id, tNode.id, handle) }])
     setIsDirty(true)
   }
@@ -1656,16 +1716,20 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       dragRef.current = null; setPendingEdge(null)
       return
     }
-    setEdges(prev => {
-      if (prev.some(e => e.source === sourceNodeId && e.sourcePortIdx === sourcePortIdx && e.target === targetNodeId && e.targetPortIdx === targetPortIdx)) return prev
-      return [...prev, {
-        id: uid(new Set(prev.map(e => e.id))), source: sourceNodeId, sourcePortIdx,
-        sourcePortId: sNode.outputs[sourcePortIdx]?.id,
-        target: targetNodeId, targetPortIdx,
-        targetPortId: tNode.inputs[targetPortIdx]?.id,
-      }]
-    })
-    setIsDirty(true)
+    const duplicate = edgesRef.current.some(e => e.source === sourceNodeId && e.sourcePortIdx === sourcePortIdx && e.target === targetNodeId && e.targetPortIdx === targetPortIdx)
+    if (!duplicate) {
+      pushUndo()
+      setEdges(prev => {
+        if (prev.some(e => e.source === sourceNodeId && e.sourcePortIdx === sourcePortIdx && e.target === targetNodeId && e.targetPortIdx === targetPortIdx)) return prev
+        return [...prev, {
+          id: uid(new Set(prev.map(e => e.id))), source: sourceNodeId, sourcePortIdx,
+          sourcePortId: sNode.outputs[sourcePortIdx]?.id,
+          target: targetNodeId, targetPortIdx,
+          targetPortId: tNode.inputs[targetPortIdx]?.id,
+        }]
+      })
+      setIsDirty(true)
+    }
     dragRef.current = null; setPendingEdge(null)
   }
 
@@ -1750,13 +1814,15 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       const execIdPromise = new Promise((resolve) => {
         offEvent = subscribeEvent('workflow:exec-started', (data) => {
           if (runTokenRef.current !== runToken) return // stale run's listener
-          if (data?.execution_id) resolve(data.execution_id)
+          if (data?.execution_id) resolve({ execId: data.execution_id })
         })
         offComplete = subscribeEvent('workflow:complete', (data) => {
           if (runTokenRef.current !== runToken) return
-          if (data?.workflow_id === currentWfId) resolve(null)
+          if (data?.workflow_id === currentWfId) {
+            resolve({ execId: null, error: data?.error || '', code: data?.code || '' })
+          }
         })
-        const t = setTimeout(() => resolve(null), 60000)
+        const t = setTimeout(() => resolve({ execId: null }), 60000)
         cancelTimeout = () => clearTimeout(t)
       })
 
@@ -1773,16 +1839,20 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
           return
         }
         rememberTriggerInput(currentWfId, inputJSON)
-        const execId = await execIdPromise
+        const outcome = await execIdPromise
         if (runTokenRef.current !== runToken) return // superseded by a newer run
-        if (!execId) {
+        if (!outcome?.execId) {
           setRunning(false)
-          notify(t('nodeRunnerMore.op_runWorkflow'), t('nodeRunner.run.stoppedEarly'))
+          if (outcome?.error) {
+            notify(t('nodeRunnerMore.op_runWorkflow'), outcome.error, outcome.code || undefined)
+          } else {
+            notify(t('nodeRunnerMore.op_runWorkflow'), t('nodeRunner.run.stoppedEarly'))
+          }
           return
         }
 
         // Start polling execution detail — simple setInterval, no React effects
-        startExecPoll(execId)
+        startExecPoll(outcome.execId)
       } finally {
         cancelTimeout()
         offEvent()
@@ -1815,13 +1885,14 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     if (saving) return
     setSaving(true)
     setShowSaveModal(false)
+    const saveEditSeq = editSeqRef.current
     const finalName = nameOverride || wfName || 'Untitled Workflow'
     if (nameOverride) setWfName(nameOverride)
     try {
       const req = {
         id: wfId || '',
         name: finalName,
-        description: '',
+        description: wfDescription,
         nodes: nodes.map(n => ({
           id: n.id,
           node_type: n.subtype,
@@ -1829,7 +1900,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
           config: normalizeConfigForSave(n.subtype, n.config),
           position_x: n.x,
           position_y: n.y,
-          disabled: false,
+          disabled: !!n.disabled,
         })),
         connections: edges.map((e, i) => ({
           id: e.id,
@@ -1843,7 +1914,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       const saved = await SaveWorkflow(req)
       if (saved?.id) {
         setWfId(saved.id)
-        setIsDirty(false)
+        if (editSeqRef.current === saveEditSeq) setIsDirty(false)
         onWorkflowsChanged?.() // status bar / dashboard workflow count
         setSaveMsg({ ok: true, text: t('nodeRunner.toolbar.saved') })
         return saved
@@ -1859,22 +1930,25 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       clearTimeout(saveMsgTimerRef.current)
       saveMsgTimerRef.current = setTimeout(() => setSaveMsg(null), 3000)
     }
-  }, [saving, wfId, wfName, nodes, edges, setShowSaveModal, t])
+  }, [saving, wfId, wfName, wfDescription, nodes, edges, setShowSaveModal, t])
 
   // ── Load workflow ─────────────────────────────────────────────────────────
   // keepModal: the mount-time restore must not close a Templates dialog the
   // dashboard just asked for.
   const handleLoad = useCallback(async (id, { keepModal = false } = {}) => {
+    const seq = ++loadSeqRef.current
     // Guard the dirty canvas: Load (modal), template creation and AI-created
     // workflows all funnel through here.
     if (isDirty && !(await confirm(t('nodeRunner.dialogs.discardChanges'), { title: t('nodeRunner.dialogs.loadTitle'), confirmLabel: t('nodeRunner.dialogs.discardLoad') }))) return
+    if (loadSeqRef.current !== seq) return
     try {
       // a poll from a previous run must not repaint the new canvas, but it
       // keeps running when the load fails (stopped inside once wf is in hand)
       const wf = await loadWorkflowChecked({ id, getWorkflow: GetWorkflow, stopPolling, notify })
-      if (!wf) return
+      if (!wf || loadSeqRef.current !== seq) return
       setWfId(wf.id)
       setWfName(wf.name || 'Untitled Workflow')
+      setWfDescription(wf.description || '')
       setWfActive(!!wf.is_active)
       // Map backend WorkflowNodeData → canvas node shape
       const { nodes: loadedNodes, edges: loadedEdges } = toCanvas(wf)
@@ -1882,6 +1956,8 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       setNodes(loadedNodes)
       setEdges(loadedEdges)
       setSelectedId(null)
+      setSelectedEdgeId(null)
+      setUndoStack([])
       setGlobalStatus(null)
       setIsDirty(false)
       setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
@@ -1895,6 +1971,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
 
   // ── Auto-load last workflow on mount ──────────────────────────────────────
   useEffect(() => {
+    if (navData?.workflowId || navData?.executionId) return
     if (wfId && nodes.length === 0) handleLoad(wfId, { keepModal: true })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1913,8 +1990,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
 
   // ── New canvas ────────────────────────────────────────────────────────────
   const resetCanvas = useCallback(() => {
-    setWfId(null); setWfName('Untitled Workflow'); setWfActive(false)
-    setNodes([]); setEdges([]); setSelectedId(null); setGlobalStatus(null)
+    loadSeqRef.current += 1
+    setWfId(null); setWfName('Untitled Workflow'); setWfDescription(''); setWfActive(false)
+    setNodes([]); setEdges([]); setSelectedId(null); setSelectedEdgeId(null); setUndoStack([]); setGlobalStatus(null)
     setIsDirty(false); setCamera({ x: 60, y: 60, zoom: 1 }); lastAddedRef.current = null
     setExecOverlay(null)
   }, [])
@@ -1931,6 +2009,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   // AI sub-nodes go in a row under the node they attach to (aiSubNodes.js).
   const handleAutoLayout = useCallback(() => {
     if (nodes.length === 0) return
+    pushUndo()
     // Loop back-edges point backwards; following them would never terminate.
     const positions = autoLayout(nodes, edges, {
       nodeW: 180, nodeH: 80, gapX: 80, gapY: 60, boxH: nodeH, skip: loopBackEdges(nodes, edges),
@@ -1938,7 +2017,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     const laidOut = nodes.map(n => ({ ...n, x: positions[n.id]?.x ?? n.x, y: positions[n.id]?.y ?? n.y }))
     setNodes(laidOut)
     setCamera(fitView(laidOut, wrapperRef.current))
-  }, [nodes, edges])
+  }, [nodes, edges, pushUndo])
 
   // ── Edge paths ────────────────────────────────────────────────────────────
   // Loop back-edges run below (or above) their loop's nodes, dashed in
@@ -1951,7 +2030,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     // AI sub-node connections: dashed, from the sub-node's top port.
     if (isAiEdge(edge)) {
       const sp = subOutPortPos(sNode), tp = subInPortPos(tNode, edge.targetPortId)
-      return { ...edge, path: aiEdgePath(sp.x, sp.y, tp.x, tp.y), color: AI_COLOR, ai: true }
+      return { ...edge, path: aiEdgePath(sp.x, sp.y, tp.x, tp.y), mx: (sp.x + tp.x) / 2, my: (sp.y + tp.y) / 2, color: AI_COLOR, ai: true }
     }
     const sp = outPortPos(sNode, edge.sourcePortIdx)
     const tp = inPortPos(tNode, edge.targetPortIdx)
@@ -1970,9 +2049,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       }
       for (const n of nodes) if (!loopIds.has(n.id)) n.outputs.forEach((_, i) => { const p = outPortPos(n, i); obstacles.push([p.x, p.y]) })
       const runY = chooseLoopEdgeY({ sx: sp.x, sy: sp.y, tx: tp.x, ty: tp.y, boxes, loopIds, obstacles })
-      return { ...edge, path: loopEdgePath(sp.x, sp.y, tp.x, tp.y, runY), color: LOOP_EDGE_COLOR, loop: true }
+      return { ...edge, path: loopEdgePath(sp.x, sp.y, tp.x, tp.y, runY), mx: (sp.x + tp.x) / 2, my: runY, color: LOOP_EDGE_COLOR, loop: true }
     }
-    return { ...edge, path: edgePath(sp.x, sp.y, tp.x, tp.y), color: sNode.color || catColor(sNode.category) }
+    return { ...edge, path: edgePath(sp.x, sp.y, tp.x, tp.y), mx: (sp.x + tp.x) / 2, my: (sp.y + tp.y) / 2, color: sNode.color || catColor(sNode.category) }
   }).filter(Boolean)
 
   const pendingPath = !pendingEdge ? null
@@ -2189,10 +2268,21 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
         <button style={tbBtn} onClick={() => setCamera({ x: 60, y: 60, zoom: 1 })} title={t('nodeRunner.toolbar.resetView')}><RotateCcw size={13} /></button>
         <button style={tbBtn} onClick={handleAutoLayout} title={t('nodeRunner.toolbar.autoLayout')}><LayoutDashboard size={13} /></button>
 
+        {/* Undo */}
+        <button
+          style={{ ...tbBtn, opacity: undoStack.length ? 1 : 0.4 }}
+          onClick={handleUndo}
+          disabled={undoStack.length === 0}
+          title={t('nodeRunner.toolbar.undo')}
+          aria-label={t('nodeRunner.toolbar.undo')}
+        >
+          <Undo2 size={13} />
+        </button>
+
         {/* Clear */}
         <button
           style={{ ...tbBtn, color: nodes.length ? 'rgba(239,68,68,0.6)' : 'var(--text-muted)' }}
-          onClick={async () => { if (nodes.length > 0 && !(await confirm(t('nodeRunner.toolbar.clearConfirm'), { title: t('nodeRunner.toolbar.clearTitle'), confirmLabel: t('nodeRunner.toolbar.clearLabel') }))) return; setNodes([]); setEdges([]); setSelectedId(null); setGlobalStatus(null) }}
+          onClick={async () => { if (nodes.length > 0 && !(await confirm(t('nodeRunner.toolbar.clearConfirm'), { title: t('nodeRunner.toolbar.clearTitle'), confirmLabel: t('nodeRunner.toolbar.clearLabel') }))) return; if (nodes.length > 0 || edges.length > 0) { pushUndo(); setIsDirty(true) } setNodes([]); setEdges([]); setSelectedId(null); setSelectedEdgeId(null); setGlobalStatus(null) }}
           title={t('nodeRunner.toolbar.clearCanvas')}
           aria-label={t('nodeRunner.toolbar.clearCanvas')}
         >
@@ -2368,6 +2458,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
               {JSON.stringify({
                 id: wfId || null,
                 name: wfName,
+                description: wfDescription,
                 nodes: nodes.map(n => ({
                   id: n.id,
                   node_type: n.subtype,
@@ -2375,6 +2466,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
                   config: normalizeConfigForSave(n.subtype, n.config),
                   position_x: Math.round(n.x),
                   position_y: Math.round(n.y),
+                  disabled: !!n.disabled,
                 })),
                 connections: edges.map((e, i) => ({
                   id: e.id,
@@ -2395,6 +2487,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
             onMouseDown={(e) => {
               if (e.target !== wrapperRef.current && !e.target.dataset.bg) return
               setSelectedId(null)
+              setSelectedEdgeId(null)
               dragRef.current = { type: 'canvas', startX: e.clientX, startY: e.clientY, camX: cameraRef.current.x, camY: cameraRef.current.y }
             }}
           >
@@ -2429,16 +2522,33 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
             {/* SVG edges */}
             <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', zIndex: 1, pointerEvents: 'none' }}>
               <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}>
-                {edgePaths.map(ep => (
-                  <g key={ep.id}>
-                    <path d={ep.path} stroke={ep.color} strokeWidth={1.5} fill="none"
-                      strokeOpacity={ep.loop || ep.ai ? 0.85 : 0.5} strokeDasharray={ep.loop ? '6 4' : ep.ai ? '4 4' : undefined} />
-                    <path d={ep.path} stroke={ep.color} strokeWidth={12} fill="none" strokeOpacity={0}
-                      style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
-                      onClick={() => { setEdges(prev => prev.filter(e => e.id !== ep.id)); setIsDirty(true) }}
-                    />
-                  </g>
-                ))}
+                {edgePaths.map(ep => {
+                  const edgeSelected = selectedEdgeId === ep.id
+                  return (
+                    <g key={ep.id} data-edge-id={ep.id} data-selected={edgeSelected ? 'true' : undefined}>
+                      <path d={ep.path} stroke={ep.color} strokeWidth={edgeSelected ? 2.5 : 1.5} fill="none"
+                        strokeOpacity={edgeSelected ? 1 : ep.loop || ep.ai ? 0.85 : 0.5} strokeDasharray={ep.loop ? '6 4' : ep.ai ? '4 4' : undefined} />
+                      <path d={ep.path} stroke={ep.color} strokeWidth={12} fill="none" strokeOpacity={0}
+                        data-edge-hit={ep.id}
+                        style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                        onClick={(e) => { e.stopPropagation(); setSelectedEdgeId(ep.id); setSelectedId(null) }}
+                      />
+                      {edgeSelected && (
+                        <g
+                          role="button"
+                          aria-label={t('nodeRunner.canvas.deleteConnection')}
+                          transform={`translate(${ep.mx} ${ep.my})`}
+                          style={{ pointerEvents: 'all', cursor: 'pointer' }}
+                          onClick={(e) => { e.stopPropagation(); deleteEdge(ep.id) }}
+                        >
+                          <circle r={9} fill="#080d16" stroke="#ef4444" strokeWidth={1.5} />
+                          <line x1={-3.5} y1={-3.5} x2={3.5} y2={3.5} stroke="#ef4444" strokeWidth={1.5} strokeLinecap="round" />
+                          <line x1={3.5} y1={-3.5} x2={-3.5} y2={3.5} stroke="#ef4444" strokeWidth={1.5} strokeLinecap="round" />
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
                 {pendingPath && (
                   <path d={pendingPath} stroke="#00b4d8" strokeWidth={1.5} fill="none" strokeDasharray="5 4" strokeOpacity={0.6} />
                 )}
@@ -2454,7 +2564,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
                   node={localizeSubInputs(schemaCatalog, node)}
                   selected={selectedId === node.id}
                   zoom={camera.zoom}
-                  onClick={() => { setSelectedId(node.id); setInspectorOpen(true) }}
+                  onClick={() => { setSelectedId(node.id); setSelectedEdgeId(null); setInspectorOpen(true) }}
                   onDelete={() => deleteNode(node.id)}
                   onConfigure={() => { setSelectedId(node.id); setInspectorOpen(true) }}
                   onHeaderMouseDown={(e) => {

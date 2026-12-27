@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os/exec"
 	"strings"
@@ -67,6 +69,8 @@ func (a *App) saveOrgDoc(root string, d *orgdesign.Doc, signNew bool) (sha strin
 			// the diff stays reviewable. The re-sign rule is unaffected.
 			d.InheritLayout(existing)
 		}
+	} else if !errors.Is(loadErr, fs.ErrNotExist) {
+		return "", fmt.Errorf("load existing org %q: %w", d.Name, loadErr)
 	}
 	// Decided before the first write: whether this save may be re-signed.
 	sig := a.orgSignBefore(root, d, signNew)

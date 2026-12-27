@@ -18,25 +18,28 @@ func (r *runner) finish(t *nodeTask) (paused bool, err error) {
 		delete(r.nodeState, node.ID)
 	}
 
-	// A node can pause the run (Human-in-Loop awaiting approval). Checked
-	// before the failure path so the node is not recorded FAILED.
-	if execErr != nil && errors.Is(execErr, ErrNodePaused) {
-		return true, nil
-	}
-
 	// A node cut short by a cancel (`workflow cancel`, a timeout, the daemon
-	// stopping) did not fail: its error, or the items it routed to its error
-	// output (system.execute_command's killed process), are the cancel's
-	// doing. The run ends CANCELLED rather than following on_error or failing
-	// on an unwired error output.
+	// stopping) did not fail or pause: its error, pause, or the items it
+	// routed to its error output (system.execute_command's killed process) are
+	// the cancel's doing. Checked before ErrNodePaused so an in-process cancel
+	// cannot be overwritten by a pause.
 	if ctx.Err() != nil && (execErr != nil || routedToError(t.outputs)) {
 		cerr := fmt.Errorf("node %s (%s): %w", node.ID, node.Name, cancelError(ctx))
 		dbCtx, dbCancel := dbCtx()
+		if errors.Is(execErr, ErrNodePaused) {
+			rejectPendingReviews(dbCtx, r.store, r.exec.ID)
+		}
 		if storeErr := recordNodeFailure(dbCtx, r.store, execNode, cerr, nil); storeErr != nil {
 			logger.Error().Err(storeErr).Str("node_id", node.ID).Msg("failed to persist node failure")
 		}
 		dbCancel()
 		return false, cerr
+	}
+
+	// A node can pause the run (Human-in-Loop awaiting approval). Checked
+	// before the failure path so the node is not recorded FAILED.
+	if execErr != nil && errors.Is(execErr, ErrNodePaused) {
+		return true, nil
 	}
 
 	if execErr != nil {

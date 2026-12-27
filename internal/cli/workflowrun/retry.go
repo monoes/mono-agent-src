@@ -60,7 +60,12 @@ func (d Deps) newRetryCmd() *cobra.Command {
 			if err := engine.Start(ctx); err != nil {
 				return fmt.Errorf("start engine: %w", err)
 			}
-			defer engine.Stop() //nolint:errcheck
+			engineStopped := false
+			defer func() {
+				if !engineStopped {
+					_ = engine.Stop()
+				}
+			}()
 
 			executionID, err := engine.RetryExecution(ctx, origID)
 			if err != nil {
@@ -75,6 +80,9 @@ func (d Deps) newRetryCmd() *cobra.Command {
 			rr, closeRR := d.replyRedactor(ctx, executionID)
 			defer closeRR()
 			waitErr := withNodeTypeHint(waitForExecution(ctx, engine, executionID, timeout, d.JSONOutput(), rr))
+			if stopOnWaitTimeout(engine, waitErr) {
+				engineStopped = true
+			}
 			sctx, scancel, waitErr := stoppedWait(ctx, executionID, waitErr)
 			defer scancel()
 
@@ -104,6 +112,6 @@ func (d Deps) newRetryCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "Maximum time to wait for the new execution to finish")
+	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "Maximum time to wait for the new execution to finish (0 = no limit)")
 	return cmd
 }

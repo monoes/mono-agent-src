@@ -53,56 +53,87 @@ func (n *RemoveDuplicatesNode) Execute(ctx context.Context, input workflow.NodeI
 		return nil, fmt.Errorf("remove_duplicates: 'keep' must be 'first' or 'last', got %q", keep)
 	}
 
-	keyOf := func(item workflow.Item) (string, error) {
+	keyOf := func(item workflow.Item) (key string, ok bool, err error) {
 		if field != "" {
 			val := dotGet(item.JSON, field)
-			return fmt.Sprintf("%v", val), nil
+			if val == nil {
+				return "", false, nil
+			}
+			b, err := json.Marshal(val)
+			if err != nil {
+				return "", false, fmt.Errorf("remove_duplicates: failed to marshal field %q: %w", field, err)
+			}
+			return string(b), true, nil
 		}
 		// Entire JSON as key
 		b, err := json.Marshal(item.JSON)
 		if err != nil {
-			return "", fmt.Errorf("remove_duplicates: failed to marshal item: %w", err)
+			return "", false, fmt.Errorf("remove_duplicates: failed to marshal item: %w", err)
 		}
-		return string(b), nil
+		return string(b), true, nil
 	}
 
 	if keep == "first" {
 		seen := make(map[string]bool)
 		result := make([]workflow.Item, 0, len(input.Items))
+		foundAny := false
 		for _, item := range input.Items {
-			k, err := keyOf(item)
+			k, hasKey, err := keyOf(item)
 			if err != nil {
 				return nil, err
 			}
+			if !hasKey {
+				result = append(result, item)
+				continue
+			}
+			foundAny = true
 			if !seen[k] {
 				seen[k] = true
 				result = append(result, item)
 			}
 		}
+		if field != "" && len(input.Items) > 0 && !foundAny {
+			return nil, fmt.Errorf("remove_duplicates: no input item has field %q", field)
+		}
 		return []workflow.NodeOutput{{Handle: "main", Items: result}}, nil
 	}
 
-	// keep == "last": track position of last occurrence, then reconstruct in original order
-	type entry struct {
+	// keep == "last": track last occurrence per key, preserving first-seen slot
+	// order for keyed items and original positions for items lacking the field.
+	type slot struct {
+		keyed bool
+		key   string
 		item  workflow.Item
-		index int
 	}
-	lastSeen := make(map[string]entry)
-	order := make([]string, 0, len(input.Items))
-	for idx, item := range input.Items {
-		k, err := keyOf(item)
+	lastSeen := make(map[string]workflow.Item)
+	slots := make([]slot, 0, len(input.Items))
+	foundAny := false
+	for _, item := range input.Items {
+		k, hasKey, err := keyOf(item)
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := lastSeen[k]; !exists {
-			order = append(order, k)
+		if !hasKey {
+			slots = append(slots, slot{keyed: false, item: item})
+			continue
 		}
-		lastSeen[k] = entry{item: item, index: idx}
+		foundAny = true
+		if _, exists := lastSeen[k]; !exists {
+			slots = append(slots, slot{keyed: true, key: k})
+		}
+		lastSeen[k] = item
+	}
+	if field != "" && len(input.Items) > 0 && !foundAny {
+		return nil, fmt.Errorf("remove_duplicates: no input item has field %q", field)
 	}
 
-	result := make([]workflow.Item, 0, len(order))
-	for _, k := range order {
-		result = append(result, lastSeen[k].item)
+	result := make([]workflow.Item, 0, len(slots))
+	for _, s := range slots {
+		if s.keyed {
+			result = append(result, lastSeen[s.key])
+		} else {
+			result = append(result, s.item)
+		}
 	}
 
 	return []workflow.NodeOutput{{Handle: "main", Items: result}}, nil

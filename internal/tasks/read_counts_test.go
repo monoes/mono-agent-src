@@ -41,8 +41,8 @@ func queryPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
 func TestTheCountPerColumnSeeksTheFiveColumnsAndDoesNotReadTheArchive(t *testing.T) {
 	_, db, _ := newTestStore(t)
 	plan := queryPlan(t, db, countsSQL, "default")
-	if !strings.Contains(plan, "idx_tasks_board") || !strings.Contains(plan, "status=?") || strings.Contains(plan, "SCAN") {
-		t.Errorf("the plan of the count per column:\n%s\nwant a seek in idx_tasks_board on the status as well as the profile, and no scan", plan)
+	if !strings.Contains(plan, "idx_tasks_personal_board") || !strings.Contains(plan, "status=?") || strings.Contains(plan, "SCAN") {
+		t.Errorf("the plan of the count per column:\n%s\nwant a seek in idx_tasks_personal_board on the status as well as the profile, and no scan", plan)
 	}
 }
 

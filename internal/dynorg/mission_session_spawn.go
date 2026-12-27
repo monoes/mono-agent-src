@@ -73,7 +73,7 @@ func missionSessionSpawnSpec() monomind.ToolSpec {
 			"reason":     str("parallel, long_running, isolation, different_access_or_model or context_overflow."),
 			"task_ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Tasks of your session the new one takes."},
 			"budget_usd": map[string]any{"type": "number", "description": "Its spend cap, carved from your own budget."},
-			"access":     str("Optional: coding or workspace, at most your own."),
+			"access":     str("Optional: coding or workspace, at most your own. For kind research, defaults to coding (read/CLI/file tools; capped at coding, never workspace or full); scoped has no shell, CLI or file tools."),
 			"runtime":    str("Optional: your own runtime (another is refused; a child runs the runtime of the session that starts it)."),
 			"model":      str("Optional: your own model (another is refused)."),
 		}, "title", "kind", "reason")}

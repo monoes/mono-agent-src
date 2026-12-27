@@ -35,9 +35,10 @@ func (a *App) AppSelfUpdate() UpdateResult {
 	if err != nil {
 		return UpdateResult{Error: err.Error()}
 	}
-	return runAppUpdate(a.ctx, cliBin, exe, version,
+	return runAppUpdateWithBusy(a.ctx, cliBin, exe, version,
 		func(msg string) { eventsEmit(a.ctx, "update:progress", msg) },
-		a.quitSoon)
+		a.quitSoon,
+		func() bool { return a.activeWorkCount() > 0 })
 }
 
 // quitSoon quits the app a moment after the update result has been returned to the window.
@@ -107,6 +108,10 @@ func updateNotice(res cliAppUpdate) string {
 // bridge could not be restarted, another CLI is still old) does not quit by itself: the notice is returned and the person
 // quits with QuitApp once they have read it.
 func runAppUpdate(ctx context.Context, cliBin, exe, current string, progress func(string), quit func()) UpdateResult {
+	return runAppUpdateWithBusy(ctx, cliBin, exe, current, progress, quit, nil)
+}
+
+func runAppUpdateWithBusy(ctx context.Context, cliBin, exe, current string, progress func(string), quit func(), hasActiveWork func() bool) UpdateResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -171,6 +176,13 @@ func runAppUpdate(ctx context.Context, cliBin, exe, current string, progress fun
 	}
 	if notice := updateNotice(res); notice != "" {
 		return UpdateResult{Success: true, NewVersion: res.NewVersion, Notice: notice}
+	}
+	if hasActiveWork != nil && hasActiveWork() {
+		return UpdateResult{
+			Success:    true,
+			NewVersion: res.NewVersion,
+			Notice:     "The update is installed, but runs are still in progress. Restart the app when they finish to use the new version.",
+		}
 	}
 	quit()
 	return UpdateResult{Success: true, NewVersion: res.NewVersion}

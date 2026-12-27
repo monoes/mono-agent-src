@@ -31,7 +31,8 @@
    *     everything: that proves nothing, so it is null and can neither clear a
    *     refusal that was proven nor invent one.
    */
-  function fromReply(frame) {
+  function fromReply(frame, opts) {
+    if (opts && opts.verified === false) return null;
     if (!frame || frame.kind !== "reply" || frame.progress) return null;
     if (!frame.ok && frame.code === CODE_ACCOUNT_LOCKED) {
       return { state: LOCKED, reason: "", enforced: true };
@@ -116,7 +117,8 @@
   const SIGNED_IN_STATES = ["ok", "grace"];
 
   /** seenFrom reads one frame into a report {state, at}, or null when it reports nothing. */
-  function seenFrom(frame, now) {
+  function seenFrom(frame, now, opts) {
+    if (opts && opts.verified === false) return null;
     if (!frame || frame.kind !== "reply" || frame.progress) return null;
     if (!frame.ok && frame.code === CODE_ACCOUNT_LOCKED) return { state: LOCKED, at: now };
     if (!frame.ok || !frame.data || frame.data.pong !== true) return null;

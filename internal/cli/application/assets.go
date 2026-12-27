@@ -132,6 +132,13 @@ func BuildAssets(ctx context.Context, db *sql.DB, profileID string, app *applica
 			Attached: linkedDocs[d.ID], Path: d.Path,
 		})
 	}
+	if a.Posting.CapturedText == "" {
+		if app.Job != nil && strings.TrimSpace(app.Job.Description) != "" {
+			a.Posting.CapturedText = app.Job.Description
+		} else if app.Tender != nil && strings.TrimSpace(app.Tender.Description) != "" {
+			a.Posting.CapturedText = app.Tender.Description
+		}
+	}
 
 	if a.People, err = queryPeople(ctx, db, profileID, refs[applications.LinkPerson]); err != nil {
 		return a, err

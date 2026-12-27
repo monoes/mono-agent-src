@@ -16,8 +16,10 @@
 
   const QUEUE_KEY = "captureQueue";
   const QUEUE_MAX_ENTRIES = 20;
-  // chrome.storage.local is a ~10MB bucket; a big MHTML does not belong in it.
+  // chrome.storage.local is a ~10MB bucket shared with recordings and tasks;
+  // cap both each entry and the combined queue so storage.set stays in quota.
   const QUEUE_MAX_ENTRY_BYTES = 4 * MB;
+  const QUEUE_MAX_TOTAL_BYTES = 7 * MB;
 
   // Every read-then-write of the queue runs behind the one before it, per
   // storage area: two captures taken together each read the queue before
@@ -45,8 +47,22 @@
       if (current.length >= QUEUE_MAX_ENTRIES) {
         return { queued: false, reason: `${QUEUE_MAX_ENTRIES} captures are already waiting to sync` };
       }
+      const currentBytes = utf8Bytes(JSON.stringify(current));
+      if (currentBytes + size > QUEUE_MAX_TOTAL_BYTES) {
+        return {
+          queued: false,
+          reason: `offline capture queue full (${mb(currentBytes + size)} exceeds ${mb(QUEUE_MAX_TOTAL_BYTES)} quota)`,
+        };
+      }
       const next = current.concat([{ queuedAt: new Date().toISOString(), envelope }]);
-      await storage.set({ [QUEUE_KEY]: next });
+      try {
+        await storage.set({ [QUEUE_KEY]: next });
+      } catch (err) {
+        return {
+          queued: false,
+          reason: (err && err.message) || "browser storage quota exceeded",
+        };
+      }
       return { queued: true, depth: next.length };
     });
   }
@@ -62,9 +78,9 @@
    * send all of it. A call made while one runs waits for it, then flushes
    * what is left.
    */
-  function flushQueue(storage, send, prepare) {
+  function flushQueue(storage, send, prepare, opts) {
     const ahead = flushing.get(storage) || Promise.resolve();
-    const run = ahead.then(() => flushOnce(storage, send, prepare));
+    const run = ahead.then(() => flushOnce(storage, send, prepare, opts));
     const done = run.catch(() => {});
     flushing.set(storage, done);
     done.then(() => {
@@ -76,21 +92,15 @@
   // The flush running for each storage area, which a later one waits on.
   const flushing = new WeakMap();
 
-  async function flushOnce(storage, send, prepare) {
+  async function flushOnce(storage, send, prepare, opts) {
+    const awaitAck = !!(opts && opts.awaitAck);
     const queued = (await storage.get(QUEUE_KEY))[QUEUE_KEY] || [];
     if (!queued.length) return { flushed: 0 };
 
-    // The queue is emptied AFTER the sending, never before. Clearing it up
-    // front and relying on the catch to put the rest back cannot work:
-    // ws.onopen calls this and an MV3 socket is routinely torn down seconds
-    // later, so the usual shape of a failed flush is the first envelope
-    // going out and the rest being dropped into a queue key that was already
-    // emptied — captures gone, and reported as flushed.
-    //
-    // The cost of this order is that a worker suspended between the last
-    // send and the write-back re-sends what it already sent. A duplicate
-    // capture is a duplicate row on the Go side; a lost one is a page the
-    // person never gets back. CLIP-08 picks the duplicate every time.
+    // The queue is emptied AFTER the sending, never before. When the bridge
+    // supports capture_ack (awaitAck), entries stay queued until the bridge
+    // confirms durable storage (ackCapture), so a crash or disk-full error
+    // never drops a capture. Older bridges fall back to removing after send.
     let flushed = 0;
     let held = 0;
     let reason = null;
@@ -112,9 +122,9 @@
         break;
       }
     }
-    // Written back from what is there now, less what went: prepare may have
-    // waited on the bridge, and a capture queued meanwhile must stay.
-    if (sent.size) {
+    // Written back from what is there now, less what went (unless awaiting
+    // bridge acks, in which case ackCapture removes each entry on confirmation).
+    if (sent.size && !awaitAck) {
       const gone = new Set([...sent].map(entryKey));
       await locked(storage, async () => {
         const now = (await storage.get(QUEUE_KEY))[QUEUE_KEY] || [];
@@ -127,8 +137,36 @@
     return out;
   }
 
+  /**
+   * ackCapture settles one queued capture after the bridge replies with
+   * capture_ack. On success it removes the entry from captureQueue; on error
+   * it moves the entry to captureFailures so the failure is visible.
+   */
+  async function ackCapture(storage, id, ok, errorMsg) {
+    if (!id) return { found: false };
+    let removed = null;
+    await locked(storage, async () => {
+      const now = (await storage.get(QUEUE_KEY))[QUEUE_KEY] || [];
+      const idx = now.findIndex((e) => entryKey(e) === id);
+      if (idx < 0) return;
+      removed = now[idx];
+      const next = now.slice(0, idx).concat(now.slice(idx + 1));
+      await storage.set({ [QUEUE_KEY]: next });
+    });
+    if (!ok && removed && root.MonoCaptureQueue && root.MonoCaptureQueue.recordFailure) {
+      await root.MonoCaptureQueue.recordFailure(
+        storage,
+        removed.envelope,
+        errorMsg || "bridge failed to save capture",
+        { keepEnvelope: true }
+      );
+    }
+    return { found: !!removed, ok: !!ok };
+  }
+
   const entryKey = (e) => (e && e.envelope && e.envelope.id) || (e && e.queuedAt) || "";
 
   root.MonoCapture.queueCapture = queueCapture;
   root.MonoCapture.flushQueue = flushQueue;
+  root.MonoCapture.ackCapture = ackCapture;
 })(globalThis);

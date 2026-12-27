@@ -31,6 +31,12 @@ type ActionExecutor struct {
 	// checked before the run, not here.
 	ItemGate func(ctx context.Context, item interface{}) (reason string, err error)
 
+	// InitialProcessed is the number of targets already processed in earlier
+	// retry attempts of the same node execution. Target loops seed their
+	// per-session processed counter with this value so retries cannot bypass
+	// maxItems caps.
+	InitialProcessed int
+
 	ctx          context.Context
 	page         browser.PageInterface
 	db           StorageInterface
@@ -287,6 +293,11 @@ func (ae *ActionExecutor) executeDef(action *StorageAction, actionDef *ActionDef
 				return ae.buildResult(), err
 			}
 			ae.logger.Warn().Err(err).Str("loopID", loop.ID).Msg("loop completed with errors")
+			ae.execCtx.AddFailedItem(FailedItem{
+				StepID:    loop.ID,
+				Error:     err,
+				Timestamp: time.Now(),
+			})
 		}
 	}
 

@@ -26,6 +26,14 @@ import (
 // selfPath is the binary the launcher runs: this one. A var so tests can stand in for it.
 var selfPath = os.Executable
 
+// Supervisor timing seams (overridable in tests).
+// turnWaitDelay exceeds the 12 s FullAccessKillGrace so a winding-down chat process can finalize its turn.
+var (
+	turnWaitDelay    = 15 * time.Second
+	turnPollInterval = time.Second
+	turnFinishGrace  = 90 * time.Second
+)
+
 // selfLauncher is aitask.Launcher over this binary: the conversation is made
 // by `chat history create --mode coder` (the code `coder queue start` uses)
 // and the turn is `chat --conversation … --turn …`, run by a detached
@@ -177,7 +185,7 @@ func runSelf(ctx context.Context, args []string, stdin io.Reader, env []string) 
 		}
 		return nil
 	}
-	cmd.WaitDelay = 3 * time.Second
+	cmd.WaitDelay = turnWaitDelay
 	if env != nil {
 		cmd.Env = env
 	}
@@ -204,24 +212,39 @@ func runSelf(ctx context.Context, args []string, stdin io.Reader, env []string) 
 }
 
 // runTurn runs task t's first turn as the child of the supervisor and waits
-// for it. It stops the turn when the task is no longer running (cancelled).
+// for it. It stops the turn immediately when the task is cancelled; when the
+// task is completed or failed by the agent itself, it allows a bounded grace
+// period so the turn can write its closing reply and report its cost.
 func runTurn(ctx context.Context, d *Deps, svc *aitask.Service, t aitask.Task) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
+		var finishDeadline time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Second):
+			case <-time.After(turnPollInterval):
 			}
-			if cur, err := svc.Store.Get(t.ID); err == nil && cur.Status != aitask.StatusRunning {
+			cur, err := svc.Store.Get(t.ID)
+			if err != nil || cur.Status == aitask.StatusRunning {
+				continue
+			}
+			if cur.Status == aitask.StatusCancelled {
+				cancel()
+				return
+			}
+			if finishDeadline.IsZero() {
+				finishDeadline = time.Now().Add(turnFinishGrace)
+			}
+			if !time.Now().Before(finishDeadline) {
 				cancel()
 				return
 			}
 		}
 	}()
-	args := append(selfLauncher{d}.global(), "chat", "--conversation", t.ConversationID, "--turn", uuid.NewString(), "--prompt-stdin",
+	args := append(selfLauncher{d}.global(), "chat", "--conversation", t.ConversationID, "--turn", uuid.NewString(),
+		"--instance", "aitask-"+t.ID, "--prompt-stdin",
 		"--budget-usd", strconv.FormatFloat(t.BudgetUSD, 'f', -1, 64))
 	_, err := runSelf(ctx, args, strings.NewReader(t.Prompt), os.Environ())
 	return err

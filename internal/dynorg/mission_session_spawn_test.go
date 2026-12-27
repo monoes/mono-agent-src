@@ -135,3 +135,21 @@ func TestMissionSessionSpawnRefusesAnUnconfirmedLead(t *testing.T) {
 		t.Fatalf("the host was asked: %+v", sp.got)
 	}
 }
+
+func TestMissionSessionSpawnSpecExplainsResearchAccessAndScopedHasNoTools(t *testing.T) {
+	spec := missionSessionSpawnSpec()
+	props, ok := spec.Schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties missing: %#v", spec.Schema)
+	}
+	acc, ok := props["access"].(map[string]any)
+	if !ok {
+		t.Fatalf("access property missing: %#v", props)
+	}
+	desc, _ := acc["description"].(string)
+	for _, want := range []string{"research", "coding", "scoped", "no shell"} {
+		if !strings.Contains(strings.ToLower(desc), want) {
+			t.Errorf("access schema description lacks %q: %q", want, desc)
+		}
+	}
+}

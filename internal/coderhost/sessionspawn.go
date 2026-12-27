@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -110,6 +111,24 @@ func (s *Store) LeadsOpenSession(profileID, conversationID string) (bool, error)
 	return open != 0, err
 }
 
+// researchSpawnAccess resolves the access level of a research session.
+// A research session defaults to coding (the lowest level that has shell, CLI and
+// file-reading tools when launched by the host; scoped runs with no tools), may be
+// explicitly requested as scoped for text-only work, and is never granted workspace
+// or full access.
+func researchSpawnAccess(asked string) (access string, scoped bool, err error) {
+	switch asked {
+	case "", ai.AccessCoding:
+		return ai.AccessCoding, false, nil
+	case ai.AccessScoped:
+		return ai.AccessScoped, true, nil
+	case ai.AccessWorkspace, ai.AccessFull:
+		return "", false, fmt.Errorf("%w: a research session may have at most coding access (got %s)", ErrAccess, asked)
+	default:
+		return "", false, fmt.Errorf("%w: access %q is not a level", ErrInvalid, asked)
+	}
+}
+
 // SpawnSession creates a child coder session of the caller with a task session of its own below the caller's. sc is
 // the lead's scope (NewLeadScope), profile the call's profile.
 func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string, req SessionSpawnRequest) (SessionSpawned, error) {
@@ -130,6 +149,13 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 		return SessionSpawned{}, fmt.Errorf("%w: the goal is over %d bytes", ErrInvalid, MaxMessageBytes)
 	case req.BudgetUSD < 0 || math.IsNaN(req.BudgetUSD) || math.IsInf(req.BudgetUSD, 0):
 		return SessionSpawned{}, fmt.Errorf("%w: the budget must be a number of at least 0", ErrInvalid)
+	}
+	spawnAccess, spawnScoped := req.Access, false
+	if req.Kind == tasks.SessionKindResearch {
+		var rerr error
+		if spawnAccess, spawnScoped, rerr = researchSpawnAccess(req.Access); rerr != nil {
+			return SessionSpawned{}, rerr
+		}
 	}
 	ts := tasks.NewStore(s.db)
 	actor := leadActor(c.ConversationID, sid, "")
@@ -184,9 +210,9 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 		return SessionSpawned{}, err
 	}
 	var made tasks.Session
-	out, err := s.spawnWith(c, SpawnRequest{Scoped: req.Kind == tasks.SessionKindResearch, BudgetUSD: budget, Access: req.Access, Runtime: req.Runtime, Model: req.Model}, spawnHooks{
+	out, err := s.spawnWith(c, SpawnRequest{Scoped: spawnScoped, BudgetUSD: budget, Access: spawnAccess, Runtime: req.Runtime, Model: req.Model}, spawnHooks{
 		keep:       draftOnlyGuard(profile),                // the undo never deletes a conversation whose task session the operator approved
-		dynamicOrg: req.Kind == tasks.SessionKindDirection, // a direction plans and spawns; research runs scoped, a task session does its scope
+		dynamicOrg: req.Kind == tasks.SessionKindDirection, // a direction plans and spawns; research runs solo (capped at coding), a task session does its scope
 		admit:      spawnAdmission(profile, sid),
 		onCreated:  func(conv string) error { return s.setIntentChild(intent, conv) },
 		beforeMessage: func(conv string) error {

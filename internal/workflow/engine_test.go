@@ -199,6 +199,7 @@ func TestEngine_AdoptsUnownedQueuedExecution(t *testing.T) {
 	reg := NewNodeTypeRegistry()
 	reg.Register("test.count.atomic", func() NodeExecutor { return atomicCountNode{runs: &runs} })
 	eng := newTestEngine(t, store, reg)
+	eng.allowAllProfiles = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -244,7 +245,9 @@ func TestEngine_AdoptionRunsExactlyOnce_TwoEngines(t *testing.T) {
 	reg := NewNodeTypeRegistry()
 	reg.Register("test.count.atomic", func() NodeExecutor { return atomicCountNode{runs: &runs} })
 	eng1 := newTestEngine(t, store, reg)
+	eng1.allowAllProfiles = true
 	eng2 := newTestEngine(t, store, reg)
+	eng2.allowAllProfiles = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

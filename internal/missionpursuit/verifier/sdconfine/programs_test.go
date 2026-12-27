@@ -19,6 +19,9 @@ type fakeHome struct {
 func newFakeHome(t *testing.T) fakeHome {
 	t.Helper()
 	base := t.TempDir()
+	if realBase, err := filepath.EvalSymlinks(base); err == nil {
+		base = realBase
+	}
 	h := fakeHome{home: filepath.Join(base, "home")}
 	h.work = filepath.Join(h.home, "work", "crit-1")
 	h.goroot = filepath.Join(h.home, ".local", "share", "mise", "installs", "go", "1.27.4")

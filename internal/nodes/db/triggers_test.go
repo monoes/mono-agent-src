@@ -58,19 +58,39 @@ func TestSubscribeRedisChannelsAndPatterns(t *testing.T) {
 }
 
 func TestPostgresTriggerPlan(t *testing.T) {
-	ch, setup, teardown, err := postgresTriggerPlan(map[string]interface{}{"table": "Orders", "fires_on": "delete", "replace_if_exists": true})
+	ch, setup, teardown, err := postgresTriggerPlan(map[string]interface{}{"table": "Orders", "fires_on": "delete"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ch != "monoagent_orders_delete" || len(setup) != 3 || len(teardown) != 2 {
 		t.Fatalf("plan = %q %v %v", ch, setup, teardown)
 	}
-	wantFn := `CREATE OR REPLACE FUNCTION "monoagent_notify_orders_delete"() RETURNS trigger LANGUAGE plpgsql AS $mono$ BEGIN PERFORM pg_notify('monoagent_orders_delete', row_to_json(OLD)::text); RETURN OLD; END; $mono$`
+	// Auto-generated monoagent_ function must use CREATE OR REPLACE even when
+	// replace_if_exists is not set, must guard against >8KB NOTIFY payloads via
+	// octet_length + truncated fallback, and must catch exceptions so notify
+	// never aborts a write.
+	wantFn := `CREATE OR REPLACE FUNCTION "monoagent_notify_orders_delete"() RETURNS trigger LANGUAGE plpgsql AS $mono$ DECLARE row_json json; payload text; BEGIN BEGIN row_json := row_to_json(OLD); payload := row_json::text; IF octet_length(payload) > 7900 THEN payload := json_build_object('truncated', true, 'table', TG_TABLE_NAME, 'op', TG_OP, 'id', row_json->'id')::text; END IF; PERFORM pg_notify('monoagent_orders_delete', payload); EXCEPTION WHEN OTHERS THEN NULL; END; RETURN OLD; END; $mono$`
 	if setup[0] != wantFn {
-		t.Errorf("function = %s", setup[0])
+		t.Errorf("function =\n%s\nwant:\n%s", setup[0], wantFn)
 	}
 	if setup[2] != `CREATE TRIGGER "monoagent_trg_orders_delete" AFTER DELETE ON "public"."Orders" FOR EACH ROW EXECUTE FUNCTION "monoagent_notify_orders_delete"()` {
 		t.Errorf("trigger = %s", setup[2])
+	}
+	// Custom function_name without replace_if_exists keeps plain CREATE FUNCTION.
+	_, customSetup, _, err := postgresTriggerPlan(map[string]interface{}{"table": "Orders", "function_name": "custom_fn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(customSetup[0], `CREATE FUNCTION "custom_fn"()`) {
+		t.Errorf("custom function without replace_if_exists = %s", customSetup[0])
+	}
+	// Custom function_name with replace_if_exists uses CREATE OR REPLACE FUNCTION.
+	_, customReplace, _, err := postgresTriggerPlan(map[string]interface{}{"table": "Orders", "function_name": "custom_fn", "replace_if_exists": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(customReplace[0], `CREATE OR REPLACE FUNCTION "custom_fn"()`) {
+		t.Errorf("custom function with replace_if_exists = %s", customReplace[0])
 	}
 	ch, setup, _, err = postgresTriggerPlan(map[string]interface{}{"trigger_mode": "listenTrigger", "channel_name": "c"})
 	if err != nil || ch != "c" || setup != nil {

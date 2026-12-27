@@ -142,7 +142,7 @@ func (a *App) PersonGoalAnswer(sessionID, checkID int64, criterion string, yes b
 	if bad != "" {
 		return bad
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("people"); why != "" {
 		return taskRefusal("only the user can answer a mission's goal check: " + why + " (operator_only)")
 	}
 	body := fmt.Sprintf("Answer YES to criterion %s of goal check #%d of mission #%d? A yes on every criterion accepts the goal (closing the mission stays yours).", criterion, checkID, sessionID)

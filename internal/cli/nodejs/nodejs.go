@@ -184,7 +184,7 @@ func (d Deps) newNodejsRemoveCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			refusal := d.Refusal
 			if refusal == nil {
-				refusal = opgate.Refusal
+				refusal = opgate.RefusalFunc("nodejs")
 			}
 			if why := clicore.OperatorRefusal(refusal); why != "" {
 				return clicore.OperatorOnly("nodejs remove deletes the managed Node.js and the packages installed with it, which only the user decides: %s; run it yourself in your terminal or the app", why)

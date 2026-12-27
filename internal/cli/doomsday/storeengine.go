@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 // start without a containment probe, and Stop reports it cannot run).
 type StoreEngine struct {
 	Store   store.Store
+	DB      *sql.DB // optional: when set, RequireBinding/Enter also verify coder.box is off
 	Profile string
 	// ContainmentProbe is nil only when containment is available (stop package).
 	ContainmentProbe func() error
@@ -129,11 +132,40 @@ func (e *StoreEngine) RestartStaleHost(ctx context.Context) error {
 	return e.StaleHostRestart(ctx)
 }
 
-// RequireBinding is nil only when binding is on, or off because this machine cannot run the service (the run then goes unbound).
+// RequireBinding is nil only when binding is on (or unbound-allowed) and coder.box is off.
 // The start asks it before the charter is shown and again in Enter.
 func (e *StoreEngine) RequireBinding(ctx context.Context) error {
+	if err := e.requireBoxOff(ctx); err != nil {
+		return err
+	}
 	_, err := e.bindingDecision(ctx)
 	return err
+}
+
+// requireBoxOff refuses starting an open-ended run while coder.box is on: a
+// boss turn runs with full access + dynamic org, which coder.box refuses.
+func (e *StoreEngine) requireBoxOff(ctx context.Context) error {
+	if e.DB == nil {
+		return nil
+	}
+	var raw string
+	err := e.DB.QueryRowContext(ctx, `SELECT config_data FROM configs WHERE name = 'coder_mode'`).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no such table") {
+			return nil
+		}
+		return fmt.Errorf("reading coder.box setting: %w", err)
+	}
+	var cfg struct {
+		Box string `json:"box"`
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil
+	}
+	if cfg.Box != "" && cfg.Box != "off" {
+		return fmt.Errorf("the sandbox (coder.box=%s) is on: turn the sandbox off (coder set --box off) to start an open-ended run", cfg.Box)
+	}
+	return nil
 }
 
 // bindingDecision reads the binding state ONCE and says whether a run entered now goes unbound ("" bound; else the reason).
@@ -211,6 +243,9 @@ func (e *StoreEngine) Enter(ctx context.Context, canon Canon, expectedHash strin
 	}
 	var confirmed [32]byte
 	copy(confirmed[:], raw)
+	if err := e.requireBoxOff(ctx); err != nil {
+		return Entry{}, err
+	}
 	unboundReason, err := e.bindingDecision(ctx) // read once: the entry's audit row and warning follow this answer, not a later read
 	if err != nil {
 		return Entry{}, err

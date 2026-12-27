@@ -14,6 +14,7 @@ import (
 	"github.com/monoes/mono-agent/internal/personphoto"
 	"github.com/monoes/mono-agent/internal/util"
 	"github.com/monoes/mono-agent/internal/vault"
+	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 // workflowActionStorage implements action.StorageInterface backed by the
@@ -30,12 +31,14 @@ import (
 // (workflow_executions/workflow_execution_nodes) — there is no separate
 // per-action state machine to keep in sync.
 type workflowActionStorage struct {
-	db          *sql.DB
-	profileID   string
-	executionID string
-	nodeID      string
-	platform    string
-	saved       bool // SaveExtractedData has stored items
+	db              *sql.DB
+	profileID       string
+	executionID     string
+	nodeID          string
+	platform        string
+	saved           bool // SaveExtractedData has stored items
+	reachedIndex    int
+	reachedIndexSet bool
 }
 
 // storageProfile is the execution's profile, or "" when ctx carries none (the
@@ -47,7 +50,51 @@ func storageProfile(ctx context.Context) string {
 
 func (s *workflowActionStorage) UpdateActionState(id, state string) error { return nil }
 
-func (s *workflowActionStorage) UpdateActionReachedIndex(id string, index int) error { return nil }
+func (s *workflowActionStorage) UpdateActionReachedIndex(id string, index int) error {
+	s.reachedIndex = index
+	s.reachedIndexSet = true
+	return nil
+}
+
+const targetCapProgressKey = "browser_target_cap_progress"
+
+// loadCapProgress returns the previously completed target indexes persisted
+// across executions for this workflow node when a prior run stopped at a loop
+// cap on the same target list. Returns nil when no matching state exists or
+// when running outside a persisted workflow context.
+func loadCapProgress(ctx context.Context, input workflow.NodeInput, targets []interface{}) []int {
+	sd, err := workflow.StaticDataFor(ctx, input, workflow.StateScopeNode)
+	if err != nil {
+		return nil
+	}
+	var saved targetState
+	ok, err := sd.Get(ctx, targetCapProgressKey, &saved)
+	if err != nil || !ok || saved.List != targetsFingerprint(targets) {
+		return nil
+	}
+	return saved.Done
+}
+
+// saveCapProgress persists the completed target indexes across executions so
+// the next run of the same target list continues from the cap boundary instead
+// of re-running the first N targets.
+func saveCapProgress(ctx context.Context, input workflow.NodeInput, state targetState) {
+	sd, err := workflow.StaticDataFor(ctx, input, workflow.StateScopeNode)
+	if err != nil {
+		return
+	}
+	_ = sd.Set(ctx, targetCapProgressKey, state)
+}
+
+// clearCapProgress removes saved cross-execution target progress once all
+// targets in the list have been processed.
+func clearCapProgress(ctx context.Context, input workflow.NodeInput) {
+	sd, err := workflow.StaticDataFor(ctx, input, workflow.StateScopeNode)
+	if err != nil {
+		return
+	}
+	_ = sd.Delete(ctx, targetCapProgressKey)
+}
 
 // SaveExtractedData writes one workflow_node_targets row per extracted item,
 // upserting a people row for the person the item is about (a profile, or

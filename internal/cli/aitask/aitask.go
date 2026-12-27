@@ -600,6 +600,8 @@ func (c *cli) supervise() *cobra.Command {
 			}
 			// From here the token is held by this process and what it runs.
 			if err := svc.Store.SetHolder(t.ID, os.Getpid()); err != nil {
+				_ = svc.EndTurn(t.ID, "the task supervisor could not record its holder: "+err.Error())
+				_ = ledger(svc).Settle(cmd.Context(), t.ID, t.ConversationID)
 				return err
 			}
 			turnErr := runTurn(cmd.Context(), c.d, svc, t)

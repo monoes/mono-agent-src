@@ -10,6 +10,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/logging"
 
+	"github.com/monoes/mono-agent/internal/commsync"
 	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/fsconfine"
 	"github.com/monoes/mono-agent/internal/profiledir"
@@ -359,6 +360,14 @@ func (r *runner) pause(paused []*nodeTask) error {
 	}
 	pauseCtx, pauseCancel := dbCtx()
 	werr := r.store.SetExecutionWaiting(pauseCtx, r.exec.ID, sealed)
+	if errors.Is(werr, ErrExecutionCancelled) {
+		rejectPendingReviews(pauseCtx, r.store, r.exec.ID)
+		for _, t := range paused {
+			_ = r.store.SetExecutionNodeFinished(pauseCtx, t.execNode.ID, "CANCELLED", nil, "execution cancelled")
+		}
+		pauseCancel()
+		return ErrExecutionCancelled
+	}
 	if werr == nil {
 		recordPauseWindow(pauseCtx, r.store, r.exec.ID, earliestPause(paused))
 	}
@@ -375,6 +384,17 @@ func (r *runner) pause(paused []*nodeTask) error {
 		r.logger.Info().Str("node_id", t.node.ID).Str("node_name", t.node.Name).Msg("execution paused, awaiting resume")
 	}
 	return ErrExecutionPaused
+}
+
+// rejectPendingReviews rejects any still-pending HIL reviews for an execution
+// whose cancel raced with a pause.
+func rejectPendingReviews(ctx context.Context, store WorkflowStore, executionID string) {
+	if db := store.RawDB(); db != nil {
+		_, _ = db.ExecContext(ctx,
+			`UPDATE hil_pending SET status='rejected', updated_at=CURRENT_TIMESTAMP WHERE execution_id=? AND status='pending'`,
+			executionID)
+		_ = commsync.SetStatusForExecution(ctx, db, executionID, commsync.Rejected)
+	}
 }
 
 // earliestPause picks the pause error that should set the resume window: a

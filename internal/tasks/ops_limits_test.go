@@ -34,8 +34,8 @@ func TestTheOpenTaskCountSeeksTheFiveColumnsAndDoesNotReadTheArchive(t *testing.
 		t.Fatal(err)
 	}
 	text := strings.Join(plan, "\n")
-	if !strings.Contains(text, "idx_tasks_board") || !strings.Contains(text, "status=?") || strings.Contains(text, "SCAN") {
-		t.Errorf("the plan of the open-task count:\n%s\nwant a seek in idx_tasks_board on the status as well as the profile, and no scan", text)
+	if !strings.Contains(text, "idx_tasks_personal_board") || !strings.Contains(text, "status=?") || strings.Contains(text, "SCAN") {
+		t.Errorf("the plan of the open-task count:\n%s\nwant a seek in idx_tasks_personal_board on the status as well as the profile, and no scan", text)
 	}
 }
 

@@ -101,7 +101,7 @@ func TestDaemonAfterUpdateChecksTheServiceAndVerifiesTheRestart(t *testing.T) {
 		says      string
 	}{
 		{"the service runs another pid", os.Getpid() + 1, nil, true, "not_managed", 0, "not this daemon"},
-		{"the pid cannot be told", 0, autostart.ErrPIDUnverifiable, true, "not_managed", 0, "manually"},
+		{"the pid cannot be told", 0, autostart.ErrPIDUnverifiable, true, "not_managed", 0, "monoagentcli daemon restart"},
 		{"the service runs this daemon", os.Getpid(), nil, true, "restarted", 1, "Restarted the daemon"},
 		{"no heartbeat follows", os.Getpid(), nil, false, "failed", 1, "monoagentcli daemon start"},
 	}

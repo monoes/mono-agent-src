@@ -7,7 +7,7 @@ import { CoderChatOverlay } from './CoderChatOverlay.jsx'
 import { OrgBubbleOverlay } from './OrgBubbleOverlay.jsx'
 import { QueuedCoderStack, useQueuedCoderChats } from './QueuedCoderBubble.jsx'
 import { isOrgBubble, profileFolderName } from '../../lib/coderBubbles.js'
-import { orbitOf } from '../../lib/sessionOrbit.js'
+import { orbitOf, bossOf } from '../../lib/sessionOrbit.js'
 import { useSessionOrbit } from './useSessionOrbit.js'
 import { folderName } from '../chat/useCoderMode.js'
 
@@ -124,6 +124,14 @@ export default function CoderBubbles({ store, onNavigate, onCloseOrg, onOpenArti
     else onNavigate?.('tasks', { sessionId: circle.id })
   }, [store, onNavigate])
 
+  // Merge duplicate front-desk open-ended bubbles into their boss bubble when both are open in the dock.
+  const openConvIds = new Set(store.bubbles.map(b => b.conversationId).filter(Boolean))
+  const isMergedFrontDesk = useCallback(b => {
+    if (!b?.conversationId || b.lite) return false
+    const boss = bossOf(orbitSessions, b.conversationId)
+    return !!(boss?.conversation_id && boss.conversation_id !== b.conversationId && openConvIds.has(boss.conversation_id))
+  }, [orbitSessions, openConvIds])
+
   collapseRef.current = collapse
   const expanded = store.bubbles.find(b => b.key === store.expandedKey)
   const originRect = expanded ? bubbleEls.current[expanded.key]?.getBoundingClientRect() : null
@@ -158,7 +166,7 @@ export default function CoderBubbles({ store, onNavigate, onCloseOrg, onOpenArti
         />
       )}
       {!expanded && <QueuedCoderStack items={queue.items} side={store.side} onStart={startQueued} onDismiss={dismissQueued} />}
-      <BubbleDock store={store} onOpen={open} onClose={closeChat} registerEl={registerEl} titleOf={titleOf} orbitOf={orbitForBubble} onOpenAgent={openAgent} />
+      <BubbleDock store={store} onOpen={open} onClose={closeChat} registerEl={registerEl} titleOf={titleOf} orbitOf={orbitForBubble} onOpenAgent={openAgent} hideBubble={isMergedFrontDesk} />
     </>
   )
 }

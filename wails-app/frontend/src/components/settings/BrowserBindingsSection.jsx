@@ -1,14 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { GetBrowsers, AssignBrowser, GetProfiles, GetExtensionStatus } from '../../wailsjs/go/main/App'
+import { GetBrowsers, AssignBrowser, AllowBrowserProfiles, RevokeBrowser, GetProfiles, GetExtensionStatus } from '../../wailsjs/go/main/App'
 import { bridgeState } from '../../pages/dashboard/getStarted.js'
 import { usePairExtension, PairButton, PairResult } from './PairBrowser.jsx'
+import BrowserAccess from './BrowserAccess.jsx'
 import i18nOr from '../../lib/i18nOr.js'
 
 // Which browser each MonoAgent profile's automations run in. One row per
 // profile; any number of profiles may pick the same browser. Everything goes
 // through `monoagentcli extension browsers|assign` (app_browsers.go). The
 // binding lives in each browser's extension; this only asks it to change.
+// Below the profiles, each paired browser's access: which profiles it may run
+// at all (BrowserAccess.jsx). Assigning a browser here also allows it.
 
 const mono = 'var(--font-mono)'
 const card = {
@@ -79,19 +82,37 @@ export default function BrowserBindingsSection() {
     return () => { window.removeEventListener('focus', onFocus); clearInterval(id) }
   }, [load])
 
-  const assign = async (profileId, instance) => {
-    setBusy(profileId)
+  // Re-reads after a failure too: part of the change may have been made.
+  const change = async (key, call) => {
+    setBusy(key)
+    let failed = ''
     try {
-      await AssignBrowser(profileId, instance)
-      await load()
+      await call()
     } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setBusy('')
+      failed = errMsg(e)
     }
+    await load()
+    if (failed) setError(failed)
+    setBusy('')
   }
+  const assign = (profileId, instance) => change(profileId, () => AssignBrowser(profileId, instance))
 
   const browsers = report?.browsers || []
+  const paired = report?.paired || []
+  const away = paired.filter((p) => !browsers.some((b) => b.paired_id === p.id))
+  const access = (pairedId, row, title, running) => (
+    <BrowserAccess
+      key={pairedId}
+      access={{ paired_id: pairedId, restricted: row.restricted, allowed_profiles: row.allowed_profiles }}
+      title={title}
+      pairedLabel={paired.find((p) => p.id === pairedId)?.label || row.label}
+      running={running}
+      profiles={profiles}
+      disabled={busy !== ''}
+      onAllow={(ids, any) => change(pairedId, () => AllowBrowserProfiles(pairedId, ids, any))}
+      onRevoke={() => change(pairedId, () => RevokeBrowser(pairedId))}
+    />
+  )
   // The browser a profile shows as: the first (newest) that runs it.
   const runners = (profileId) => browsers.filter((b) => profileIdsOf(b).includes(profileId))
   return (
@@ -137,7 +158,7 @@ export default function BrowserBindingsSection() {
             <select
               aria-label={i18nOr('ui6SetBrowser.browser_for', { name: p.name })}
               value={using[0]?.instance || ''}
-              disabled={busy === p.id || browsers.length === 0}
+              disabled={busy !== '' || browsers.length === 0}
               onChange={(e) => assign(p.id, e.target.value)}
               style={selectStyle}
             >
@@ -151,19 +172,38 @@ export default function BrowserBindingsSection() {
           </div>
         )
       })}
-      {browsers.length > 0 && (
-        <div style={{ ...row, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+      {report?.paired_error && (
+        <div style={errText} role="alert">{i18nOr('ui6SetBrowser.access_unread', { error: report.paired_error })}</div>
+      )}
+      {(browsers.length > 0 || away.length > 0) && (
+        <div style={{ ...row, flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+          {paired.length > 0 && <div style={hint}>{i18nOr('ui6SetBrowser.access_about')}</div>}
           {browsers.map((b) => {
             const n = profileIdsOf(b).length
             return (
-              <div key={b.instance} data-browser={b.instance} style={hint}>
-                {browserTitle(b)}{b.version ? ` · ${i18nOr('ui6SetBrowser.extension_version', { version: b.version })}` : ''}
-                {': '}
-                {b.legacy
-                  ? i18nOr('ui6SetBrowser.legacy')
-                  : n === 0
-                    ? i18nOr('ui6SetBrowser.no_own')
-                    : i18nOr('ui6SetBrowser.uses', { count: n })}
+              <div key={b.instance} data-browser={b.instance} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={hint}>
+                  {browserTitle(b)}{b.version ? ` · ${i18nOr('ui6SetBrowser.extension_version', { version: b.version })}` : ''}
+                  {': '}
+                  {b.legacy
+                    ? i18nOr('ui6SetBrowser.legacy')
+                    : n === 0
+                      ? i18nOr('ui6SetBrowser.no_own')
+                      : i18nOr('ui6SetBrowser.uses', { count: n })}
+                </div>
+                {b.paired_id
+                  ? access(b.paired_id, b, browserTitle(b), profileIdsOf(b))
+                  : b.paired_id === '' && !report.paired_error && <div style={hint}>{i18nOr('ui6SetBrowser.no_record')}</div>}
+              </div>
+            )
+          })}
+          {away.map((p) => {
+            const title = `${p.label || i18nOr('ui6SetBrowser.browser')} · ${(p.instance || p.id).slice(0, 8)}`
+            return (
+              <div key={p.id} data-away={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {/* Without an instance id nobody can tell whether it is one of those above. */}
+                <div style={hint}>{title}{p.instance ? `: ${i18nOr('ui6SetBrowser.not_connected')}` : ''}</div>
+                {access(p.id, p, title, [])}
               </div>
             )
           })}

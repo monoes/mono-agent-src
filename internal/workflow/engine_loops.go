@@ -51,10 +51,15 @@ func (e *WorkflowEngine) staleReapLoop(ctx context.Context) {
 				continue
 			}
 			dctx, cancel := dbCtx()
-			if err := e.store.ReapStaleRunningExecutions(dctx, time.Now().UTC().Add(-staleRunningAge)); err != nil {
+			reapedIDs, err := e.store.ReapStaleRunningExecutions(dctx, time.Now().UTC().Add(-staleRunningAge), e.queue.RunningIDs()...)
+			cancel()
+			if err != nil {
 				e.logger.Warn().Err(err).Msg("engine: reap stale RUNNING executions")
 			}
-			cancel()
+			for _, id := range reapedIDs {
+				e.recordFinishedClass(id, "FAILED", "stale: running for over 24h")
+				e.afterExecutionFinished(e.logger, id, "FAILED", "stale: running for over 24h")
+			}
 		}
 	}
 }
@@ -88,13 +93,18 @@ func (e *WorkflowEngine) resumeTick(ctx context.Context) {
 	if tickErr := account.Require(ctx); tickErr != nil {
 		return
 	}
-	e.adoptQueuedExecutions(ctx)
+	if e.allowAllProfiles {
+		e.adoptQueuedExecutions(ctx)
+	}
 	ids, err := e.store.ListResumableExecutions(ctx)
 	if err != nil {
 		e.logger.Warn().Err(err).Msg("engine: listing resumable executions")
 		return
 	}
 	for _, id := range ids {
+		if !e.allowAllProfiles && !e.ownsExecution(id) {
+			continue
+		}
 		if err := e.ResumeExecution(id); err != nil {
 			e.logger.Warn().Err(err).Str("execution_id", id).Msg("engine: failed to resume execution")
 		}
@@ -125,6 +135,12 @@ func (e *WorkflowEngine) stopCancelledElsewhere(ctx context.Context) {
 // adopt runs they cancel milliseconds later at exit; the first 3s tick is
 // immediate enough for any persistent engine.
 func (e *WorkflowEngine) adoptQueuedExecutions(ctx context.Context) {
+	// Only a long-lived daemon engine (allowAllProfiles) adopts unowned
+	// QUEUED rows (--no-wait / crashed-owner). Short-lived one-shot and MCP
+	// engines have no stop grace and would cancel adopted runs when they exit.
+	if !e.allowAllProfiles {
+		return
+	}
 	dctx, cancel := dbCtx()
 	defer cancel()
 	ids, err := e.store.ListAdoptableExecutions(dctx)
@@ -192,6 +208,13 @@ func (e *WorkflowEngine) ResumeExecution(executionID string) error {
 	if exec.Status != "WAITING" {
 		return nil // already resumed or finished by another tick
 	}
+	if wf, werr := e.store.GetWorkflow(dctx, exec.WorkflowID); werr != nil {
+		return fmt.Errorf("engine: resume execution: %w", werr)
+	} else if wf != nil {
+		if perr := e.checkWorkflowProfile(wf); perr != nil {
+			return fmt.Errorf("engine: resume execution: %w", perr)
+		}
+	}
 	// Atomically flip WAITING → QUEUED (preserves resume_state). The guarded
 	// CAS ensures that among concurrent engines sharing the DB exactly one
 	// resumes the execution — the losers get flipped=false and stop.
@@ -219,8 +242,12 @@ func (e *WorkflowEngine) ResumeExecution(executionID string) error {
 }
 
 // pruneLoop runs on the prune interval and culls old execution history for
-// every workflow.
+// every workflow. Long-running daemon engines also run an initial pass on
+// startup so history does not wait a full hour before the first prune.
 func (e *WorkflowEngine) pruneLoop(ctx context.Context) {
+	if e.allowAllProfiles {
+		e.runPrune(ctx)
+	}
 	ticker := time.NewTicker(e.pruneInterval)
 	defer ticker.Stop()
 

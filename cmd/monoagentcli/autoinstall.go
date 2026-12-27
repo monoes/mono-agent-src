@@ -30,7 +30,7 @@ func autoinstallDeps(cfg *globalConfig) autoinstall.Deps {
 		},
 		Reported: func(err error) error { return reportedError{Err: err} },
 		NotFound: func(format string, a ...any) error { return errNotFound(format, a...) },
-		Refusal:  opgate.Refusal,
+		Refusal:  opgate.RefusalFunc("agent"),
 	}
 }
 

@@ -23,55 +23,6 @@ var cliDocs = []cmdDoc{
 		Examples: []string{"monoagentcli --profile work logout instagram"},
 	},
 	{
-		Name:  "run",
-		Short: "Execute one or more actions",
-		Usage: "monoagentcli run [action-id] [flags]",
-		Flags: `  --file string       Path to action JSON file (run without an action-id)
-  --queue             Run all pending actions from the queue
-  --watch             Continuously poll and execute pending actions
-  --interval duration Polling interval for --watch mode (default 30s)
-  --timeout duration  Maximum execution time per action (default 10m)
-  --param key=value   Set a custom param (repeatable)`,
-		Examples: []string{
-			"monoagentcli run abc-123",
-			"monoagentcli run --file actions.json",
-			"monoagentcli run --queue",
-			"monoagentcli run --watch --interval 30s",
-		},
-	},
-	{
-		Name:  "search",
-		Short: "Search for profiles or posts on a platform",
-		Usage: "monoagentcli search <platform> --keyword <keyword> [flags]",
-		Flags: `  --keyword string    Search keyword (required)
-  --max int           Maximum number of results to collect (default 50)
-  --timeout duration  Maximum execution time (default 10m)`,
-		Examples: []string{
-			"monoagentcli search instagram --keyword 'coffee shop'",
-			"monoagentcli search linkedin --keyword 'software engineer Berlin'",
-		},
-	},
-	{
-		Name:  "message",
-		Short: "Send a direct message to one person",
-		Usage: "monoagentcli message <platform> <username> --text <text> [flags]",
-		Flags: `  --text string       Message text to send (required)
-  --timeout duration  Maximum execution time (default 10m)`,
-		Examples: []string{
-			"monoagentcli message instagram someuser --text 'Hi!'",
-		},
-	},
-	{
-		Name:  "comment",
-		Short: "Post a comment on one or more posts",
-		Usage: "monoagentcli comment <platform> <post-url> [post-url...] --text <text> [flags]",
-		Flags: `  --text string       Comment text to post (required)
-  --timeout duration  Maximum execution time (default 10m)`,
-		Examples: []string{
-			"monoagentcli comment instagram https://instagram.com/p/abc123 --text 'Great content!'",
-		},
-	},
-	{
 		Name:  "action",
 		Short: "Manage action definitions",
 		Usage: "monoagentcli action <subcommand>",

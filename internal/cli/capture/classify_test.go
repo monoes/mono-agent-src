@@ -294,3 +294,43 @@ func TestCaptureListSuggested(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
+
+func TestCaptureClassifierSkipsPrivateCapturesQuietly(t *testing.T) {
+	dbPath := newJevTestDB(t)
+	enableJev(t, dbPath, "default", jevconf.Capture)
+	srv := jevtest.NewServer(t, jevtest.Fixed(map[string]string{"kind": "article"}))
+
+	dir := filepath.Join(t.TempDir(), "priv")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"url":"https://bank.test/1","title":"Bank","profile":"default","tags":["Private"]}`
+	if err := os.WriteFile(filepath.Join(dir, capture.MetaFile), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, capture.ArtifactReadable), []byte("account details"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := runClassifierHook(t, dbPath, &capture.Result{Path: dir, Meta: capture.Meta{Profile: "default", Tags: []string{"Private"}}})
+	if srv.Calls() != 0 {
+		t.Fatalf("private capture must not call Jev, got %d calls", srv.Calls())
+	}
+	if len(logs) != 0 {
+		t.Fatalf("private capture should be skipped quietly, logged: %v", logs)
+	}
+	if _, ok, _ := captureclassify.Read(dir); ok {
+		t.Fatal("private capture must not write classification.json")
+	}
+
+	// Even --force must refuse private captures.
+	cmd := testDeps(&testConfig{DBPath: dbPath}).newCaptureClassifyCmd()
+	cmd.SetArgs([]string{dir, "--force"})
+	cmd.SetOut(&bytes.Buffer{})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Fatalf("capture classify --force on private capture: err = %v, want private refusal", err)
+	}
+	if srv.Calls() != 0 {
+		t.Fatalf("capture classify --force on private capture called Jev %d times", srv.Calls())
+	}
+}

@@ -52,7 +52,7 @@ func (a *App) SetMissionChildren(on bool) string {
 	}
 	verb := "disable"
 	if on {
-		if why := opgate.Refusal(); why != "" {
+		if why := opgate.RefusalFor("coder"); why != "" {
 			return taskRefusal("only the user can turn on mission child sessions: " + why + " (operator_only)")
 		}
 		if bad := authorityConfirm(a, "Allow mission child sessions? Each one gets its own budget carved from its lead's, and its tasks run in sessions of their own."); bad != "" {
@@ -74,7 +74,7 @@ func (a *App) SetAgentApproval(conversationID string, on bool, ceilingUSD float6
 		if math.IsNaN(ceilingUSD) || ceilingUSD <= 0 || ceilingUSD > maxApprovalCeilingUSD {
 			return taskRefusal(fmt.Sprintf("the lead's approval needs a spend ceiling above 0 and at most %d from the app (use the CLI for more)", maxApprovalCeilingUSD))
 		}
-		if why := opgate.Refusal(); why != "" {
+		if why := opgate.RefusalFor("coder"); why != "" {
 			return taskRefusal("only the user can let a lead approve child sessions: " + why + " (operator_only)")
 		}
 		if bad := authorityConfirm(a, fmt.Sprintf("Let the lead of this chat approve child sessions itself, each up to $%.2f? This lifts a safeguard that normally needs you.", ceilingUSD)); bad != "" {

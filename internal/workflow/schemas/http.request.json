@@ -369,6 +369,20 @@
       "type": "text"
     },
     {
+      "default": 1,
+      "depends_on": {
+        "key": "pagination_type",
+        "values": [
+          "offset"
+        ]
+      },
+      "help": "First page number sent as page_field (1 for 1-based APIs, 0 for 0-based APIs).",
+      "key": "start_page",
+      "label": "Start page",
+      "required": false,
+      "type": "number"
+    },
+    {
       "default": 100,
       "depends_on": {
         "key": "pagination_type",

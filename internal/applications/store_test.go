@@ -4,6 +4,7 @@ package applications_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -445,6 +446,111 @@ func TestStoreCreateRefusesAMissingProfile(t *testing.T) {
 	}
 	if err := store.Create(context.Background(), app); !errors.Is(err, applications.ErrInvalidInput) {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestStoreCreateDuplicateJobPrevention(t *testing.T) {
+	db := newTestDB(t)
+	store := applications.NewStore(db.DB)
+	ctx := context.Background()
+
+	first := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "Backend Engineer",
+			Company: "Acme Corp",
+			URL:     "https://acme.example/jobs/1",
+		},
+	}
+	if err := store.Create(ctx, first); err != nil {
+		t.Fatalf("Create first: %v", err)
+	}
+
+	checkDup := applications.CreateOptions{CheckDuplicate: true}
+
+	// Same URL (scheme/host case-insensitive, trimmed) is refused and names first.ID.
+	dupURL := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "Different Title",
+			Company: "Other Co",
+			URL:     "  HTTPS://ACME.EXAMPLE/jobs/1  ",
+		},
+	}
+	err := store.CreateWithOptions(ctx, dupURL, checkDup)
+	if !errors.Is(err, applications.ErrInvalidInput) || !errors.Is(err, applications.ErrDuplicate) {
+		t.Fatalf("duplicate URL: err = %v, want ErrInvalidInput + ErrDuplicate", err)
+	}
+	if !strings.Contains(err.Error(), first.ID) {
+		t.Fatalf("duplicate URL: err = %q, want existing ID %s", err.Error(), first.ID)
+	}
+
+	// Same company+title with a different non-empty URL is allowed (e.g. separate location posting).
+	diffURL := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "  backend engineer ",
+			Company: " acme corp ",
+			URL:     "https://acme.example/jobs/2",
+		},
+	}
+	if err := store.CreateWithOptions(ctx, diffURL, checkDup); err != nil {
+		t.Fatalf("same company+title with different URL should be allowed: %v", err)
+	}
+	// Cancel diffURL so subsequent cleanup tests stay clean.
+	if err := store.SetStatus(ctx, "default", diffURL.ID, applications.StatusCancelled, applications.ActorUser, "dup test"); err != nil {
+		t.Fatalf("cancel diffURL: %v", err)
+	}
+
+	// Same job in a different profile is allowed.
+	otherProfile := &applications.Application{
+		ProfileID: "other",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "Backend Engineer",
+			Company: "Acme Corp",
+			URL:     "https://acme.example/jobs/1",
+		},
+	}
+	if err := store.CreateWithOptions(ctx, otherProfile, checkDup); err != nil {
+		t.Fatalf("Create in other profile: %v", err)
+	}
+
+	// CheckDuplicate: false bypasses the check.
+	forced := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "Backend Engineer",
+			Company: "Acme Corp",
+			URL:     "https://acme.example/jobs/1",
+		},
+	}
+	if err := store.CreateWithOptions(ctx, forced, applications.CreateOptions{CheckDuplicate: false}); err != nil {
+		t.Fatalf("CreateWithOptions(CheckDuplicate=false): %v", err)
+	}
+
+	// Cancel both active applications in default profile; adding again with CheckDuplicate now succeeds.
+	if err := store.SetStatus(ctx, "default", first.ID, applications.StatusCancelled, applications.ActorUser, "dup test"); err != nil {
+		t.Fatalf("cancel first: %v", err)
+	}
+	if err := store.SetStatus(ctx, "default", forced.ID, applications.StatusCancelled, applications.ActorUser, "dup test"); err != nil {
+		t.Fatalf("cancel forced: %v", err)
+	}
+	afterCancel := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job: &applications.JobDetails{
+			Title:   "Backend Engineer",
+			Company: "Acme Corp",
+			URL:     "https://acme.example/jobs/1",
+		},
+	}
+	if err := store.CreateWithOptions(ctx, afterCancel, checkDup); err != nil {
+		t.Fatalf("Create after cancel: %v", err)
 	}
 }
 

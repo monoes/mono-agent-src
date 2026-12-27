@@ -47,7 +47,7 @@ func apiConfigDeps(cfg *globalConfig) apiconfigcli.Deps {
 		WriteJSON:    writeJSONTo,
 		ProfileID:    func() string { return cfg.ProfileID },
 		SavedEnv:     savedEnv,
-		Refusal:      opgate.Refusal,
+		Refusal:      opgate.RefusalFunc("api"),
 	}
 }
 

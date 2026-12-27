@@ -11,6 +11,17 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// duplicateApplicationError wraps an exit-3 InvalidInput error with a distinct
+// JSON error code ("duplicate_application") so the desktop app and agents can
+// offer "Add anyway" without parsing stderr text.
+type duplicateApplicationError struct{ err error }
+
+func (e duplicateApplicationError) Error() string { return e.err.Error() }
+func (e duplicateApplicationError) Unwrap() error { return e.err }
+func (duplicateApplicationError) JSONErrorFields() map[string]any {
+	return map[string]any{"code": "duplicate_application"}
+}
+
 // NewCommand returns the `application` command group: tracks job and
 // tender applications through a shared pending/applied/rejected/cancelled
 // pipeline. See docs/mastermind/specs/2026-09-05-applications-foundation-design.md.
@@ -40,7 +51,7 @@ func (d Deps) newAddCmd() *cobra.Command {
 	var kind, title, company, url, location, description, currency, jobType, source, postedAt string
 	var issuingOrg, submissionDeadline, requiredCerts, bidDocs, publishedAt string
 	var compMin, compMax, estValue float64
-	var isRemote bool
+	var isRemote, allowDuplicate bool
 	cmd := &cobra.Command{
 		Use:   "add",
 		Short: "Add a new job or tender application",
@@ -87,7 +98,10 @@ func (d Deps) newAddCmd() *cobra.Command {
 				return d.InvalidInput("--kind must be \"job\" or \"tender\", got %q", kind)
 			}
 
-			if err := store.Create(cmd.Context(), app); err != nil {
+			if err := store.CreateWithOptions(cmd.Context(), app, applications.CreateOptions{CheckDuplicate: !allowDuplicate}); err != nil {
+				if errors.Is(err, applications.ErrDuplicate) {
+					return duplicateApplicationError{err: d.InvalidInput("%v", err)}
+				}
 				if errors.Is(err, applications.ErrInvalidInput) {
 					return d.InvalidInput("%v", err)
 				}
@@ -121,6 +135,7 @@ func (d Deps) newAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&requiredCerts, "required-certifications", "", "Tender kind: comma-separated")
 	cmd.Flags().StringVar(&bidDocs, "bid-documents-required", "", "Tender kind: comma-separated")
 	cmd.Flags().StringVar(&publishedAt, "published-at", "", "Tender kind: when published")
+	cmd.Flags().BoolVar(&allowDuplicate, "allow-duplicate", false, "Allow adding a job application even if an active one with the same URL or company+title already exists")
 	cmd.MarkFlagRequired("kind")
 	cmd.MarkFlagRequired("title")
 	cmd.MarkFlagRequired("url")

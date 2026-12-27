@@ -24,7 +24,7 @@ func newPublicationCmd(cfg *globalConfig) *cobra.Command {
 		NewTable: func(w io.Writer, headers []string) *tablewriter.Table {
 			return newPlainTable(w, headers, nil)
 		},
-		Operator: cfg.requireOperator,
+		Operator: cfg.requireOperatorFor("hil"),
 		RequireApproval: func(approvalID string, e publication.Entry) (func(), error) {
 			return requirePublicationApproval(cfg, approvalID, e)
 		},

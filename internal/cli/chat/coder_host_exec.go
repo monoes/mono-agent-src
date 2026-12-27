@@ -993,6 +993,17 @@ func sweepPrompts(dir string, olderThan time.Duration) {
 	}
 }
 
+// sweepTurnLogs removes old per-turn .log files of finished turns so the turns
+// folder cannot grow without bound.
+func sweepTurnLogs(dir string, olderThan time.Duration) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > olderThan {
+			os.Remove(f)
+		}
+	}
+}
+
 // hostHeldTurns is the reconcile sweep's skip list: a turn that is the current
 // turn of a host session and whose process is still the one the host started
 // (alive, same start time), or that the host is still admitting (recorded

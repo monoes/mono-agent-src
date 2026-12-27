@@ -123,9 +123,14 @@ func (ec *ExecutionContext) AddFailedItem(item FailedItem) {
 // AddFailedItem (the "mark_failed" onError action, and its onFailure
 // fallback) during this run.
 func (ec *ExecutionContext) HasFailedItems() bool {
+	return ec.FailedItemsCount() > 0
+}
+
+// FailedItemsCount returns the number of failed items recorded so far.
+func (ec *ExecutionContext) FailedItemsCount() int {
 	ec.mu.Lock()
 	defer ec.mu.Unlock()
-	return len(ec.FailedItems) > 0
+	return len(ec.FailedItems)
 }
 
 // AddExtractedItem appends an extracted data record.

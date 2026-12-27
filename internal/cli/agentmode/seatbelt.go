@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/agentbox"
 )
 
 // seatbeltEntry is one home-relative location of the macOS profile.
@@ -15,17 +17,34 @@ type seatbeltEntry struct {
 	subdir bool // subpath (the tree below) rather than literal (this path only)
 }
 
-// seatbeltDenyAll are the locations whose reads and writes the profile denies.
-var seatbeltDenyAll = []seatbeltEntry{
-	{".monoagent", true}, {"Library/Keychains", true}, {".ssh", true}, {".aws", true},
-	{".config/gh", true}, {".git-credentials", false}, {".netrc", false},
+// seatbeltDenyAll are the locations whose reads and writes the profile denies:
+// mono-agent's own state plus the shared hidden credential dirs and files.
+var seatbeltDenyAll = buildSeatbeltDenyAll()
+
+func buildSeatbeltDenyAll() []seatbeltEntry {
+	out := []seatbeltEntry{{".monoagent", true}}
+	for _, d := range agentbox.HiddenHomeDirs {
+		out = append(out, seatbeltEntry{d, true})
+	}
+	for _, f := range agentbox.HiddenHomeFiles {
+		out = append(out, seatbeltEntry{f, false})
+	}
+	return out
 }
 
-// seatbeltWriteDeny are home paths the profile makes unwritable (persistence).
-var seatbeltWriteDeny = []seatbeltEntry{
-	{"Library/LaunchAgents", true},
-	{".bashrc", false}, {".bash_profile", false}, {".profile", false},
-	{".zshrc", false}, {".zprofile", false}, {".zshenv", false},
+// seatbeltWriteDeny are home paths the profile makes unwritable (persistence),
+// derived from agentbox's shared read-only persistence lists.
+var seatbeltWriteDeny = buildSeatbeltWriteDeny()
+
+func buildSeatbeltWriteDeny() []seatbeltEntry {
+	var out []seatbeltEntry
+	for _, d := range agentbox.ReadOnlyHomeDirs {
+		out = append(out, seatbeltEntry{d, true})
+	}
+	for _, f := range agentbox.ReadOnlyHomeFiles {
+		out = append(out, seatbeltEntry{f, false})
+	}
+	return out
 }
 
 // maxSymlinkHops bounds the links followed while resolving one path (the kernel allows 40).

@@ -231,33 +231,38 @@ func (n *JiraNode) updateIssue(ctx context.Context, baseURL, auth string, config
 }
 
 func (n *JiraNode) listIssues(ctx context.Context, baseURL, auth string, config map[string]interface{}) ([]workflow.Item, error) {
-	jql := strVal(config, "jql")
+	jql := strings.TrimSpace(strVal(config, "jql"))
 	if jql == "" {
 		// Build JQL from project_key and status
-		projectKey := strVal(config, "project_key")
+		projectKey := strings.TrimSpace(strVal(config, "project_key"))
 		if projectKey != "" {
 			jql = fmt.Sprintf("project = %s", projectKey)
 		}
-		if status := strVal(config, "status"); status != "" {
+		if status := strings.TrimSpace(strVal(config, "status")); status != "" {
 			if jql != "" {
 				jql += " AND "
 			}
 			jql += fmt.Sprintf("status = \"%s\"", status)
 		}
 	}
+	if jql == "" {
+		return nil, fmt.Errorf("service.jira: 'jql' or 'project_key' is required for list_issues")
+	}
 
-	url := baseURL + "/rest/api/3/search"
-	// Jira's search caps maxResults (100 in practice) and pages via
-	// startAt — previously only the first page ever came back.
+	url := baseURL + "/rest/api/3/search/jql"
+	// Jira Cloud retired /rest/api/3/search in favor of /rest/api/3/search/jql,
+	// which requires a bounded JQL query and pages via nextPageToken/isLast.
 	var items []workflow.Item
-	startAt := 0
+	nextPageToken := ""
 	truncated := false
 	for page := 0; page < maxListPages; page++ {
 		body := map[string]interface{}{
 			"jql":        jql,
-			"startAt":    startAt,
 			"maxResults": 100,
 			"fields":     []string{"summary", "status", "assignee", "priority", "issuetype", "created", "updated", "description"},
+		}
+		if nextPageToken != "" {
+			body["nextPageToken"] = nextPageToken
 		}
 		result, err := n.jiraRequest(ctx, "POST", url, auth, body)
 		if err != nil {
@@ -265,25 +270,18 @@ func (n *JiraNode) listIssues(ctx context.Context, baseURL, auth string, config 
 		}
 		issues, _ := result["issues"].([]interface{})
 		items = append(items, listToItems(issues)...)
-		if len(issues) == 0 {
+		if isLast, ok := result["isLast"].(bool); ok && isLast {
 			break
 		}
-		maxResults := numVal(result["maxResults"])
-		if isLast, ok := result["isLast"].(bool); ok {
-			if isLast {
-				break
-			}
-		} else if total := numVal(result["total"]); total > 0 && startAt+len(issues) >= total {
+		token, _ := result["nextPageToken"].(string)
+		if token == "" || len(issues) == 0 {
 			break
 		}
 		if page == maxListPages-1 {
 			truncated = true
 			break
 		}
-		startAt += len(issues)
-		if maxResults > 0 && len(issues) < maxResults {
-			break
-		}
+		nextPageToken = token
 	}
 	if truncated {
 		flagTruncated(items)

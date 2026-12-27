@@ -116,4 +116,7 @@ var (
 	// ErrInvalidInput is returned for a missing required field or a
 	// kind/detail mismatch.
 	ErrInvalidInput = errors.New("applications: invalid input")
+	// ErrDuplicate is returned (wrapped alongside ErrInvalidInput) when
+	// CreateWithOptions rejects a duplicate active job application.
+	ErrDuplicate = errors.New("duplicate application")
 )

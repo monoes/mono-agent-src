@@ -66,8 +66,7 @@ func OrgRun(ctx context.Context, projectRoot, name, task string, dryRun bool) (j
 
 	select {
 	case <-ctx.Done():
-		killProcessGroup(cmd, cmd.Process.Pid)
-		<-waitCh
+		gracefulStopProcessGroup(cmd, waitCh, serveStopGrace)
 		return nil, ctx.Err()
 	case err := <-waitCh:
 		if err != nil {

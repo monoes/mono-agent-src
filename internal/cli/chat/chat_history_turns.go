@@ -11,6 +11,8 @@ import (
 
 	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/aitask"
+	"github.com/monoes/mono-agent/internal/aitask/budget"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/dynorg"
 )
@@ -319,6 +321,11 @@ func newChatHistoryReconcileCmd(cfg *Deps) *cobra.Command {
 			// Files a deleted conversation's turns left, when the delete that listed them died before
 			// removing them.
 			if db, err := cfg.OpenDB(); err == nil {
+				if reaped, rerr := aitask.ReapAllDeadRunning(cmd.Context(), db.DB, time.Now()); rerr == nil && len(reaped) > 0 {
+					for _, rt := range reaped {
+						_ = (&budget.Ledger{DB: db.DB}).Settle(cmd.Context(), rt.ID, rt.ConversationID)
+					}
+				}
 				if err := runCleanups(cmd.Context(), db.DB, filepath.Join(hostDir(cfg), "turns"), cleanupPrefix, true, warnOnStderr); err != nil {
 					warnOnStderr("could not clean up the files of deleted conversations: %v", err)
 				}

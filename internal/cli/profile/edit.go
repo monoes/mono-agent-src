@@ -26,7 +26,7 @@ import (
 // gate (opgate.Refusal) for every verb, the delete included: a delete is not a
 // repair, so an unreadable database refuses it like the others.
 func (d Deps) refuseNotOperator(what string) error {
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("profile"); why != "" {
 		return clicore.OperatorOnly("only the user %s a profile (it holds their accounts and data); the user runs this in their own terminal or in the app's Settings: %s", what, why)
 	}
 	return nil

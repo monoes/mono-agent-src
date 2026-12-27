@@ -111,6 +111,7 @@ func TestDoomsdayRenderAndStartNeedTheOperator(t *testing.T) {
 }
 
 func TestDoomsdayOpenEntryRunsTheProbeVerb(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	log, _ := taskCLIFake(t, `{"mode_available":true,"platform":"linux"}`, 0)
 	a := newTaskTestApp(t)
 	doomsdayEntry.invalidate("work")
@@ -144,4 +145,103 @@ func TestStartCarriesTheBossToolsWarning(t *testing.T) {
 			t.Errorf("%s: %s", name, raw)
 		}
 	}
+}
+
+func TestDoomsdayStartUsesCharterBossPinForNewChat(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
+	g := newGrantRig(t)
+	g.startBehaves(`case "$*" in *"create --workflow"*) echo '{"id":"new-chat-boss","runtime_id":"antigravity","model":"gemini-3.8-neon-high","access":"full","cwd":"` + newChatCwd + `","mode":"open"}';; *) echo '{"run_id":"work/1"}';; esac`)
+
+	charter := `{"goal":"g","limits":{"budget_micro":1000000},"lines":["spending"],"pins":{"boss":{"provider":"antigravity","model":"gemini-3.8-neon-high","version":"1.0"}}}`
+	spec := `{"runtime":"claude","model":"haiku","effort":"medium","access":"full","cwd":"` + newChatCwd + `"}`
+
+	tok := g.renderFor(charter, "", spec)
+	raw := g.a.DoomsdayStart(charter, tok, "", spec)
+
+	var d struct {
+		OK   bool `json:"ok"`
+		Chat struct {
+			ID        string `json:"id"`
+			RuntimeID string `json:"runtimeId"`
+			Model     string `json:"model"`
+		} `json:"chat"`
+	}
+	if err := json.Unmarshal([]byte(raw), &d); err != nil || !d.OK {
+		t.Fatalf("expected ok start, got: %s", raw)
+	}
+	if d.Chat.ID != "new-chat-boss" || d.Chat.RuntimeID != "antigravity" || d.Chat.Model != "gemini-3.8-neon-high" {
+		t.Fatalf("unexpected created chat: %+v", d.Chat)
+	}
+	if len(g.asked) != 1 || !strings.Contains(g.asked[0], "a NEW chat on antigravity (model gemini-3.8-neon-high, effort default,") {
+		t.Fatalf("dialog should show boss pin runtime/model and cleared effort, got: %q", g.asked)
+	}
+	if strings.Contains(g.asked[0], "claude") || strings.Contains(g.asked[0], "haiku") {
+		t.Fatalf("dialog leaked chat pane runtime/model: %q", g.asked[0])
+	}
+
+	var createLine string
+	for _, line := range loggedArgs(t, g.log) {
+		if strings.Contains(line, "create|--workflow|") {
+			createLine = line
+			break
+		}
+	}
+	if createLine == "" {
+		t.Fatalf("no conversation create command logged:\n%s", readFile(t, g.log))
+	}
+	if !strings.Contains(createLine, "--runtime|antigravity|") || !strings.Contains(createLine, "--model|gemini-3.8-neon-high|") {
+		t.Fatalf("create command did not use charter boss pin: %s", createLine)
+	}
+	if strings.Contains(createLine, "claude") || strings.Contains(createLine, "haiku") || strings.Contains(createLine, "--effort|") {
+		t.Fatalf("create command leaked old chat spec fields: %s", createLine)
+	}
+}
+
+func TestDoomsdayApplyCharterBossPin(t *testing.T) {
+	baseSpec := `{"runtime":"claude","model":"haiku","effort":"high","access":"full","cwd":"` + newChatCwd + `"}`
+	baseChat, err := parseChat("", baseSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("same runtime overrides model and keeps effort", func(t *testing.T) {
+		ch := `{"goal":"g","pins":{"boss":{"provider":"claude","model":"claude-opus-4-6","version":"1.0"}}}`
+		got := applyCharterBossPin(ch, baseChat)
+		if got.spec.Runtime != "claude" || got.spec.Model != "claude-opus-4-6" || got.spec.Effort != "high" {
+			t.Fatalf("got spec %+v", got.spec)
+		}
+		if !strings.Contains(got.text, "a NEW chat on claude (model claude-opus-4-6, effort high,") {
+			t.Fatalf("got text %q", got.text)
+		}
+	})
+
+	t.Run("different runtime without model clears stale model and effort", func(t *testing.T) {
+		ch := `{"goal":"g","pins":{"boss":{"provider":"antigravity"}}}`
+		got := applyCharterBossPin(ch, baseChat)
+		if got.spec.Runtime != "antigravity" || got.spec.Model != "" || got.spec.Effort != "" {
+			t.Fatalf("got spec %+v", got.spec)
+		}
+		if !strings.Contains(got.text, "a NEW chat on antigravity (model default, effort default,") {
+			t.Fatalf("got text %q", got.text)
+		}
+	})
+
+	t.Run("existing chat id is unchanged", func(t *testing.T) {
+		existing, err := parseChat("chat-5", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := `{"goal":"g","pins":{"boss":{"provider":"antigravity","model":"gemini-3.8-neon-high"}}}`
+		got := applyCharterBossPin(ch, existing)
+		if got != existing {
+			t.Fatalf("got %+v, want %+v", got, existing)
+		}
+	})
+
+	t.Run("charter without pins leaves chat unchanged", func(t *testing.T) {
+		got := applyCharterBossPin(dmCharter, baseChat)
+		if got.key != baseChat.key || got.text != baseChat.text {
+			t.Fatalf("got %+v, want %+v", got, baseChat)
+		}
+	})
 }

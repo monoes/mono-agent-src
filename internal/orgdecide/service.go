@@ -106,7 +106,11 @@ type Service struct {
 	Logf          func(format string, args ...interface{})
 	now           func() time.Time
 
-	jevWarned sync.Map // profile/org → struct{}: "jev without a key" logged once
+	jevWarned        sync.Map // profile/org → struct{}: "jev without a key" logged once
+	applyMu          sync.Mutex
+	applyRetries     map[string]*pendingApply
+	fallbackMu       sync.Mutex
+	fallbackAttempts map[string]int
 }
 
 // NewService wires a Service with production defaults.
@@ -329,6 +333,11 @@ func (s *Service) currentGrantTier(ctx context.Context, g orggrant.Grant, load o
 // the daemon's tick can run together): another process's claim on the org
 // leaves this pass with nothing to decide, so a paid decision is not made
 // twice and monomind is not answered twice.
+// errLevelChanged signals that the org's effective autonomy level changed
+// (e.g. `org autonomy pause` or lowering to manual) while a decision pass was
+// running, so the pass must stop without applying the stale verdict.
+var errLevelChanged = errors.New("autonomy level changed mid-pass")
+
 func (s *Service) ProcessOrg(ctx context.Context, profileID, root, org string) ([]Decision, error) {
 	release, err := daemonhb.LockFile(processLockPath(root, org))
 	if errors.Is(err, daemonhb.ErrHeld) {
@@ -350,14 +359,39 @@ func (s *Service) ProcessOrg(ctx context.Context, profileID, root, org string) (
 	doc, _ := orgdesign.Load(root, org)
 	var out []Decision
 	for _, it := range items {
+		cur, err := s.Store.Get(ctx, profileID, org)
+		if err != nil {
+			return out, err
+		}
+		if cur.EffectiveLevel(s.clock()) != level {
+			return out, nil
+		}
 		latest, err := s.Store.LatestFor(ctx, profileID, org, it.Kind, it.Ref)
 		if err != nil {
 			return out, err
 		}
+		key := applyRetryKey(profileID, org, it.Kind, it.Ref)
 		if latest != nil && latest.Level == level {
+			if latest.Verdict != VerdictApplyFailed {
+				continue
+			}
+			d, rerr := s.handlePendingApply(ctx, profileID, root, org, level, it, latest)
+			if rerr != nil {
+				s.Logf("orgdecide: %s %s %s: %v", org, it.Kind, it.Ref, rerr)
+			}
+			if d != nil {
+				out = append(out, *d)
+			}
 			continue
 		}
+		s.deletePendingApply(key)
 		d, err := s.decide(ctx, profileID, root, org, runID, level, a, doc, it)
+		if errors.Is(err, errLevelChanged) {
+			if d != nil {
+				out = append(out, *d)
+			}
+			return out, nil
+		}
 		if err != nil {
 			s.Logf("orgdecide: %s %s %s: %v", org, it.Kind, it.Ref, err)
 		}
@@ -386,10 +420,10 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 	if it.Kind != KindQuestion {
 		if n, err := s.Store.DeniedCount(ctx, profileID, org, runID, it.Hash); err == nil && n >= 3 {
 			reason := "repeat of a request denied 3 times in this run"
-			if err := s.apply(ctx, root, org, it, false, "", "rule", reason); err != nil {
-				return nil, err
-			}
-			return record("rule", VerdictDenied, "", reason, nil, nil)
+			return s.applyAndRecord(ctx, profileID, root, org, level, it, record, applySpec{
+				approve: false, resolver: "rule", applyRationale: reason,
+				finalVerdict: VerdictDenied, recordRationale: reason,
+			})
 		}
 	}
 
@@ -408,10 +442,10 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 			return s.toPerson(ctx, profileID, org, it)(record("rule", VerdictEscalated, "", err.Error(), nil, nil))
 		}
 		reason := fmt.Sprintf("%s items are approved by rule at %s", it.Tier, level)
-		if err := s.apply(ctx, root, org, it, true, "", "rule", reason); err != nil {
-			return nil, err
-		}
-		return record("rule", VerdictApproved, "", reason, nil, nil)
+		return s.applyAndRecord(ctx, profileID, root, org, level, it, record, applySpec{
+			approve: true, resolver: "rule", applyRationale: reason,
+			finalVerdict: VerdictApproved, recordRationale: reason,
+		})
 	}
 
 	// Decider route. boss and parent hand the item to a role; model and
@@ -465,6 +499,28 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 	if resolver == "" {
 		resolver = "model:" + a.Decider.Model
 	}
+	// Re-read autonomy after the decider returns, just before apply (or fail
+	// policy): if the operator paused or changed the level while the decider
+	// was running, discard the verdict without applying it and record its spend.
+	cur, gerr := s.Store.Get(ctx, profileID, org)
+	if gerr != nil {
+		return nil, gerr
+	}
+	if newLevel := cur.EffectiveLevel(s.clock()); newLevel != level {
+		why := fmt.Sprintf("verdict discarded: autonomy level changed from %s to %s while deciding", level, newLevel)
+		d := base
+		if newLevel == orgdesign.LevelManual {
+			d.Level = newLevel
+		}
+		d.Resolver, d.Verdict, d.Rationale, d.CostUSD, d.LatencyMS = resolver, VerdictEscalated, why, &cost, &lat
+		if base.Rationale != "" {
+			d.Rationale = base.Rationale + "; " + why
+		}
+		if rerr := s.Store.Record(ctx, &d); rerr != nil {
+			return nil, rerr
+		}
+		return &d, errLevelChanged
+	}
 	if derr != nil {
 		return s.fail(ctx, root, org, level, a, it, record, resolver, derr.Error(), &cost, &lat)
 	}
@@ -477,20 +533,22 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 	case "escalate":
 		return s.toPerson(ctx, profileID, org, it)(record(resolver, VerdictEscalated, "", v.Rationale, &cost, &lat))
 	case "answer":
-		if err := s.apply(ctx, root, org, it, true, v.Answer, resolver, v.Rationale); err != nil {
-			return nil, err
-		}
-		return record(resolver, VerdictAnswered, v.Answer, v.Rationale, &cost, &lat)
+		return s.applyAndRecord(ctx, profileID, root, org, level, it, record, applySpec{
+			approve: true, answer: v.Answer, resolver: resolver, applyRationale: v.Rationale,
+			finalVerdict: VerdictAnswered, recordAnswer: v.Answer, recordRationale: v.Rationale,
+			cost: &cost, lat: &lat,
+		})
 	case "approve", "deny":
 		approve := v.Verdict == "approve"
-		if err := s.apply(ctx, root, org, it, approve, "", resolver, v.Rationale); err != nil {
-			return nil, err
-		}
 		verdict := VerdictDenied
 		if approve {
 			verdict = VerdictApproved
 		}
-		return record(resolver, verdict, "", v.Rationale, &cost, &lat)
+		return s.applyAndRecord(ctx, profileID, root, org, level, it, record, applySpec{
+			approve: approve, resolver: resolver, applyRationale: v.Rationale,
+			finalVerdict: verdict, recordRationale: v.Rationale,
+			cost: &cost, lat: &lat,
+		})
 	}
 	return s.fail(ctx, root, org, level, a, it, record, resolver, "unexpected verdict "+v.Verdict, &cost, &lat)
 }

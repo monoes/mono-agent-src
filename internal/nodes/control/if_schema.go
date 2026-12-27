@@ -9,7 +9,7 @@ package control
 // replaces, for the same reason noted on FilterNodeSchema: the field has
 // always been read by Execute, but the schema never exposed it.
 type IfNodeSchema struct {
-	Condition string `json:"condition" schema:"label=Condition Expression,type=text,required,placeholder=e.g. {{ $json.status == 'active' }},help=Expression evaluated against the current item. Routes to 'true' or 'false' output."`
+	Condition string `json:"condition" schema:"label=Condition Expression,type=text,required,placeholder=e.g. {{ eq $json.status \"active\" }},help=Expression evaluated against the current item. Routes to 'true' or 'false' output."`
 
 	Mode string `json:"mode" schema:"label=Mode,type=select,options=all|per_item,default=all,help=\"all\" evaluates the condition once against the first item and routes the whole batch (default)， \"per_item\" evaluates it independently for every item."`
 }

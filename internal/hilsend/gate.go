@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/orgsign"
+	"github.com/monoes/mono-agent/internal/peoplecontact"
 	"github.com/monoes/mono-agent/internal/vault"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -311,8 +312,8 @@ func (s Store) person(t target, nodeType string, r Recipient) Recipient {
 		id, name = s.personByEmail(r.Name)
 	} else {
 		user := lastSegment(firstNonEmpty(r.ProfileURL, r.Name))
-		_ = s.DB.QueryRow(`SELECT id, COALESCE(full_name,'') FROM people WHERE LOWER(platform) = LOWER(?) AND LOWER(platform_username) = LOWER(?) LIMIT 1`,
-			t.channelOf(nodeType), user).Scan(&id, &name)
+		_ = s.DB.QueryRow(`SELECT id, COALESCE(full_name,'') FROM people WHERE profile_id = ? AND LOWER(platform) = LOWER(?) AND LOWER(platform_username) = LOWER(?) LIMIT 1`,
+			s.Profile, t.channelOf(nodeType), user).Scan(&id, &name)
 	}
 	if id != "" {
 		r.PersonID, r.PersonName = id, name
@@ -320,15 +321,25 @@ func (s Store) person(t target, nodeType string, r Recipient) Recipient {
 	return r
 }
 
-// personByEmail is the People row whose contact details hold the address
-// in to whole, or "".
+// personByEmail is the People row of s.Profile whose emails, platform 'email'
+// username, or contact details hold the address in to whole, or "".
 func (s Store) personByEmail(to string) (id, name string) {
 	addr := addressRE.FindString(to)
 	if addr == "" || !strings.Contains(addr, "@") {
 		return "", ""
 	}
-	rows, err := s.DB.Query(`SELECT id, COALESCE(full_name,''), COALESCE(contact_details,'') FROM people WHERE contact_details LIKE ? ESCAPE '\' LIMIT 50`,
-		"%"+escapeLike(addr)+"%")
+	if norm := peoplecontact.NormalizeEmail(addr); norm != "" {
+		match, _, _ := peoplecontact.MatchClause("email", norm)
+		var pid, pname string
+		if err := s.DB.QueryRow(
+			`SELECT id, COALESCE(full_name,'') FROM people WHERE profile_id = ? AND (`+match+` OR (LOWER(platform) = 'email' AND LOWER(TRIM(platform_username)) = ?)) ORDER BY id LIMIT 1`,
+			s.Profile, norm, norm,
+		).Scan(&pid, &pname); err == nil && pid != "" {
+			return pid, pname
+		}
+	}
+	rows, err := s.DB.Query(`SELECT id, COALESCE(full_name,''), COALESCE(contact_details,'') FROM people WHERE profile_id = ? AND LOWER(contact_details) LIKE ? ESCAPE '\' LIMIT 50`,
+		s.Profile, "%"+escapeLike(strings.ToLower(addr))+"%")
 	if err != nil {
 		return "", ""
 	}

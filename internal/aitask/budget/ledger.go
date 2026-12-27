@@ -2,9 +2,12 @@ package budget
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/aitask"
 	"github.com/monoes/mono-agent/internal/coderspend"
@@ -60,10 +63,15 @@ func (l *Ledger) Admit(ctx context.Context, in Admission) (float64, error) {
 			Message: fmt.Sprintf("%s can't enforce or report a spend cap, so a task with a budget does not run on it", in.Runtime)}
 	}
 	var held float64
-	err := l.DB.QueryRowContext(ctx, `SELECT reserved_usd FROM ai_budget_reservations WHERE task_id = ?`, in.TaskID).Scan(&held)
-	if err == nil {
+	var released int
+	err := l.DB.QueryRowContext(ctx, `SELECT reserved_usd, released FROM ai_budget_reservations WHERE task_id = ?`, in.TaskID).Scan(&held, &released)
+	if err == nil && released == 0 {
 		return held, nil
 	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	existed := err == nil
 	l.syncOpen(ctx) // what finished tasks spent frees their reservations
 	eff, err := l.Resolve(in.Kind, in.ConversationID, in.Role)
 	if err != nil {
@@ -83,19 +91,41 @@ func (l *Ledger) Admit(ctx context.Context, in Admission) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	args := append([]any{in.TaskID, in.ConversationID, in.Kind, reserve, l.now()}, wargs...)
-	q := `INSERT INTO ai_budget_reservations (task_id, conversation_id, kind, reserved_usd, released, created_at)
-		SELECT ?, ?, ?, ?, 0, ?`
-	if len(where) > 0 {
-		q += ` WHERE ` + strings.Join(where, " AND ")
-	}
-	res, err := l.DB.ExecContext(ctx, q, args...)
-	if err != nil {
-		return 0, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return 0, &aitask.Error{Code: CodeExceeded,
-			Message: fmt.Sprintf("the task doesn't fit under its spend caps: %v USD would go over a cap (the lowest that applies is %s, %v USD) with what other tasks have spent or hold. Wait for them, or the operator raises a cap in Settings", reserve, eff.Source, eff.USD)}
+	var res sql.Result
+	if existed {
+		q := `UPDATE ai_budget_reservations SET conversation_id = ?, kind = ?, reserved_usd = ?, released = 0 WHERE task_id = ? AND released = 1`
+		args := []any{in.ConversationID, in.Kind, reserve, in.TaskID}
+		for _, w := range where {
+			q += ` AND ` + w
+		}
+		res, err = l.DB.ExecContext(ctx, q, append(args, wargs...)...)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// A concurrent Admit may have re-opened the row first; return its hold.
+			var activeHeld float64
+			if qerr := l.DB.QueryRowContext(ctx, `SELECT reserved_usd FROM ai_budget_reservations WHERE task_id = ? AND released = 0`, in.TaskID).Scan(&activeHeld); qerr == nil {
+				return activeHeld, nil
+			}
+			return 0, &aitask.Error{Code: CodeExceeded,
+				Message: fmt.Sprintf("the task doesn't fit under its spend caps: %v USD would go over a cap (the lowest that applies is %s, %v USD) with what other tasks have spent or hold. Wait for them, or the operator raises a cap in Settings", reserve, eff.Source, eff.USD)}
+		}
+	} else {
+		args := append([]any{in.TaskID, in.ConversationID, in.Kind, reserve, l.now()}, wargs...)
+		q := `INSERT INTO ai_budget_reservations (task_id, conversation_id, kind, reserved_usd, released, created_at)
+			SELECT ?, ?, ?, ?, 0, ?`
+		if len(where) > 0 {
+			q += ` WHERE ` + strings.Join(where, " AND ")
+		}
+		res, err = l.DB.ExecContext(ctx, q, args...)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return 0, &aitask.Error{Code: CodeExceeded,
+				Message: fmt.Sprintf("the task doesn't fit under its spend caps: %v USD would go over a cap (the lowest that applies is %s, %v USD) with what other tasks have spent or hold. Wait for them, or the operator raises a cap in Settings", reserve, eff.Source, eff.USD)}
+		}
 	}
 	_, _ = l.DB.ExecContext(ctx, `UPDATE ai_tasks SET budget_usd = ? WHERE id = ? AND budget_usd > ?`, reserve, in.TaskID, reserve)
 	return reserve, nil
@@ -178,6 +208,7 @@ func (l *Ledger) conditions(in Admission) ([]scopeCond, error) {
 // syncOpen brings the spend of every task that still holds a reservation up
 // to date, and releases those that are over.
 func (l *Ledger) syncOpen(ctx context.Context) {
+	_, _ = aitask.ReapAllDeadRunning(ctx, l.DB, time.Now())
 	rows, err := l.DB.QueryContext(ctx, `SELECT r.task_id, r.conversation_id, COALESCE(t.status, '') FROM ai_budget_reservations r
 		LEFT JOIN ai_tasks t ON t.id = r.task_id WHERE r.released = 0`)
 	if err != nil {

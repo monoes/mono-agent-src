@@ -148,6 +148,7 @@ func (a *App) RunNode(req NodeRunRequest) NodeRunResult {
 	}
 	cmd := exec.Command(cliBin, args...)
 	suppressConsole(cmd)
+	setChatProcessGroup(cmd)
 	cmd.Stdin = bytes.NewReader(payload)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -169,7 +170,7 @@ func (a *App) RunNode(req NodeRunRequest) NodeRunResult {
 		a.runningMu.Unlock()
 		return NodeRunResult{Error: "failed to start node run: " + startErr.Error(), RunID: runID}
 	}
-	runErr := cmd.Wait()
+	runErr := waitChatProcess(cmd)
 	a.runningMu.Lock()
 	delete(a.runningCmds, runKey)
 	a.runningMu.Unlock()
@@ -220,6 +221,10 @@ func (a *App) StopNodeRun(runID string) error {
 	if !ok || cmd.Process == nil {
 		return fmt.Errorf("node run %s is not running", runID)
 	}
+	if reapedChan(cmd) != nil {
+		killChatProcessGroup(cmd)
+		return nil
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		return fmt.Errorf("stop node run %s: %w", runID, err)
 	}
@@ -252,8 +257,7 @@ func (a *App) NodeConfigFromCurl(command string) CurlImport {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), nodeCurlTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cliBin, "node", "curl", "-")
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, "node", "curl", "-")
 	cmd.Stdin = strings.NewReader(command)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -246,6 +246,16 @@ describe('the onboarding gate', () => {
     act(() => seen.finish.onFinish())
     expect(await screen.findByTestId('app')).toBeInTheDocument()
   })
+
+  it('Skip setup on a first run completes onboarding and enters the app', async () => {
+    go.GetOnboardingState.mockResolvedValue(stateOf({ currentStep: 'welcome' }))
+    render(<OnboardingGate banners={null} />)
+    await screen.findByTestId('step-welcome')
+    go.GetOnboardingStateFull.mockResolvedValue(stateOf({ completed: true, currentStep: 'welcome' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
+    expect(await screen.findByTestId('app')).toBeInTheDocument()
+    expect(go.CompleteOnboarding).toHaveBeenCalledTimes(1)
+  })
 })
 
 // After NewProfileModal created a later profile, the caller switched to it and

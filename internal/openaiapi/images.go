@@ -173,7 +173,9 @@ func (g *Gateway) resolveImageModel(ctx context.Context, pr Principal, p, eff Po
 	case !g.cfg.CanMakeImages(m):
 		return m, nil, g.errNotAnImageModel(ctx, eff, m)
 	}
-	return m, nil, policyRefusal(m, p, eff, imageContextWhy)
+	mImg := m
+	mImg.Class = m.ImageClass()
+	return m, nil, policyRefusal(mImg, p, eff, imageContextWhy)
 }
 
 // defaultImageModel is the default model of the first installed runtime of the
@@ -192,9 +194,9 @@ func (g *Gateway) defaultImageModel(ctx context.Context, pr Principal, p, eff Po
 		case !g.cfg.CanMakeImages(m):
 			why = append(why, runtime+" runs as chat-only, which has no tool to save a file")
 			continue
-		case !eff.Allows(m.Class):
-			if denied == 0 || m.Class < denied {
-				denied = m.Class
+		case !eff.Allows(m.ImageClass()):
+			if imgClass := m.ImageClass(); denied == 0 || imgClass < denied {
+				denied = imgClass
 			}
 			continue
 		}
@@ -242,7 +244,7 @@ func (g *Gateway) imageRuntimes(ctx context.Context, eff Policy) []string {
 	}
 	var out []string
 	for _, m := range models {
-		if g.cfg.CanMakeImages(m) && !slices.Contains(out, m.Runtime) {
+		if g.cfg.CanMakeImages(m) && eff.Allows(m.ImageClass()) && !slices.Contains(out, m.Runtime) {
 			out = append(out, m.Runtime)
 		}
 	}

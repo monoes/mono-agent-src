@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<!-- Prefer adding a fragment file in changelog.d/<pr-or-slug>.md to avoid merge conflicts; scripts/fold-changelog.sh folds them at release. -->
+
 - **Fixed: `org.run` waits for the run it started.** An earlier run's end, still in `org status`, could complete or fail the node. The node now keeps the run's id and accepts only that run's end. A retry starts a new run (at most `max_retries`, never after a stop by hand), and with "run once per item" each item gets its own run and report; before, later items could receive the first item's. `exclusive` also refuses a run that another node of the same execution started.
 - **Changed: the default model of the org approver is `claude-opus-5-5`.** monomind no longer runs the previous default. A model monomind reports as blocked is left out of the model lists under every form of its name.
 - **Stopping a turn that has no tools now cancels it through monomind** when the installed version advertises `exec-stdin-cancel`.

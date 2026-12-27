@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/workflow"
 	"github.com/spf13/cobra"
 )
@@ -52,8 +53,9 @@ func (d Deps) newInputsCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
+			pflag := browserctl.ProfileFlag(d.ProfileID())
 			if len(fields) == 0 {
-				fmt.Fprintf(out, "%s reads no trigger input — `workflow run %s` needs no --input.\n", wf.Name, wf.ID)
+				fmt.Fprintf(out, "%s reads no trigger input — `monoagentcli %s workflow run %s` needs no --input.\n", wf.Name, pflag, wf.ID)
 				return nil
 			}
 			fmt.Fprintf(out, "%s reads %d trigger field(s):\n\n", wf.Name, len(fields))
@@ -75,7 +77,7 @@ func (d Deps) newInputsCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("render skeleton: %w", err)
 			}
-			fmt.Fprintf(out, "\nRun it with:\n  monoagentcli workflow run %s --input '%s'\n", wf.ID, payload)
+			fmt.Fprintf(out, "\nRun it with:\n  monoagentcli %s workflow run %s --input '%s'\n", pflag, wf.ID, payload)
 			return nil
 		},
 	}

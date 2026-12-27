@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/automation"
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/cli/workflowtemplates"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -32,11 +33,34 @@ func (e *hintError) JSONErrorFields() map[string]any {
 // workflowNotFound turns the engine's "trigger workflow: engine: workflow:
 // workflow not found" into one sentence and a next step.
 // Any other error is returned as it is.
-func workflowNotFound(err error, id string) error {
+func workflowNotFound(err error, id string, profileID ...string) error {
 	if !errors.Is(err, workflow.ErrWorkflowNotFound) {
 		return err
 	}
-	return &hintError{err: err, msg: fmt.Sprintf("workflow %q not found", id), hint: "list them with: monoagentcli workflow list"}
+	pid := ""
+	if len(profileID) > 0 {
+		pid = profileID[0]
+	}
+	return &hintError{err: err, msg: fmt.Sprintf("workflow %q not found", id), hint: fmt.Sprintf("list them with: monoagentcli %s workflow list", browserctl.ProfileFlag(pid))}
+}
+
+// checkTemplatePlaceholders refuses to run a template that still contains
+// unedited placeholder values (REPLACE_WITH_*, @example.com, *.example.com)
+// so the user does not waste an AI turn or human review before a late failure.
+func checkTemplatePlaceholders(id string, tmpl workflow.WorkflowFile, profileID string) error {
+	issues := workflow.TemplatePlaceholderIssues(tmpl)
+	if len(issues) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(issues))
+	for _, is := range issues {
+		fields = append(fields, fmt.Sprintf("%s.%s", is.NodeID, is.Field))
+	}
+	return &hintError{
+		err:  clicore.ErrInvalidInput,
+		msg:  fmt.Sprintf("template %q needs setup before running (placeholders in %s)", id, strings.Join(fields, ", ")),
+		hint: fmt.Sprintf("save an editable copy first: monoagentcli %s workflow templates use %s", browserctl.ProfileFlag(profileID), id),
+	}
 }
 
 // automationInstallHint says how to get node types that are not installed.

@@ -130,7 +130,7 @@ func (d Deps) newImportCmd() *cobra.Command {
 			if replaceAutomations {
 				refusal := d.Refusal
 				if refusal == nil {
-					refusal = opgate.Refusal
+					refusal = opgate.RefusalFunc("workflows")
 				}
 				if why := clicore.OperatorRefusal(refusal); why != "" {
 					return clicore.OperatorOnly("workflow import --replace-automations replaces installed automation code with the file's copy, which only the user decides: %s; run it yourself in your terminal or the app", why)
@@ -397,6 +397,7 @@ func WorkflowFileFromWorkflow(wf *workflow.Workflow) workflow.WorkflowFile {
 		Version:     wf.Version,
 		IsActive:    wf.IsActive,
 		ProfileID:   wf.ProfileID,
+		Settings:    wf.Settings,
 		CreatedAt:   wf.CreatedAt,
 		UpdatedAt:   wf.UpdatedAt,
 	}
@@ -454,6 +455,10 @@ func (d Deps) newExportCmd() *cobra.Command {
 			}
 			if wf == nil || OwnedWorkflow(ctx, store, db.DB, d.ProfileID(), args[0]) == nil {
 				return d.NotFound("workflow %q not found", args[0])
+			}
+
+			if ew, _ := wf.Settings["error_workflow"].(string); ew != "" {
+				fmt.Fprintf(os.Stderr, "warning: workflow settings.error_workflow references local workflow id %q; update it after importing elsewhere\n", ew)
 			}
 
 			var wfFile interface{} = WorkflowFileFromWorkflow(wf)

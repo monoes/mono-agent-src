@@ -46,7 +46,7 @@ func (d Deps) newPeopleUnsuppressCmd() *cobra.Command {
 		Example: `  monoagentcli people unsuppress 3f2a…`,
 		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				return clicore.OperatorOnly("only the user lifts a do-not-contact mark, which lets sends reach the person again: "+
 					"the user runs this in their own terminal; this is not the user's terminal: %s", why)
 			}
@@ -120,7 +120,7 @@ func (d Deps) newPeopleConsentCmd() *cobra.Command {
 				return d.InvalidInput("%v", err)
 			}
 			if consent != peoplecontact.ConsentWithdrawn {
-				if why := opgate.Refusal(); why != "" {
+				if why := opgate.RefusalFor("people"); why != "" {
 					return clicore.OperatorOnly("only the user sets consent to %s, which can let sends reach the person again; an agent may only withdraw it: "+
 						"the user runs this in their own terminal; this is not the user's terminal: %s", consent, why)
 				}

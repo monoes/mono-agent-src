@@ -232,3 +232,39 @@ func TestImageInputCanBeSwitchedOff(t *testing.T) {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body)
 	}
 }
+
+func TestInlineImagesUpToAdvertisedLimitsPassBodyCap(t *testing.T) {
+	makePNG := func(size int) []byte {
+		b := make([]byte, size)
+		copy(b, tinyPNG)
+		return b
+	}
+	multiImgBody := func(imgs ...[]byte) string {
+		var parts []string
+		for _, img := range imgs {
+			parts = append(parts, fmt.Sprintf(`{"type":"image_url","image_url":{"url":%q}}`, dataURL("image/png", img)))
+		}
+		return `{"model":"codex/gpt-6-astra","messages":[{"role":"user","content":[` + strings.Join(parts, ",") + `]}]}`
+	}
+
+	var seen seenTurn
+	h, secret := imgHarness(t, &seen, nil)
+
+	// One image of exactly 1.5 MiB (~2 MiB base64) must succeed under default config.
+	if rec := post(h, anyPolicy, secret, multiImgBody(makePNG(defaultMaxInputImageBytes))); rec.Code != http.StatusOK || len(seen.opts.Attach) != 1 {
+		t.Fatalf("single 1.5 MiB image: status %d, attach %d, body %s", rec.Code, len(seen.opts.Attach), rec.Body)
+	}
+	// Two 800 KiB images must succeed.
+	if rec := post(h, anyPolicy, secret, multiImgBody(makePNG(800<<10), makePNG(800<<10))); rec.Code != http.StatusOK || len(seen.opts.Attach) != 2 {
+		t.Fatalf("two 800 KiB images: status %d, attach %d, body %s", rec.Code, len(seen.opts.Attach), rec.Body)
+	}
+	// Four 500 KiB images must succeed.
+	if rec := post(h, anyPolicy, secret, multiImgBody(makePNG(500<<10), makePNG(500<<10), makePNG(500<<10), makePNG(500<<10))); rec.Code != http.StatusOK || len(seen.opts.Attach) != 4 {
+		t.Fatalf("four 500 KiB images: status %d, attach %d, body %s", rec.Code, len(seen.opts.Attach), rec.Body)
+	}
+	// Text-only body over the 2 MiB BodyLimit must still be rejected with 413.
+	bigText := `{"model":"codex/gpt-6-astra","messages":[{"role":"user","content":"` + strings.Repeat("a", defaultBodyLimit+100) + `"}]}`
+	if rec := post(h, anyPolicy, secret, bigText); rec.Code != http.StatusRequestEntityTooLarge || decodeErrorBody(t, rec)["code"] != "request_too_large" {
+		t.Fatalf("oversized text body: status %d, body %s", rec.Code, rec.Body)
+	}
+}

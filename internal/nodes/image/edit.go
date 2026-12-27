@@ -92,14 +92,26 @@ func parseEditSettings(config map[string]interface{}) (editSettings, error) {
 	return s, nil
 }
 
+func (n *ImageEditNode) PerItemConfigFields() []string { return []string{"file_name"} }
+
 func (n *ImageEditNode) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
 	s, err := parseEditSettings(config)
 	if err != nil {
 		return nil, fmt.Errorf("image.edit: %w", err)
 	}
+	expr := workflow.NewExpressionEngine()
+	written := make(map[string]bool)
 	out := make([]workflow.Item, 0, len(input.Items))
 	for i, item := range input.Items {
-		res, err := editItem(ctx, s, item)
+		itemSettings := s
+		if itemSettings.FileName != "" {
+			resolved, err := expr.EvaluateString(itemSettings.FileName, input.ItemContext(item.JSON))
+			if err != nil {
+				return nil, fmt.Errorf("image.edit: item %d: file_name: %w", i, err)
+			}
+			itemSettings.FileName = strings.TrimSpace(resolved)
+		}
+		res, err := editItem(ctx, itemSettings, item, written)
 		if err != nil {
 			return nil, fmt.Errorf("image.edit: item %d: %w", i, err)
 		}
@@ -158,7 +170,7 @@ func loadSource(ctx context.Context, s editSettings, item workflow.Item) (*editS
 	return src, nil
 }
 
-func editItem(ctx context.Context, s editSettings, item workflow.Item) (workflow.Item, error) {
+func editItem(ctx context.Context, s editSettings, item workflow.Item, written map[string]bool) (workflow.Item, error) {
 	src, err := loadSource(ctx, s, item)
 	if err != nil {
 		return workflow.Item{}, err
@@ -194,7 +206,7 @@ func editItem(ctx context.Context, s editSettings, item workflow.Item) (workflow
 		j["image_edit_warning"] = note
 	}
 	if src.pathMode {
-		out, err := writeEditedFile(ctx, s, src.path, ext, data)
+		out, err := writeEditedFile(ctx, s, src.path, ext, data, written)
 		if err != nil {
 			return workflow.Item{}, err
 		}
@@ -310,7 +322,9 @@ func normalizeExt(e string) string {
 
 // writeEditedFile writes the result in path mode: output_dir (or the input
 // file's directory) / file_name, or <input>_edited_<ms>.<ext>.
-func writeEditedFile(ctx context.Context, s editSettings, inPath, ext string, data []byte) (string, error) {
+// When a path was already written earlier in the same execution, a numeric
+// suffix (_2, _3, …) is added so batch items do not overwrite each other.
+func writeEditedFile(ctx context.Context, s editSettings, inPath, ext string, data []byte, written map[string]bool) (string, error) {
 	if inPath == "" && s.OutputDir == "" {
 		return "", fmt.Errorf("output_dir: required when create writes a file")
 	}
@@ -332,6 +346,19 @@ func writeEditedFile(ctx context.Context, s editSettings, inPath, ext string, da
 	if err != nil {
 		return "", err
 	}
+	if written != nil && written[out] {
+		fext := filepath.Ext(out)
+		stem := strings.TrimSuffix(out, fext)
+		for n := 2; ; n++ {
+			cand := fmt.Sprintf("%s_%d%s", stem, n, fext)
+			if !written[cand] {
+				if out, err = fsconfine.WritePath(ctx, cand); err != nil {
+					return "", err
+				}
+				break
+			}
+		}
+	}
 	if s.OutputDir != "" {
 		if err := os.MkdirAll(filepath.Dir(out), 0o750); err != nil {
 			return "", fmt.Errorf("output_dir: %w", err)
@@ -339,6 +366,9 @@ func writeEditedFile(ctx context.Context, s editSettings, inPath, ext string, da
 	}
 	if err := os.WriteFile(out, data, 0o644); err != nil {
 		return "", fmt.Errorf("write %q: %w", out, err)
+	}
+	if written != nil {
+		written[out] = true
 	}
 	return out, nil
 }

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -26,4 +27,27 @@ func TestNodeRunFailsOnAnUnresolvedConfigCredential(t *testing.T) {
 	if b := got(); len(b) != 0 {
 		t.Fatalf("the node ran without its credential and sent %q", b)
 	}
+}
+
+func TestNodeRunMalformedJSONExits3(t *testing.T) {
+	dbPath := nodeVaultTestDB(t)
+	d := testDeps(dbPath, "default", false)
+	assertExit3 := func(name string, err error) {
+		t.Helper()
+		var ce *codeError
+		if !errors.As(err, &ce) || ce.code != 3 {
+			t.Errorf("%s: got %T (%v), want exit-3 codeError", name, err, err)
+		}
+	}
+	// Malformed --stdin JSON
+	_, err := runNodeSubcmdStdin(t, d, "{bad", "core.set")
+	assertExit3("malformed --stdin", err)
+	// Malformed --config JSON
+	cmd := NewCommand(d)
+	cmd.SetArgs([]string{"run", "core.set", "--config", "{bad"})
+	assertExit3("malformed --config", cmd.Execute())
+	// Malformed --input JSON
+	cmd = NewCommand(d)
+	cmd.SetArgs([]string{"run", "core.set", "--input", "{bad"})
+	assertExit3("malformed --input", cmd.Execute())
 }

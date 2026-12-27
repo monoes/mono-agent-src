@@ -203,11 +203,57 @@ func TestRunOAuth1Flow(t *testing.T) {
 func TestRunOAuth1FlowRejectsWrongToken(t *testing.T) {
 	prov := newFakeOAuth1Provider(t)
 	port := freePort(t)
-	stubOAuth1Browser(t, port, func(*url.URL) string { return "oauth_token=other&oauth_verifier=v123" })
-	cfg := OAuth1Config{RequestTokenURL: prov.URL + "/request", AuthURL: prov.URL + "/authorize", AccessTokenURL: prov.URL + "/access", CallbackPort: port}
-	if _, err := RunOAuth1Flow(context.Background(), cfg, "ck", "cs", 10*time.Second, nil); err == nil || !strings.Contains(err.Error(), "mismatch") {
-		t.Errorf("err = %v", err)
+	strayStatusCh := make(chan int, 1)
+	old := oauth1Browser
+	oauth1Browser = func(raw string) error {
+		u, _ := url.Parse(raw)
+		goodToken := u.Query().Get("oauth_token")
+		go func() {
+			resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback?oauth_token=other&oauth_verifier=bad", port))
+			if err == nil {
+				strayStatusCh <- resp.StatusCode
+				resp.Body.Close()
+			}
+			resp2, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback?oauth_token=%s&oauth_verifier=v123", port, url.QueryEscape(goodToken)))
+			if err == nil {
+				resp2.Body.Close()
+			}
+		}()
+		return nil
 	}
+	t.Cleanup(func() { oauth1Browser = old })
+
+	cfg := OAuth1Config{RequestTokenURL: prov.URL + "/request", AuthURL: prov.URL + "/authorize", AccessTokenURL: prov.URL + "/access", CallbackPort: port}
+	vals, err := RunOAuth1Flow(context.Background(), cfg, "ck", "cs", 10*time.Second, nil)
+	if err != nil {
+		t.Fatalf("RunOAuth1Flow failed after stray callback: %v", err)
+	}
+	if vals["oauth_token"] != "final" {
+		t.Errorf("result = %v", vals)
+	}
+	if code := <-strayStatusCh; code != http.StatusBadRequest {
+		t.Errorf("stray callback status = %d, want 400", code)
+	}
+
+	// Busy port must fail before opening the browser.
+	busyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busyLn.Close()
+	browserOpened := false
+	oauth1Browser = func(string) error {
+		browserOpened = true
+		return nil
+	}
+	cfg.CallbackPort = busyLn.Addr().(*net.TCPAddr).Port
+	if _, err := RunOAuth1Flow(context.Background(), cfg, "ck", "cs", time.Second, nil); err == nil {
+		t.Fatal("expected error on busy port, got nil")
+	}
+	if browserOpened {
+		t.Error("browser was opened despite busy callback port")
+	}
+
 	if _, err := RunOAuth1Flow(context.Background(), OAuth1Config{}, "ck", "cs", time.Second, nil); err == nil {
 		t.Error("missing endpoints: no error")
 	}

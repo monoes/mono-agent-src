@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,11 @@ func Register(ctx context.Context, db *sql.DB, src, source, workflowID, executio
 	if err != nil {
 		return "", fmt.Errorf("vault.Register: invalid src path: %w", err)
 	}
+	confinedSrc, err := fsconfine.Path(ctx, absSrc)
+	if err != nil {
+		return "", fmt.Errorf("vault.Register: %w", err)
+	}
+	absSrc = confinedSrc
 	src = absSrc
 
 	profileID, err := ProfileIDFromContext(ctx)
@@ -154,18 +160,26 @@ func Register(ctx context.Context, db *sql.DB, src, source, workflowID, executio
 		return "", fmt.Errorf("vault.Register: get next seq: %w", err)
 	}
 
-	id := fmt.Sprintf("img-%03d", seq)
 	ext := filepath.Ext(src)
 	if ext == "" {
 		ext = ".png"
 	}
-	destFilename := id + ext
-	destPath := filepath.Join(vaultDir, destFilename)
-
-	// Copy source file to vault.
-	if err := copyFile(src, destPath); err != nil {
-		_ = os.Remove(destPath) // best-effort cleanup of partial file
-		return "", fmt.Errorf("vault.Register: copy file: %w", err)
+	var id, destFilename, destPath string
+	for skips := 0; ; skips++ {
+		id = fmt.Sprintf("img-%03d", seq)
+		destFilename = id + ext
+		destPath = filepath.Join(vaultDir, destFilename)
+		err := copyFile(src, destPath)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("vault.Register: copy file: %w", err)
+		}
+		if skips == maxOrphanSkips {
+			return "", fmt.Errorf("vault.Register: %w (%s and the %d before it)", ErrStorageConflict, destFilename, maxOrphanSkips)
+		}
+		seq++
 	}
 
 	// Get file size.
@@ -326,13 +340,41 @@ func moveTrackedFiles(ctx context.Context, db *sql.DB, table, profileID, fromDir
 			continue // already moved, or never lived in fromDir
 		}
 		destPath := filepath.Join(toDir, filepath.Base(r.path))
-		if err := os.Rename(r.path, destPath); err != nil {
-			errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): move %s: %w", table, r.id, err))
+		if r.path == destPath {
 			continue
 		}
+		if _, err := os.Lstat(destPath); err == nil {
+			errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): destination %s already exists for %s", table, destPath, r.id))
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): stat destination %s for %s: %w", table, destPath, r.id, err))
+			continue
+		}
+		copied := false
+		if err := renameFile(r.path, destPath); err != nil {
+			if !isCrossDeviceErr(err) {
+				errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): move %s: %w", table, r.id, err))
+				continue
+			}
+			if err := copyFileSyncNew(r.path, destPath); err != nil {
+				errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): copy %s across filesystems: %w", table, r.id, err))
+				continue
+			}
+			copied = true
+		}
 		if _, err := db.ExecContext(ctx, updateSQL, destPath, r.id); err != nil {
+			if copied {
+				_ = os.Remove(destPath)
+			} else {
+				_ = renameFile(destPath, r.path)
+			}
 			errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): update path for %s: %w", table, r.id, err))
 			continue
+		}
+		if copied {
+			if err := os.Remove(r.path); err != nil {
+				errs = append(errs, fmt.Errorf("vault.moveTrackedFiles(%s): remove source after copy for %s: %w", table, r.id, err))
+			}
 		}
 		moved++
 	}
@@ -428,7 +470,16 @@ func ResolveConfig(ctx context.Context, db *sql.DB, stored, config map[string]in
 	return nil
 }
 
+// renameFile is os.Rename; replaced in tests to exercise cross-device fallback.
+var renameFile = os.Rename
+
+func isCrossDeviceErr(err error) bool {
+	return errors.Is(err, syscall.EXDEV)
+}
+
 func copyFile(src, dst string) error { return copyFileOpt(src, dst, false) }
+
+func copyFileSyncNew(src, dst string) error { return copyFileImpl(src, dst, false, true) }
 
 type noFollowKey struct{}
 
@@ -439,9 +490,15 @@ func ContextWithNoFollow(ctx context.Context) context.Context {
 	return context.WithValue(ctx, noFollowKey{}, true)
 }
 
-// copyFileOpt copies src to dst. With noFollow, a symlink at src is refused
-// (O_NONBLOCK-opened with O_NOFOLLOW where the OS has it, plus an Lstat).
-func copyFileOpt(src, dst string, noFollow bool) (retErr error) {
+// copyFileOpt copies src to a new file at dst (O_EXCL, refusing to overwrite
+// an existing file or follow a symlink at dst). With noFollow, a symlink at src
+// is also refused (O_NONBLOCK-opened with O_NOFOLLOW where the OS has it, plus
+// an Lstat). Only files created by this call are removed on error.
+func copyFileOpt(src, dst string, noFollow bool) error {
+	return copyFileImpl(src, dst, noFollow, false)
+}
+
+func copyFileImpl(src, dst string, noFollow, syncDest bool) (retErr error) {
 	flags := os.O_RDONLY | syscall.O_NONBLOCK
 	if noFollow {
 		if fi, err := os.Lstat(src); err != nil {
@@ -463,7 +520,7 @@ func copyFileOpt(src, dst string, noFollow bool) (retErr error) {
 	} else if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", src)
 	}
-	out, err := os.Create(dst)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o600)
 	if err != nil {
 		return err
 	}
@@ -472,9 +529,19 @@ func copyFileOpt(src, dst string, noFollow bool) (retErr error) {
 		if retErr == nil {
 			retErr = cerr
 		}
+		if retErr != nil {
+			_ = os.Remove(dst)
+		}
 	}()
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	if syncDest {
+		if err := out.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // background tracks Register's knowledge-graph syncs, which run after it

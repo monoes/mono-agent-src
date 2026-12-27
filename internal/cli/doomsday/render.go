@@ -192,10 +192,17 @@ func Render(c Charter, hash string) string {
 	w("Pinned models: boss %s/%s %s, judging policy %s.", plain(c.Pins.Boss.Provider), plain(c.Pins.Boss.Model), plain(c.Pins.Boss.Version), plain(c.Pins.Judging))
 	w("  finishing verifier %s/%s %s.", plain(c.Pins.Verifier.Provider), plain(c.Pins.Verifier.Model), plain(c.Pins.Verifier.Version))
 	if p := c.PerAsk; p.AutoApproves() {
-		w("The boss may auto-approve an ask only when it is within: spend %.6f USD, %d tasks, access %q, %d levels below the asker.",
-			float64(p.SpendMicro)/1e6, p.Tasks, plain(p.Access), p.Depth)
-		w("  Run caps (all auto-approvals together): spend %.6f USD, %d tasks. Critical asks it may answer: %s.",
-			float64(p.RunSpendMicro)/1e6, p.RunTasks, classesText(p.AnswerClasses))
+		if l.NoCeiling {
+			w("The boss may auto-approve an ask only when it is within: no spend limit on auto-approvals, %d tasks, access %q, %d levels below the asker.",
+				p.Tasks, plain(p.Access), p.Depth)
+			w("  Run caps (all auto-approvals together): no spend limit, %d tasks. Critical asks it may answer: %s.",
+				p.RunTasks, classesText(p.AnswerClasses))
+		} else {
+			w("The boss may auto-approve an ask only when it is within: spend %.6f USD, %d tasks, access %q, %d levels below the asker.",
+				float64(p.SpendMicro)/1e6, p.Tasks, plain(p.Access), p.Depth)
+			w("  Run caps (all auto-approvals together): spend %.6f USD, %d tasks. Critical asks it may answer: %s.",
+				float64(p.RunSpendMicro)/1e6, p.RunTasks, classesText(p.AnswerClasses))
+		}
 		w("  Anything over a limit parks as a person item and blocks what depends on it.")
 	} else {
 		w("The boss may auto-approve nothing: every giant plan and critical ask parks for a person.")

@@ -133,12 +133,13 @@ func (p *fakeChatProcess) wasKilled() bool {
 	return p.killed
 }
 
-// queueLauncher hands out queued fake processes and records each argv.
+// queueLauncher hands out queued fake processes and records each argv and stdin.
 type queueLauncher struct {
-	t     *testing.T
-	mu    sync.Mutex
-	procs []*fakeChatProcess
-	argvs [][]string
+	t      *testing.T
+	mu     sync.Mutex
+	procs  []*fakeChatProcess
+	argvs  [][]string
+	stdins []string
 }
 
 func (q *queueLauncher) push(p *fakeChatProcess) {
@@ -147,10 +148,16 @@ func (q *queueLauncher) push(p *fakeChatProcess) {
 	q.mu.Unlock()
 }
 
-func (q *queueLauncher) launch(ctx context.Context, cliBin string, args []string) (chatProcess, error) {
+func (q *queueLauncher) launch(ctx context.Context, cliBin string, args []string, stdin io.Reader) (chatProcess, error) {
+	var in string
+	if stdin != nil {
+		b, _ := io.ReadAll(stdin)
+		in = string(b)
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.argvs = append(q.argvs, args)
+	q.stdins = append(q.stdins, in)
 	if len(q.procs) == 0 {
 		q.t.Error("launcher called with no queued fake process")
 		return nil, errors.New("no fake process")
@@ -253,7 +260,7 @@ func TestChatSupervisor_RelaysCommittedEventsInOrder(t *testing.T) {
 	if resp != `{"ok":true,"turnId":"turn-1","status":"active"}` {
 		t.Fatalf("startTurn = %s", resp)
 	}
-	wantArgv := "--profile default --json chat --conversation conv-1 --turn turn-1 --instance " + sup.instanceID + " -- hi"
+	wantArgv := "--profile default --json chat --conversation conv-1 --turn turn-1 --instance " + sup.instanceID + " --prompt-stdin"
 	if got := strings.Join(q.argvs[0], " "); got != wantArgv {
 		t.Errorf("argv = %q\nwant   %q", got, wantArgv)
 	}
@@ -293,11 +300,11 @@ func TestChatSupervisor_ToolsFlagInArgv(t *testing.T) {
 		want             string
 	}{
 		{false, false, ""},
-		{true, false, "--tools monoagent "},
-		{true, true, "--tools monoagent,runs "},
+		{true, false, " --tools monoagent"},
+		{true, true, " --tools monoagent,runs"},
 	} {
-		got := strings.Join(chatTurnArgs("p", "c", "t", "i", "-x history", tc.tools, tc.allowRuns), " ")
-		want := "--profile p --json chat --conversation c --turn t --instance i " + tc.want + "-- -x history"
+		got := strings.Join(chatTurnArgs("p", "c", "t", "i", tc.tools, tc.allowRuns), " ")
+		want := "--profile p --json chat --conversation c --turn t --instance i --prompt-stdin" + tc.want
 		if got != want {
 			t.Errorf("chatTurnArgs(tools=%v, runs=%v) = %q, want %q", tc.tools, tc.allowRuns, got, want)
 		}
@@ -379,5 +386,49 @@ func TestChatTurnListItem_JSONShape(t *testing.T) {
 	}
 	if strings.Contains(string(b), "instance-secret") {
 		t.Errorf("chatTurnListItem JSON leaks the raw owner instance id: %s", b)
+	}
+}
+
+// chat-3: non-coder chat turns pass the prompt over stdin (--prompt-stdin)
+// instead of argv, and reject prompts above the 256 KiB cap with a clear error.
+func TestChatSupervisor_PromptSentViaStdinAndCapped(t *testing.T) {
+	sup, _, q := newTestSupervisor(t)
+	proc := newFakeChatProcess("")
+	q.push(proc)
+	h, _, err := sup.admit("conv-secret", "turn-1")
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	h.profileID = "default"
+	secret := "top-secret-contract-text"
+	go proc.writeLine(admissionLine("conv-secret", "turn-1", "active", false))
+	if _, err := sup.startTurn(h, secret, true, false, nil); err != nil {
+		t.Fatalf("startTurn: %v", err)
+	}
+	q.mu.Lock()
+	argv := strings.Join(q.argvs[0], " ")
+	stdin := q.stdins[0]
+	q.mu.Unlock()
+	if !strings.Contains(argv, "--prompt-stdin") {
+		t.Errorf("argv = %q, want --prompt-stdin", argv)
+	}
+	if strings.Contains(argv, secret) {
+		t.Errorf("prompt leaked into argv: %q", argv)
+	}
+	if stdin != secret {
+		t.Errorf("stdin = %q, want %q", stdin, secret)
+	}
+	proc.endStream(nil)
+	waitReleased(t, sup, "conv-secret", "turn-1")
+
+	// Oversized prompt (> 256 KiB) is rejected before launching a process.
+	h2, _, err := sup.admit("conv-big", "turn-2")
+	if err != nil {
+		t.Fatalf("admit big: %v", err)
+	}
+	h2.profileID = "default"
+	oversized := strings.Repeat("a", maxChatPromptBytes+1)
+	if _, err := sup.startTurn(h2, oversized, true, false, nil); err == nil || !strings.Contains(err.Error(), "256 KiB") {
+		t.Fatalf("oversized prompt err = %v, want clear 256 KiB limit error", err)
 	}
 }

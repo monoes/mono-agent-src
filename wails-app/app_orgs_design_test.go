@@ -136,3 +136,45 @@ func TestSaveOrgDoc_ReconcilesThroughTheCLI(t *testing.T) {
 		t.Fatalf("saved %+v (caller's doc goal %q), want the reconciled document", back, d.Goal)
 	}
 }
+
+// gap-undo-1: an existing org file that fails to parse (e.g. a trailing comma)
+// must never be overwritten or deleted by CreateOrgDesign / saveOrgDoc, and
+// must remain visible in ListOrgDesigns with its parse error.
+func TestOrgDesign_UnparseableFileIsPreservedAndListed(t *testing.T) {
+	a, root := newOrgDesignApp(t)
+	orgsDir := orgdesign.OrgsDir(root)
+	if err := os.MkdirAll(orgsDir, 0o755); err != nil {
+		t.Fatalf("mkdir orgs: %v", err)
+	}
+	broken := []byte("{\"name\":\"acme\",\"goal\":\"keep me\",}\n")
+	cfgPath := filepath.Join(orgsDir, "acme.json")
+	if err := os.WriteFile(cfgPath, broken, 0o644); err != nil {
+		t.Fatalf("write broken org: %v", err)
+	}
+
+	// 1. CreateOrgDesign refuses instead of overwriting.
+	rawCreate := a.CreateOrgDesign(`{"name":"acme","goal":"replacement"}`)
+	if !strings.Contains(rawCreate, `"error"`) {
+		t.Fatalf("CreateOrgDesign succeeded on unparseable file: %s", rawCreate)
+	}
+	got, err := os.ReadFile(cfgPath)
+	if err != nil || string(got) != string(broken) {
+		t.Fatalf("CreateOrgDesign clobbered broken file: err=%v content=%q", err, string(got))
+	}
+
+	// 2. saveOrgDoc refuses instead of overwriting or deleting on rollback.
+	d := orgdesign.NewOrg("acme", "replacement", orgdesign.NewOrgOptions{})
+	if _, err := a.saveOrgDoc(root, d, true); err == nil {
+		t.Fatal("saveOrgDoc succeeded on unparseable existing file, want error")
+	}
+	got, err = os.ReadFile(cfgPath)
+	if err != nil || string(got) != string(broken) {
+		t.Fatalf("saveOrgDoc clobbered or deleted broken file: err=%v content=%q", err, string(got))
+	}
+
+	// 3. ListOrgDesigns surfaces the unparseable org with its error.
+	rawList := a.ListOrgDesigns()
+	if !strings.Contains(rawList, `"name":"acme"`) || !strings.Contains(rawList, `"status":"invalid"`) || !strings.Contains(rawList, `"error":`) {
+		t.Fatalf("ListOrgDesigns did not surface broken org with error: %s", rawList)
+	}
+}

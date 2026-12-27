@@ -150,7 +150,7 @@ func (d Deps) newPeopleReviewApproveCmd() *cobra.Command {
   monoagentcli people review approve 3f2a… --send --send-workflow "LinkedIn DMs"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				return clicore.OperatorOnly("only the user approves a person for outreach, which lets their drafted DM go out: "+
 					"the user approves %s in their own terminal or on the Human in Loop page; this is not the user's terminal: %s", args[0], why)
 			}
@@ -232,7 +232,7 @@ func (d Deps) newPeopleReviewRejectCmd() *cobra.Command {
 			"approval, so it is not left to an agent.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				return clicore.OperatorOnly("only the user rejects a person (it can undo an approval): the user rejects %s in their own terminal or on the Human in Loop page; this is not the user's terminal: %s", args[0], why)
 			}
 			db, err := d.OpenDB()

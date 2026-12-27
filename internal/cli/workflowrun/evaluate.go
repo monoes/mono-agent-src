@@ -100,7 +100,7 @@ func (d Deps) newEvaluateCmd() *cobra.Command {
 // for a person or ran too long; when the caller is not the user, a case waiting on a review only the
 // user decides is left as it is, so the cancel does not reject it.
 func (d Deps) evaluationEngine(ctx context.Context, db *sql.DB, engine evaluation.Engine) evaluation.Engine {
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("workflows") == "" {
 		return engine
 	}
 	return agentEvaluation{Engine: engine, ctx: context.WithoutCancel(ctx), db: db, profile: d.ProfileID()}

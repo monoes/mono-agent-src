@@ -83,7 +83,7 @@ func (a *App) PursuitStartPreview(sessionId int64, limits PursuitLimits) string 
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return taskRefusal("only the user can preview a pursuit start: " + why + " (operator_only)")
 	}
 	sid, bad := sessionIDArg(sessionId)
@@ -146,7 +146,7 @@ func (a *App) PursuitStart(sessionId int64, limits PursuitLimits, phrase, token 
 		return loginRequiredJSON(err)
 	}
 	no := func(detail, code string) string { return startDoc("not_started", "", detail, code) }
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return no(why, "operator_only")
 	}
 	if _, bad := sessionIDArg(sessionId); bad != "" {

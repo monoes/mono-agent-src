@@ -49,6 +49,16 @@ func TestExtensionDirUsesOwnCwdCopyWhenNotInstalled(t *testing.T) {
 	}
 }
 
+func TestExtensionDirReturnsEmptyWhenNotUnpacked(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetHome(t, home)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	if got := ExtensionDir(); got != "" {
+		t.Errorf("ExtensionDir() = %q, want empty string when not unpacked", got)
+	}
+}
+
 // pgrep -f matches any command line that mentions a browser's name; the
 // linux check matches process names only.
 func TestLinuxPgrepMatchesProcessNamesOnly(t *testing.T) {

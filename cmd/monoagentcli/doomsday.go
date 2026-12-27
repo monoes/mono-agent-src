@@ -74,7 +74,7 @@ func newDoomsdayCmd(cfg *globalConfig) *cobra.Command {
 	// Both questions are the turn-aware ones every operator-only verb asks: requireOperator, and opgate.Refusal
 	// (agent tokens, markers, a coder session's turn). doomsday_gate_test.go and the rows of
 	// operatorOnlyRows hold them.
-	gate := cfg.requireOperator
+	gate := cfg.requireOperatorFor("doomsday")
 	deps := doomsdaycli.Deps{
 		Engine: func() doomsdaycli.Engine {
 			if doomsdayEngine == nil {
@@ -89,7 +89,7 @@ func newDoomsdayCmd(cfg *globalConfig) *cobra.Command {
 			return doomsdayReadEngine(cfg)
 		},
 		RequireOperator: gate,
-		OperatorRefusal: opgate.Refusal,
+		OperatorRefusal: opgate.RefusalFunc("doomsday"),
 		StdinIsTerminal: stdinIsTerminal,
 		JSONOutput:      func() bool { return cfg.JSONOutput },
 		StrategyReader: func() doomsdaycli.StrategyReader {

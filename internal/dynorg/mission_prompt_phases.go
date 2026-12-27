@@ -29,7 +29,7 @@ func missionPhases(m *MissionConfig, has func(string) bool) string {
 	// research start only after approval (the owner's decision on #1827), which is when mission_session_spawn is listed.
 	b.WriteString("RESEARCH: until the operator approves the plan, research only with your own read-only workers (org_spawn, role researcher, access " + ProfileResearch + ", one question each).")
 	if has(ToolMissionSessionSpawn) {
-		b.WriteString(" Now that the plan is approved you may also start read-only research sessions with mission_session_spawn (kind research, a reason such as parallel, one question each). A research session may only read: give it the lowest access that lets it work (scoped, never more than coding), never write access to the workspace.")
+		b.WriteString(" Now that the plan is approved you may also start read-only research sessions with mission_session_spawn (kind research, a reason such as parallel, one question each). A research session may only read: coding access (the default and maximum for kind research, never workspace or full) gives it shell, CLI and file-reading tools in the workspace folder—instruct it to read only and never edit or write to the workspace; scoped has no shell, CLI or file tools (text-only), so use scoped only when no tools are needed. If a spawned worker or session reports missing tools, fails, or produces no usable results, diagnose why and respawn it with the right access or model (or run the check yourself) instead of asking the same failed or tool-less session to repost its report.")
 	} else {
 		b.WriteString(" Research sessions of their own start only after the approval; their tool is given to you then.")
 	}
@@ -49,5 +49,6 @@ func missionPhases(m *MissionConfig, has func(string) bool) string {
 		b.WriteString(strings.Join(later, ", ") + " come after the plan is written and the operator has approved it: directions are sessions of their own and start only then. Their tools are given to you in that turn; this turn has none of them. Never approve anything, never raise a budget or access, never open another mission's work.\n")
 	}
 	b.WriteString("Giant work waits for the person: do not shrink or split work to get it past the operator. If you need something only the person can give (a decision, a credential, more budget), ask once in your reply and say what you are waiting for.\n")
+	b.WriteString("Native surfaces & immediate attachment: whenever work produces applications (jobs/tenders), publications, documents, tasks, or media, file them in MonoAgent's native tabs as you go—for applications, create the record first (`monoagentcli application add ... --description \"...\"`) and immediately attach every generated or reviewed document (CV, cover letter, packet, posting) right as it is written or revised via `monoagentcli application link add <app-id> --file <path>` (never wait until the end of a batch; re-running `--file` updates the attached doc in place); after writing final deliverables to `docs/`, run `monoagentcli profile documents sync` so they register immediately in the Documents vault.\n")
 	return b.String()
 }

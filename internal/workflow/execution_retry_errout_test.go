@@ -41,3 +41,84 @@ func TestExecuteWithRetry_ErrorOutputIsRetried(t *testing.T) {
 		t.Fatalf("no policy: calls=%d err=%v; want one attempt", calls, err)
 	}
 }
+
+func TestExecuteWithRetry_ErrorOutputPartialRetryOnlyFailedItems(t *testing.T) {
+	noSleep(t)
+	counts := map[string]int{}
+	in := NodeInput{
+		Items: []Item{
+			NewItem(map[string]interface{}{"id": "a"}),
+			NewItem(map[string]interface{}{"id": "b"}),
+			NewItem(map[string]interface{}{"id": "c"}),
+		},
+	}
+
+	// Item "c" fails on attempt 1 and succeeds on attempt 2; "a" and "b" must only run once.
+	flakyBatch := funcExecutor(func(_ context.Context, inp NodeInput) ([]NodeOutput, error) {
+		var mainOut, errOut []Item
+		var failedIdx []int
+		for i, it := range inp.Items {
+			id := it.JSON["id"].(string)
+			counts[id]++
+			if id == "c" && counts[id] == 1 {
+				errOut = append(errOut, NewItem(map[string]interface{}{"id": id, "status": 503}))
+				failedIdx = append(failedIdx, i)
+			} else {
+				mainOut = append(mainOut, NewItem(map[string]interface{}{"id": id, "status": 200}))
+			}
+		}
+		var outs []NodeOutput
+		if len(mainOut) > 0 {
+			outs = append(outs, NodeOutput{Handle: "main", Items: mainOut})
+		}
+		if len(errOut) > 0 {
+			outs = append(outs, NodeOutput{Handle: "error", Items: errOut, FailedIndexes: failedIdx})
+		}
+		return outs, nil
+	})
+	out, err := executeWithRetry(context.Background(), flakyBatch, in, map[string]interface{}{}, RetryPolicy{MaxRetries: 2, InitialDelay: 1})
+	if err != nil {
+		t.Fatalf("flakyBatch err = %v", err)
+	}
+	if counts["a"] != 1 || counts["b"] != 1 || counts["c"] != 2 {
+		t.Fatalf("counts = %v, want a:1 b:1 c:2", counts)
+	}
+	if len(out) != 1 || out[0].Handle != "main" || len(out[0].Items) != 3 {
+		t.Fatalf("out = %+v, want 3 main items", out)
+	}
+
+	// Item "c" fails on every attempt: "a" and "b" run once, final output has main(2) + error(1).
+	counts = map[string]int{}
+	permBatch := funcExecutor(func(_ context.Context, inp NodeInput) ([]NodeOutput, error) {
+		var mainOut, errOut []Item
+		var failedIdx []int
+		for i, it := range inp.Items {
+			id := it.JSON["id"].(string)
+			counts[id]++
+			if id == "c" {
+				errOut = append(errOut, NewItem(map[string]interface{}{"id": id, "status": 503}))
+				failedIdx = append(failedIdx, i)
+			} else {
+				mainOut = append(mainOut, NewItem(map[string]interface{}{"id": id, "status": 200}))
+			}
+		}
+		var outs []NodeOutput
+		if len(mainOut) > 0 {
+			outs = append(outs, NodeOutput{Handle: "main", Items: mainOut})
+		}
+		if len(errOut) > 0 {
+			outs = append(outs, NodeOutput{Handle: "error", Items: errOut, FailedIndexes: failedIdx})
+		}
+		return outs, nil
+	})
+	out, err = executeWithRetry(context.Background(), permBatch, in, map[string]interface{}{}, RetryPolicy{MaxRetries: 2, InitialDelay: 1})
+	if err != nil {
+		t.Fatalf("permBatch err = %v", err)
+	}
+	if counts["a"] != 1 || counts["b"] != 1 || counts["c"] != 3 {
+		t.Fatalf("counts = %v, want a:1 b:1 c:3", counts)
+	}
+	if len(out) != 2 || out[0].Handle != "main" || len(out[0].Items) != 2 || out[1].Handle != "error" || len(out[1].Items) != 1 {
+		t.Fatalf("out = %+v, want main(2) + error(1)", out)
+	}
+}

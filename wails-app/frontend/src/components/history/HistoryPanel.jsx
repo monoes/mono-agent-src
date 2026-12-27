@@ -36,7 +36,9 @@ export default function HistoryPanel({ store, onNavigate }) {
   const sentinel = useRef(null)
 
   const h = useHistory({ open, kind, status, query, linked })
-  const items = h.items
+  // Collapse each open-ended run to one History entry: keep the boss conversation (which holds the
+  // live turns and orbiting subagents) and hide the empty front-desk chatMode='open' shell row.
+  const items = h.items.filter(r => !(r.chatMode === 'open' && !r.boss))
   const missionBadges = useMissionBadges(open, items.filter(r => r.kind !== 'org').map(r => r.id))
 
   useEffect(() => onHistoryRequest(mode => {

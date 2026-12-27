@@ -66,6 +66,7 @@ export default function Scene({ statuses, currentStep, finished = false }) {
     /* a parent that re-renders on every keystroke must not make the scene lay itself out again;
        a language switch does refresh its words */
     if (prev && currentStep === stepRef.current && lang === langRef.current && finished === finishedRef.current && sameStatuses(prev, now)) return
+    const stepChanged = stepRef.current !== null && stepRef.current !== currentStep
     stepRef.current = currentStep
     langRef.current = lang
     finishedRef.current = finished
@@ -73,7 +74,7 @@ export default function Scene({ statuses, currentStep, finished = false }) {
     else scene.setState(now, currentStep)
     if (prev && !finished) STEP_IDS.forEach(id => { if (now[id] === 'done' && prev[id] !== 'done') scene.playBuild(id) })
     prevRef.current = Object.assign({}, now)
-    if (currentStep !== 'finish') setRebuildAt(null)
+    if (stepChanged) setRebuildAt(null)
   }, [statuses, currentStep, lang, finished])
 
   const rebuild = () => {

@@ -126,10 +126,19 @@ func (windowsInstaller) Start(ctx context.Context) error {
 	return nil
 }
 
-// MainPID: a scheduled task does not report its process in a form that is checked here.
-func (windowsInstaller) MainPID(context.Context) (int, error) { return 0, ErrPIDUnverifiable }
+// MainPID returns the PID recorded by a daemon started with --service-managed
+// (set by taskCommand), or ErrPIDUnverifiable when no live marker exists (e.g.
+// a scheduled task created by an older release or a hand-started daemon).
+func (windowsInstaller) MainPID(context.Context) (int, error) {
+	if pid, ok := ReadServiceMarker(); ok {
+		return pid, nil
+	}
+	return 0, ErrPIDUnverifiable
+}
 
-// taskCommand is the Scheduled Task's command line: the daemon, output appended to logPath.
+// taskCommand is the Scheduled Task's command line: the daemon, marked as
+// service-managed so update can verify it owns the running process, output
+// appended to logPath.
 func taskCommand(exe, logPath string) string {
-	return fmt.Sprintf(`cmd /c ""%s" daemon >> "%s" 2>&1"`, exe, logPath)
+	return fmt.Sprintf(`cmd /c ""%s" daemon --service-managed >> "%s" 2>&1"`, exe, logPath)
 }

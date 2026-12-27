@@ -103,7 +103,7 @@ func Build(opts Options, deps Deps) (*workflow.WorkflowEngine, func(), error) {
 		MaxConcurrent:    5,
 		QueueCapacity:    1000,
 		PruneInterval:    time.Hour,
-		MaxExecHistory:   500,
+		MaxExecHistory:   0, // default 500 or MONOAGENT_MAX_EXEC_HISTORY via applyEngineDefaults
 		ProfileID:        profileID,
 		AllowAllProfiles: opts.AllowAllProfiles,
 	}

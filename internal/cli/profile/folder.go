@@ -155,7 +155,7 @@ const folderIsTheUsers = "workflow runs the user never approved may read and wri
 // workflows the user never approved, so an agent pointing it at the home or
 // at ~/.ssh would hand those runs everything there.
 func (d Deps) refuseFolderChoice() error {
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("profile"); why != "" {
 		return clicore.OperatorOnly("only the user sets or moves a profile's folder (%s); the user runs this in their own terminal or "+
 			"in the app's profile settings, and a profile created without --root-dir gets its own folder: %s", folderIsTheUsers, why)
 	}

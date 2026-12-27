@@ -271,3 +271,15 @@ func TestAllowNetworkNeverOpensTheRealBridgePorts(t *testing.T) {
 		t.Error("the network was not opened for another host")
 	}
 }
+
+func TestClearAgentMarkers(t *testing.T) {
+	t.Setenv("AI_AGENT", "1")
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("ANTIGRAVITY_AGENT", "1")
+	clearAgentMarkers()
+	for _, k := range []string{"AI_AGENT", "CLAUDECODE", "ANTIGRAVITY_AGENT"} {
+		if got := os.Getenv(k); got != "" {
+			t.Errorf("%s = %q after clearAgentMarkers, want empty", k, got)
+		}
+	}
+}

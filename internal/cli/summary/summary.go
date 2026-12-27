@@ -60,7 +60,7 @@ func (d Deps) newSummaryCmd() *cobra.Command {
 			}
 			// A run's error can hold a reply's token: a marked process
 			// doesn't get it (workflow.ReplyRedactor).
-			if opgate.Refusal() != "" && s.Executions != nil {
+			if opgate.RefusalFor("summary") != "" && s.Executions != nil {
 				ids := make([]string, len(s.Executions.Recent))
 				for i, r := range s.Executions.Recent {
 					ids[i] = r.ID

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monoes/mono-agent/internal/fsconfine"
 )
 
 func TestBwrapProfileStructure(t *testing.T) {
@@ -394,5 +396,50 @@ func TestBwrapProfileGivesTheBoxADeadSessionBus(t *testing.T) {
 	}
 	if strings.Contains(out, "--unsetenv DBUS_SESSION_BUS_ADDRESS") {
 		t.Error("profile unsets DBUS_SESSION_BUS_ADDRESS, which lets godbus autolaunch a bus inside the box")
+	}
+}
+
+func TestSandboxProfilesCoverAllFsconfineSecretsAndGitConfig(t *testing.T) {
+	bwrapOut, err := Profile(Bwrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seatbeltOut, err := Profile(Seatbelt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range fsconfine.HomeSecretDirs() {
+		if !strings.Contains(bwrapOut, d) {
+			t.Errorf("bwrap profile missing secret dir %q", d)
+		}
+		if !strings.Contains(seatbeltOut, "/"+d+`"`) {
+			t.Errorf("seatbelt profile missing secret dir %q", d)
+		}
+	}
+	for _, f := range fsconfine.HomeSecretFiles() {
+		if !strings.Contains(bwrapOut, f) {
+			t.Errorf("bwrap profile missing secret file %q", f)
+		}
+		if !strings.Contains(seatbeltOut, "/"+f+`"`) {
+			t.Errorf("seatbelt profile missing secret file %q", f)
+		}
+	}
+	for _, p := range []string{".gitconfig", ".config/git", ".config/fish", ".zlogin"} {
+		if !strings.Contains(bwrapOut, p) {
+			t.Errorf("bwrap profile missing read-only path %q", p)
+		}
+		if !strings.Contains(seatbeltOut, "/"+p+`"`) {
+			t.Errorf("seatbelt profile missing write-deny path %q", p)
+		}
+	}
+	// The generated bwrap script must remain valid POSIX sh even with spaces in paths.
+	if sh, err := exec.LookPath("sh"); err == nil {
+		script := filepath.Join(t.TempDir(), "bwrap.sh")
+		if err := os.WriteFile(script, []byte(bwrapOut), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(sh, "-n", script).CombinedOutput(); err != nil {
+			t.Errorf("sh -n rejected bwrap profile: %v\n%s", err, out)
+		}
 	}
 }

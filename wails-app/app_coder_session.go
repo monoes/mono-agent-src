@@ -126,7 +126,7 @@ func (a *App) SetCoderSessionSettings(conversationID, patch, unattended string) 
 			return bad
 		}
 		if operatorOnly {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("coder"); why != "" {
 				return taskRefusal("only the user can change these settings: " + why + " (operator_only)")
 			}
 		}

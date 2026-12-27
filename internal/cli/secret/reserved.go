@@ -16,7 +16,7 @@ import (
 // a workflow and a process inside a coder turn (whatever its environment says:
 // opgate.Refusal) get no such context, and secrets refuses the write.
 func writeCtx(ctx context.Context) context.Context {
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("vault") == "" {
 		return secrets.AllowReservedWrite(ctx)
 	}
 	return ctx
@@ -26,7 +26,7 @@ func writeCtx(ctx context.Context) context.Context {
 // given the operator-only exit (3, operator_only).
 func writeErr(what string, err error) error {
 	if errors.Is(err, secrets.ErrReservedEntry) {
-		why := opgate.Refusal()
+		why := opgate.RefusalFor("vault")
 		if opgate.Unplaced(why) { // it may be the user, for whom "run it yourself" cannot succeed
 			return clicore.OperatorOnly("%s: %v: %s; retry, or repair the database", what, err, why)
 		}

@@ -57,19 +57,23 @@ curl -fsSL https://raw.githubusercontent.com/monoes/mono-agent/HEAD/install.sh |
 # ...and the desktop app too (Linux amd64, macOS arm64):
 curl -fsSL https://raw.githubusercontent.com/monoes/mono-agent/HEAD/install.sh | bash -s -- --app
 
-# Orientation
+# Sign in, create a workspace profile, and run your first workflow
 monoagentcli version
-monoagentcli account login             # sign in to monoes.me (required, see above)
-monoagentcli ref                       # built-in offline docs: commands, nodes, expressions
-monoagentcli node list                 # every node type this binary has
-monoagentcli profile list              # your profiles; the commands below act on one, so they say --profile <name>
+monoagentcli account login                               # sign in to monoes.me (required, see above)
+monoagentcli profile create work                         # create a profile (commands below act on one via --profile <name>)
+monoagentcli --profile work workflow templates run hello # first run — bundled template, no credentials needed
 
-# Try the flagship example workflow (prints the new workflow id)
-monoagentcli workflow templates list
-monoagentcli --profile work workflow import --file examples/morning-briefing.json   # ships in the source tree; `workflow templates list` shows the bundled ones
-monoagentcli --profile work workflow activate <id>              # enable its triggers
-monoagentcli --profile work workflow run <id>                   # run it now
-# Note: the summarize step runs on a local AI agent — it needs monomind and an installed runtime (see "How AI works in Mono Agent").
+# Explore built-in docs, nodes, and bundled templates
+monoagentcli ref                                         # built-in offline docs: commands, nodes, expressions
+monoagentcli node list                                   # every node type this binary has
+monoagentcli workflow templates list                     # all bundled ready-to-run templates
+
+# Set up AI steps (monomind + an installed agent runtime) and instantiate the flagship workflow
+monoagentcli --profile work setup
+monoagentcli --profile work workflow templates use morning_briefing   # prints the new workflow id
+monoagentcli --profile work workflow activate <id>                    # enable its triggers
+monoagentcli --profile work workflow run <id>                         # run it now
+# Note: the summarize step runs on a local AI agent — `setup` checks monomind and an installed runtime (see "How AI works in Mono Agent").
 
 # Run the scheduler daemon (keeps cron/webhook triggers alive)
 monoagentcli daemon
@@ -103,25 +107,37 @@ Every weekday at 7am: read your favorite feeds, filter for AI news, summarize ea
 ```json
 {
   "name": "Morning Briefing",
+  "version": 1,
+  "is_active": false,
   "nodes": [
-    { "id": "t1",  "type": "trigger.schedule",   "config": { "cron": "0 0 7 * * 1-5" } },
-    { "id": "n1",  "type": "system.rss_read",    "config": { "url": "https://example.com/feed.xml", "limit": 25 } },
-    { "id": "n2",  "type": "core.filter",        "config": { "condition": "{{item.title}} contains ai" } },
-    { "id": "n3",  "type": "agent.ask",          "config": {
+    { "id": "t1", "type": "trigger.schedule",   "name": "Weekdays 7am",
+      "config": { "cron": "0 0 7 * * 1-5", "timezone": "UTC" } },
+    { "id": "n1", "type": "system.rss_read",    "name": "Read Feed",
+      "config": { "url": "https://hnrss.org/frontpage", "limit": 10 } },
+    { "id": "n2", "type": "core.filter",        "name": "Keep Titled Items",
+      "config": { "condition": "{{ ne $json.title \"\" }}" } },
+    { "id": "n3", "type": "agent.ask",          "name": "Summarize",
+      "config": {
         "runtime": "claude", "output_key": "summary",
         "prompt": "Summarize this headline in one sentence for a morning briefing: {{ $json.title }}" } },
-    { "id": "n4",  "type": "core.human_in_loop", "config": {
+    { "id": "n4", "type": "core.human_in_loop", "name": "Review Briefing",
+      "config": {
         "readonly_fields": ["title", "link"],
         "editable_fields": ["summary"],
         "timeout_minutes": 120 } },
-    { "id": "n5",  "type": "comm.email_send",    "config": {
-        "to": "you@example.com", "subject": "Morning Briefing",
-        "body": "{{item.summary}}", "credential_id": "YOUR_SMTP_CRED" } }
+    { "id": "n5", "type": "comm.email_send",    "name": "Send Briefing",
+      "config": {
+        "smtp_host": "smtp.example.com", "smtp_port": 587,
+        "username": "you@example.com", "password": "REPLACE_WITH_APP_PASSWORD",
+        "from": "you@example.com", "to": "you@example.com",
+        "subject": "Morning Briefing", "body": "{{ $json.summary }}", "body_type": "text" } }
   ],
   "connections": [
-    { "source": "t1", "target": "n1" }, { "source": "n1", "target": "n2" },
-    { "source": "n2", "target": "n3" }, { "source": "n3", "target": "n4" },
-    { "source": "n4", "target": "n5" }
+    { "id": "c1", "source": "t1", "source_handle": "main", "target": "n1", "target_handle": "main" },
+    { "id": "c2", "source": "n1", "source_handle": "main", "target": "n2", "target_handle": "main" },
+    { "id": "c3", "source": "n2", "source_handle": "main", "target": "n3", "target_handle": "main" },
+    { "id": "c4", "source": "n3", "source_handle": "main", "target": "n4", "target_handle": "main" },
+    { "id": "c5", "source": "n4", "source_handle": "main", "target": "n5", "target_handle": "main" }
   ]
 }
 ```

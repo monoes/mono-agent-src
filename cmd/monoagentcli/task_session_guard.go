@@ -70,7 +70,7 @@ func taskProfile(dbPath, taskID string) (id, name, kind string, err error) {
 // the chat sets it on every confined turn, open or over (chat_aitask.go).
 func guardTaskSession(cmd *cobra.Command, dbPath string, profileSets int) error {
 	taskID := os.Getenv(aitask.EnvTaskID)
-	if taskID == "" || opgate.Refusal() == "" {
+	if taskID == "" || opgate.RefusalFor("tasks") == "" {
 		return nil
 	}
 	refuse := func(format string, a ...any) error {

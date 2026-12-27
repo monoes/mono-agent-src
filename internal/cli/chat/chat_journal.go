@@ -16,6 +16,7 @@ import (
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/monomind"
+	"github.com/monoes/mono-agent/internal/procchain"
 )
 
 // Journaled turns: `chat --conversation C --turn T -- <prompt>` runs one
@@ -45,7 +46,8 @@ func admitJournaledTurn(store *ai.AIStore, profileID, conversationID, turnID, in
 		// conversations are history only.
 		return ai.Conversation{}, ai.Turn{}, false, clicore.InvalidInput("conversation %s used a removed AI provider and is read-only; start a new chat", conversationID)
 	}
-	turn, existed, err := store.CreateTurn(conversationID, profileID, turnID, instanceID, prompt)
+	pid := os.Getpid()
+	turn, existed, err := store.CreateTurnWithHolder(conversationID, profileID, turnID, instanceID, prompt, pid, procchain.BootStamp(pid))
 	if err != nil {
 		return ai.Conversation{}, ai.Turn{}, false, chatStoreErr(err)
 	}
@@ -81,6 +83,9 @@ type turnJournal struct {
 
 	mu            sync.Mutex
 	coalescer     *chatevents.TextCoalescer
+	failedPartID  string
+	failedText    string
+	historyLost   bool
 	usage         monomind.TurnResult
 	partSeq       int
 	currentPartID string
@@ -128,10 +133,9 @@ func (j *turnJournal) print(v any) {
 	_, _ = j.out.Write(append(b, '\n'))
 }
 
-// appendLocked commits one event and then prints it. A failed write is
-// reported on stderr and the event is dropped: it is never printed as if
-// it had been saved.
-func (j *turnJournal) appendLocked(typ chatevents.EventType, payload any) error {
+// appendEventLocked commits one event and then prints it. A failed write is
+// reported on stderr and never printed as if it had been saved.
+func (j *turnJournal) appendEventLocked(typ chatevents.EventType, payload any) error {
 	ev, err := j.store.AppendEvent(j.profileID, j.conversationID, j.turnID, typ, payload)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: journaling %s: %v\n", typ, err)
@@ -139,6 +143,15 @@ func (j *turnJournal) appendLocked(typ chatevents.EventType, payload any) error 
 	}
 	j.print(ev.Record())
 	return nil
+}
+
+// appendLocked commits one non-retried event and records historyLost if it fails.
+func (j *turnJournal) appendLocked(typ chatevents.EventType, payload any) error {
+	err := j.appendEventLocked(typ, payload)
+	if err != nil {
+		j.historyLost = true
+	}
+	return err
 }
 
 // start journals turn.started, before the runtime is even launched, with
@@ -152,8 +165,24 @@ func (j *turnJournal) start(model, prompt string, attachments []chatevents.TurnA
 }
 
 func (j *turnJournal) commitText(partID, text string) {
-	if text != "" {
-		_ = j.appendLocked(chatevents.EventAssistantDelta, chatevents.AssistantDeltaPayload{PartID: partID, Text: text})
+	if j.failedText != "" {
+		if text == "" || partID == j.failedPartID {
+			partID = j.failedPartID
+			text = j.failedText + text
+			j.failedPartID, j.failedText = "", ""
+		} else {
+			if err := j.appendEventLocked(chatevents.EventAssistantDelta, chatevents.AssistantDeltaPayload{PartID: j.failedPartID, Text: j.failedText}); err != nil {
+				j.historyLost = true
+			}
+			j.failedPartID, j.failedText = "", ""
+		}
+	}
+	if text == "" {
+		return
+	}
+	if err := j.appendEventLocked(chatevents.EventAssistantDelta, chatevents.AssistantDeltaPayload{PartID: partID, Text: text}); err != nil {
+		j.failedPartID = partID
+		j.failedText = text
 	}
 }
 
@@ -162,6 +191,8 @@ func (j *turnJournal) commitText(partID, text string) {
 func (j *turnJournal) forceFlushLocked() {
 	if partID, text, ok := j.coalescer.ForceFlush(); ok {
 		j.commitText(partID, text)
+	} else if j.failedText != "" {
+		j.commitText("", "")
 	}
 	j.currentPartID = ""
 }
@@ -178,6 +209,8 @@ func (j *turnJournal) tick() {
 	// stays one text block instead of splitting mid-word.
 	if partID, text, ok := j.coalescer.Flush(time.Now()); ok {
 		j.commitText(partID, text)
+	} else if j.failedText != "" {
+		j.commitText("", "")
 	}
 }
 
@@ -340,6 +373,10 @@ func (j *turnJournal) finishCode(stopRequested bool, res *monomind.TurnResult, c
 		return
 	}
 	j.forceFlushLocked()
+	if j.failedText != "" {
+		j.historyLost = true
+		j.failedPartID, j.failedText = "", ""
+	}
 	j.closeOpenNativeCallsLocked()
 	j.finished = true
 	if j.stopMarker != nil {
@@ -374,7 +411,7 @@ func (j *turnJournal) finishCode(stopRequested bool, res *monomind.TurnResult, c
 		exitCode = &v
 		sandbox = res.SandboxStatus
 	}
-	ev, already, err := j.store.FinalizeTurnCode(j.profileID, j.conversationID, j.turnID, status, reason, code, exitCode, true, sandbox)
+	ev, already, err := j.store.FinalizeTurnCode(j.profileID, j.conversationID, j.turnID, status, reason, code, exitCode, !j.historyLost, sandbox)
 	switch {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "warning: finalizing turn %s: %v\n", j.turnID, err)

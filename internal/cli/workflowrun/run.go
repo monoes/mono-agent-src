@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
 	"github.com/monoes/mono-agent/internal/cli/revealgate"
@@ -20,13 +21,42 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// errWaitTimeout is returned by waitForExecution when a positive timeout
+// elapses while the execution is still in flight.
+type errWaitTimeout struct {
+	executionID string
+	status      string
+	timeout     time.Duration
+}
+
+func (e errWaitTimeout) Error() string {
+	return fmt.Sprintf("timed out waiting for execution %s after %s (still %s)", e.executionID, e.timeout, e.status)
+}
+
+// stopOnWaitTimeout stops engine with workflow.RunTimeoutError when waitErr
+// is an errWaitTimeout, so the execution is recorded as CANCELLED with
+// "timed out after <duration>" rather than ErrEngineStopping. Returns true if
+// it stopped the engine.
+func stopOnWaitTimeout(engine *workflow.WorkflowEngine, waitErr error) bool {
+	var wt errWaitTimeout
+	if !errors.As(waitErr, &wt) {
+		return false
+	}
+	_ = engine.StopWithCause(workflow.RunTimeoutError(wt.timeout))
+	return true
+}
+
 // waitForExecution polls until the execution leaves RUNNING/QUEUED (or a
 // WAITING that is only for its sub-workflows), printing
-// its final status, or returns an error once timeout elapses. When quiet is
-// true the status lines are suppressed (JSON callers emit their own record).
-// rr hides reply tokens in the run's error (nil: none).
+// its final status, or returns an error once timeout elapses. A timeout <= 0
+// waits without a deadline. When quiet is true the status lines are suppressed
+// (JSON callers emit their own record). rr hides reply tokens in the run's
+// error (nil: none).
 func waitForExecution(ctx context.Context, engine *workflow.WorkflowEngine, executionID string, timeout time.Duration, quiet bool, rr *workflow.ReplyRedactor) error {
-	deadline := time.Now().Add(timeout)
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -42,8 +72,8 @@ func waitForExecution(ctx context.Context, engine *workflow.WorkflowEngine, exec
 			}
 			switch {
 			case inFlight:
-				if time.Now().After(deadline) {
-					return fmt.Errorf("timed out waiting for execution %s (still %s)", executionID, status)
+				if !deadline.IsZero() && time.Now().After(deadline) {
+					return errWaitTimeout{executionID: executionID, status: status, timeout: timeout}
 				}
 				// keep polling
 			default:
@@ -136,17 +166,20 @@ func (d Deps) newTemplatesRunCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tmplFile, ok := workflow.GetTemplate(args[0])
 			if !ok {
-				return fmt.Errorf("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
+				return clicore.NotFound("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
 			}
 
 			if err := CheckTemplateNodeTypes(args[0], tmplFile, d.NodeTypes().Has); err != nil {
+				return err
+			}
+			if err := checkTemplatePlaceholders(args[0], tmplFile, d.ProfileID()); err != nil {
 				return err
 			}
 
 			triggerData := map[string]interface{}{}
 			if inputJSON != "" {
 				if err := json.Unmarshal([]byte(inputJSON), &triggerData); err != nil {
-					return fmt.Errorf("invalid --input JSON (expected a JSON object): %w", err)
+					return clicore.InvalidInput("invalid --input JSON (expected a JSON object): %v", err)
 				}
 			}
 			workflow.StripEngineKeys(triggerData)
@@ -167,7 +200,12 @@ func (d Deps) newTemplatesRunCmd() *cobra.Command {
 			if err := engine.Start(ctx); err != nil {
 				return fmt.Errorf("start engine: %w", err)
 			}
-			defer engine.Stop() //nolint:errcheck
+			engineStopped := false
+			defer func() {
+				if !engineStopped {
+					_ = engine.Stop()
+				}
+			}()
 
 			wf := workflowtemplates.InstantiateTemplate(tmplFile, d.ProfileID())
 			wf.Description = workflow.SavedTemplateDescription(args[0])
@@ -213,6 +251,9 @@ func (d Deps) newTemplatesRunCmd() *cobra.Command {
 			rr, closeRR := d.replyRedactor(ctx, executionID)
 			defer closeRR()
 			runErr := withNodeTypeHint(waitForExecution(ctx, engine, executionID, 15*time.Minute, d.JSONOutput(), rr))
+			if stopOnWaitTimeout(engine, runErr) {
+				engineStopped = true
+			}
 			sctx, scancel, runErr := stoppedWait(ctx, executionID, runErr)
 			defer scancel()
 
@@ -322,7 +363,12 @@ func (d Deps) newRunCmd() *cobra.Command {
 			if err := engine.Start(ctx); err != nil {
 				return fmt.Errorf("start engine: %w", err)
 			}
-			defer engine.Stop() //nolint:errcheck
+			engineStopped := false
+			defer func() {
+				if !engineStopped {
+					_ = engine.Stop()
+				}
+			}()
 
 			var executionID string
 			if noWait {
@@ -336,10 +382,10 @@ func (d Deps) newRunCmd() *cobra.Command {
 			if err != nil {
 				// Keeps the engine's ErrWorkflowNotFound chain → exit 2.
 				if errors.Is(err, workflow.ErrWorkflowInactive) {
-					return clicore.InvalidInput("trigger workflow: %v — activate it first: monoagentcli workflow activate %s", err, workflowID)
+					return clicore.InvalidInput("trigger workflow: %v — activate it first: monoagentcli %s workflow activate %s", err, browserctl.ProfileFlag(d.ProfileID()), workflowID)
 				}
 				if errors.Is(err, workflow.ErrWorkflowNotFound) {
-					return workflowNotFound(err, workflowID)
+					return workflowNotFound(err, workflowID, d.ProfileID())
 				}
 				return withNodeTypeHint(fmt.Errorf("trigger workflow: %w", err))
 			}
@@ -354,6 +400,9 @@ func (d Deps) newRunCmd() *cobra.Command {
 			rr, closeRR := d.replyRedactor(ctx, executionID)
 			defer closeRR()
 			waitErr := withNodeTypeHint(waitForExecution(ctx, engine, executionID, timeout, d.JSONOutput(), rr))
+			if stopOnWaitTimeout(engine, waitErr) {
+				engineStopped = true
+			}
 			sctx, scancel, waitErr := stoppedWait(ctx, executionID, waitErr)
 			defer scancel()
 
@@ -388,7 +437,7 @@ func (d Deps) newRunCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&inputJSON, "input", "", `Trigger data as a JSON object, e.g. --input '{"prompt":"a red bicycle"}' (available downstream as {{ $json.<field> }})`)
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Print the execution id and exit immediately without waiting for completion (the run only completes while an engine, e.g. 'monoagentcli daemon', stays alive)")
-	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "Maximum time to wait for the execution to finish")
+	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "Maximum time to wait for the execution to finish (0 = no limit)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate the workflow and print its execution plan without running it")
 	return cmd
 }
@@ -425,7 +474,7 @@ func (d Deps) withRunMark(ctx context.Context) (context.Context, func()) {
 // command's turn-aware verdict. A process the turn check could not place is marked as an agent's, and the
 // command says so once, so a refusal later is not a mystery.
 func (d Deps) markAICaller(ctx context.Context, open func() (*sql.DB, error), data map[string]interface{}) {
-	why := opgate.Refusal()
+	why := opgate.RefusalFor("workflows")
 	inTurn := false
 	if why != "" && d.InTurn != nil {
 		var err error

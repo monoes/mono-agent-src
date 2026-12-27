@@ -102,6 +102,7 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	a.db = db
+	a.installOpGateProvider()
 
 	// Everything else waits for a session that allows work, and stops when
 	// it no longer does (app_account_gate.go).
@@ -126,6 +127,60 @@ func (a *App) IsReady() bool {
 	return a.ready.Load()
 }
 
+// confirmCloseDialog asks the user whether to quit while runs are active.
+// Swapped in unit tests.
+var confirmCloseDialog = func(ctx context.Context, message string) bool {
+	if ctx == nil {
+		return true
+	}
+	res, err := showDialog(&App{ctx: ctx}, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         "Runs in progress",
+		Message:       message,
+		Buttons:       []string{"Quit", "Cancel"},
+		DefaultButton: "Cancel",
+		CancelButton:  "Cancel",
+	})
+	if err != nil {
+		return true
+	}
+	return dialogConfirmed(res, runtime.QuestionDialog, "Quit", "Cancel")
+}
+
+// activeWorkCount returns the number of distinct in-flight workflow, node,
+// org, or application runs tracked in runningCmds (excluding passive event
+// tails and agent validation).
+func (a *App) activeWorkCount() int {
+	a.runningMu.Lock()
+	defer a.runningMu.Unlock()
+	seen := make(map[*exec.Cmd]struct{}, len(a.runningCmds))
+	for key, cmd := range a.runningCmds {
+		if cmd == nil {
+			continue
+		}
+		if strings.HasPrefix(key, "orgevents:") || key == agentValidateKey {
+			continue
+		}
+		seen[cmd] = struct{}{}
+	}
+	return len(seen)
+}
+
+// beforeClose is Wails's OnBeforeClose hook: when workflow, node, or org runs
+// are still in progress, confirm before quitting so work isn't interrupted
+// silently. Returns true to prevent closing.
+func (a *App) beforeClose(ctx context.Context) bool {
+	n := a.activeWorkCount()
+	if n == 0 {
+		return false
+	}
+	msg := "1 run is still in progress. Quitting will stop it. Quit anyway?"
+	if n > 1 {
+		msg = fmt.Sprintf("%d runs are still in progress. Quitting will stop them. Quit anyway?", n)
+	}
+	return !confirmCloseDialog(ctx, msg)
+}
+
 func (a *App) shutdown(_ context.Context) {
 	a.stopAccountGuard()
 	if a.chatSup != nil {
@@ -140,14 +195,14 @@ func (a *App) shutdown(_ context.Context) {
 	}
 }
 
-// stopRunningCmds ends every tracked subprocess on shutdown. A monoagentcli
-// in its own process group (setChatProcessGroup: org event tails, org runs,
-// agent validation) gets the graceful group kill and up to chatKillGrace to
-// exit, after which that kill's timer SIGKILLs it: a SIGKILLed CLI can't
-// cancel, so the monomind children it started would outlive the app
-// (monoes/mono-agent#235). The rest (workflow and node runs) are killed as
-// before, as is everything on Windows, where no group is tracked: there the
-// CLI's Job Object takes its monomind children down with it.
+// stopRunningCmds ends every tracked subprocess on shutdown. Every
+// monoagentcli in its own process group (setChatProcessGroup: workflow runs,
+// node runs, org event tails, org runs, agent validation) gets the graceful
+// group kill and up to chatKillGrace to exit, after which that kill's timer
+// SIGKILLs it: a SIGKILLed CLI can't cancel, so the monomind children it
+// started would outlive the app (monoes/mono-agent#235). Any non-group command
+// falls back to Process.Kill, as on Windows where the CLI's Job Object takes
+// its monomind children down with it.
 func (a *App) stopRunningCmds() {
 	var reaped []chan struct{}
 	a.runningMu.Lock()

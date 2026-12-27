@@ -2,13 +2,18 @@ package comm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
+	"github.com/monoes/mono-agent/internal/credhttp"
 	"github.com/monoes/mono-agent/internal/fsconfine"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -59,9 +64,13 @@ func (n *TelegramNode) Execute(ctx context.Context, input workflow.NodeInput, co
 		}
 	}
 
-	bot, err := tgbotapi.NewBotAPIWithAPIEndpoint(token, telegramAPIEndpoint)
+	tgClient := credhttp.Client(&http.Client{
+		Timeout:   60 * time.Second,
+		Transport: &ctxRoundTripper{ctx: ctx, base: http.DefaultTransport},
+	})
+	bot, err := tgbotapi.NewBotAPIWithClient(token, telegramAPIEndpoint, tgClient)
 	if err != nil {
-		return nil, fmt.Errorf("comm.telegram: create bot: %w", err)
+		return nil, fmt.Errorf("comm.telegram: create bot: %w", sanitizeTelegramError(err, token))
 	}
 
 	parseMode := "HTML"
@@ -86,7 +95,7 @@ func (n *TelegramNode) Execute(ctx context.Context, input workflow.NodeInput, co
 
 		sent, err := bot.Send(msg)
 		if err != nil {
-			return nil, fmt.Errorf("comm.telegram: send_message: %w", err)
+			return nil, fmt.Errorf("comm.telegram: send_message: %w", sanitizeTelegramError(err, token))
 		}
 		result := workflow.NewItem(map[string]interface{}{
 			"message_id": sent.MessageID,
@@ -118,7 +127,7 @@ func (n *TelegramNode) Execute(ctx context.Context, input workflow.NodeInput, co
 
 		sent, err := bot.Send(photo)
 		if err != nil {
-			return nil, fmt.Errorf("comm.telegram: send_photo: %w", err)
+			return nil, fmt.Errorf("comm.telegram: send_photo: %w", sanitizeTelegramError(err, token))
 		}
 		result := workflow.NewItem(map[string]interface{}{
 			"message_id": sent.MessageID,
@@ -134,7 +143,7 @@ func (n *TelegramNode) Execute(ctx context.Context, input workflow.NodeInput, co
 			Timeout: 0,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("comm.telegram: get_updates: %w", err)
+			return nil, fmt.Errorf("comm.telegram: get_updates: %w", sanitizeTelegramError(err, token))
 		}
 		items := make([]workflow.Item, 0, len(updates))
 		for _, u := range updates {
@@ -156,6 +165,50 @@ func (n *TelegramNode) Execute(ctx context.Context, input workflow.NodeInput, co
 	default:
 		return nil, fmt.Errorf("comm.telegram: unsupported operation %q", operation)
 	}
+}
+
+// sanitizeTelegramError strips path, query, and userinfo from any *url.Error
+// and redacts the bot token (raw and URL-escaped) so failed network calls
+// never leak the token into execution history or logs.
+func sanitizeTelegramError(err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &url.Error{
+			Op:  urlErr.Op,
+			URL: stripURLPathAndQuery(urlErr.URL),
+			Err: scrubTokenFromErr(urlErr.Err, token),
+		}
+	}
+	return scrubTokenFromErr(err, token)
+}
+
+func stripURLPathAndQuery(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[redacted-url]"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func scrubTokenFromErr(err error, token string) error {
+	if err == nil || token == "" {
+		return err
+	}
+	msg := err.Error()
+	scrubbed := strings.ReplaceAll(msg, token, "[REDACTED]")
+	if qe := url.QueryEscape(token); qe != token {
+		scrubbed = strings.ReplaceAll(scrubbed, qe, "[REDACTED]")
+	}
+	if pe := url.PathEscape(token); pe != token {
+		scrubbed = strings.ReplaceAll(scrubbed, pe, "[REDACTED]")
+	}
+	if scrubbed == msg {
+		return err
+	}
+	return errors.New(scrubbed)
 }
 
 // telegramText reads the message body from config, accepting either the

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monoes/mono-agent/internal/peopledupes"
 )
 
 type dedupeOut struct {
@@ -113,5 +115,23 @@ func TestPeopleDedupeApplyIsTheUsers(t *testing.T) {
 				t.Fatalf("the dry run is open to %s: %v", marker, err)
 			}
 		})
+	}
+}
+
+func TestFilterDedupeGroups(t *testing.T) {
+	gs := []peopledupes.Group{{Key: "g1"}, {Key: "g2"}, {Key: "g3"}}
+	got, err := filterDedupeGroups(gs, []int{1, 3}, nil)
+	if err != nil || len(got) != 2 || got[0].Key != "g1" || got[1].Key != "g3" {
+		t.Fatalf("--group 1,3: got=%+v err=%v", got, err)
+	}
+	got, err = filterDedupeGroups(gs, nil, []int{2})
+	if err != nil || len(got) != 2 || got[0].Key != "g1" || got[1].Key != "g3" {
+		t.Fatalf("--exclude 2: got=%+v err=%v", got, err)
+	}
+	if _, err := filterDedupeGroups(gs, []int{4}, nil); err == nil {
+		t.Fatal("out-of-range --group must error")
+	}
+	if _, err := filterDedupeGroups(gs, nil, []int{0}); err == nil {
+		t.Fatal("out-of-range --exclude must error")
 	}
 }

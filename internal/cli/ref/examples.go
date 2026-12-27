@@ -43,16 +43,18 @@ Key tips:
 ──────────────────────────────────────────────────────────────
   monoagentcli --profile work login instagram
   monoagentcli --profile work people import leads.csv
-  monoagentcli message instagram --list leads --text "Hi {{name}}! ..."
+  monoagentcli --profile work node run instagram.send_dms \
+    --config '{"message":"Hi {{ $json.name }}! ..."}'
 
 Or as a workflow:
-  trigger.schedule → people.lookup → instagram.send_dms
+  trigger.schedule → data.read_write_file → instagram.send_dms
 
 ──────────────────────────────────────────────────────────────
 3. INSTAGRAM ENGAGEMENT LOOP
 ──────────────────────────────────────────────────────────────
   monoagentcli --profile work login instagram
-  monoagentcli run ENGAGE_WITH_POSTS --platform instagram --list target-posts
+  monoagentcli --profile work node run instagram.engage_with_posts \
+    --config '{"maxPosts":10}'
 
 Or workflow:
   trigger.schedule → instagram.find_by_keyword → instagram.engage_with_posts
@@ -105,25 +107,25 @@ tiktok, hackernews, producthunt, gemini — log in with
 ` + "`monoagentcli library install automation <id>`" + `).
 
 Step 1 — capture the rendered page HTML (real browser, JS executed):
-  monoagent action template capture https://somesite.com/someuser
+  monoagentcli action template capture https://somesite.com/someuser
   # Saves to: ~/.monoagent/captures/somesite_com_<timestamp>.html
 
 Step 2 — scaffold an automation package and write the action:
-  monoagent automation new <id> --template list-scrape --start-url https://somesite.com/
+  monoagentcli automation new <id> --template list-scrape --start-url https://somesite.com/
   In Claude Code, /action-template-generator reads the captured HTML and
   writes the action JSON into the package's actions/ folder.
   No API key required — Claude's built-in reasoning does the analysis.
-  (A single loose action file: monoagent action import <file>.json)
+  (A single loose action file: monoagentcli action import <file>.json)
 
 Step 3 — validate and install the package:
-  monoagent automation validate <id>
-  monoagent automation install <id> --yes
+  monoagentcli automation validate <id>
+  monoagentcli automation install <id> --yes
 
 Step 4 — run it like any built-in node:
-  monoagent node run <id>.<action_type>
+  monoagentcli --profile work node run <id>.<action_type>
 
 List installed automations:
-  monoagent automation list
+  monoagentcli --profile work automation list
 
 Full guide:  monoagentcli ref crawling
 

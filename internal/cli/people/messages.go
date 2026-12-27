@@ -131,6 +131,7 @@ func (d Deps) newPeopleMessagesAddCmd() *cobra.Command {
 		subject    string
 		body       string
 		sentAt     string
+		status     string
 	)
 
 	cmd := &cobra.Command{
@@ -145,6 +146,9 @@ func (d Deps) newPeopleMessagesAddCmd() *cobra.Command {
 			}
 			if direction == "" {
 				direction = "inbound"
+			}
+			if status != "" && status != "sent" && status != "draft" {
+				return d.InvalidInput("--status must be \"sent\" or \"draft\", got %q", status)
 			}
 
 			db, err := d.OpenDB()
@@ -161,6 +165,7 @@ func (d Deps) newPeopleMessagesAddCmd() *cobra.Command {
 				Sender:     sender,
 				Subject:    subject,
 				Body:       body,
+				Status:     status,
 			}
 			if sentAt != "" {
 				t, err := time.Parse(time.RFC3339, sentAt)
@@ -189,6 +194,7 @@ func (d Deps) newPeopleMessagesAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&subject, "subject", "", "Message subject")
 	cmd.Flags().StringVar(&body, "body", "", "Message body")
 	cmd.Flags().StringVar(&sentAt, "sent-at", "", "When the message was sent, RFC3339 (defaults to now)")
+	cmd.Flags().StringVar(&status, "status", "sent", "Message status: sent or draft")
 	_ = cmd.MarkFlagRequired("source")
 
 	return cmd

@@ -46,6 +46,7 @@ const defaultMaxPages = 1000
 type paginationOptions struct {
 	mode         string
 	pageField    string
+	startPage    int
 	pageSize     int
 	maxPages     int
 	interval     time.Duration
@@ -54,7 +55,9 @@ type paginationOptions struct {
 }
 
 func parsePaginationOptions(config map[string]interface{}, node string) (paginationOptions, error) {
-	p := paginationOptions{pageField: "page", pageSize: 100, maxPages: defaultMaxPages}
+	// startPage stays 0 when omitted so existing saved workflows keep 0-based
+	// offset pagination; new nodes get start_page=1 from the schema default.
+	p := paginationOptions{pageField: "page", startPage: 0, pageSize: 100, maxPages: defaultMaxPages}
 	wrap := func(err error) error { return fmt.Errorf("%s: %w", node, err) }
 	var err error
 	if p.mode, err = oneOf(config, "pagination_type", "none", paginationModes, paginationModeAliases); err != nil {
@@ -62,6 +65,14 @@ func parsePaginationOptions(config map[string]interface{}, node string) (paginat
 	}
 	if f := configString(config, "page_field"); f != "" {
 		p.pageField = f
+	}
+	if n, ok, err := configNumber(config, "start_page"); err != nil {
+		return p, wrap(err)
+	} else if ok {
+		if n < 0 {
+			return p, wrap(fmt.Errorf("start_page: must be >= 0"))
+		}
+		p.startPage = int(n)
 	}
 	if n, ok, err := configNumber(config, "page_size"); err != nil {
 		return p, wrap(err)
@@ -282,9 +293,20 @@ func (r *requestRun) paginate(ctx context.Context, itemConfig map[string]interfa
 	return mainItems, errItems
 }
 
-// paginateOffset is the original offset mode, unchanged in behaviour.
+// paginateOffset fetches pages starting at r.pag.startPage (0 for legacy
+// saved workflows without start_page, 1 by default for new nodes). Stops on
+// an empty page, a short page, a repeated identical response body, or
+// max_pages (marking the last item _pagination_truncated: true when cut short).
 func (r *requestRun) paginateOffset(ctx context.Context, itemConfig map[string]interface{}, item workflow.Item, auth authPlan) (mainItems, errItems []workflow.Item) {
-	for page := 0; page < r.pag.maxPages; page++ {
+	var prev *fetched
+	completed := false
+	for i := 0; i < r.pag.maxPages; i++ {
+		if i > 0 && r.pag.interval > 0 {
+			if err := sleepCtx(ctx, r.pag.interval); err != nil {
+				return mainItems, append(errItems, errorItem(err))
+			}
+		}
+		page := r.pag.startPage + i
 		ob, err := r.prepare(ctx, itemConfig, item, auth, pageOverrides{}, page)
 		if err != nil {
 			return mainItems, append(errItems, errorItem(err))
@@ -293,6 +315,12 @@ func (r *requestRun) paginateOffset(ctx context.Context, itemConfig map[string]i
 		if err != nil {
 			return mainItems, append(errItems, errorItem(err))
 		}
+		if prev != nil && prev.status == f.status && bytes.Equal(prev.body, f.body) {
+			// The server ignored the page parameter: stop rather than loop.
+			completed = true
+			break
+		}
+		prev = f
 		items, failed := shapeResponse(f, responseOptions{format: r.ropts.format, fullResponse: true, neverError: r.ropts.neverError, outputProperty: r.ropts.outputProperty, lowercaseHeaders: r.ropts.lowercaseHeaders})
 		if failed {
 			return mainItems, append(errItems, items...)
@@ -302,6 +330,7 @@ func (r *requestRun) paginateOffset(ctx context.Context, itemConfig map[string]i
 			return append(mainItems, items...), errItems
 		}
 		if len(list) == 0 {
+			completed = true
 			break
 		}
 		for _, el := range list {
@@ -312,7 +341,14 @@ func (r *requestRun) paginateOffset(ctx context.Context, itemConfig map[string]i
 			mainItems = append(mainItems, workflow.NewItem(m))
 		}
 		if len(list) < r.pag.pageSize {
+			completed = true
 			break
+		}
+	}
+	if !completed && len(mainItems) > 0 {
+		last := mainItems[len(mainItems)-1]
+		if last.JSON != nil {
+			last.JSON["_pagination_truncated"] = true
 		}
 	}
 	return mainItems, errItems

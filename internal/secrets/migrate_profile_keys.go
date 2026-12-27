@@ -4,9 +4,54 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/dbconn"
 )
+
+const vaultKeyMigrationsDDL = `CREATE TABLE IF NOT EXISTS vault_key_migrations (
+	profile_id  TEXT PRIMARY KEY,
+	migrated_at TEXT NOT NULL
+)`
+
+// HasLegacyVaultKeys reports whether the database has a vault_keys_legacy
+// table with at least one row. Fresh installs create an empty table via
+// migrations/reconcile and need neither keychain lookups nor per-profile
+// migration passes.
+func HasLegacyVaultKeys(ctx context.Context, db *sql.DB) (bool, error) {
+	var legacyTable int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vault_keys_legacy'`).Scan(&legacyTable); err != nil {
+		return false, fmt.Errorf("checking legacy table: %w", err)
+	}
+	if legacyTable == 0 {
+		return false, nil
+	}
+	var legacyRows int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vault_keys_legacy`).Scan(&legacyRows); err != nil {
+		return false, fmt.Errorf("checking legacy rows: %w", err)
+	}
+	return legacyRows > 0, nil
+}
+
+// isProfileKeyMigrated reports whether profileID already has a completed
+// migration marker in vault_key_migrations, using plain reads only.
+func isProfileKeyMigrated(ctx context.Context, db *sql.DB, profileID string) (bool, error) {
+	var markerTable int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vault_key_migrations'`).Scan(&markerTable); err != nil {
+		return false, fmt.Errorf("checking migration marker table: %w", err)
+	}
+	if markerTable == 0 {
+		return false, nil
+	}
+	var done int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM vault_key_migrations WHERE profile_id = ?`, profileID).Scan(&done); err != nil {
+		return false, fmt.Errorf("checking migration marker: %w", err)
+	}
+	return done > 0, nil
+}
 
 // MigrateProfileVaultKeys moves one profile's vault_secrets rows off the
 // single pre-per-profile DEK (preserved read-only in vault_keys_legacy by
@@ -40,15 +85,21 @@ import (
 // the winner's committed rows and skips them via the already-migrated path
 // above).
 func MigrateProfileVaultKeys(ctx context.Context, db *sql.DB, profileID string) (migrated int, errs []error) {
-	// Fast path: no vault_keys_legacy table → this database never knew the
-	// pre-per-profile scheme (fresh install, or pre-017). Nothing to migrate;
-	// the profile's own key is created lazily on first real use, as normal.
-	var legacyTable int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vault_keys_legacy'`).Scan(&legacyTable); err != nil {
-		return 0, []error{fmt.Errorf("secrets.MigrateProfileVaultKeys: checking legacy table: %w", err)}
+	// Fast path: no vault_keys_legacy table or no rows in it → fresh install
+	// (or pre-017). Nothing to migrate; skip keychain lookups and write locks.
+	hasLegacy, err := HasLegacyVaultKeys(ctx, db)
+	if err != nil {
+		return 0, []error{fmt.Errorf("secrets.MigrateProfileVaultKeys: %w", err)}
 	}
-	if legacyTable == 0 {
+	if !hasLegacy {
+		return 0, nil
+	}
+
+	// Fast path: this profile already completed a clean migration pass.
+	// Plain reads only — avoids both keychain lookups and BEGIN IMMEDIATE.
+	if done, err := isProfileKeyMigrated(ctx, db, profileID); err != nil {
+		return 0, []error{fmt.Errorf("secrets.MigrateProfileVaultKeys: %w", err)}
+	} else if done {
 		return 0, nil
 	}
 
@@ -169,6 +220,19 @@ func MigrateProfileVaultKeys(ctx context.Context, db *sql.DB, profileID string) 
 			continue
 		}
 		migrated++
+	}
+
+	// Only record the per-profile done marker when the pass had zero errors
+	// so failed rows are retried on the next call.
+	if len(errs) == 0 {
+		if _, err := conn.ExecContext(ctx, vaultKeyMigrationsDDL); err != nil {
+			errs = append(errs, fmt.Errorf("secrets.MigrateProfileVaultKeys: ensure marker table: %w", err))
+		} else if _, err := conn.ExecContext(ctx,
+			`INSERT OR REPLACE INTO vault_key_migrations (profile_id, migrated_at) VALUES (?, ?)`,
+			profileID, time.Now().UTC().Format(time.RFC3339),
+		); err != nil {
+			errs = append(errs, fmt.Errorf("secrets.MigrateProfileVaultKeys: recording marker: %w", err))
+		}
 	}
 
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {

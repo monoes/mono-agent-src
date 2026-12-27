@@ -108,7 +108,7 @@ func checkDB(ctx context.Context, env *Env) Result {
 		}
 	}
 	if env.PendingMigrations == nil {
-		return Result{Status: StatusOK, Summary: env.DBPath}
+		return Result{Status: StatusOK, Summary: dbSummaryWithSize(env.DBPath)}
 	}
 	pending, err := env.PendingMigrations(ctx)
 	if err != nil {
@@ -118,7 +118,36 @@ func checkDB(ctx context.Context, env *Env) Result {
 		return Result{Status: StatusWarn, Summary: fmt.Sprintf("%d schema migration(s) pending", len(pending)),
 			Detail: strings.Join(pending, "\n"), FixID: FixDBMigrate}
 	}
-	return Result{Status: StatusOK, Summary: env.DBPath}
+	return Result{Status: StatusOK, Summary: dbSummaryWithSize(env.DBPath)}
+}
+
+func dbSummaryWithSize(path string) string {
+	if path == "" {
+		return ""
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return path
+	}
+	return fmt.Sprintf("%s (%s)", path, formatDBBytes(fi.Size()))
+}
+
+func formatDBBytes(n int64) string {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n >= gb:
+		return fmt.Sprintf("%.1f GB", float64(n)/float64(gb))
+	case n >= mb:
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(mb))
+	case n >= kb:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }
 
 func fixDBMigrate(ctx context.Context, env *Env, progress func(string)) error {

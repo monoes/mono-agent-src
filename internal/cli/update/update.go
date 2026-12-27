@@ -93,8 +93,9 @@ func NewCommand(d Deps) *cobra.Command {
 			"every asset is verified against SHA256SUMS.txt and the files are swapped all-or-nothing. With --json, progress is " +
 			"NDJSON on stderr ({\"kind\":\"line\",\"message\":…}) and the result is one JSON object on stdout.\n\n" +
 			"A running daemon keeps the code it started with, so update restarts one that runs another version, through the " +
-			"service manager it is registered with, unless an execution is in flight or the saved `api config` settings cannot be used: " +
-			"it then says so and leaves the restart to `monoagentcli daemon restart`. When the restart leaves no daemon running (and a " +
+			"service manager it is registered with, unless a workflow execution or OpenAI-compatible API turn is in flight or the saved `api config` settings cannot be used: " +
+			"it then says so and leaves the restart to `monoagentcli daemon restart`. On Windows, a Scheduled Task created by an older version " +
+			"does not report its daemon PID, so update leaves the restart to `monoagentcli daemon restart` until `monoagentcli daemon install` is re-run. When the restart leaves no daemon running (and a " +
 			"rollback did not bring one back), update exits 7; --check and --app exit 0 as before (--app --json carries the daemon outcome).\n\n" +
 			"Everything but --check is the user's own: " + clicore.OperatorOnlyHelp,
 		Example: `  monoagentcli update

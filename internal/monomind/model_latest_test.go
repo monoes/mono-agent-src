@@ -35,7 +35,7 @@ func TestCurrentModelsDropsWhatTheListReplaces(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	old := []RuntimeModel{
-		{ID: "opus", ResolvedID: "claude-opus-5-5"},
+		{ID: "opus", ResolvedID: "claude-opus-5-6"},
 		{ID: "haiku", ResolvedID: "claude-haiku-4-5-20251001"},
 		{ID: "claude-haiku-4-5-20251001"},
 		{ID: "claude-opus-4-8"},
@@ -81,14 +81,14 @@ func TestWithLatestClaudeEnv(t *testing.T) {
 	none := func(string) string { return "" }
 	caller := map[string]string{"A": "1"}
 	got := withLatestClaudeEnv(caller, none)
-	if got["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-5-5" || got["ANTHROPIC_DEFAULT_OPUS_MODEL"] != "claude-opus-5-5" || got["A"] != "1" {
+	if got["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-5-5" || got["ANTHROPIC_DEFAULT_OPUS_MODEL"] != "claude-opus-5-6" || got["ANTHROPIC_DEFAULT_SONNET_MODEL"] != "claude-sonnet-5-6" || got["A"] != "1" {
 		t.Errorf("env = %v", got)
 	}
 	if len(caller) != 1 {
 		t.Errorf("the caller's map changed: %v", caller)
 	}
 	got = withLatestClaudeEnv(nil, func(k string) string {
-		return map[string]string{"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]"}[k]
+		return map[string]string{"ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6[1m]"}[k]
 	})
 	if got["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-5-5" {
 		t.Errorf("an old inherited pin is replaced: %v", got)
@@ -108,7 +108,7 @@ func TestUseLatestModels(t *testing.T) {
 		useLatestModels(&o, ambient)
 		return o
 	}
-	if o := turn("", nil); o.Model != "claude-opus-5-5" || o.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-5-5" {
+	if o := turn("", nil); o.Model != "claude-opus-5-6" || o.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-5-5" {
 		t.Errorf("first-party turn = %s %v", o.Model, o.Env)
 	}
 	untouched := func(why string, o ExecOptions) {
@@ -164,7 +164,7 @@ func TestExecNeverStartsASupersededModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--model claude-opus-5-5", "haiku=claude-haiku-5-5"} {
+	for _, want := range []string{"--model claude-opus-5-6", "haiku=claude-haiku-5-5"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("monomind got %q, want %q", got, want)
 		}

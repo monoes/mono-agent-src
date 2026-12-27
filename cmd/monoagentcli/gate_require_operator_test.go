@@ -63,8 +63,8 @@ func (r reqOpRow) run(t *testing.T, cfg *globalConfig) error {
 	return err
 }
 
-// The guard: every place cmd/monoagentcli hands requireOperator to a Deps, or calls it, has a row.
-var reqOpWiring = regexp.MustCompile(`(?:RequireOperator|Operator)\s*(?::|=)\s*\w+\.requireOperator\b|\b\w+\.requireOperator\(`)
+// The guard: every place cmd/monoagentcli hands requireOperator/requireOperatorFor to a Deps, or calls it, has a row.
+var reqOpWiring = regexp.MustCompile(`(?:RequireOperator|Operator)\s*(?::|=)\s*\w+\.requireOperator(?:For)?\b|\b\w+\.requireOperator\(|\b\w+\.requireOperatorFor\([^)]*\)\(`)
 
 func TestEveryRequireOperatorWiringHasARowInTheTable(t *testing.T) {
 	files, err := filepath.Glob("*.go")

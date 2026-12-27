@@ -17,7 +17,7 @@
     "optional": [
       { "name": "referenceImagePath", "type": "string", "description": "Local path to a reference image to upload before prompting Gemini (e.g. use this to ask for a similar image in a different style)" },
       { "name": "maxWaitSeconds", "type": "number", "default": 120, "min": 30, "max": 600, "description": "Max seconds to wait for image generation" },
-      { "name": "downloadDir", "type": "string", "default": "~/.monoagent/downloads", "description": "Directory to save generated images" }
+      { "name": "downloadDir", "type": "string", "description": "Directory to save generated images (defaults to ~/.monoagent/downloads, or <workdir>/downloads/gemini in confined runs)" }
     ]
   },
   "outputs": {

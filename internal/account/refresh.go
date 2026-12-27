@@ -41,13 +41,14 @@ func GrantSettled(written bool, status int, complete bool) bool {
 	return status >= 400 && status < 500 && complete
 }
 
-// newHTTPClient connects within ConnectTimeout, gives up after overall and follows no redirect.
+// newHTTPClient connects within ConnectTimeout, honors HTTP(S)_PROXY, gives up after overall and follows no redirect.
 func newHTTPClient(overall time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: overall,
 		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
 			DialContext:         (&net.Dialer{Timeout: ConnectTimeout}).DialContext,
-			TLSHandshakeTimeout: ConnectTimeout,
+			TLSHandshakeTimeout: 10 * time.Second,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
