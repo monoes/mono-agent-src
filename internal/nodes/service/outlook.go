@@ -170,7 +170,7 @@ func (n *OutlookMailNode) Execute(ctx context.Context, input workflow.NodeInput,
 			return nil, fmt.Errorf("outlook_mail %s: %w", operation, err)
 		}
 		if operation == "reply" {
-			data = map[string]interface{}{"status": "sent", "message_id": messageID, "reply_all": replyAll}
+			data = map[string]interface{}{"status": "sent", "in_reply_to": messageID, "reply_all": replyAll}
 		}
 		items = []workflow.Item{workflow.NewItem(data)}
 

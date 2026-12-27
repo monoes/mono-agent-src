@@ -3,22 +3,41 @@
 // prints and for the argv this package builds.
 package agentbox
 
+import (
+	"slices"
+
+	"github.com/monoes/mono-agent/internal/fsconfine"
+)
+
 // Paths below are relative to $HOME.
+
+// ReadOnlyHomeFiles are files the compat and seatbelt profiles let the agent read but
+// not change: code or hooks placed in them run outside the sandbox at the next login or session.
+var ReadOnlyHomeFiles = []string{
+	".bashrc", ".bash_profile", ".profile", ".zshrc",
+	".zshenv", ".zprofile", ".zlogin", ".bash_login", ".pam_environment",
+	".gitconfig",
+}
+
+// ReadOnlyHomeDirs are directories the compat and seatbelt profiles let the agent read
+// but not change: code or config placed in them runs outside the sandbox later.
+var ReadOnlyHomeDirs = []string{
+	".config/environment.d", ".local/bin",
+	".config/systemd/user", ".config/autostart", ".local/share/applications",
+	".config/fish", ".config/git", "Library/LaunchAgents",
+}
 
 // ReadOnlyHomePaths are files and directories the compat profile lets the agent read but
 // not change: code placed in them runs outside the sandbox at the next login or session.
-var ReadOnlyHomePaths = []string{
-	".bashrc", ".bash_profile", ".profile", ".zshrc",
-	".zshenv", ".zprofile", ".zlogin", ".bash_login", ".pam_environment",
-	".config/environment.d", ".local/bin",
-	".config/systemd/user", ".config/autostart", ".local/share/applications", ".config/fish",
-}
+var ReadOnlyHomePaths = append(slices.Clone(ReadOnlyHomeFiles), ReadOnlyHomeDirs...)
 
-// HiddenHomeDirs are directories the compat profile replaces by an empty tmpfs when they exist.
-var HiddenHomeDirs = []string{".ssh", ".config/gh", ".aws"}
+// HiddenHomeDirs are directories the compat and seatbelt profiles hide when they exist.
+// Derived from fsconfine.HomeSecretDirs so all sandbox profiles stay in sync.
+var HiddenHomeDirs = fsconfine.HomeSecretDirs()
 
-// HiddenHomeFiles are files the compat profile replaces by /dev/null when they exist.
-var HiddenHomeFiles = []string{".git-credentials", ".config/git/credentials", ".netrc"}
+// HiddenHomeFiles are files the compat and seatbelt profiles hide when they exist.
+// Derived from fsconfine.HomeSecretFiles so all sandbox profiles stay in sync.
+var HiddenHomeFiles = fsconfine.HomeSecretFiles()
 
 // EnvAllowlist is the only part of the caller's environment the sandboxed command sees
 // (variables that are not set are skipped).
@@ -34,7 +53,7 @@ var EnvAllowlist = []string{
 // at a later login or session.
 var StrictForbidden = []string{
 	".monoagent", ".ssh", ".gnupg", ".local/share/keyrings", ".local/share/kwalletd",
-	".config/gh", ".config/git", ".aws", ".netrc", ".git-credentials",
+	".config/gh", ".config/git", ".gitconfig", ".aws", ".netrc", ".git-credentials",
 	".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
 	".zshrc", ".zshenv", ".zprofile", ".zlogin", ".pam_environment",
 	".config/systemd", ".config/autostart", ".config/environment.d", ".config/fish",

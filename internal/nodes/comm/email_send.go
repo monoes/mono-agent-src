@@ -3,15 +3,24 @@ package comm
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
+	"net/http"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
 	"github.com/monoes/mono-agent/internal/fsconfine"
@@ -146,14 +155,12 @@ func (n *EmailSendNode) Execute(ctx context.Context, input workflow.NodeInput, c
 		return nil, fmt.Errorf("comm.email_send: build message: %w", err)
 	}
 
-	addr := net.JoinHostPort(smtpHost, fmt.Sprintf("%d", smtpPort))
-
 	var auth smtp.Auth
 	if username != "" {
 		auth = smtp.PlainAuth("", username, password, smtpHost)
 	}
 
-	if err := smtp.SendMail(addr, auth, from, allRecipients, msgBytes); err != nil {
+	if err := sendMailContext(ctx, smtpHost, smtpPort, auth, from, allRecipients, msgBytes); err != nil {
 		return nil, fmt.Errorf("comm.email_send: send: %w", err)
 	}
 
@@ -164,43 +171,177 @@ func (n *EmailSendNode) Execute(ctx context.Context, input workflow.NodeInput, c
 	return []workflow.NodeOutput{{Handle: "main", Items: []workflow.Item{result}}}, nil
 }
 
-// buildMIMEMessage constructs a MIME email message with optional HTML body
-// and file attachments. inReplyTo/references, when set, thread this message
-// as a reply: pass the original message's Message-ID header (e.g.
-// "<abc123@mail.example.com>") as inReplyTo, and that same value appended to
-// the original's own References header (space-separated) as references.
-// Most mail clients (Outlook, Gmail, Apple Mail, ...) group messages into
-// the same thread/conversation view using these two headers, regardless of
-// which server sent them — this is the raw-SMTP equivalent of what Graph's
-// createReply does automatically.
-func buildMIMEMessage(from string, to, cc []string, subject, body, bodyType string, attachments []string, inReplyTo, references string) ([]byte, error) {
+const smtpDefaultTimeout = 60 * time.Second
+
+// ctxRoundTripper attaches a context to every outgoing HTTP request made by
+// libraries (like go-telegram-bot-api) that do not take a context parameter.
+type ctxRoundTripper struct {
+	ctx  context.Context
+	base http.RoundTripper
+}
+
+func (t *ctxRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req.Clone(t.ctx))
+}
+
+// sendMailContext sends msg over SMTP while honoring ctx cancellation and a
+// per-send deadline. Port 465 uses implicit TLS; other ports upgrade via
+// STARTTLS when advertised by the server.
+func sendMailContext(ctx context.Context, host string, port int, auth smtp.Auth, from string, to []string, msg []byte) error {
+	sendCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		sendCtx, cancel = context.WithTimeout(ctx, smtpDefaultTimeout)
+		defer cancel()
+	}
+
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	dialer := &net.Dialer{Timeout: 30 * time.Second}
+	conn, err := dialer.DialContext(sendCtx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	if deadline, ok := sendCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-sendCtx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer func() {
+		close(done)
+		_ = conn.Close()
+	}()
+
+	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	if port == 465 {
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(sendCtx); err != nil {
+			if sendCtx.Err() != nil {
+				return sendCtx.Err()
+			}
+			return err
+		}
+		conn = tlsConn
+	}
+
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		if sendCtx.Err() != nil {
+			return sendCtx.Err()
+		}
+		return err
+	}
+	defer c.Close()
+
+	if port != 465 {
+		if ok, _ := c.Extension("STARTTLS"); ok {
+			if err := c.StartTLS(tlsCfg); err != nil {
+				return err
+			}
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); ok {
+			if err := c.Auth(auth); err != nil {
+				return err
+			}
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range to {
+		if err := c.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
+}
+
+// MIMEOptions describes an outgoing email message built by BuildMIMEMessage.
+type MIMEOptions struct {
+	From                    string
+	To                      string
+	Cc                      string
+	Bcc                     string
+	Subject                 string
+	Body                    string
+	BodyType                string
+	Attachments             []string
+	InReplyTo               string
+	References              string
+	IncludeDateAndMessageID bool
+}
+
+// BuildMIMEMessage constructs an RFC 2822 / MIME email message with RFC 2047
+// Q-encoded non-ASCII headers, quoted-printable UTF-8 body, optional
+// Date/Message-ID headers (for SMTP), and optional base64 attachments.
+func BuildMIMEMessage(opts MIMEOptions) ([]byte, error) {
 	var buf bytes.Buffer
 
-	// Headers. Strip CR/LF from header values to prevent SMTP header injection.
-	buf.WriteString("From: " + sanitizeHeader(from) + "\r\n")
-	buf.WriteString("To: " + sanitizeHeader(strings.Join(to, ", ")) + "\r\n")
-	if len(cc) > 0 {
-		buf.WriteString("Cc: " + sanitizeHeader(strings.Join(cc, ", ")) + "\r\n")
+	if opts.From != "" {
+		buf.WriteString("From: " + formatAddressHeader(opts.From) + "\r\n")
 	}
-	buf.WriteString("Subject: " + sanitizeHeader(subject) + "\r\n")
-	if inReplyTo != "" {
-		buf.WriteString("In-Reply-To: " + sanitizeHeader(inReplyTo) + "\r\n")
+	if opts.To != "" {
+		buf.WriteString("To: " + formatAddressHeader(opts.To) + "\r\n")
 	}
-	if references != "" {
-		buf.WriteString("References: " + sanitizeHeader(references) + "\r\n")
+	if opts.Cc != "" {
+		buf.WriteString("Cc: " + formatAddressHeader(opts.Cc) + "\r\n")
+	}
+	if opts.Bcc != "" {
+		buf.WriteString("Bcc: " + formatAddressHeader(opts.Bcc) + "\r\n")
+	}
+	if opts.Subject != "" || opts.IncludeDateAndMessageID {
+		buf.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", sanitizeHeader(opts.Subject)) + "\r\n")
+	}
+	if opts.IncludeDateAndMessageID {
+		buf.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
+		buf.WriteString("Message-ID: " + generateMessageID(opts.From) + "\r\n")
+	}
+	if opts.InReplyTo != "" {
+		buf.WriteString("In-Reply-To: " + sanitizeHeader(opts.InReplyTo) + "\r\n")
+	}
+	if opts.References != "" {
+		buf.WriteString("References: " + sanitizeHeader(opts.References) + "\r\n")
 	}
 	buf.WriteString("MIME-Version: 1.0\r\n")
 
-	if len(attachments) == 0 {
-		// Simple message without attachments.
-		contentType := "text/plain"
-		if bodyType == "html" {
-			contentType = "text/html"
-		}
+	contentType := "text/plain"
+	if opts.BodyType == "html" {
+		contentType = "text/html"
+	}
+
+	if len(opts.Attachments) == 0 {
 		buf.WriteString("Content-Type: " + contentType + "; charset=\"UTF-8\"\r\n")
-		buf.WriteString("Content-Transfer-Encoding: 7bit\r\n")
+		buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
 		buf.WriteString("\r\n")
-		buf.WriteString(body)
+		qw := quotedprintable.NewWriter(&buf)
+		if _, err := qw.Write([]byte(opts.Body)); err != nil {
+			return nil, err
+		}
+		if err := qw.Close(); err != nil {
+			return nil, err
+		}
 		return buf.Bytes(), nil
 	}
 
@@ -209,24 +350,22 @@ func buildMIMEMessage(from string, to, cc []string, subject, body, bodyType stri
 	buf.WriteString("Content-Type: multipart/mixed; boundary=\"" + mw.Boundary() + "\"\r\n")
 	buf.WriteString("\r\n")
 
-	// Body part.
-	bodyContentType := "text/plain; charset=\"UTF-8\""
-	if bodyType == "html" {
-		bodyContentType = "text/html; charset=\"UTF-8\""
-	}
 	bh := textproto.MIMEHeader{}
-	bh.Set("Content-Type", bodyContentType)
-	bh.Set("Content-Transfer-Encoding", "7bit")
+	bh.Set("Content-Type", contentType+`; charset="UTF-8"`)
+	bh.Set("Content-Transfer-Encoding", "quoted-printable")
 	bw, err := mw.CreatePart(bh)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := bw.Write([]byte(body)); err != nil {
+	qw := quotedprintable.NewWriter(bw)
+	if _, err := qw.Write([]byte(opts.Body)); err != nil {
+		return nil, err
+	}
+	if err := qw.Close(); err != nil {
 		return nil, err
 	}
 
-	// Attachment parts.
-	for _, path := range attachments {
+	for _, path := range opts.Attachments {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("read attachment %q: %w", path, err)
@@ -240,7 +379,6 @@ func buildMIMEMessage(from string, to, cc []string, subject, body, bodyType stri
 			return nil, err
 		}
 		encoded := base64.StdEncoding.EncodeToString(data)
-		// Wrap base64 at 76 chars per MIME spec.
 		for i := 0; i < len(encoded); i += 76 {
 			end := i + 76
 			if end > len(encoded) {
@@ -256,6 +394,63 @@ func buildMIMEMessage(from string, to, cc []string, subject, body, bodyType stri
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+// formatAddressHeader strips CR/LF and RFC 2047-encodes non-ASCII display names.
+func formatAddressHeader(raw string) string {
+	clean := sanitizeHeader(raw)
+	if !hasNonASCII(clean) {
+		return clean
+	}
+	if list, err := mail.ParseAddressList(clean); err == nil && len(list) > 0 {
+		parts := make([]string, len(list))
+		for i, a := range list {
+			parts[i] = a.String()
+		}
+		return strings.Join(parts, ", ")
+	}
+	return mime.QEncoding.Encode("utf-8", clean)
+}
+
+func generateMessageID(from string) string {
+	domain := "localhost"
+	if a, err := mail.ParseAddress(sanitizeHeader(from)); err == nil {
+		if at := strings.LastIndex(a.Address, "@"); at >= 0 && at+1 < len(a.Address) {
+			domain = a.Address[at+1:]
+		}
+	} else if at := strings.LastIndex(from, "@"); at >= 0 && at+1 < len(from) {
+		d := strings.Trim(sanitizeHeader(from[at+1:]), " <>\"'")
+		if d != "" {
+			domain = d
+		}
+	}
+	return fmt.Sprintf("<%s@%s>", uuid.New().String(), domain)
+}
+
+// buildMIMEMessage constructs a MIME email message with optional HTML body
+// and file attachments for SMTP delivery.
+func buildMIMEMessage(from string, to, cc []string, subject, body, bodyType string, attachments []string, inReplyTo, references string) ([]byte, error) {
+	return BuildMIMEMessage(MIMEOptions{
+		From:                    from,
+		To:                      strings.Join(to, ", "),
+		Cc:                      strings.Join(cc, ", "),
+		Subject:                 subject,
+		Body:                    body,
+		BodyType:                bodyType,
+		Attachments:             attachments,
+		InReplyTo:               inReplyTo,
+		References:              references,
+		IncludeDateAndMessageID: true,
+	})
 }
 
 // sanitizeHeader strips CR and LF characters so untrusted values cannot inject

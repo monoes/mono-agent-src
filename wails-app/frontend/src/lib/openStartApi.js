@@ -21,6 +21,8 @@ export const openStartApi = {
     const lists = await Promise.all(agents.map(a => Promise.resolve().then(() => GoApp.GetAgentRuntimeModels(a.id, a.binary || '')).then(parse).catch(() => [])))
     return agents.map((a, i) => ({ provider: String(a.id), version: String(a.version || 'unknown'), models: (Array.isArray(lists[i]) ? lists[i] : []).map(m => String(m?.id || '')).filter(Boolean) }))
   },
+  // Suggests success criteria for a goal when the user left criteria empty before Review: {criteria: [{kind, text|command,expected}], source}.
+  suggestCriteria: (goal, pin) => call(() => GoApp.DoomsdaySuggestCriteria(goal, pin?.provider || '', pin?.model || '')),
   // The preview of a charter object: {hash, lines, lift_count, text, phrase_template}. Writes nothing.
   render: (charter, chat) => call(() => GoApp.DoomsdayRender(JSON.stringify(charter), chat?.id || '', chat?.spec ? JSON.stringify(chat.spec) : '')),
   // Starts the run after the person's one Approve, with the token of the preview (start_token): no phrase is sent, the app

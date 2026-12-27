@@ -26,6 +26,6 @@ func newAPIKeyCmd(cfg *globalConfig) *cobra.Command {
 		NotFound:        errNotFound,
 		InvalidInput:    errInvalidInput,
 		WriteJSON:       writeJSONTo,
-		Refusal:         opgate.Refusal,
+		Refusal:         opgate.RefusalFunc("api"),
 	})
 }

@@ -28,7 +28,7 @@ func dialWithToken(t *testing.T, wsURL, token, instance string, profiles ...stri
 	conn.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
 	_, _, err = conn.ReadMessage()
 	ce, closed := err.(*websocket.CloseError)
-	return conn, closed && ce.Code == unauthorizedCloseCode
+	return conn, closed && (ce.Code == unauthorizedCloseCode || ce.Code == profileForbiddenCloseCode)
 }
 
 func mintPaired(t *testing.T, instance string) string {

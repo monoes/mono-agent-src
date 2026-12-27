@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	doomsdaycli "github.com/monoes/mono-agent/internal/cli/doomsday"
+	"github.com/monoes/mono-agent/internal/cli/opgate"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"os"
 	"reflect"
@@ -49,6 +50,7 @@ type grantRig struct {
 
 func newGrantRig(t *testing.T) *grantRig {
 	t.Helper()
+	opgate.SetForTest(t, func(bool) string { return "" })
 	g := &grantRig{t: t, answer: true, avail: true, now: time.Unix(1_800_000_000, 0), think: 3 * time.Second}
 	g.log, g.stdin = taskCLIFake(t, previewDoc(gHash, []string{"spending", "host_settings"}, "5.000000 USD for the whole run."), 0)
 	g.a = newTaskTestApp(t)

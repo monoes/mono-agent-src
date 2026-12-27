@@ -68,10 +68,13 @@ func (p *realChatProcess) Kill()             { killChatProcessGroup(p.cmd) }
 
 // chatProcessLauncher starts one `monoagentcli chat ...` turn. Injectable so
 // tests can drive the supervisor against a fake process.
-type chatProcessLauncher func(ctx context.Context, cliBin string, args []string) (chatProcess, error)
+type chatProcessLauncher func(ctx context.Context, cliBin string, args []string, stdin io.Reader) (chatProcess, error)
 
-func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []string) (chatProcess, error) {
+func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []string, stdin io.Reader) (chatProcess, error) {
 	cmd := exec.CommandContext(ctx, cliBin, args...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	setChatProcessGroup(cmd)
 	started := false
 	defer func() {

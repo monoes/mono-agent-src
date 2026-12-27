@@ -1,6 +1,7 @@
 package aitask
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/daemonhb"
 )
 
 // Task statuses.
@@ -29,6 +32,93 @@ const (
 // ReservationTTL is how long a reservation may stay unfinished before Store.ReapReservations fails it (its submit
 // is taken to have died).
 const ReservationTTL = 5 * time.Minute
+
+// NoHolderTTL is how long a running task may stay with holder_pid = 0 (supervisor
+// died before SetHolder) before ReapDeadRunning moves it to needs_user.
+const NoHolderTTL = 5 * time.Minute
+
+// isHolderAlive checks whether a task supervisor PID is still running;
+// injectable for unit tests.
+var isHolderAlive = daemonhb.ProcessAlive
+
+// ReapDeadRunning moves any running task in this profile whose supervisor
+// process is dead (or which has had no holder_pid for longer than NoHolderTTL)
+// to needs_user, clearing holder_pid so its budget and tab can be released.
+func (s *Store) ReapDeadRunning(ctx context.Context) ([]Task, error) {
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	return reapDeadRunning(ctx, s.DB, s.Profile, now)
+}
+
+// ReapAllDeadRunning sweeps running AI tasks across every profile, moving
+// those whose supervisor died (or never recorded a holder within NoHolderTTL)
+// to needs_user. Safe to call at app startup and before budget admission.
+func ReapAllDeadRunning(ctx context.Context, db *sql.DB, now time.Time) ([]Task, error) {
+	return reapDeadRunning(ctx, db, "", now)
+}
+
+func reapDeadRunning(ctx context.Context, db *sql.DB, profileID string, now time.Time) ([]Task, error) {
+	if db == nil {
+		return nil, nil
+	}
+	q := `SELECT id, profile_id, conversation_id, holder_pid, updated_at FROM ai_tasks WHERE status = ?`
+	args := []any{StatusRunning}
+	if profileID != "" {
+		q += ` AND profile_id = ?`
+		args = append(args, profileID)
+	}
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	type cand struct {
+		id, profile, conv string
+		pid               int
+		updatedAt         string
+	}
+	var cands []cand
+	for rows.Next() {
+		var c cand
+		if err := rows.Scan(&c.id, &c.profile, &c.conv, &c.pid, &c.updatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		cands = append(cands, c)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	cutoff := now.Add(-NoHolderTTL)
+	stamp := now.UTC().Format(time.RFC3339Nano)
+	var reaped []Task
+	for _, c := range cands {
+		dead := false
+		if c.pid > 0 {
+			dead = !isHolderAlive(c.pid)
+		} else if when, perr := time.Parse(time.RFC3339Nano, c.updatedAt); perr != nil || when.Before(cutoff) {
+			dead = true
+		}
+		if !dead {
+			continue
+		}
+		res, err := db.ExecContext(ctx,
+			`UPDATE ai_tasks SET status = ?, holder_pid = 0, error = ?, updated_at = ?
+			 WHERE id = ? AND profile_id = ? AND status = ?`,
+			StatusNeedsUser, "the task supervisor exited before finishing the turn", stamp, c.id, c.profile, StatusRunning)
+		if err != nil {
+			return reaped, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			reaped = append(reaped, Task{ID: c.id, Profile: c.profile, ConversationID: c.conv, Status: StatusNeedsUser})
+		}
+	}
+	return reaped, nil
+}
 
 // Terminal reports whether a task in status s is over for good.
 func Terminal(s string) bool {

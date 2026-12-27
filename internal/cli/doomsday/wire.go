@@ -94,7 +94,7 @@ func (w Wiring) Engine() *StoreEngine {
 	chained := w.Chained()
 	witness := func(ctx context.Context) (*stop.Sequencer, error) { return chained.seq(ctx) }
 	e := &StoreEngine{
-		Store: chained, Profile: w.Profile,
+		Store: chained, DB: w.DB, Profile: w.Profile,
 		// No witness, no mode: asked after the containment probe, so a refusing probe never builds the witness.
 		ContainmentProbe: func() error {
 			if w.Probe == nil {

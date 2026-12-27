@@ -106,7 +106,15 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 					return d.reportQueued(err)
 				}
 
-				externalID := outlookResultMessageID(outputs)
+				// Graph's /reply endpoint returns no new message id (only
+				// createReply returns a new draft object with its own "id").
+				// Leaving ExternalID empty for immediate replies ensures the
+				// outbound reply gets its own row and never overwrites the
+				// original inbound message.
+				var externalID string
+				if asDraft {
+					externalID = outlookResultMessageID(outputs)
+				}
 				metaBytes, _ := json.Marshal(map[string]string{"connection_id": connectionID})
 
 				replySubject := orig.Subject
@@ -326,7 +334,15 @@ func (d Deps) newPeopleMessagesReplyCmd() *cobra.Command {
 				return d.reportQueued(err)
 			}
 
-			externalID := outlookResultMessageID(outputs)
+			// Graph's /reply endpoint returns no new message id (only
+			// createReply returns a new draft object with its own "id").
+			// Leaving ExternalID empty for immediate replies ensures the
+			// outbound reply gets its own row and never overwrites the
+			// original inbound message.
+			var externalID string
+			if asDraft {
+				externalID = outlookResultMessageID(outputs)
+			}
 			metaBytes, _ := json.Marshal(map[string]string{"connection_id": resolvedConnectionID})
 
 			subject := msg.Subject
@@ -442,7 +458,7 @@ func (d Deps) runOutlookNode(cmd *cobra.Command, db *sql.DB, connectionID string
 	// (internal/hilsend): the guard queues it as a card, and nothing runs.
 	executor := factory()
 	ctx := vault.ContextWithProfileID(vault.ContextWithDB(cmd.Context(), db), d.ProfileID())
-	if opgate.Refusal() != "" && !operator.ApprovedWorkflowChild(cmd.Context(), db) {
+	if opgate.RefusalFor("people") != "" && !operator.ApprovedWorkflowChild(cmd.Context(), db) {
 		// The guard tells an agent by its own markers; the chat's run, a process a workflow node started
 		// in an unapproved run and one the markers do not show are not the user's either, so their sends
 		// wait too. What an approved workflow's node started sends as the workflow was written.

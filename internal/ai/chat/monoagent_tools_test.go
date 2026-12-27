@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/applications"
 	"github.com/monoes/mono-agent/internal/docscan"
 	"github.com/monoes/mono-agent/internal/imagescan"
 	"github.com/monoes/mono-agent/internal/profiledir"
@@ -1146,6 +1147,50 @@ func TestSaveDocument_DefaultProfileSurvivesWatcherReconcile(t *testing.T) {
 	}
 	if dbPath != res.Path {
 		t.Errorf("vault_documents.path = %q, want %q", dbPath, res.Path)
+	}
+}
+
+func TestMonoagentTools_SaveDocument_AttachesToApplicationImmediately(t *testing.T) {
+	testhome.SetHome(t, t.TempDir())
+	db := newMonoagentTestDB(t)
+	defer db.Close()
+
+	app := &applications.Application{
+		ProfileID: "default",
+		Kind:      applications.KindJob,
+		Job:       &applications.JobDetails{Title: "Staff Engineer", Company: "Acme", URL: "https://acme.example/jobs/staff"},
+	}
+	if err := applications.NewStore(db.DB).Create(context.Background(), app); err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+
+	mt := NewMonoagentTools(db.DB, "", "default")
+	args, _ := json.Marshal(map[string]interface{}{
+		"filename":       "acme-cover-letter.md",
+		"content":        "# Cover Letter\nExcited to build with Acme.",
+		"application_id": app.ID,
+	})
+	out, err := mt.Execute("save_document", string(args))
+	if err != nil {
+		t.Fatalf("save_document failed: %v", err)
+	}
+	var res struct {
+		VaultDocumentID string `json:"vault_document_id"`
+		ApplicationID   string `json:"application_id"`
+		Attached        bool   `json:"attached"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("parse response: %v (%s)", err, out)
+	}
+	if !res.Attached || res.ApplicationID != app.ID || res.VaultDocumentID == "" {
+		t.Fatalf("unexpected response: %+v (raw: %s)", res, out)
+	}
+	links, err := applications.NewStore(db.DB).ListLinks(context.Background(), "default", app.ID, applications.LinkDocument)
+	if err != nil {
+		t.Fatalf("ListLinks: %v", err)
+	}
+	if len(links) != 1 || links[0].RefID != res.VaultDocumentID {
+		t.Fatalf("links = %+v, want 1 link to %s", links, res.VaultDocumentID)
 	}
 }
 

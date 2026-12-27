@@ -80,7 +80,7 @@ func (env *orgEnv) proposalView(ctx context.Context, db *storage.Database, profi
 // when the gate says this is the user's own terminal; otherwise the marker's name for the caller, else "agent:unplaced"
 // (an unmarked model shell, or a process in a coder turn) or "unplaced" (the gate could not place it).
 func proposedBy() string {
-	why := opgate.Refusal()
+	why := opgate.RefusalFor("org")
 	switch {
 	case why == "":
 		return "operator"

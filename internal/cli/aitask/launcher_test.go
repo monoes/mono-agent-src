@@ -95,7 +95,7 @@ func TestSupervisedTurnThatEndsWithoutCompleteNeedsTheUser(t *testing.T) {
 }
 
 func TestSupervisedTurnStopsWhenTheTaskIsCancelled(t *testing.T) {
-	fakeSelf(t, "sleep 30")
+	fakeSelf(t, "exec sleep 30")
 	d := deps(t, nil)
 	svc, closeDB, task := runningTask(t, d)
 	defer closeDB()
@@ -119,6 +119,76 @@ func TestSupervisedTurnStopsWhenTheTaskIsCancelled(t *testing.T) {
 	if got, _ := svc.Store.Get(task.ID); got.Status != aitask.StatusCancelled {
 		t.Fatalf("status = %s", got.Status)
 	}
+}
+
+func TestSupervisedTurnLetsCompletedTaskFinishItsTurn(t *testing.T) {
+	oldPoll, oldGrace := turnPollInterval, turnFinishGrace
+	turnPollInterval = 100 * time.Millisecond
+	turnFinishGrace = 5 * time.Second
+	t.Cleanup(func() { turnPollInterval, turnFinishGrace = oldPoll, oldGrace })
+
+	sentinel := filepath.Join(t.TempDir(), "finished")
+	// Script traps INT so any premature interrupt fails immediately; otherwise sleeps past
+	// several poll intervals and writes the sentinel before exiting 0.
+	fakeSelf(t, `trap 'exit 99' INT; sleep 0.5; echo done > '`+sentinel+`'; exit 0`)
+	d := deps(t, nil)
+	svc, closeDB, task := runningTask(t, d)
+	defer closeDB()
+	t.Setenv(aitask.EnvTaskID, task.ID)
+	done := make(chan error, 1)
+	go func() {
+		cmd := New(*d)
+		cmd.SetArgs([]string{"supervise", task.ID})
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		done <- cmd.Execute()
+	}()
+	time.Sleep(150 * time.Millisecond)
+	if _, err := svc.Store.DB.Exec(`UPDATE ai_tasks SET status = ? WHERE id = ?`, aitask.StatusComplete, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("supervise returned error: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("completed turn did not finish")
+	}
+	if b, err := os.ReadFile(sentinel); err != nil || strings.TrimSpace(string(b)) != "done" {
+		t.Fatalf("turn was interrupted before finishing its closing work: %q, %v", b, err)
+	}
+	if got, _ := svc.Store.Get(task.ID); got.Status != aitask.StatusComplete {
+		t.Fatalf("status = %s, want complete", got.Status)
+	}
+
+	t.Run("hung completed turn is still cancelled after grace", func(t *testing.T) {
+		if turnWaitDelay <= 12*time.Second {
+			t.Fatalf("turnWaitDelay = %v, want > 12s (FullAccessKillGrace)", turnWaitDelay)
+		}
+		turnPollInterval = 50 * time.Millisecond
+		turnFinishGrace = 200 * time.Millisecond
+		fakeSelf(t, "exec sleep 30")
+		d2 := deps(t, nil)
+		svc2, closeDB2, task2 := runningTask(t, d2)
+		defer closeDB2()
+		t.Setenv(aitask.EnvTaskID, task2.ID)
+		done2 := make(chan error, 1)
+		go func() {
+			cmd := New(*d2)
+			cmd.SetArgs([]string{"supervise", task2.ID})
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			done2 <- cmd.Execute()
+		}()
+		time.Sleep(100 * time.Millisecond)
+		if _, err := svc2.Store.DB.Exec(`UPDATE ai_tasks SET status = ? WHERE id = ?`, aitask.StatusComplete, task2.ID); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done2:
+		case <-time.After(10 * time.Second):
+			t.Fatal("hung completed turn was not cancelled after grace")
+		}
+	})
 }
 
 // Detach starts a supervisor with the task's id and token in its environment.

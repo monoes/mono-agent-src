@@ -571,3 +571,87 @@ func TestValidateActionInputsNeedsNoBrowser(t *testing.T) {
 		t.Fatal("an unknown action type should error")
 	}
 }
+
+func TestExecuteLoopCapInfoRecordsUnprocessedIndexes(t *testing.T) {
+	t.Run("per-session cap", func(t *testing.T) {
+		ae, _, _ := newLoopTestExecutor(t, 0)
+		ae.SetVariable("selectedListItems", loopTestItems(5))
+		loop := LoopDef{
+			ID:       "send_loop",
+			Iterator: "selectedListItems",
+			IndexVar: "reachedIndex",
+			Steps:    []string{"log_step"},
+			MaxItems: "{{cap or 2}}",
+		}
+		if err := ae.executeLoop(context.Background(), loop, loopTestSteps()); err != nil {
+			t.Fatalf("executeLoop: %v", err)
+		}
+		info := ae.LoopCapInfo()
+		if info == nil {
+			t.Fatal("expected non-nil LoopCapInfo")
+		}
+		if info.LoopID != "send_loop" || info.Cap != 2 || info.Processed != 2 || info.Total != 5 || !info.IteratesTargets {
+			t.Fatalf("unexpected LoopCapInfo: %+v", info)
+		}
+		wantUnprocessed := []int{2, 3, 4}
+		if len(info.UnprocessedIndexes) != len(wantUnprocessed) {
+			t.Fatalf("UnprocessedIndexes = %v, want %v", info.UnprocessedIndexes, wantUnprocessed)
+		}
+		for i, w := range wantUnprocessed {
+			if info.UnprocessedIndexes[i] != w {
+				t.Fatalf("UnprocessedIndexes = %v, want %v", info.UnprocessedIndexes, wantUnprocessed)
+			}
+		}
+	})
+
+	t.Run("daily cap", func(t *testing.T) {
+		ae, db, _ := newLoopTestExecutor(t, 0)
+		ae.action.Type = "send_dms"
+		db.dailyCounts = map[string]int{"send_dms": 4}
+		ae.SetVariable("selectedListItems", loopTestItems(4))
+		loop := LoopDef{
+			ID:             "daily_loop",
+			Iterator:       "selectedListItems",
+			IndexVar:       "reachedIndex",
+			Steps:          []string{"log_step"},
+			MaxItemsPerDay: "{{dailyCap or 5}}",
+		}
+		if err := ae.executeLoop(context.Background(), loop, loopTestSteps()); err != nil {
+			t.Fatalf("executeLoop: %v", err)
+		}
+		info := ae.LoopCapInfo()
+		if info == nil {
+			t.Fatal("expected non-nil LoopCapInfo")
+		}
+		if info.Reason != "daily cap reached" || info.Cap != 5 || info.Count != 5 || info.Processed != 1 || info.Total != 4 {
+			t.Fatalf("unexpected daily LoopCapInfo: %+v", info)
+		}
+		wantUnprocessed := []int{1, 2, 3}
+		if len(info.UnprocessedIndexes) != len(wantUnprocessed) {
+			t.Fatalf("UnprocessedIndexes = %v, want %v", info.UnprocessedIndexes, wantUnprocessed)
+		}
+		for i, w := range wantUnprocessed {
+			if info.UnprocessedIndexes[i] != w {
+				t.Fatalf("UnprocessedIndexes = %v, want %v", info.UnprocessedIndexes, wantUnprocessed)
+			}
+		}
+	})
+
+	t.Run("uncapped returns nil", func(t *testing.T) {
+		ae, _, _ := newLoopTestExecutor(t, 0)
+		ae.SetVariable("selectedListItems", loopTestItems(2))
+		loop := LoopDef{
+			ID:       "uncapped",
+			Iterator: "selectedListItems",
+			IndexVar: "reachedIndex",
+			Steps:    []string{"log_step"},
+			MaxItems: "{{cap or 5}}",
+		}
+		if err := ae.executeLoop(context.Background(), loop, loopTestSteps()); err != nil {
+			t.Fatalf("executeLoop: %v", err)
+		}
+		if info := ae.LoopCapInfo(); info != nil {
+			t.Fatalf("expected nil LoopCapInfo when under cap, got %+v", info)
+		}
+	})
+}

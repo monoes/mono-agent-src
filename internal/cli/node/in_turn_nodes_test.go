@@ -176,6 +176,11 @@ func secretReaderConfig(nodeType, pkg string, port int) map[string]interface{} {
 			"key", "field", "property_name", "key_pattern", "list", "channel", "message_data", "ttl", "ttl_seconds"} {
 			c[k] = ref
 		}
+		if strings.Contains(nodeType, "postgres") || sameAsPostgres[nodeType] {
+			delete(c, "query_replacement")
+			delete(c, "params")
+			delete(c, "bind_params")
+		}
 		return c
 	case nodeType == "mcp.call":
 		return map[string]interface{}{"transport": "http", "url": url, "operation": "list_tools", "timeout": 2,

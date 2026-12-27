@@ -6,7 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/credhttp"
@@ -17,6 +22,203 @@ import (
 // requests carry the connection's token, so a redirect elsewhere gets none
 // of it (credhttp).
 var httpClient = credhttp.Client(&http.Client{Timeout: 60 * time.Second})
+
+// transferHTTPClient is a package-level HTTP client for bulk uploads and
+// downloads (YouTube, Google Drive). It intentionally omits Client.Timeout so
+// transfers taking longer than 60 seconds can finish; connect, TLS handshake,
+// and response-header timeouts still bound stalled connections, and callers
+// cancel via ctx. Like httpClient, redirects drop Authorization via credhttp.
+var transferHTTPClient = credhttp.Client(&http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	},
+})
+
+const maxResumableUploadAttempts = 5
+
+// parseResumableRange parses a Google resumable-upload Range response header
+// (e.g. "bytes=0-1048575") and returns the next byte offset to send (end+1).
+func parseResumableRange(hdr string) (int64, bool) {
+	hdr = strings.TrimSpace(hdr)
+	if !strings.HasPrefix(hdr, "bytes=") {
+		return 0, false
+	}
+	parts := strings.SplitN(strings.TrimPrefix(hdr, "bytes="), "-", 2)
+	if len(parts) != 2 {
+		return 0, false
+	}
+	end, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	if err != nil || end < 0 {
+		return 0, false
+	}
+	return end + 1, true
+}
+
+// googleResumableUpload performs a streamed Google API resumable upload
+// (used by both YouTube Data API v3 and Google Drive API v3). It initiates
+// the session with httpClient, then streams the file from disk via
+// transferHTTPClient (no total timeout, bounded by ctx) and resumes via
+// Content-Range queries on transient interruptions.
+func googleResumableUpload(ctx context.Context, initURL, accessToken string, metadata map[string]interface{}, filePath, mimeType string) (map[string]interface{}, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("opening file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat file: %w", err)
+	}
+	totalSize := info.Size()
+
+	metaBody, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling metadata: %w", err)
+	}
+
+	initReq, err := http.NewRequestWithContext(ctx, http.MethodPost, initURL, bytes.NewReader(metaBody))
+	if err != nil {
+		return nil, fmt.Errorf("creating upload session request: %w", err)
+	}
+	initReq.Header.Set("Authorization", "Bearer "+accessToken)
+	initReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	initReq.Header.Set("X-Upload-Content-Type", mimeType)
+	initReq.Header.Set("X-Upload-Content-Length", strconv.FormatInt(totalSize, 10))
+
+	initResp, err := httpClient.Do(initReq)
+	if err != nil {
+		return nil, fmt.Errorf("initiating upload session: %w", err)
+	}
+	initRespBody, _ := readBodyCapped(initResp.Body)
+	initResp.Body.Close()
+	if initResp.StatusCode < 200 || initResp.StatusCode >= 300 {
+		return nil, fmt.Errorf("initiating upload session: HTTP %d: %s", initResp.StatusCode, errorBodyEcho(initRespBody))
+	}
+	sessionURL := initResp.Header.Get("Location")
+	if sessionURL == "" {
+		return nil, fmt.Errorf("upload session did not return a Location header")
+	}
+	if ref, err := url.Parse(sessionURL); err == nil && !ref.IsAbs() {
+		sessionURL = initReq.URL.ResolveReference(ref).String()
+	}
+
+	if totalSize == 0 {
+		putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, sessionURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("creating upload request: %w", err)
+		}
+		putReq.ContentLength = 0
+		putReq.Header.Set("Content-Type", mimeType)
+		resp, err := transferHTTPClient.Do(putReq)
+		if err != nil {
+			return nil, fmt.Errorf("uploading file: %w", err)
+		}
+		respBody, readErr := readBodyCapped(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("reading upload response: %w", readErr)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("uploading file: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBody))
+		}
+		var result map[string]interface{}
+		if err := json.Unmarshal(respBody, &result); err != nil {
+			return nil, fmt.Errorf("parsing upload response: %w", err)
+		}
+		return result, nil
+	}
+
+	var offset int64
+	var lastErr error
+	for attempt := 0; attempt < maxResumableUploadAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		section := io.NewSectionReader(f, offset, totalSize-offset)
+		putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, sessionURL, section)
+		if err != nil {
+			return nil, fmt.Errorf("creating upload request: %w", err)
+		}
+		putReq.ContentLength = totalSize - offset
+		putReq.Header.Set("Content-Type", mimeType)
+		putReq.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, totalSize-1, totalSize))
+
+		resp, err := transferHTTPClient.Do(putReq)
+		if err == nil {
+			respBody, readErr := readBodyCapped(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				if readErr != nil {
+					lastErr = fmt.Errorf("reading upload response: %w", readErr)
+				} else {
+					var result map[string]interface{}
+					if err := json.Unmarshal(respBody, &result); err != nil {
+						return nil, fmt.Errorf("parsing upload response: %w", err)
+					}
+					return result, nil
+				}
+			} else if resp.StatusCode == http.StatusPermanentRedirect {
+				if next, ok := parseResumableRange(resp.Header.Get("Range")); ok && next > offset && next <= totalSize {
+					offset = next
+					continue
+				}
+				return nil, fmt.Errorf("uploading file: HTTP 308 without advancing Range header")
+			} else if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+				resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+				return nil, fmt.Errorf("uploading file: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBody))
+			} else {
+				lastErr = fmt.Errorf("uploading file: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBody))
+			}
+		} else {
+			lastErr = fmt.Errorf("uploading file: %w", err)
+		}
+
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if attempt == maxResumableUploadAttempts-1 {
+			break
+		}
+
+		// Query upload status to resume from the last committed byte.
+		statusReq, qerr := http.NewRequestWithContext(ctx, http.MethodPut, sessionURL, nil)
+		if qerr != nil {
+			return nil, lastErr
+		}
+		statusReq.ContentLength = 0
+		statusReq.Header.Set("Content-Range", fmt.Sprintf("bytes */%d", totalSize))
+		statusResp, serr := httpClient.Do(statusReq)
+		if serr != nil {
+			continue
+		}
+		sBody, _ := readBodyCapped(statusResp.Body)
+		statusResp.Body.Close()
+		if statusResp.StatusCode >= 200 && statusResp.StatusCode < 300 {
+			var result map[string]interface{}
+			if err := json.Unmarshal(sBody, &result); err != nil {
+				return nil, fmt.Errorf("parsing upload response: %w", err)
+			}
+			return result, nil
+		}
+		if statusResp.StatusCode == http.StatusPermanentRedirect {
+			if next, ok := parseResumableRange(statusResp.Header.Get("Range")); ok && next <= totalSize {
+				offset = next
+			} else {
+				offset = 0
+			}
+			continue
+		}
+		if statusResp.StatusCode == http.StatusNotFound || statusResp.StatusCode == http.StatusGone {
+			return nil, fmt.Errorf("upload session expired: HTTP %d: %s", statusResp.StatusCode, errorBodyEcho(sBody))
+		}
+	}
+	return nil, lastErr
+}
 
 // Response-size caps: no service-API response body is ever read unbounded,
 // and a non-2xx body echoed into an error message is capped far tighter so
@@ -164,32 +366,42 @@ func strVal(config map[string]interface{}, key string) string {
 	return v
 }
 
-// intVal safely extracts an int from a config map (JSON numbers are float64).
+// intVal safely extracts an int from a config map (JSON numbers are float64;
+// template expressions resolve to strings).
 func intVal(config map[string]interface{}, key string) int {
-	switch v := config[key].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	}
-	return 0
+	return numVal(config[key])
 }
 
-// numVal safely extracts an int from a raw JSON value (JSON numbers are float64).
+// numVal safely extracts an int from a raw JSON value (JSON numbers are float64;
+// template expressions resolve to strings).
 func numVal(v interface{}) int {
 	switch n := v.(type) {
 	case float64:
 		return int(n)
 	case int:
 		return n
+	case int64:
+		return int(n)
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+			return parsed
+		}
 	}
 	return 0
 }
 
-// boolVal safely extracts a bool from a config map.
+// boolVal safely extracts a bool from a config map (accepting bool or
+// template-resolved string "true"/"false").
 func boolVal(config map[string]interface{}, key string) bool {
-	v, _ := config[key].(bool)
-	return v
+	switch v := config[key].(type) {
+	case bool:
+		return v
+	case string:
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			return parsed
+		}
+	}
+	return false
 }
 
 // mapVal safely extracts a map from a config map.

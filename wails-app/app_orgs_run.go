@@ -177,12 +177,16 @@ func (a *App) RunOrg(orgName, task string) string {
 		return aiError(fmt.Errorf("org name required"))
 	}
 	key := "orgrun:" + orgName
-	a.runningMu.Lock()
-	if _, ok := a.runningCmds[key]; ok {
-		a.runningMu.Unlock()
+	bindRun, releaseRun, ok := a.reserveRun(key)
+	if !ok {
 		return aiError(fmt.Errorf("org %q is already running", orgName))
 	}
-	a.runningMu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			releaseRun()
+		}
+	}()
 
 	cliBin, err := findMonoAgentCLI()
 	if err != nil {
@@ -210,14 +214,12 @@ func (a *App) RunOrg(orgName, task string) string {
 	stderrTail := &tailCapture{}
 	cmd.Stdout = a.chatLogWriter()
 	cmd.Stderr = io.MultiWriter(a.chatLogWriter(), stderrTail)
+	bindRun(cmd)
 	if err := cmd.Start(); err != nil {
 		a.emitLog("ORG", "ERROR", fmt.Sprintf("org run failed to start: %v", err))
 		return aiError(fmt.Errorf("start org run: %w", err))
 	}
-
-	a.runningMu.Lock()
-	a.runningCmds[key] = cmd
-	a.runningMu.Unlock()
+	started = true
 
 	eventsEmit(a.ctx, "org:runStatus", orgRunStatusEvent(orgName, "running", "", ""))
 	emit := func(ev map[string]interface{}) { eventsEmit(a.ctx, "org:runStatus", ev) }

@@ -370,3 +370,73 @@ func TestFileKeyringFallback_WarnTextPinned(t *testing.T) {
 		t.Fatalf("warning text changed: %q", fileKeyringWarn)
 	}
 }
+
+// TestFileKeyringFallback_LegacyMigrationAtomicPreservesOnFailure verifies
+// that migrateLegacyFileKEK writes via a temp file + rename so a write failure
+// never truncates or destroys the existing 32-byte legacy KEK file, and a
+// successful migration leaves no stray temp files behind.
+func TestFileKeyringFallback_LegacyMigrationAtomicPreservesOnFailure(t *testing.T) {
+	testhome.SetHome(t, t.TempDir())
+	resetKEKState(t)
+	forceKeyringUnavailable(t)
+	t.Setenv(fileKeyringEnv, "1")
+	warns := captureFileKeyringWarns(t)
+	stubFilePassphrase(t, "migration-passphrase")
+
+	const profileID = "atomic-migrate"
+	kekPath := fileKeyringPath(profileID)
+	vaultDir := filepath.Dir(kekPath)
+	if err := os.MkdirAll(vaultDir, 0o700); err != nil {
+		t.Fatalf("mkdir vault: %v", err)
+	}
+	legacyKEK := bytes.Repeat([]byte{0x5a}, 32)
+	if err := os.WriteFile(kekPath, legacyKEK, 0o600); err != nil {
+		t.Fatalf("seed legacy KEK: %v", err)
+	}
+
+	// Make the vault directory read-only so creating the temp file fails.
+	if err := os.Chmod(vaultDir, 0o500); err != nil {
+		t.Fatalf("chmod ro: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0o700) })
+
+	// Only assert failure preservation when the OS enforces 0500 (non-root Unix).
+	if f, err := os.CreateTemp(vaultDir, ".probe-*"); err == nil {
+		f.Close()
+		os.Remove(f.Name())
+		t.Skip("OS/user ignores 0500 directory permissions")
+	}
+
+	got, found, err := readFileKeyringKEK(profileID)
+	if err != nil || !found || !bytes.Equal(got, legacyKEK) {
+		t.Fatalf("readFileKeyringKEK = (%x, %v, %v), want legacy KEK", got, found, err)
+	}
+	if !strings.Contains(warns.String(), "failed to persist migrated file-based KEK") {
+		t.Fatalf("expected persist-failure warning, got %q", warns.String())
+	}
+	onDisk, err := os.ReadFile(kekPath)
+	if err != nil {
+		t.Fatalf("reading legacy KEK after failed migration: %v", err)
+	}
+	if !bytes.Equal(onDisk, legacyKEK) {
+		t.Fatalf("legacy KEK file was modified/truncated on failed migration: got %d bytes", len(onDisk))
+	}
+
+	// Restore write permission and verify retry succeeds cleanly with no stray temp files.
+	if err := os.Chmod(vaultDir, 0o700); err != nil {
+		t.Fatalf("chmod rw: %v", err)
+	}
+	got2, found2, err := readFileKeyringKEK(profileID)
+	if err != nil || !found2 || !bytes.Equal(got2, legacyKEK) {
+		t.Fatalf("retry readFileKeyringKEK = (%x, %v, %v), want legacy KEK", got2, found2, err)
+	}
+	entries, err := os.ReadDir(vaultDir)
+	if err != nil {
+		t.Fatalf("readdir vault: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".file-keyring-") && e.Name() != filepath.Base(kekPath) {
+			t.Errorf("stray temp file left behind: %s", e.Name())
+		}
+	}
+}

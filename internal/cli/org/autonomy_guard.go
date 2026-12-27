@@ -21,7 +21,7 @@ func (env *orgEnv) refuseFullAutonomy(full bool, org string) error {
 	if !full {
 		return nil
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("org"); why != "" {
 		return env.d.InvalidInput("autonomy full lets org %s's decider handle everything with no person involved, which is the user's to choose: %s; "+
 			"set manual or mid, or run it yourself from a terminal or the app", org, why)
 	}
@@ -32,7 +32,7 @@ func (env *orgEnv) refuseFullAutonomy(full bool, org string) error {
 // terminal (opgate: an agent, the chat, a workflow, a process inside a coder session's turn), whatever
 // the change would be: what is the user's to give is not decided by comparing before and after.
 func (env *orgEnv) refuseNotOperator(what string) error {
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("org"); why != "" {
 		return env.d.InvalidInput("%s is the user's to do: %s; run it yourself from a terminal or the app", what, why)
 	}
 	return nil
@@ -41,7 +41,7 @@ func (env *orgEnv) refuseNotOperator(what string) error {
 // refuseWidening refuses a change from before to after that would approve
 // more without a person.
 func (env *orgEnv) refuseWidening(before, after *orgdecide.Autonomy, org string) error {
-	why := opgate.Refusal()
+	why := opgate.RefusalFor("org")
 	if why == "" {
 		return nil
 	}
@@ -107,7 +107,7 @@ func autonomyWidening(before, after *orgdecide.Autonomy) string {
 // already paused for longer keeps its pause (and `pause --all` still pauses
 // the rest).
 func pauseUntil(a *orgdecide.Autonomy, until time.Time) time.Time {
-	if opgate.Refusal() != "" && a.PausedUntil != nil && a.PausedUntil.After(until) {
+	if opgate.RefusalFor("org") != "" && a.PausedUntil != nil && a.PausedUntil.After(until) {
 		return *a.PausedUntil
 	}
 	return until

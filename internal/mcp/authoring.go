@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/monoes/mono-agent/internal/cli/workflowedit"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -178,19 +180,6 @@ func parseNodeHandle(s string) (nodeID, handle string, err error) {
 	return nodeID, handle, nil
 }
 
-// saveConnections replaces wf's connections. Its nodes are written first: a
-// workflow saved to the file store alone (the desktop editor) has no node
-// rows in SQLite yet, and a connection row references two.
-func saveConnections(ctx context.Context, rt *runtime, wf *workflow.Workflow, conns []workflow.WorkflowConnection) error {
-	if err := rt.store.SaveWorkflowNodes(ctx, wf.ID, wf.Nodes); err != nil {
-		return fmt.Errorf("save nodes: %w", err)
-	}
-	if err := rt.store.SaveWorkflowConnections(ctx, wf.ID, conns); err != nil {
-		return fmt.Errorf("save connections: %w", err)
-	}
-	return nil
-}
-
 func hasNode(wf *workflow.Workflow, id string) bool {
 	for _, n := range wf.Nodes {
 		if n.ID == id {
@@ -221,25 +210,28 @@ func toolWorkflowConnect(ctx context.Context, s *Server, args json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	wf, err := ownedWorkflow(ctx, rt, a.WorkflowID)
-	if err != nil {
+	if _, err := ownedWorkflow(ctx, rt, a.WorkflowID); err != nil {
 		return nil, err
 	}
-	for _, id := range []string{srcID, dstID} {
-		if !hasNode(wf, id) {
-			return nil, fmt.Errorf("node %q not found in workflow %q", id, a.WorkflowID)
+	var conn workflow.WorkflowConnection
+	if _, err := rt.store.EditWorkflowGraph(ctx, a.WorkflowID, "mcp_connect", func(wf *workflow.Workflow) error {
+		for _, id := range []string{srcID, dstID} {
+			if !hasNode(wf, id) {
+				return fmt.Errorf("node %q not found in workflow %q", id, a.WorkflowID)
+			}
 		}
-	}
-	conn := workflow.WorkflowConnection{
-		ID:           uuid.New().String(),
-		WorkflowID:   a.WorkflowID,
-		SourceNodeID: srcID,
-		SourceHandle: srcHandle,
-		TargetNodeID: dstID,
-		TargetHandle: dstHandle,
-		Position:     len(wf.Connections),
-	}
-	if err := saveConnections(ctx, rt, wf, append(wf.Connections, conn)); err != nil {
+		conn = workflow.WorkflowConnection{
+			ID:           uuid.New().String(),
+			WorkflowID:   a.WorkflowID,
+			SourceNodeID: srcID,
+			SourceHandle: srcHandle,
+			TargetNodeID: dstID,
+			TargetHandle: dstHandle,
+			Position:     len(wf.Connections),
+		}
+		wf.Connections = append(wf.Connections, conn)
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return conn, nil
@@ -260,23 +252,27 @@ func toolWorkflowDisconnect(ctx context.Context, s *Server, args json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	wf, err := ownedWorkflow(ctx, rt, a.WorkflowID)
-	if err != nil {
+	if _, err := ownedWorkflow(ctx, rt, a.WorkflowID); err != nil {
 		return nil, err
 	}
-	kept := make([]workflow.WorkflowConnection, 0, len(wf.Connections))
 	var removed *workflow.WorkflowConnection
-	for i, c := range wf.Connections {
-		if c.ID == a.ConnectionID {
-			removed = &wf.Connections[i]
-			continue
+	if _, err := rt.store.EditWorkflowGraph(ctx, a.WorkflowID, "mcp_disconnect", func(wf *workflow.Workflow) error {
+		kept := make([]workflow.WorkflowConnection, 0, len(wf.Connections))
+		removed = nil
+		for i, c := range wf.Connections {
+			if c.ID == a.ConnectionID {
+				cp := wf.Connections[i]
+				removed = &cp
+				continue
+			}
+			kept = append(kept, c)
 		}
-		kept = append(kept, c)
-	}
-	if removed == nil {
-		return nil, fmt.Errorf("connection %q not found in workflow %q", a.ConnectionID, a.WorkflowID)
-	}
-	if err := saveConnections(ctx, rt, wf, kept); err != nil {
+		if removed == nil {
+			return fmt.Errorf("connection %q not found in workflow %q", a.ConnectionID, a.WorkflowID)
+		}
+		wf.Connections = kept
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{"removed": removed}, nil
@@ -299,45 +295,48 @@ func toolWorkflowNodeUpdate(ctx context.Context, s *Server, args json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	wf, err := ownedWorkflow(ctx, rt, a.WorkflowID)
-	if err != nil {
+	if _, err := ownedWorkflow(ctx, rt, a.WorkflowID); err != nil {
 		return nil, err
 	}
-	for i := range wf.Nodes {
-		n := &wf.Nodes[i]
-		if n.ID != a.NodeID {
-			continue
-		}
-		if a.Name != nil && *a.Name != "" {
-			n.Name = *a.Name
-		}
-		if a.Config != nil {
-			if a.Merge {
-				if n.Config == nil {
-					n.Config = map[string]interface{}{}
-				}
-				for k, v := range a.Config {
-					n.Config[k] = v
-				}
-			} else {
-				n.Config = a.Config
+	var updated workflow.WorkflowNode
+	if _, err := rt.store.EditWorkflowGraph(ctx, a.WorkflowID, "mcp_node_update", func(wf *workflow.Workflow) error {
+		for i := range wf.Nodes {
+			n := &wf.Nodes[i]
+			if n.ID != a.NodeID {
+				continue
 			}
-			if err := n.MarshalConfig(); err != nil {
-				return nil, fmt.Errorf("marshal config: %w", err)
+			if a.Name != nil && *a.Name != "" {
+				n.Name = *a.Name
 			}
+			if a.Config != nil {
+				if a.Merge {
+					if n.Config == nil {
+						n.Config = map[string]interface{}{}
+					}
+					for k, v := range a.Config {
+						n.Config[k] = v
+					}
+				} else {
+					n.Config = a.Config
+				}
+				if err := n.MarshalConfig(); err != nil {
+					return fmt.Errorf("marshal config: %w", err)
+				}
+			}
+			if a.PositionX != nil {
+				n.PositionX = *a.PositionX
+			}
+			if a.PositionY != nil {
+				n.PositionY = *a.PositionY
+			}
+			updated = *n
+			return nil
 		}
-		if a.PositionX != nil {
-			n.PositionX = *a.PositionX
-		}
-		if a.PositionY != nil {
-			n.PositionY = *a.PositionY
-		}
-		if err := rt.store.SaveWorkflowNodes(ctx, a.WorkflowID, wf.Nodes); err != nil {
-			return nil, fmt.Errorf("save nodes: %w", err)
-		}
-		return *n, nil
+		return fmt.Errorf("node %q not found in workflow %q", a.NodeID, a.WorkflowID)
+	}); err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("node %q not found in workflow %q", a.NodeID, a.WorkflowID)
+	return updated, nil
 }
 
 func toolWorkflowNodeDelete(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
@@ -352,43 +351,49 @@ func toolWorkflowNodeDelete(ctx context.Context, s *Server, args json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	wf, err := ownedWorkflow(ctx, rt, a.WorkflowID)
-	if err != nil {
+	if _, err := ownedWorkflow(ctx, rt, a.WorkflowID); err != nil {
 		return nil, err
 	}
-	nodes := make([]workflow.WorkflowNode, 0, len(wf.Nodes))
 	var removed *workflow.WorkflowNode
-	for i := range wf.Nodes {
-		if wf.Nodes[i].ID == a.NodeID {
-			removed = &wf.Nodes[i]
-			continue
+	var removedConns int
+	if _, err := rt.store.EditWorkflowGraph(ctx, a.WorkflowID, "mcp_node_delete", func(wf *workflow.Workflow) error {
+		nodes := make([]workflow.WorkflowNode, 0, len(wf.Nodes))
+		removed = nil
+		for i := range wf.Nodes {
+			if wf.Nodes[i].ID == a.NodeID {
+				cp := wf.Nodes[i]
+				removed = &cp
+				continue
+			}
+			nodes = append(nodes, wf.Nodes[i])
 		}
-		nodes = append(nodes, wf.Nodes[i])
-	}
-	if removed == nil {
-		return nil, fmt.Errorf("node %q not found in workflow %q", a.NodeID, a.WorkflowID)
-	}
-	conns := make([]workflow.WorkflowConnection, 0, len(wf.Connections))
-	for _, c := range wf.Connections {
-		if c.SourceNodeID != a.NodeID && c.TargetNodeID != a.NodeID {
-			conns = append(conns, c)
+		if removed == nil {
+			return fmt.Errorf("node %q not found in workflow %q", a.NodeID, a.WorkflowID)
 		}
-	}
-	wf.Nodes = nodes
-	if err := saveConnections(ctx, rt, wf, conns); err != nil {
+		conns := make([]workflow.WorkflowConnection, 0, len(wf.Connections))
+		for _, c := range wf.Connections {
+			if c.SourceNodeID != a.NodeID && c.TargetNodeID != a.NodeID {
+				conns = append(conns, c)
+			}
+		}
+		removedConns = len(wf.Connections) - len(conns)
+		wf.Nodes = nodes
+		wf.Connections = conns
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{
 		"removed":             removed,
-		"removed_connections": len(wf.Connections) - len(conns),
+		"removed_connections": removedConns,
 	}, nil
 }
 
-// toolWorkflowSave is `workflow save` (saveWorkflowDocument in
-// cmd/monoagentcli/workflow_save.go): the stored activation, version and
-// creation time of an existing workflow win over the document's, nodes
-// without a schema get their type's, and the SQLite row is tagged with the
-// saving profile.
+// toolWorkflowSave is `workflow save` (workflowedit.Deps.SaveDocument):
+// the stored activation, version and creation time of an existing workflow
+// win over the document's, settings come from the document when present or
+// otherwise from the stored workflow, nodes without a schema get their
+// type's, and the SQLite row is tagged with the saving profile.
 func toolWorkflowSave(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
 	var a struct {
 		Workflow json.RawMessage `json:"workflow"`
@@ -407,30 +412,19 @@ func toolWorkflowSave(ctx context.Context, s *Server, args json.RawMessage) (int
 	if err != nil {
 		return nil, err
 	}
-	wf := &workflow.Workflow{ID: doc.ID, Name: doc.Name, Description: doc.Description, IsActive: doc.IsActive, ProfileID: profileOf(ctx)}
-	if doc.ID != "" {
-		existing, oerr := ownedWorkflow(ctx, rt, doc.ID)
-		if oerr != nil {
-			if other, _ := rt.store.GetWorkflow(ctx, doc.ID); other != nil {
-				return nil, oerr
+	wf, err := workflowedit.Deps{
+		OwnedWorkflow: func(ctx context.Context, _ *workflow.HybridWorkflowStore, _ *sql.DB, _ string, id string) *workflow.Workflow {
+			w, err := ownedWorkflow(ctx, rt, id)
+			if err != nil {
+				return nil
 			}
-		} else {
-			wf.IsActive, wf.Version, wf.CreatedAt = existing.IsActive, existing.Version, existing.CreatedAt
-		}
-	}
-	for _, n := range doc.Nodes {
-		if n.Schema == nil {
-			n.Schema, _ = workflow.LoadDefaultSchema(n.Type)
-		}
-		n.WorkflowID = ""
-		wf.Nodes = append(wf.Nodes, n)
-	}
-	for _, c := range doc.Connections {
-		c.WorkflowID = ""
-		wf.Connections = append(wf.Connections, c)
-	}
-	if err := rt.store.SaveWorkflow(ctx, wf); err != nil {
-		return nil, fmt.Errorf("save workflow: %w", err)
+			return w
+		},
+		NotFound:     fmt.Errorf,
+		InvalidInput: fmt.Errorf,
+	}.SaveDocument(ctx, rt.store, profileOf(ctx), doc)
+	if err != nil {
+		return nil, err
 	}
 	_, _ = rt.db.DB.ExecContext(ctx, `INSERT OR IGNORE INTO workflows
 		(id, name, description, is_active, version, profile_id, created_at, updated_at)

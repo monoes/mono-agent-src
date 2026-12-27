@@ -258,15 +258,21 @@ func (ct *CanvasTools) listAvailableNodes(args string) (string, error) {
 		}
 	}
 
-	if a.Category == "" {
-		return marshalJSON(map[string]interface{}{"node_types": ct.nodeTypes})
-	}
-
-	filtered := make([]NodeTypeInfo, 0)
+	byCategory := make(map[string][]string)
+	total := 0
 	for _, nt := range ct.nodeTypes {
-		if nt.Category == a.Category {
-			filtered = append(filtered, nt)
+		if a.Category != "" && nt.Category != a.Category {
+			continue
 		}
+		cat := nt.Category
+		if cat == "" {
+			cat = "other"
+		}
+		byCategory[cat] = append(byCategory[cat], nt.Type)
+		total++
 	}
-	return marshalJSON(map[string]interface{}{"node_types": filtered})
+	return marshalJSON(map[string]interface{}{
+		"categories": byCategory,
+		"total":      total,
+	})
 }

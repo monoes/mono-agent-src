@@ -114,3 +114,56 @@ func TestMergeKeepsContactFieldsAndSuppression(t *testing.T) {
 		t.Errorf("%d rows left", n)
 	}
 }
+
+// Colleagues who share a switchboard phone but have different full names or
+// different personal emails are flagged as a conflict, and external_id is
+// scoped by source so IDs from different systems do not collide.
+func TestContactConflictsOnDifferentNamesEmailsAndSourceScopedExternalID(t *testing.T) {
+	db := testDB(t)
+	exec(t, db, `INSERT INTO people (id, profile_id, platform, platform_username, full_name, emails, phones) VALUES
+		('a', 'prof', 'GENERIC', 'ann', 'Ann Ito', '["ann@acme.example"]', '["+1 555 0100"]'),
+		('b', 'prof', 'GENERIC', 'bob', 'Bob Ray', '["bob@acme.example"]', '["+1-555-0100"]')`)
+	groups, err := Find(context.Background(), db, "prof")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Conflict == "" {
+		t.Fatalf("colleagues sharing a switchboard phone must conflict: %+v", groups)
+	}
+	if groups[0].Members[0].FullName == "" || groups[0].Members[1].FullName == "" {
+		t.Fatalf("Member.FullName must be populated: %+v", groups[0].Members)
+	}
+
+	// Even without full names, two contacts with disjoint emails sharing only a phone conflict.
+	db2 := testDB(t)
+	exec(t, db2, `INSERT INTO people (id, profile_id, platform, platform_username, emails, phones) VALUES
+		('a', 'prof', 'GENERIC', 'a', '["ann@acme.example"]', '["+1 555 0100"]'),
+		('b', 'prof', 'GENERIC', 'b', '["bob@acme.example"]', '["+1-555-0100"]')`)
+	groups, err = Find(context.Background(), db2, "prof")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Conflict == "" {
+		t.Fatalf("disjoint emails sharing only a phone must conflict: %+v", groups)
+	}
+
+	// Same external_id from two different sources must not group together;
+	// same external_id from the same source still groups.
+	db3 := testDB(t)
+	exec(t, db3, `INSERT INTO people (id, profile_id, platform, platform_username, external_id, source) VALUES
+		('h1', 'prof', 'GENERIC', 'u1', '1001', 'hubspot'),
+		('s1', 'prof', 'GENERIC', 'u2', '1001', 'salesforce'),
+		('h2', 'prof', 'GENERIC', 'u3', '1001', 'HubSpot')`)
+	groups, err = Find(context.Background(), db3, "prof")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || len(groups[0].Members) != 2 {
+		t.Fatalf("expected only the two hubspot rows to group, got %+v", groups)
+	}
+	for _, m := range groups[0].Members {
+		if m.ID == "s1" {
+			t.Fatalf("salesforce row s1 collided with hubspot external_id: %+v", groups[0])
+		}
+	}
+}

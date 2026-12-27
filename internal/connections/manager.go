@@ -209,7 +209,7 @@ func (m *Manager) Test(ctx context.Context, id string) (string, error) {
 		// account_id/label should change here. The refresh lock (same one
 		// RefreshToken uses) closes the remaining Get→Save window so a
 		// refresh that starts after our re-read can't be overwritten either.
-		acquired, lockErr := m.store.acquireRefreshLock(ctx, id)
+		lockVal, acquired, lockErr := m.store.acquireRefreshLock(ctx, id)
 		if lockErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to acquire refresh lock for connection %s: %v\n", id, lockErr)
 		} else if acquired {
@@ -219,7 +219,7 @@ func (m *Manager) Test(ctx context.Context, id string) (string, error) {
 			conn.AccountID = accountID
 			conn.Label = label
 			saveErr := m.store.Save(ctx, conn)
-			m.store.releaseRefreshLock(context.WithoutCancel(ctx), id)
+			m.store.releaseRefreshLock(context.WithoutCancel(ctx), id, lockVal)
 			if saveErr != nil {
 				return "", fmt.Errorf("test: update account: %w", saveErr)
 			}

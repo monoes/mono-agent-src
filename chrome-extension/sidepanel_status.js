@@ -202,6 +202,21 @@
       });
     }
 
+    if (reason === "profile_not_allowed") {
+      const cmdMatch = /monoagentcli extension browsers allow [^\n]+/.exec(said);
+      return frame({
+        key: "profile_not_allowed",
+        tone: "warn",
+        label: "Profile not allowed",
+        title: "This browser is not allowed for a bound profile",
+        body:
+          said ||
+          "This browser's token is valid, but it is not allowed to run one of the profiles it is bound to. Allow the profile on the bridge or untick it here.",
+        command: cmdMatch ? cmdMatch[0].trim() : "monoagentcli extension browsers allow <id> <profile>",
+        queues: true,
+      });
+    }
+
     if (status === "disconnected" || status === "offline") {
       if (reason === "bad_url") {
         return frame({

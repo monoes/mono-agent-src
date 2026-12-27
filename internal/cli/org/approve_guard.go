@@ -21,7 +21,7 @@ func (env *orgEnv) refuseSendingApproval(_ context.Context, org, role, action st
 // refuseChatApproval is refuseSendingApproval for `org chat approve`, which
 // found the pending approval itself: action is its stored action.
 func (env *orgEnv) refuseChatApproval(ctx context.Context, org, action string) error {
-	why := opgate.Refusal()
+	why := opgate.RefusalFor("org")
 	if why == "" {
 		return nil
 	}

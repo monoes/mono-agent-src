@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/peoplepatch"
 	"github.com/monoes/mono-agent/internal/storage"
@@ -207,10 +208,12 @@ const (
 	untrustedClose = "[/untrusted]"
 )
 
-// fenceUntrusted wraps payload in the provenance fence, keeping the
-// closing delimiter intact even when the payload has to be truncated to
-// the shared tool-result budget.
+// fenceUntrusted wraps payload in the provenance fence, neutralizing any
+// closing delimiter inside the payload so untrusted text cannot close the
+// fence early, and keeping the closing delimiter intact even when the payload
+// has to be truncated to the shared tool-result budget.
 func fenceUntrusted(payload string) string {
+	payload = strings.ReplaceAll(payload, untrustedClose, "[/untrusted (quoted)]")
 	budget := maxToolResultBytes - len(untrustedOpen) - len(untrustedClose) - len("\n\n") - len(truncatedResultMarker)
 	if budget < 0 {
 		budget = 0

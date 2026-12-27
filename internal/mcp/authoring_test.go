@@ -206,6 +206,51 @@ func TestWorkflowSaveCreatesThenReplaces(t *testing.T) {
 	wantErr(t, s, "workflow_save", map[string]interface{}{"workflow": map[string]interface{}{"nodes": "not a list"}}, "parse workflow document")
 }
 
+// workflow_get followed by workflow_save preserves workflow-level settings,
+// both when settings are round-tripped in the document and when omitted.
+func TestWorkflowSavePreservesSettings(t *testing.T) {
+	s := newTestServerAllowMutations(t, true)
+	doc := map[string]interface{}{
+		"name": "with-settings",
+		"settings": map[string]interface{}{
+			"error_workflow":   "err-wf",
+			"timezone":         "Europe/Berlin",
+			"executionTimeout": 120,
+			"variables":        map[string]interface{}{"tier": "gold"},
+		},
+		"nodes": []map[string]interface{}{
+			{"id": "t", "node_type": "trigger.manual", "name": "Trigger", "config": map[string]interface{}{}},
+		},
+		"connections": []map[string]interface{}{},
+	}
+	var saved savedWorkflow
+	callInto(t, s, "workflow_save", map[string]interface{}{"workflow": doc}, &saved)
+
+	// Round-trip: workflow_get -> workflow_save unmodified.
+	var full map[string]interface{}
+	callInto(t, s, "workflow_get", map[string]interface{}{"id": saved.ID}, &full)
+	callInto(t, s, "workflow_save", map[string]interface{}{"workflow": full}, nil)
+
+	var afterRoundTrip map[string]interface{}
+	callInto(t, s, "workflow_get", map[string]interface{}{"id": saved.ID}, &afterRoundTrip)
+	settings, _ := afterRoundTrip["settings"].(map[string]interface{})
+	if settings["error_workflow"] != "err-wf" || settings["timezone"] != "Europe/Berlin" || settings["executionTimeout"] != float64(120) {
+		t.Fatalf("settings after get->save round-trip = %#v", afterRoundTrip["settings"])
+	}
+
+	// Save omitting "settings": stored settings must still be preserved.
+	delete(full, "settings")
+	full["name"] = "renamed-without-settings"
+	callInto(t, s, "workflow_save", map[string]interface{}{"workflow": full}, nil)
+
+	var afterOmit map[string]interface{}
+	callInto(t, s, "workflow_get", map[string]interface{}{"id": saved.ID}, &afterOmit)
+	settings, _ = afterOmit["settings"].(map[string]interface{})
+	if settings["error_workflow"] != "err-wf" || settings["timezone"] != "Europe/Berlin" {
+		t.Fatalf("settings lost when workflow_save omits settings: %#v", afterOmit["settings"])
+	}
+}
+
 func TestWorkflowTemplatesSearchAndInputs(t *testing.T) {
 	s := newTestServerAllowMutations(t, true)
 	var templates []struct {

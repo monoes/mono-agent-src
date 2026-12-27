@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
-	"os"
 	"path/filepath"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
@@ -217,14 +214,15 @@ func driveRequest(ctx context.Context, method, url, accessToken string, body int
 	return result, nil
 }
 
-// driveDownload fetches the raw bytes of a Drive file.
+// driveDownload fetches the raw bytes of a Drive file using transferHTTPClient
+// so large downloads are not cut off by the 60-second API timeout.
 func driveDownload(ctx context.Context, url, accessToken string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("google_drive: creating download request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := httpClient.Do(req)
+	resp, err := transferHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("google_drive: downloading file: %w", err)
 	}
@@ -236,78 +234,18 @@ func driveDownload(ctx context.Context, url, accessToken string) ([]byte, error)
 	return io.ReadAll(resp.Body)
 }
 
-// driveUploadFile uploads a local file to Google Drive using multipart upload.
+// driveUploadFile streams a local file to Google Drive using a resumable
+// upload over transferHTTPClient (no full-file buffering in memory, no 60s
+// total transfer timeout, and Content-Range resume on transient failure).
 func driveUploadFile(ctx context.Context, accessToken, filePath, fileName, mimeType, parentFolderID string) (map[string]interface{}, error) {
-	fileContent, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("reading file %s: %w", filePath, err)
-	}
-
 	meta := map[string]interface{}{
 		"name": fileName,
 	}
 	if parentFolderID != "" {
 		meta["parents"] = []string{parentFolderID}
 	}
-	metaBytes, err := json.Marshal(meta)
-	if err != nil {
-		return nil, fmt.Errorf("marshaling file metadata: %w", err)
-	}
-
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-
-	// Metadata part
-	metaHeader := make(textproto.MIMEHeader)
-	metaHeader.Set("Content-Type", "application/json; charset=UTF-8")
-	metaPart, err := w.CreatePart(metaHeader)
-	if err != nil {
-		return nil, fmt.Errorf("creating metadata part: %w", err)
-	}
-	if _, err := metaPart.Write(metaBytes); err != nil {
-		return nil, fmt.Errorf("writing metadata part: %w", err)
-	}
-
-	// File content part
-	fileHeader := make(textproto.MIMEHeader)
-	fileHeader.Set("Content-Type", mimeType)
-	filePart, err := w.CreatePart(fileHeader)
-	if err != nil {
-		return nil, fmt.Errorf("creating file part: %w", err)
-	}
-	if _, err := filePart.Write(fileContent); err != nil {
-		return nil, fmt.Errorf("writing file part: %w", err)
-	}
-	if err := w.Close(); err != nil {
-		return nil, fmt.Errorf("closing multipart writer: %w", err)
-	}
-
-	uploadURL := driveUploadURL + "/files?uploadType=multipart"
-	req, err := http.NewRequestWithContext(ctx, "POST", uploadURL, &body)
-	if err != nil {
-		return nil, fmt.Errorf("creating upload request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Content-Type", "multipart/related; boundary="+w.Boundary())
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("uploading file: %w", err)
-	}
-	defer resp.Body.Close()
-	respBytes, err := readBodyCapped(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading upload response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("drive upload HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
-	}
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBytes, &result); err != nil {
-		return nil, fmt.Errorf("parsing upload response: %w", err)
-	}
-	return result, nil
+	uploadURL := driveUploadURL + "/files?uploadType=resumable"
+	return googleResumableUpload(ctx, uploadURL, accessToken, meta, filePath, mimeType)
 }
 
 // driveURLEncode encodes a string for use in a URL query parameter.

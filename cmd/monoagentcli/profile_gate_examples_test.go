@@ -55,13 +55,24 @@ scan:
 }
 
 // Every `ref commands` example of a scoped command names its profile, so the
-// examples an agent copies keep working once the gate enforces.
+// examples an agent copies keep working once the gate enforces, and every
+// catalog entry and example resolves to a real command in the tree.
 func TestRefCatalogExamplesNameTheirProfile(t *testing.T) {
 	root := newRootCmd()
 	checked := 0
 	for _, doc := range catalog.CommandDocs {
+		nameWords := strings.Fields(doc.Name)
+		if len(nameWords) > 0 {
+			if c, rest, err := root.Find(nameWords); err != nil || c == root || len(rest) != 0 {
+				t.Errorf("ref commands catalog entry %q does not resolve in command tree (err=%v, rest=%v)", doc.Name, err, rest)
+			}
+		}
 		for _, ex := range doc.Examples {
 			resolved, bad := scopedWithoutProfile(t, root, ex)
+			trimmed := strings.TrimSpace(ex)
+			if !strings.HasPrefix(trimmed, "#") && strings.Contains(ex, "monoagentcli ") && !resolved {
+				t.Errorf("%s: example does not resolve in command tree: %s", doc.Name, ex)
+			}
 			if resolved {
 				checked++
 			}
@@ -89,15 +100,26 @@ func TestRefTopicExamplesNameTheirProfile(t *testing.T) {
 			t.Fatalf("ref %s: %v", topic, execErr)
 		}
 		for _, line := range strings.Split(out, "\n") {
-			if !strings.HasPrefix(strings.TrimSpace(line), "monoagentcli ") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "monoagent ") {
+				t.Errorf("ref %s: uses 'monoagent' instead of 'monoagentcli': %s", topic, trimmed)
+			}
+			if !strings.HasPrefix(trimmed, "monoagentcli ") {
 				continue
 			}
 			resolved, bad := scopedWithoutProfile(t, newRootCmd(), line)
+			isProseOrHelp := strings.Contains(trimmed, "--help") ||
+				strings.Contains(trimmed, " — ") ||
+				strings.Contains(trimmed, "...") ||
+				strings.HasPrefix(trimmed, "monoagentcli with ")
+			if !isProseOrHelp && !resolved {
+				t.Errorf("ref %s: example does not resolve in command tree: %s", topic, trimmed)
+			}
 			if resolved {
 				checked++
 			}
 			if bad {
-				t.Errorf("ref %s: scoped example has no --profile: %s", topic, strings.TrimSpace(line))
+				t.Errorf("ref %s: scoped example has no --profile: %s", topic, trimmed)
 			}
 		}
 	}

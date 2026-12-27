@@ -145,7 +145,7 @@ func TestWorkflowInputs(t *testing.T) {
 	cfg2.JSONOutput = false
 	out.Reset()
 	if err := execute(&cfg2, &out, "inputs", id); err != nil || !strings.Contains(out.String(), "seeded reads 1 trigger field(s):") ||
-		!strings.Contains(out.String(), "monoagentcli workflow run "+id+" --input '") {
+		!strings.Contains(out.String(), "monoagentcli --profile default workflow run "+id+" --input '") {
 		t.Fatalf("inputs (text) = %q, %v", out.String(), err)
 	}
 	if err := execute(cfg, &out, "inputs", "nope"); exitCode(err) != 2 {

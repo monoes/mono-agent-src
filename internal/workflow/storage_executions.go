@@ -182,13 +182,18 @@ func (s *SQLiteWorkflowStore) SetExecutionFinished(ctx context.Context, id strin
 // SetExecutionWaiting marks an execution as paused (WAITING) and stores the
 // serialized in-flight state needed to resume it. Unlike SetExecutionFinished,
 // it does not set finished_at — the execution is suspended, not done.
+// Refuses to overwrite a CANCELLED or already-finished row (returns
+// ErrExecutionCancelled when no RUNNING/QUEUED/WAITING row matched).
 func (s *SQLiteWorkflowStore) SetExecutionWaiting(ctx context.Context, id string, resumeState string) error {
-	_, err := s.db.ExecContext(ctx,
-		"UPDATE workflow_executions SET status = 'WAITING', resume_state = ? WHERE id = ?",
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE workflow_executions SET status = 'WAITING', resume_state = ? WHERE id = ? AND status IN ('RUNNING', 'QUEUED', 'WAITING')",
 		resumeState, id,
 	)
 	if err != nil {
 		return fmt.Errorf("setting execution waiting %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrExecutionCancelled
 	}
 	return nil
 }

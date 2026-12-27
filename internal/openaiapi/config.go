@@ -67,7 +67,8 @@ type Config struct {
 	ImageInputRuntimes []string
 	// MaxInputImages is the most images one chat request may carry, and
 	// MaxInputImageBytes the most one image may weigh once decoded. Zero means the
-	// defaults. The request body limit (BodyLimit) applies on top.
+	// defaults. Non-image request content remains bounded by BodyLimit; chat
+	// requests add wire headroom for the allowed base64-encoded images.
 	MaxInputImages     int
 	MaxInputImageBytes int64
 }

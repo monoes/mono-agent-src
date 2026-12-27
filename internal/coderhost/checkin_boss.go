@@ -413,14 +413,15 @@ func (s *Store) dropBossPaused(profileID, conversationID string) {
 		profileID, conversationID, ItemBossPaused)
 }
 
-// openBossPausedItems: the boss's session and its run still run, the boss is not stopped, its count is at
-// MaxBossIdleWakes and its newest turn is still the host's.
-func (s *Store) openBossPausedItems(profileID string) ([]PersonItem, error) {
+// openRealBossPausedItems returns persisted ItemBossPaused items: the boss's session and its run still run, the boss
+// is not stopped, its count is at MaxBossIdleWakes and its newest turn is still the host's.
+func (s *Store) openRealBossPausedItems(profileID string) ([]PersonItem, error) {
 	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at, c.checkin_snapshot FROM coder_session_person_items i
 		JOIN task_sessions t ON t.id = i.ref_id AND t.profile_id = i.profile_id
 		JOIN coder_sessions c ON c.profile_id = i.profile_id AND c.conversation_id = i.conversation_id
 		WHERE i.profile_id = ? AND i.kind = ? AND t.state = 'running' AND t.archived_at = '' AND t.conversation_id = i.conversation_id
 		AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = t.profile_id AND r.charter_id = t.doomsday_charter_id AND r.generation = t.doomsday_generation AND r.state = 'running')
+		AND NOT EXISTS (SELECT 1 FROM coder_session_commands cmd WHERE cmd.profile_id = i.profile_id AND cmd.conversation_id = i.conversation_id AND cmd.status IN ('pending', 'running'))
 		ORDER BY i.id LIMIT ?`, profileID, ItemBossPaused, listLimitMax)
 	if err != nil {
 		return nil, err
@@ -458,9 +459,69 @@ func (s *Store) openBossPausedItems(profileID string) ([]PersonItem, error) {
 	return out, nil
 }
 
-// BossWakePaused says whether the host stopped waking the boss of the session's run (an open ItemBossPaused).
+// openBossPausedItems lists open ItemBossPaused rows for the Human in Loop inbox, plus synthetic entries (id = -session)
+// for any running open-ended boss that is idle with all children idle after at least one idle wake.
+func (s *Store) openBossPausedItems(profileID string) ([]PersonItem, error) {
+	out, err := s.openRealBossPausedItems(profileID)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int64]bool, len(out))
+	for _, it := range out {
+		seen[it.RefID] = true
+	}
+	// Also surface any running open-ended boss that is currently idle with all children idle
+	// and has already had at least one idle check-in (snap.Boss.Idle >= 1), so the user sees
+	// the boss's latest question/instructions in Human in Loop immediately instead of waiting
+	// for MaxBossIdleWakes.
+	idleRows, err := s.db.Query(`SELECT t.id, c.conversation_id, c.updated_at, c.checkin_snapshot
+		FROM task_sessions t
+		JOIN coder_sessions c ON c.profile_id = t.profile_id AND c.conversation_id = t.conversation_id
+		WHERE t.profile_id = ? AND t.state = 'running' AND t.archived_at = '' AND c.state = 'idle'
+		AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = t.profile_id AND r.charter_id = t.doomsday_charter_id AND r.generation = t.doomsday_generation AND r.state = 'running')
+		AND NOT EXISTS (SELECT 1 FROM coder_session_commands cmd WHERE cmd.profile_id = t.profile_id AND cmd.conversation_id = c.conversation_id AND cmd.status IN ('pending', 'running'))
+		ORDER BY t.id LIMIT ?`, profileID, listLimitMax)
+	if err == nil {
+		defer idleRows.Close()
+		for idleRows.Next() {
+			var sid int64
+			var conv, updatedAt string
+			var snapRaw sql.NullString
+			if err := idleRows.Scan(&sid, &conv, &updatedAt, &snapRaw); err != nil || seen[sid] {
+				continue
+			}
+			var snap snapshot
+			_ = json.Unmarshal([]byte(snapRaw.String), &snap)
+			if snap.Boss == nil || snap.Boss.Session != sid || snap.Boss.Idle < 1 || s.sessionStopped(profileID, conv) {
+				continue
+			}
+			allIdle := true
+			for _, ch := range snap.Children {
+				if (ch.State != StateIdle && ch.State != StateStopped) || ch.Queued > 0 {
+					allIdle = false
+					break
+				}
+			}
+			if !allIdle {
+				continue
+			}
+			out = append(out, PersonItem{
+				ID:             -sid, // synthetic id for live idle boss awaiting user decision
+				ProfileID:      profileID,
+				ConversationID: conv,
+				Kind:           ItemBossPaused,
+				RefID:          sid,
+				CreatedAt:      updatedAt,
+			})
+		}
+	}
+	return out, nil
+}
+
+// BossWakePaused says whether the host stopped waking the boss of the session's run (a persisted ItemBossPaused at
+// MaxBossIdleWakes, not a synthetic idle-boss inbox item).
 func (s *Store) BossWakePaused(profileID string, bossSession int64) (bool, error) {
-	items, err := s.openBossPausedItems(profileID)
+	items, err := s.openRealBossPausedItems(profileID)
 	if err != nil {
 		return false, err
 	}

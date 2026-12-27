@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/browserdetect"
@@ -116,15 +117,18 @@ func tryOpenPairingPage(bridge ConnChecker, opened *bool, refusal func() string)
 // findLocalChromePath and isChromeRunning are vars so tests can drive EnsureConnected's wait loops
 // without a real browser.
 var (
-	findLocalChromePath = browserdetect.FindBrowser
-	isChromeRunning     = browserdetect.IsBrowserRunning
+	findLocalChromePath  = browserdetect.FindBrowser
+	isChromeRunning      = browserdetect.IsBrowserRunning
+	findExtensionBrowser = browserdetect.ExtensionBrowser
 )
 
-// startBrowser launches the browser at path and reaps it. A var so tests can observe the launch
-// without starting a real browser.
+// startBrowser launches the browser at path detached from this terminal's
+// process group (so Ctrl-C on the CLI does not signal the user's browser)
+// and reaps it. A var so tests can observe the launch without starting a
+// real browser.
 var startBrowser = func(path string) error {
 	cmd := exec.Command(path)
-	if err := cmd.Start(); err != nil {
+	if err := clicore.DetachStart(cmd); err != nil {
 		return err
 	}
 	// Reap the launched browser so it never lingers as a zombie child.
@@ -132,7 +136,7 @@ var startBrowser = func(path string) error {
 	return nil
 }
 
-func getExtensionDir() string { return browserdetect.ExtensionDir() }
+var getExtensionDir = browserdetect.ExtensionDir
 
 // isExtensionInstalled reports whether the extension was found. When the
 // scan couldn't tell (e.g. a profile directory is unreadable — see
@@ -192,7 +196,14 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 	// 1. Check if the extension is installed
 	if !isExtensionInstalled() {
 		extDir := getExtensionDir()
-		return fmt.Errorf("MonoAgent Chrome extension is not installed in Chrome.\nPlease install it before running:\n  1. Open Google Chrome and go to chrome://extensions\n  2. Enable \"Developer mode\" (toggle at top right)\n  3. Click \"Load unpacked\" and select: %s\n  4. Ensure \"MonoAgent Bridge\" is enabled", extDir)
+		if extDir == "" {
+			installDir := "~/.monoagent/extension"
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				installDir = filepath.Join(home, ".monoagent", "extension")
+			}
+			return fmt.Errorf("MonoAgent Chrome extension is not installed in Chrome.\nPlease install it before running:\n  1. Run: monoagentcli extension install (creates %s)\n  2. Open Google Chrome and go to chrome://extensions\n  3. Enable \"Developer mode\" (toggle at top right)\n  4. Click \"Load unpacked\" and select: %s\n  5. Ensure \"MonoAgent Bridge\" is enabled, then run: monoagentcli extension pair --open", installDir, installDir)
+		}
+		return fmt.Errorf("MonoAgent Chrome extension is not installed in Chrome.\nPlease install it before running:\n  1. Open Google Chrome and go to chrome://extensions\n  2. Enable \"Developer mode\" (toggle at top right)\n  3. Click \"Load unpacked\" and select: %s\n  4. Ensure \"MonoAgent Bridge\" is enabled, then run: monoagentcli extension pair --open", extDir)
 	}
 
 	// Tracks whether we've already opened (or given up trying to open) the
@@ -226,14 +237,24 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 	if why != "" {
 		return fmt.Errorf("no browser is running and this process may not launch one (%s) — start your browser (and the monoagent bridge) yourself, in your own terminal or session, then run the command again", why)
 	}
-	chromePath := findLocalChromePath()
+	var browserName, chromePath string
+	if m, found, _ := findExtensionBrowser(); found {
+		browserName = m.Name
+		chromePath = m.Executable
+	}
 	if chromePath == "" {
-		return fmt.Errorf("Chrome extension is installed, but Google Chrome executable was not found on this machine")
+		chromePath = findLocalChromePath()
+	}
+	if browserName == "" {
+		browserName = "Chrome"
+	}
+	if chromePath == "" {
+		return fmt.Errorf("Chrome extension is installed, but %s executable was not found on this machine", browserName)
 	}
 
-	fmt.Fprintln(os.Stderr, "Chrome is not running — launching it to connect the MonoAgent extension...")
+	fmt.Fprintf(os.Stderr, "%s is not running — launching it to connect the MonoAgent extension...\n", browserName)
 	if err := startBrowser(chromePath); err != nil {
-		return fmt.Errorf("launching Chrome: %w", err)
+		return fmt.Errorf("launching %s: %w", browserName, err)
 	}
 
 	deadline := time.Now().Add(timeout)
@@ -242,7 +263,7 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if !bridge.IsConnected() {
-		return fmt.Errorf("Chrome was opened, but the MonoAgent extension did not connect within %s — make sure it is enabled in chrome://extensions and reload it if necessary%s%s%s", timeout, FallbackPortHint(bridge), h.Lifetime(bridge), h.Route(bridge))
+		return fmt.Errorf("%s was opened, but the MonoAgent extension did not connect within %s — make sure it is enabled in chrome://extensions and reload it if necessary%s%s%s", browserName, timeout, FallbackPortHint(bridge), h.Lifetime(bridge), h.Route(bridge))
 	}
 	return nil
 }

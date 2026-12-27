@@ -123,11 +123,27 @@ func decodeDocument(raw []byte) (workflow.Workflow, error) {
 	return doc, err
 }
 
+func (d Deps) notFoundErr(format string, a ...interface{}) error {
+	if d.NotFound != nil {
+		return d.NotFound(format, a...)
+	}
+	return fmt.Errorf(format, a...)
+}
+
+func (d Deps) invalidInputErr(format string, a ...interface{}) error {
+	if d.InvalidInput != nil {
+		return d.InvalidInput(format, a...)
+	}
+	return fmt.Errorf(format, a...)
+}
+
 // SaveDocument persists doc for profileID. An id owned by another
 // profile is reported as not found, like every other profile-scoped lookup.
 // For an existing workflow the stored activation, version and creation time
 // win over the document's: the editor sends none of them, and honouring
 // its zero values deactivated the workflow on every auto-save-before-run.
+// Settings come from doc when present (non-nil), otherwise from the stored
+// workflow so saves that omit settings do not erase them.
 // Nodes without a schema get their type's default one.
 func (d Deps) SaveDocument(ctx context.Context, store *workflow.HybridWorkflowStore, profileID string, doc workflow.Workflow) (*workflow.Workflow, error) {
 	wf := &workflow.Workflow{
@@ -136,17 +152,21 @@ func (d Deps) SaveDocument(ctx context.Context, store *workflow.HybridWorkflowSt
 		Description: doc.Description,
 		IsActive:    doc.IsActive,
 		ProfileID:   profileID,
+		Settings:    doc.Settings,
 	}
 	if doc.ID != "" {
 		existing := d.OwnedWorkflow(ctx, store, store.RawDB(), profileID, doc.ID)
 		if existing == nil {
 			if other, _ := store.GetWorkflow(ctx, doc.ID); other != nil {
-				return nil, d.NotFound("workflow %q not found", doc.ID)
+				return nil, d.notFoundErr("workflow %q not found", doc.ID)
 			}
 		} else {
 			wf.IsActive = existing.IsActive
 			wf.Version = existing.Version
 			wf.CreatedAt = existing.CreatedAt
+			if wf.Settings == nil {
+				wf.Settings = existing.Settings
+			}
 		}
 	}
 	for _, n := range doc.Nodes {
@@ -170,7 +190,7 @@ func (d Deps) SaveDocument(ctx context.Context, store *workflow.HybridWorkflowSt
 	// structural checks `workflow import` and the HTTP API apply.
 	if len(wf.Nodes) > 0 {
 		if err := workflow.ValidateForSave(wf); err != nil {
-			return nil, d.InvalidInput("%v", err)
+			return nil, d.invalidInputErr("%v", err)
 		}
 	}
 	if err := store.SaveWorkflow(ctx, wf); err != nil {

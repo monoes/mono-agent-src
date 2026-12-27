@@ -82,6 +82,9 @@ type Status struct {
 	// Proof answers a request carrying a `nonce`: HMAC-SHA256 of the
 	// pairing token over it (see proof.go). Absent otherwise.
 	Proof string `json:"proof,omitempty"`
+	// CaptureAck advertises that unsolicited page_capture pushes receive
+	// capture_ack replies once written to disk (or on failure).
+	CaptureAck bool `json:"capture_ack,omitempty"`
 }
 
 // SetVersion records the build string reported in Status. Optional: an
@@ -116,8 +119,9 @@ func (s *Server) Status() Status {
 		Connected: s.IsConnected(),
 		PID:       os.Getpid(),
 		Version:   version,
-		InFlight:  s.inFlightCommands(),
-		Browsers:  len(s.connList()),
+		InFlight:   s.inFlightCommands(),
+		Browsers:   len(s.connList()),
+		CaptureAck: true,
 	}
 	if bound {
 		st.Addr = addr

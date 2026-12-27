@@ -193,6 +193,30 @@ export default function Onboarding({ state, startStep, mode = 'full', onFinish, 
     if (indexRef.current === at) advance()
   }
 
+  const doSkipAll = async () => {
+    if (busyRef.current) return
+    if (mode === 'profile') { finish(); return }
+    setError('')
+    if (complete) {
+      let r
+      try {
+        r = await working(() => Promise.resolve(complete()))
+      } catch (e) {
+        setError(e?.message ?? String(e))
+        return
+      }
+      if (r && r.ok === false) {
+        setError(r.loginRequired ? t('onboarding.shell.signIn') : r.message)
+        return
+      }
+    }
+    finish()
+  }
+
+  const onRailSelect = useCallback((id) => {
+    if (!busyRef.current) goTo(id)
+  }, [goTo])
+
   const continueRef = useRef(doContinue)
   continueRef.current = doContinue
   useLayoutEffect(() => {
@@ -278,10 +302,14 @@ export default function Onboarding({ state, startStep, mode = 'full', onFinish, 
               <small>{mode === 'profile' ? t('onboarding.shell.subtitleProfile') : t('onboarding.shell.subtitle')}</small>
             </div>
           </div>
-          <Rail steps={steps} statuses={statuses} index={index} />
-          {over && onBack && (
+          <Rail steps={steps} statuses={statuses} index={index} onSelect={onRailSelect} disabled={busy} />
+          {over && onBack ? (
             <button type="button" className="onb-btn ghost sm onb-back-app" onClick={() => { if (!busyRef.current) onBack() }} disabled={busy}>
               {t('onboarding.shell.backToApp')}
+            </button>
+          ) : (!over && (mode === 'profile' || complete)) && (
+            <button type="button" className="onb-btn ghost sm onb-skip-all" onClick={doSkipAll} disabled={busy}>
+              {t('onboarding.shell.skipAll')}
             </button>
           )}
         </header>

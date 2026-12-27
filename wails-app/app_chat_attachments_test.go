@@ -156,7 +156,7 @@ func TestApp_StartChatTurn_PassesAttachments(t *testing.T) {
 	}
 	waitForType(t, emitter, chatevents.EventTurnFinished, 5*time.Second)
 	got := withoutCoderProbe(readArgsLog(t, argsLog))
-	if len(got) == 0 || !strings.HasSuffix(got[0], "--instance "+a.chatSup.instanceID+" --attach=/s/a b.png --attach=/s/-x.txt -- look") {
+	if len(got) == 0 || !strings.HasSuffix(got[0], "--instance "+a.chatSup.instanceID+" --prompt-stdin --attach=/s/a b.png --attach=/s/-x.txt") {
 		t.Errorf("argv = %q", got)
 	}
 }

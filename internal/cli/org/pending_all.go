@@ -39,7 +39,7 @@ type pendingJob struct {
 // on. It only reads, and it is the user's alone, as `hil pending --all` is.
 func (env *orgEnv) runPendingAll(cmd *cobra.Command) error {
 	// The turn-aware gate first: a damaged turn record refuses as operator_only too.
-	if why := clicore.OperatorRefusal(opgate.Refusal); why != "" {
+	if why := clicore.OperatorRefusal(opgate.RefusalFunc("org")); why != "" {
 		return clicore.OperatorOnly("org pending --all reads every profile's organizations, which only the user may: %s; run it yourself in your terminal or the app", why)
 	}
 	if err := clicore.RequireOperator(env.d.RequireOperator, "list what the organizations of every profile wait on"); err != nil {

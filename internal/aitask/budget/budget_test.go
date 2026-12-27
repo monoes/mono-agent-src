@@ -469,3 +469,59 @@ func TestRoleCapCountsOtherTasksReservations(t *testing.T) {
 		t.Fatalf("second task of the role fit under the cap beside the first's reservation: %v", err)
 	}
 }
+
+func TestAdmitAfterReleaseUnspentReopensAndChecksCaps(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("reopens released reservation", func(t *testing.T) {
+		r := newRig(t, 0)
+		if err := r.l.SetCap(ScopeGlobal, "", 3, "operator"); err != nil {
+			t.Fatal(err)
+		}
+		first := r.task("c1", "generic", 3)
+		if _, err := r.l.Admit(ctx, first); err != nil {
+			t.Fatalf("initial Admit: %v", err)
+		}
+		if err := r.l.ReleaseUnspent(ctx, first.TaskID); err != nil {
+			t.Fatalf("ReleaseUnspent: %v", err)
+		}
+		// Re-admitting after ReleaseUnspent must re-open the reservation (released = 0).
+		got, err := r.l.Admit(ctx, first)
+		if err != nil || got != 3 {
+			t.Fatalf("re-Admit = (%v, %v), want (3, nil)", got, err)
+		}
+		var released int
+		if err := r.l.DB.QueryRowContext(ctx, `SELECT released FROM ai_budget_reservations WHERE task_id = ?`, first.TaskID).Scan(&released); err != nil {
+			t.Fatal(err)
+		}
+		if released != 0 {
+			t.Fatalf("released = %d after re-Admit, want 0", released)
+		}
+		// Because first now holds $3 again, a second $3 task must be refused.
+		second := r.task("c2", "generic", 3)
+		if _, err := r.l.Admit(ctx, second); code(err) != CodeExceeded {
+			t.Fatalf("second task admitted despite re-opened reservation: %v", err)
+		}
+	})
+
+	t.Run("refuses re-admit when cap is full", func(t *testing.T) {
+		r := newRig(t, 0)
+		if err := r.l.SetCap(ScopeGlobal, "", 3, "operator"); err != nil {
+			t.Fatal(err)
+		}
+		first := r.task("c1", "generic", 3)
+		if _, err := r.l.Admit(ctx, first); err != nil {
+			t.Fatalf("initial Admit: %v", err)
+		}
+		if err := r.l.ReleaseUnspent(ctx, first.TaskID); err != nil {
+			t.Fatalf("ReleaseUnspent: %v", err)
+		}
+		second := r.task("c2", "generic", 3)
+		if _, err := r.l.Admit(ctx, second); err != nil {
+			t.Fatalf("second Admit after release: %v", err)
+		}
+		if _, err := r.l.Admit(ctx, first); code(err) != CodeExceeded {
+			t.Fatalf("re-Admit of first succeeded when cap was full: %v", err)
+		}
+	})
+}

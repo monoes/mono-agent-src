@@ -3,7 +3,6 @@ package comm
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/smtp"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
@@ -126,10 +125,9 @@ func (n *OutlookSendNode) Execute(ctx context.Context, input workflow.NodeInput,
 		return nil, fmt.Errorf("outlook_mail send_message (app password): build message: %w", err)
 	}
 
-	addr := net.JoinHostPort(smtpHost, fmt.Sprintf("%d", smtpPort))
 	auth := smtp.PlainAuth("", email, password, smtpHost)
 
-	if err := smtp.SendMail(addr, auth, email, allRecipients, msgBytes); err != nil {
+	if err := sendMailContext(ctx, smtpHost, smtpPort, auth, email, allRecipients, msgBytes); err != nil {
 		return nil, fmt.Errorf("outlook_mail send_message (app password): %w", err)
 	}
 

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Exec access levels (monomind#355).
@@ -159,31 +160,48 @@ func InitWorkspace(ctx context.Context, bin, dir, target string) (*WorkspaceInit
 	}
 	ctx, cancel := context.WithTimeout(ctx, InitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, workspaceInitArgs(dir, target)...)
-	cmd.Dir = dir
-	cmd.Env = PinEnvIn(append(FilteredEnviron(), "CI=true"), bin, dir)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		// --json reports a failure as {"success":false,"error":…} on stdout.
-		var failed struct {
-			Error string `json:"error"`
+	args := workspaceInitArgs(dir, target)
+	env := PinEnvIn(append(FilteredEnviron(), "CI=true"), bin, dir)
+
+	// If another external process is running `monomind init` in the same
+	// folder, wait briefly for `.monomind/locks/platforms.lock` to clear.
+	backoffs := []time.Duration{300 * time.Millisecond, 600 * time.Millisecond, 1200 * time.Millisecond, 2400 * time.Millisecond, 4 * time.Second}
+	for attempt := 0; ; attempt++ {
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			// --json reports a failure as {"success":false,"error":…} on stdout.
+			var failed struct {
+				Error string `json:"error"`
+			}
+			msg := ""
+			if json.Unmarshal(lastJSONLine(out), &failed) == nil && failed.Error != "" {
+				msg = failed.Error
+			} else if s := strings.TrimSpace(stderr.String()); s != "" {
+				msg = s
+			} else {
+				msg = err.Error()
+			}
+			if strings.Contains(msg, "Platform mutation lock already exists") && attempt < len(backoffs) {
+				select {
+				case <-ctx.Done():
+					return nil, fmt.Errorf("monomind init %s: %s", dir, msg)
+				case <-time.After(backoffs[attempt]):
+					continue
+				}
+			}
+			return nil, fmt.Errorf("monomind init %s: %s", dir, msg)
 		}
-		if json.Unmarshal(lastJSONLine(out), &failed) == nil && failed.Error != "" {
-			return nil, fmt.Errorf("monomind init %s: %s", dir, failed.Error)
+		var res WorkspaceInit
+		if err := json.Unmarshal(lastJSONLine(out), &res); err != nil {
+			return nil, fmt.Errorf("monomind init %s: unreadable result: %w", dir, err)
 		}
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("monomind init %s: %s", dir, msg)
+		return &res, nil
 	}
-	var res WorkspaceInit
-	if err := json.Unmarshal(lastJSONLine(out), &res); err != nil {
-		return nil, fmt.Errorf("monomind init %s: unreadable result: %w", dir, err)
-	}
-	return &res, nil
 }
 
 // WorkspacePacks are the opt-in monomind packs a fresh coder folder gets on

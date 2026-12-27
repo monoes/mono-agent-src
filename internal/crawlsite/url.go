@@ -12,6 +12,7 @@ package crawlsite
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 )
@@ -134,4 +135,25 @@ func hostOf(rawURL string) string {
 		return ""
 	}
 	return strings.ToLower(u.Hostname())
+}
+
+// wwwAlternate returns the www/bare counterpart of a seed hostname so a seed
+// that redirects between example.org and www.example.org stays in scope.
+// Returns "" for IP literals and single-label hosts (e.g. localhost).
+func wwwAlternate(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" || net.ParseIP(h) != nil {
+		return ""
+	}
+	if strings.HasPrefix(h, "www.") {
+		bare := strings.TrimPrefix(h, "www.")
+		if strings.Contains(bare, ".") {
+			return bare
+		}
+		return ""
+	}
+	if strings.Contains(h, ".") {
+		return "www." + h
+	}
+	return ""
 }

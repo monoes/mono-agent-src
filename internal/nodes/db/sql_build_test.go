@@ -202,4 +202,17 @@ func TestRewriteDollarParams(t *testing.T) {
 	if _, _, err := rewriteDollarParams(mysqlDialect, "SELECT $3", []interface{}{1}); err == nil {
 		t.Error("out-of-range $3: want error")
 	}
+	// Extra arguments beyond what the query references must error on every dialect.
+	if _, _, err := rewriteDollarParams(mysqlDialect, "INSERT INTO contacts(name, city) VALUES ($1, $2)", []interface{}{"Smith", "John", "Paris"}); err == nil {
+		t.Error("mysql extra query param: want error")
+	}
+	if _, _, err := rewriteDollarParams(postgresDialect, "INSERT INTO contacts(name, city) VALUES ($1, $2)", []interface{}{"Smith", "John", "Paris"}); err == nil {
+		t.Error("postgres extra query param: want error")
+	}
+	if _, _, err := rewriteDollarParams(mysqlDialect, "SELECT 1 -- $1", []interface{}{"unused"}); err == nil {
+		t.Error("comment-only $1 with args: want error")
+	}
+	if _, _, err := rewriteDollarParams(mysqlDialect, "SELECT 1 /* $1 */", []interface{}{"unused"}); err == nil {
+		t.Error("block-comment-only $1 with args: want error")
+	}
 }

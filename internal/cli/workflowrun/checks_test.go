@@ -106,3 +106,25 @@ func TestNothingSucceeded(t *testing.T) {
 		t.Errorf("success: %v", err)
 	}
 }
+
+func TestCheckTemplatePlaceholders(t *testing.T) {
+	t.Parallel()
+	tmpl, ok := workflow.GetTemplate("morning_briefing")
+	if !ok {
+		t.Skip("morning_briefing template not bundled")
+	}
+	err := checkTemplatePlaceholders("morning_briefing", tmpl, "work")
+	if err == nil || exitCode(err) != 3 {
+		t.Fatalf("morning_briefing: err = %v (exit %d), want exit 3", err, exitCode(err))
+	}
+	for _, want := range []string{"needs setup before running", "monoagentcli --profile work workflow templates use morning_briefing"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err %q lacks %q", err.Error(), want)
+		}
+	}
+	if starter, ok := workflow.GetTemplate("starter_page_read"); ok {
+		if err := checkTemplatePlaceholders("starter_page_read", starter, "work"); err != nil {
+			t.Errorf("starter_page_read (bare https://example.com) must not be refused: %v", err)
+		}
+	}
+}

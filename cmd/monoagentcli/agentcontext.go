@@ -77,7 +77,7 @@ func newInstructionsCmd(cfg *globalConfig) *cobra.Command {
 		Use: "set", Short: "Replace the instructions text (--text, --file, or standard input; empty clears it)", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			// Instructions steer every later chat, so an agent must not write its own.
-			if err := cfg.requireOperator("change the instructions every chat starts with"); err != nil {
+			if err := cfg.requireOperatorFor("coder")("change the instructions every chat starts with"); err != nil {
 				return err
 			}
 			body := text
@@ -115,7 +115,7 @@ func newInstructionsCmd(cfg *globalConfig) *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use: "edit", Short: "Edit the instructions in $VISUAL or $EDITOR", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if err := cfg.requireOperator("change the instructions every chat starts with"); err != nil {
+			if err := cfg.requireOperatorFor("coder")("change the instructions every chat starts with"); err != nil {
 				return err
 			}
 			editor := os.Getenv("VISUAL")

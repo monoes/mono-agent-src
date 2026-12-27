@@ -162,7 +162,7 @@ func TestAProcessThatDoesNotStartIsNotTracked(t *testing.T) {
 	before := trackedChatGroups()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := defaultChatProcessLauncher(ctx, "/bin/sh", []string{"-c", "true"}); err == nil {
+	if _, err := defaultChatProcessLauncher(ctx, "/bin/sh", []string{"-c", "true"}, nil); err == nil {
 		t.Fatal("started on a cancelled context")
 	}
 	if n := trackedChatGroups(); n != before {

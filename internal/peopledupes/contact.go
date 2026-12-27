@@ -124,7 +124,8 @@ func groupRows(rows []row, contacts map[string]contactRow) (map[string][]row, ma
 			}
 		}
 		if c.externalID != "" {
-			join(i, ReasonExternalID+"\x00"+c.externalID, ReasonExternalID)
+			src := strings.ToLower(strings.TrimSpace(r.text["source"]))
+			join(i, ReasonExternalID+"\x00"+src+"\x00"+c.externalID, ReasonExternalID)
 		}
 	}
 	byKey := map[string][]row{}
@@ -150,10 +151,12 @@ func isGeneric(platform string) bool {
 	return strings.EqualFold(platform, peoplecontact.PlatformGeneric)
 }
 
-// identityConflict says why a group must be merged by hand: it holds two
-// different people of a platform (two social profiles, or a profile and a
-// mailbox) that only share a contact field. Merging would remove one of them.
-func identityConflict(rs []row) string {
+// identityConflict says why a group must be merged by hand:
+//   - it holds two different non-generic profiles that only share a contact field;
+//   - members joined by a contact field have different non-empty full names;
+//   - members share only a phone or external id (no shared email) and have
+//     different non-empty email sets.
+func identityConflict(rs []row, contacts map[string]contactRow, reason string) string {
 	seen := map[string]bool{}
 	for _, r := range rs {
 		if !isGeneric(r.Platform) {
@@ -163,7 +166,79 @@ func identityConflict(rs []row) string {
 	if len(seen) > 1 {
 		return "two different profiles share an email, phone or external id: decide by hand"
 	}
+	if reason == ReasonEmail || reason == ReasonPhone || reason == ReasonExternalID {
+		names := map[string]bool{}
+		for _, r := range rs {
+			if n := normFullName(r.FullName); n != "" {
+				names[n] = true
+			}
+		}
+		if len(names) > 1 {
+			return "members have different full names: decide by hand"
+		}
+	}
+	if reason == ReasonPhone || reason == ReasonExternalID {
+		if !hasSharedEmail(rs, contacts) && hasDisjointEmails(rs, contacts) {
+			return "members have different emails and share only a phone or external id: decide by hand"
+		}
+	}
 	return ""
+}
+
+func normFullName(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+func memberEmails(r row, c contactRow) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range c.emails {
+		if n := peoplecontact.NormalizeEmail(e); n != "" {
+			out[n] = true
+		}
+	}
+	if isEmail(r.Platform) {
+		if n := peoplecontact.NormalizeEmail(r.Username); n != "" {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+func hasSharedEmail(rs []row, contacts map[string]contactRow) bool {
+	counts := map[string]int{}
+	for _, r := range rs {
+		for e := range memberEmails(r, contacts[r.ID]) {
+			counts[e]++
+			if counts[e] > 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasDisjointEmails(rs []row, contacts map[string]contactRow) bool {
+	var sets []map[string]bool
+	for _, r := range rs {
+		if m := memberEmails(r, contacts[r.ID]); len(m) > 0 {
+			sets = append(sets, m)
+		}
+	}
+	for i := 0; i < len(sets); i++ {
+		for j := i + 1; j < len(sets); j++ {
+			overlap := false
+			for e := range sets[i] {
+				if sets[j][e] {
+					overlap = true
+					break
+				}
+			}
+			if !overlap {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // contactSets are the assignments that give the winner the contact fields of

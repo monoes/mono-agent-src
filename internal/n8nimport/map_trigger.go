@@ -226,7 +226,7 @@ func mapWebhook(c *MapContext) Mapping {
 	case "headerAuth":
 		cfg["auth_header"] = ""
 		cfg["auth_token"] = "@secret:" + strings.ToLower(nonIDChars.ReplaceAllString(c.NodeName, "_")) + "_token"
-		c.Warn("authentication", auth, "set auth_header to the header name of the n8n credential and store its value in the vault secret named in auth_token")
+		c.Warn("authentication", auth, "the webhook is unauthenticated and will refuse to activate until you set auth_header to the header name of the n8n credential and store its value in the vault secret named in auth_token")
 	default:
 		c.Warn("authentication", auth, "has no mono-agent equivalent; the webhook accepts any caller until you set auth_header/auth_token")
 	}

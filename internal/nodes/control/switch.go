@@ -80,7 +80,7 @@ func (n *SwitchNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 
 		val, err := engine.EvaluateString(expression, exprCtx)
 		if err != nil {
-			val = ""
+			return nil, fmt.Errorf("switch expression error: %w", err)
 		}
 
 		matched := false

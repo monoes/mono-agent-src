@@ -244,6 +244,9 @@ func newExtensionDecideCmd(cfg *Deps, approve bool) *cobra.Command {
 			}
 			if approve {
 				fmt.Fprintf(out, "Approved %s (browser %q, origin %q, instance %q): its token is handed over the next time it asks.\n", c.ID, c.Label, c.Origin, c.Instance)
+				if !anyProfile && len(allowed) == 0 {
+					fmt.Fprintf(out, "Note: no profiles were allowed (neither --profiles nor --any was passed). This browser will be refused until you allow at least one profile:\n  monoagentcli extension browsers allow %s <profile>\n", c.ID)
+				}
 			} else {
 				fmt.Fprintf(out, "Denied %s (browser %q, origin %q).\n", c.ID, c.Label, c.Origin)
 			}

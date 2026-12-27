@@ -13,6 +13,6 @@ func newTableCmd(cfg *globalConfig) *cobra.Command {
 		JSONOutput:      func() bool { return cfg.JSONOutput },
 		ProfileID:       func() string { return cfg.ProfileID },
 		OpenDB:          func() (*storage.Database, error) { return initDB(cfg) },
-		RequireOperator: cfg.requireOperator,
+		RequireOperator: cfg.requireOperatorFor("db"),
 	})
 }

@@ -178,6 +178,11 @@ func (ae *ActionExecutor) runActionBody(ctx context.Context, def *ActionDef) err
 				return err
 			}
 			ae.logger.Warn().Err(err).Str("loopID", loop.ID).Msg("called action loop completed with errors")
+			ae.execCtx.AddFailedItem(FailedItem{
+				StepID:    loop.ID,
+				Error:     err,
+				Timestamp: time.Now(),
+			})
 		}
 	}
 	return nil

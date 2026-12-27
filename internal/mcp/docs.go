@@ -86,20 +86,22 @@ Triggers: trigger.schedule (6-field cron: sec min hour day month weekday;
   workflow fails), trigger.local_file (path; events add|change|unlink;
   one run per change while the daemon runs)
 HTTP: http.request (method/url/headers/body; auth modes incl. OAuth2)
-System: system.execute_command, system.rss_read, system.read_write_file
+System: system.execute_command, system.rss_read
 Data: data.datetime, data.crypto, data.html, data.xml, data.markdown,
-  data.spreadsheet, data.compression, data.write_binary_file
+  data.spreadsheet, data.compression, data.read_write_file, data.write_binary_file
 DB: db.postgres, db.mysql, db.mongodb, db.redis (query/execute operations)
 Comms: comm.email_send, comm.email_read (experimental/stub), comm.slack,
   comm.discord, comm.telegram, comm.twilio
 Services (OAuth via 'connect <platform>'): service.google_sheets,
   service.gmail, service.google_drive, service.github, service.notion,
   service.outlook_mail, service.stripe, service.linear, ...
-People/CRM: people.save, people.lookup, people.sync_outlook_message,
+People/CRM: people.save, people.sync_outlook_message,
   people.import_gmail_contacts, ...
 AI/agent: agent.ask (local agent), image.* processing, crawl.* extraction
-Browser/social (instagram./linkedin./x./tiktok.): NOT in the default build —
-  need a saved login session (they are left out only of -tags nosocial builds).
+Browser/social (instagram./linkedin./x./tiktok.): in the default build (left
+  out only of -tags nosocial builds), but their web automation packages must be
+  installed via 'monoagentcli --profile <name> library install automation <id>'
+  and need a saved login session.
 
 Every node takes a config object shaped by its schema; fetch it with
 node_schema before building configs by hand. Credentials resolve

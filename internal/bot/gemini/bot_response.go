@@ -9,7 +9,7 @@ import (
 	"github.com/monoes/mono-agent/internal/extension"
 )
 
-func (b *GeminiBot) methodWaitForResponse(_ context.Context, args ...interface{}) (interface{}, error) {
+func (b *GeminiBot) methodWaitForResponse(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "wait_for_response")
 	if err != nil {
 		return nil, err
@@ -128,7 +128,9 @@ func (b *GeminiBot) methodWaitForResponse(_ context.Context, args ...interface{}
 	pollN := 0
 
 	for time.Now().Before(deadline) {
-		time.Sleep(2 * time.Second)
+		if err := sleepCtx(ctx, 2*time.Second); err != nil {
+			return nil, err
+		}
 		pollN++
 
 		var ready bool
@@ -170,7 +172,7 @@ func (b *GeminiBot) methodWaitForResponse(_ context.Context, args ...interface{}
 	return nil, fmt.Errorf("wait_for_response: timed out after %ds", maxWait)
 }
 
-func (b *GeminiBot) methodWaitForImageResponse(_ context.Context, args ...interface{}) (interface{}, error) {
+func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "wait_for_image_response")
 	if err != nil {
 		return nil, err
@@ -192,7 +194,9 @@ func (b *GeminiBot) methodWaitForImageResponse(_ context.Context, args ...interf
 	if ep, ok := page.(*extension.ExtensionPage); ok {
 		// Extension path: use EvalCDP (page main world, bypasses CSP).
 		for time.Now().Before(deadline) {
-			time.Sleep(3 * time.Second)
+			if err := sleepCtx(ctx, 3*time.Second); err != nil {
+				return nil, err
+			}
 			raw, _ := ep.EvalCDP(`(function() {
 				var containers = document.querySelectorAll('model-response, message-content, .response-container');
 				if (!containers.length) return {imgCount: 0, text: ''};
@@ -234,7 +238,9 @@ func (b *GeminiBot) methodWaitForImageResponse(_ context.Context, args ...interf
 				}
 			}
 			if imgCount > 0 {
-				time.Sleep(3 * time.Second)
+				if err := sleepCtx(ctx, 3*time.Second); err != nil {
+					return nil, err
+				}
 				return map[string]interface{}{"success": true, "ready": true}, nil
 			}
 			if text != "" {
@@ -249,7 +255,9 @@ func (b *GeminiBot) methodWaitForImageResponse(_ context.Context, args ...interf
 
 	// Rod path: use Eval
 	for time.Now().Before(deadline) {
-		time.Sleep(3 * time.Second)
+		if err := sleepCtx(ctx, 3*time.Second); err != nil {
+			return nil, err
+		}
 		result, err := page.Eval(`() => {
 			const containers = document.querySelectorAll('model-response, message-content, .response-container');
 			let text = '';
@@ -280,7 +288,9 @@ func (b *GeminiBot) methodWaitForImageResponse(_ context.Context, args ...interf
 		found := result.Get("found").Bool()
 		text := result.Get("text").Str()
 		if found {
-			time.Sleep(3 * time.Second)
+			if err := sleepCtx(ctx, 3*time.Second); err != nil {
+				return nil, err
+			}
 			return map[string]interface{}{"success": true, "ready": true}, nil
 		}
 		if text != "" {

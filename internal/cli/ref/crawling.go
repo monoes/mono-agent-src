@@ -30,7 +30,7 @@ THE WORKFLOW
 
 STEP 1  Capture the rendered HTML
 ──────────────────────────────────
-  monoagent action template capture <url>
+  monoagentcli action template capture <url>
 
   Options:
     --wait <secs>   Wait for JS rendering (default: 8s)
@@ -38,7 +38,7 @@ STEP 1  Capture the rendered HTML
     --out <file>    Custom output path
 
   Example:
-    monoagent action template capture https://www.producthunt.com/posts/new-product
+    monoagentcli action template capture https://www.producthunt.com/posts/new-product
     # Saves to: ~/.monoagent/captures/www_producthunt_com_20240506_143022.html
 
 STEP 2  Generate a template with Claude Code
@@ -52,36 +52,36 @@ STEP 2  Generate a template with Claude Code
     • Build XPath selectors (no @class — stable across deployments)
     • Output a valid ActionDef JSON template
     • Save it in an automation package's actions/ folder — scaffold one
-      first with: monoagent automation new <id> --template basic --start-url <url>
+      first with: monoagentcli automation new <id> --template basic --start-url <url>
 
 STEP 3  Install it
 ───────────────────
-  monoagent automation validate <dir>       # schema + lint + fixture tests
-  monoagent automation install <dir> --yes  # installs into ~/.monoagent/automations
+  monoagentcli automation validate <dir>       # schema + lint + fixture tests
+  monoagentcli automation install <dir> --yes  # installs into ~/.monoagent/automations
 
   A single loose action file merges into an automation with:
-    monoagent action import <file>.json [--into <id>] --yes
+    monoagentcli action import <file>.json [--into <id>] --yes
 
   Example:
-    monoagent automation new producthunt-extra --template basic --start-url https://www.producthunt.com/
+    monoagentcli automation new producthunt-extra --template basic --start-url https://www.producthunt.com/
     # write actions/scrape_post.json, then:
-    monoagent automation install producthunt-extra --yes
+    monoagentcli automation install producthunt-extra --yes
 
 STEP 4  Run it
 ───────────────
-  monoagent node run <id>.<action_type>
+  monoagentcli --profile work node run <id>.<action_type>
 
   Example:
-    monoagent node run producthunt-extra.scrape_post \
+    monoagentcli --profile work node run producthunt-extra.scrape_post \
       --config '{"url":"https://www.producthunt.com/posts/some-product"}'
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MANAGE INSTALLED TEMPLATES
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-  monoagent automation list             # installed automation packages
-  monoagent action template list        # local and recorded packages' actions
-  monoagent node list                   # includes installed actions
+  monoagentcli --profile work automation list # installed automation packages
+  monoagentcli action template list        # local and recorded packages' actions
+  monoagentcli node list                   # includes installed actions
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ACTIONDEF ALLOWED STEP TYPES

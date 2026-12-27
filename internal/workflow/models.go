@@ -90,9 +90,13 @@ func (in NodeInput) ItemContext(json map[string]interface{}) ExpressionContext {
 
 // NodeOutput is returned by NodeExecutor.Execute.
 // Handle is the output port name: "main", "true", "false", "error", case names, etc.
+// FailedIndexes, optionally populated on Handle == "error" outputs, records the
+// input.Items index of each failed item so executeWithRetry retries only those
+// items instead of re-running items that already succeeded.
 type NodeOutput struct {
-	Handle string
-	Items  []Item
+	Handle        string
+	Items         []Item
+	FailedIndexes []int
 }
 
 // NodeExecutor is the single interface every action type must implement.

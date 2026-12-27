@@ -239,8 +239,7 @@ func OrgServeRun(ctx context.Context, projectRoot string) error {
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-ctx.Done():
-		killProcessGroup(cmd, cmd.Process.Pid)
-		<-done
+		gracefulStopProcessGroup(cmd, done, serveStopGrace)
 		return nil
 	case err := <-done:
 		return err

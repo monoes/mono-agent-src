@@ -135,3 +135,45 @@ func TestInboxPartialCountsKeepTheTotal(t *testing.T) {
 		t.Fatalf("Total = %d with an error set; the 2 counted items must not read as nothing", h.Total)
 	}
 }
+
+// Open-Ended child blocked_task items (without a pending drop) are handled by the running boss and
+// hidden from `task session person inbox`, whereas child_stuck is already the post-boss escalation
+// and is intentionally surfaced. Summary's HIL count must apply the exact same suppression so the
+// sidebar badge and HIL drawer agree, while standalone blocked_task items stay counted.
+func TestHILSuppressesOpenEndedChildItemsButCountsStandalone(t *testing.T) {
+	db := testDB(t)
+	exec(t, db,
+		`INSERT INTO doomsday_runs (profile, generation, charter_id, state, mac) VALUES ('default', 1, 'dd-charter', 'running', x'00')`,
+		`INSERT INTO ai_chat_conversations (id, profile_id, backend, workflow_context, created_at, updated_at) VALUES
+		 ('boss-conv', 'default', 'agent', 'general', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z'),
+		 ('child-conv', 'default', 'agent', 'general', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z'),
+		 ('standalone-conv', 'default', 'agent', 'general', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`,
+		`INSERT INTO coder_sessions (profile_id, conversation_id, state, role, parent_conversation_id, created_at, updated_at) VALUES
+		 ('default', 'boss-conv', 'idle', 'master', '', 't', 't'),
+		 ('default', 'child-conv', 'idle', 'child', 'boss-conv', 't', 't'),
+		 ('default', 'standalone-conv', 'idle', 'master', '', 't', 't')`,
+		`INSERT INTO task_sessions (id, profile_id, conversation_id, title, goal, state, created_by, doomsday_charter_id, doomsday_generation, created_at, updated_at) VALUES
+		 (13, 'default', 'boss-conv', 'Boss', 'goal', 'running', 'you', 'dd-charter', 1, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`,
+		`INSERT INTO task_sessions (id, profile_id, conversation_id, title, goal, state, created_by, parent_session_id, created_at, updated_at) VALUES
+		 (15, 'default', 'child-conv', 'Child', 'sub', 'running', 'you', 13, '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`,
+		`INSERT INTO task_sessions (id, profile_id, conversation_id, title, goal, state, created_by, created_at, updated_at) VALUES
+		 (20, 'default', 'standalone-conv', 'Standalone', 'work', 'running', 'you', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`,
+		`INSERT INTO tasks (id, profile_id, title, status, blocked, position, session_id, kind, created_at, updated_at) VALUES
+		 (71, 'default', 'Child blocked', 'review', 1, 1, 15, 'task', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z'),
+		 (99, 'default', 'Standalone blocked', 'review', 1, 1, 20, 'task', '2026-12-26T00:00:00Z', '2026-12-26T00:00:00Z')`,
+		`INSERT INTO coder_session_person_items (id, profile_id, conversation_id, kind, ref_id, created_at) VALUES
+		 (101, 'default', 'child-conv', 'blocked_task', 71, '2026-12-26T00:01:00Z'),
+		 (102, 'default', 'child-conv', 'child_stuck', 13, '2026-12-26T00:02:00Z'),
+		 (103, 'default', 'standalone-conv', 'blocked_task', 99, '2026-12-26T00:03:00Z')`,
+	)
+	h := Build(context.Background(), Options{DB: db.DB, ProfileID: "default", Now: now, Sections: map[string]bool{"hil": true}}).HIL
+	if h.Error != "" {
+		t.Fatalf("unexpected error: %s", h.Error)
+	}
+	if h.CoderItems["blocked_task"] != 1 || h.CoderItems["child_stuck"] != 1 || h.Total != 2 {
+		t.Fatalf("hil = %+v, want standalone blocked_task and escalated child_stuck (total=2)", h)
+	}
+	if len(h.CoderItemIDs) != 2 || h.CoderItemIDs[0] != 102 || h.CoderItemIDs[1] != 103 {
+		t.Fatalf("coder_item_ids = %v, want [102 103]", h.CoderItemIDs)
+	}
+}

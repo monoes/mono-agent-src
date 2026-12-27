@@ -48,6 +48,17 @@ func TestBuildRunCharterRefusals(t *testing.T) {
 	s.NoCeiling = true
 	if c, err := BuildRunCharter(s); err != nil || !c.Limits.NoCeiling {
 		t.Fatalf("no-ceiling: %v %+v", err, c.Limits)
+	} else {
+		if c.PerAsk.SpendMicro != 0 || c.PerAsk.RunSpendMicro != 0 {
+			t.Fatalf("no-ceiling charter should not declare spend caps: %+v", c.PerAsk)
+		}
+		rendered := Render(c, "deadbeef")
+		if !strings.Contains(rendered, "no spend limit on auto-approvals") {
+			t.Fatalf("rendered no-ceiling charter missing 'no spend limit on auto-approvals':\n%s", rendered)
+		}
+		if strings.Contains(rendered, "10.000000 USD") || strings.Contains(rendered, "100.000000 USD") {
+			t.Fatalf("rendered no-ceiling charter still mentions $10/$100 caps:\n%s", rendered)
+		}
 	}
 	s.Lift = []Line{LineSpending}
 	if c, _ := BuildRunCharter(s); len(c.Lines) != 1 || !c.Has(LineSpending) {

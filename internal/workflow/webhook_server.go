@@ -204,6 +204,12 @@ func (s *WebhookServer) Register(reg *WebhookRegistration) error {
 	if reg.TriggerFn == nil {
 		return fmt.Errorf("webhook server: registration TriggerFn must not be nil")
 	}
+	if reg.AuthToken != "" && strings.TrimSpace(reg.AuthHeader) == "" {
+		return fmt.Errorf("webhook server: auth_token is set without auth_header")
+	}
+	if strings.HasPrefix(reg.AuthToken, "@secret:") || strings.HasPrefix(reg.HMACSecret, "@secret:") {
+		return fmt.Errorf("webhook server: unresolved @secret reference in webhook auth")
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -351,7 +357,11 @@ func (s *WebhookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Static header token validation
-	if reg.AuthHeader != "" {
+	if reg.AuthHeader != "" || reg.AuthToken != "" {
+		if strings.TrimSpace(reg.AuthHeader) == "" {
+			writeJSONError(w, http.StatusUnauthorized, "webhook auth_header is not configured")
+			return
+		}
 		got := r.Header.Get(reg.AuthHeader)
 		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(reg.AuthToken)) != 1 {
 			writeJSONError(w, http.StatusUnauthorized, fmt.Sprintf("missing or invalid %s header", reg.AuthHeader))

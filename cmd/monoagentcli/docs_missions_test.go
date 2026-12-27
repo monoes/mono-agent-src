@@ -88,7 +88,7 @@ func listAfter(t *testing.T, section, marker string) []string {
 }
 
 func TestAgentsMdMissionMapMatchesTheCode(t *testing.T) {
-	sec := docSection(t, "AGENTS.md", "### Missions and the session tree: how it fits together")
+	sec := docSection(t, "docs/agents/assistant-chat.md", "### Missions and the session tree: how it fits together")
 	def := coderhost.DefaultSettings()
 	if coderhost.AskInterval != time.Minute {
 		t.Errorf("AskInterval is %v: the text says one ask a minute", coderhost.AskInterval)
@@ -239,7 +239,7 @@ func TestSecurityMdMissionSummaryMatchesTheCode(t *testing.T) {
 // check-in digest line. 512 KiB (the argument cap, dynorg.maxEvaluateArgBytes) is unexported and has no exported
 // accessor, so it is not pinned here.
 func TestAgentsMdResearchDirectionsMatchesTheCode(t *testing.T) {
-	sec := docSection(t, "AGENTS.md", "### Missions and the session tree: how it fits together")
+	sec := docSection(t, "docs/agents/assistant-chat.md", "### Missions and the session tree: how it fits together")
 	w := dynorg.DefaultWeights
 	wantAll(t, "AGENTS.md (research and directions)", sec, map[string]string{
 		"the candidate cap":     fmt.Sprintf("at most %d candidates (`dynorg.MaxCandidates`)", dynorg.MaxCandidates),

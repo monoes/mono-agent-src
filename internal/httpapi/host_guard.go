@@ -71,6 +71,17 @@ func nonLoopbackWarning(bound string, extra []string) string {
 		"get 421 (unexpected Host header). Allow them with " + allowedHostsEnv + "=host[:port],... (the loopback names of this port always work)"
 }
 
+// nonLoopbackPlaintextWarning always warns when the control API is bound beyond
+// loopback over plain HTTP, whether or not allowed hosts are configured.
+func nonLoopbackPlaintextWarning(bound string) string {
+	if tlsserve.IsLoopbackAddr(bound) {
+		return ""
+	}
+	return "warning: the HTTP API is bound to " + bound + " over plain HTTP (no TLS): " +
+		"profile bearer tokens and responses travel unencrypted on the network; " +
+		"bind to 127.0.0.1 or terminate TLS in front of it"
+}
+
 // LoopbackAllowedHosts returns the sorted list of Host header values accepted by
 // LoopbackHostGuard for a loopback bind at bound, or nil when bound is not a
 // loopback address (where LoopbackHostGuard does not filter Host headers).

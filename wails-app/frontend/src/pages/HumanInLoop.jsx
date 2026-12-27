@@ -251,7 +251,7 @@ export default function HumanInLoop({ embedded = false, isOpen = true, onClose, 
       )}
 
       <HilScope>
-      <PersonItemsInbox />
+      <PersonItemsInbox onNavigate={onNavigate ? (page) => { onClose?.(); onNavigate(page) } : undefined} />
 
       {/* Filter Tabs / Pills */}
       {totalCount > 0 && (

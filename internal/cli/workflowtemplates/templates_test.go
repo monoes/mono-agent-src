@@ -156,8 +156,12 @@ func TestTemplatesListShow(t *testing.T) {
 	}
 	cfg.JSONOutput = false
 	if out, err = run(t, testDeps(cfg), "templates", "show", tmpl.ID); err != nil ||
-		!strings.Contains(out, "Run it:\n  monoagentcli workflow templates run "+tmpl.ID) {
+		!strings.Contains(out, "Run it:\n  monoagentcli --profile default workflow templates run "+tmpl.ID) {
 		t.Fatalf("show (text) = %q, %v", out, err)
+	}
+	if out, err = run(t, testDeps(cfg), "templates", "show", "morning_briefing"); err != nil ||
+		!strings.Contains(out, "Needs setup") || !strings.Contains(out, "REPLACE_WITH_") {
+		t.Fatalf("show morning_briefing should report placeholder warnings: %q, %v", out, err)
 	}
 	if out, err = run(t, testDeps(cfg), "templates", "list"); err != nil || !strings.HasPrefix(out, "ID ") {
 		t.Fatalf("list (text) = %q, %v", out, err)
@@ -211,8 +215,8 @@ func TestTemplatesUseAndSearch(t *testing.T) {
 	}
 	var sawTemplate, sawWorkflow bool
 	for _, h := range hits {
-		sawTemplate = sawTemplate || (h.Source == "template" && h.ID == tmpl.ID && strings.HasPrefix(h.Command, "monoagentcli workflow templates run "+tmpl.ID))
-		sawWorkflow = sawWorkflow || (h.Source == "workflow" && h.ID == created.ID && h.Command == "monoagentcli workflow run "+created.ID)
+		sawTemplate = sawTemplate || (h.Source == "template" && h.ID == tmpl.ID && strings.HasPrefix(h.Command, "monoagentcli --profile default workflow templates run "+tmpl.ID))
+		sawWorkflow = sawWorkflow || (h.Source == "workflow" && h.ID == created.ID && h.Command == "monoagentcli --profile default workflow run "+created.ID)
 	}
 	if !sawTemplate || !sawWorkflow {
 		t.Fatalf("search hits = %+v", hits)

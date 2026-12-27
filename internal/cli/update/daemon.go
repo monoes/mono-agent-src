@@ -89,7 +89,7 @@ func (d Deps) daemonAfterUpdate(ctx context.Context, newVersion string) *DaemonU
 		return u
 	case n > 0:
 		u.Action, u.InFlight = "busy", n
-		u.Message = notRestarted + fmt.Sprintf("%d workflow execution(s) are running in it, and an update never interrupts a run.", n) + keeps
+		u.Message = notRestarted + fmt.Sprintf("%d workflow execution(s) or API turn(s) are running in it, and an update never interrupts a run.", n) + keeps
 		return u
 	case settingsErr != nil:
 		u.Action = "settings"
@@ -108,7 +108,11 @@ func (d Deps) daemonAfterUpdate(ctx context.Context, newVersion string) *DaemonU
 			if perr != nil {
 				why = fmt.Sprintf("it could not be told whether the registered service runs it (%v)", perr)
 			}
-			u.Message = fmt.Sprintf("The daemon (pid %d) runs %s and was not restarted: %s. Restart it manually: stop it and start `monoagentcli daemon` again.", hb.PID, was, why)
+			if errors.Is(perr, autostart.ErrPIDUnverifiable) {
+				u.Message = fmt.Sprintf("The daemon (pid %d) runs %s and was not restarted: %s. Restart it manually with `monoagentcli daemon restart` (if the registered service runs it), or stop it and start `monoagentcli daemon` again.", hb.PID, was, why)
+			} else {
+				u.Message = fmt.Sprintf("The daemon (pid %d) runs %s and was not restarted: %s. Restart it manually: stop it and start `monoagentcli daemon` again.", hb.PID, was, why)
+			}
 			return u
 		}
 	}

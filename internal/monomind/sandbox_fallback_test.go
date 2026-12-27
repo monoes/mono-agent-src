@@ -111,6 +111,11 @@ func TestSandboxFallbackPlan(t *testing.T) {
 			[]string{SandboxFlag, SandboxWorkspaceWrite}, SandboxStatusSandboxed, false, false},
 		{"claude unchanged", has, restricted, "claude", "strictest", nil, SandboxStatusScoped, false, false},
 		{"scan failed: no flag ever", has, nil, "antigravity", "strictest", nil, SandboxStatusUnsupported, false, false},
+		{"scan failed, fail: refused client-side", has, nil, "antigravity", "fail", nil, SandboxStatusUnsupported, false, true},
+		{"caps nil, fail: refused client-side", nil, nil, "antigravity", "fail", nil, SandboxStatusAwaitingMonomind, false, true},
+		{"caps nil, codex, fail: refused client-side", nil, nil, "codex", "fail", nil, SandboxStatusNeedsMonomind, false, true},
+		{"old monomind without sandbox cap, fail: refused client-side", NewCapabilitySet("2.18.5"), nil, "antigravity", "fail", nil, SandboxStatusAwaitingMonomind, false, true},
+		{"old monomind env-sandboxed codex, fail: allowed", NewCapabilitySet("2.18.5"), nil, "codex", "fail", []string{"--env", sandboxEnvLevel}, SandboxStatusSandboxed, false, false},
 		{"capability missing: ignored, and says so", noFlag, restricted, "antigravity", "strictest", nil, SandboxStatusUnsupported, false, true},
 		{"capability missing, fail: refused client-side", noFlag, restricted, "antigravity", "fail", nil, SandboxStatusUnsupported, false, true},
 	}
@@ -264,4 +269,50 @@ func TestExecSandboxFallbackWithoutCapability(t *testing.T) {
 	if res.SandboxStatus != SandboxStatusUnsupported || start.SandboxNote != SandboxFallbackIgnoredNote || res.Sandbox.SandboxNote == "" {
 		t.Errorf("status %q note %q / result note %q", res.SandboxStatus, start.SandboxNote, res.Sandbox.SandboxNote)
 	}
+}
+
+// `fail` must also refuse when agent scan fails (modes == nil) or the
+// capability handshake fails (caps == nil), without spawning monomind.
+func TestExecSandboxFallbackFailRefusesWhenScanOrHandshakeFails(t *testing.T) {
+	t.Run("scan failed", func(t *testing.T) {
+		prev := scanForSandbox
+		t.Cleanup(func() {
+			scanForSandbox = prev
+			resetSandboxModes()
+		})
+		resetSandboxModes()
+		scanForSandbox = func(context.Context) (*ScanResult, error) {
+			return nil, errors.New("scan timed out")
+		}
+
+		bin, record := writeFallbackFake(t, fallbackCaps, "", false)
+		_, err, _ := execWithFallback(t, "fail", bin, false)
+		if err == nil || !strings.Contains(err.Error(), "'fail'") {
+			t.Fatalf("err = %v, want refusal naming 'fail'", err)
+		}
+		if _, statErr := os.Stat(record); !os.IsNotExist(statErr) {
+			t.Fatal("monomind was spawned when scan failed under fallback=fail")
+		}
+	})
+
+	t.Run("handshake failed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fake monomind is a shell script")
+		}
+		dir := t.TempDir()
+		bin, record := filepath.Join(dir, "monomind"), filepath.Join(dir, "argv.txt")
+		script := "#!/bin/sh\n" +
+			`if [ "$1" = "--version" ]; then exit 1; fi` + "\n" +
+			`printf '%s\n' "$@" > '` + record + "'\nexit 0\n"
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err, _ := execWithFallback(t, "fail", bin, false)
+		if err == nil || !strings.Contains(err.Error(), "'fail'") {
+			t.Fatalf("err = %v, want refusal naming 'fail'", err)
+		}
+		if _, statErr := os.Stat(record); !os.IsNotExist(statErr) {
+			t.Fatal("monomind was spawned when handshake failed under fallback=fail")
+		}
+	})
 }

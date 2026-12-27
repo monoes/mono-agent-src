@@ -12,6 +12,7 @@ import (
 	_ "github.com/monoes/mono-agent/internal/bot/linkedin"
 	_ "github.com/monoes/mono-agent/internal/bot/tiktok"
 	_ "github.com/monoes/mono-agent/internal/bot/x"
+	"github.com/monoes/mono-agent/internal/dbconn"
 	"github.com/monoes/mono-agent/internal/nodes/nodeprofile"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/peoplecontact"
@@ -84,14 +85,20 @@ func (n *PeopleSaveNode) Execute(
 		return nil, err
 	}
 
-	tx, err := globalPeopleDB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("people.save: begin tx: %w", err)
-	}
-	defer tx.Rollback() // no-op after Commit
+	now := time.Now().UTC()
+	var savedItems []workflow.Item
+	var saved []personphoto.Ref
+	exprEngine := workflow.NewExpressionEngine()
+	// A run the user did not start themselves (an AI started it, or wrote
+	// or changed the workflow) never approves anyone for outreach: approving
+	// lets the drafted DM go out (peoplereview.NotOperatorCategory).
+	aiRun := operator.AIRun(ctx)
 
-	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO people (id, platform_username, platform, full_name, image_url,
+	err = dbconn.WithWriteTx(ctx, globalPeopleDB, func(conn *sql.Conn) error {
+		tx := dbconn.ConnTx{Ctx: ctx, Conn: conn}
+
+		stmt, err := conn.PrepareContext(ctx,
+			`INSERT INTO people (id, platform_username, platform, full_name, image_url,
 		        contact_details, website, content_count, follower_count,
 		        following_count, introduction, is_verified, category, job_title,
 		        headline, location, about, experience, education, profile_details,
@@ -117,235 +124,227 @@ func (n *PeopleSaveNode) Execute(
 		   education       = COALESCE(excluded.education,       people.education),
 		   profile_details = `+personitem.DetailsMergeSQL+`,
 		   updated_at      = excluded.updated_at`,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("people.save: prepare stmt: %w", err)
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	var savedItems []workflow.Item
-	var saved []personphoto.Ref
-	exprEngine := workflow.NewExpressionEngine()
-	// A run the user did not start themselves (an AI started it, or wrote
-	// or changed the workflow) never approves anyone for outreach: approving
-	// lets the drafted DM go out (peoplereview.NotOperatorCategory).
-	aiRun := operator.AIRun(ctx)
-
-	for _, item := range input.Items {
-		data := item.JSON
-
-		exprCtx := workflow.ExpressionContext{
-			JSON:        data,
-			Node:        input.NodeOutputs,
-			WorkflowID:  input.WorkflowID,
-			ExecutionID: input.ExecutionID,
-		}
-
-		// Resolve platform (config override > URL inference > item field).
-		platform := configPlatform
-		if platform == "" {
-			platform = platformFromURL(firstString(data, "profile_url", "url", "href", "author_url"))
-		}
-		if platform == "" {
-			platform, _ = data["platform"].(string)
-		}
-		platformUpper := strings.ToUpper(platform)
-
-		// The person the item is about: its own profile URL, or the author
-		// of a post or comment. A URL that names no person (a post
-		// permalink, a company page) saves nobody.
-		lookup := data
-		if _, ok := data["url"]; !ok {
-			if href, ok := data["href"].(string); ok {
-				lookup = map[string]interface{}{"url": href}
-				for k, v := range data {
-					lookup[k] = v
-				}
-			}
-		}
-		contact, err := contactPatch(data)
-		if err != nil {
-			return nil, fmt.Errorf("people.save: %w", err)
-		}
-		var username, profileURL string
-		var prof personitem.Profile
-		if mPlatform, mUser, matched, err := matchedPerson(ctx, tx, profileID, matchOn, contact); err != nil {
-			return nil, fmt.Errorf("people.save: %w", err)
-		} else if matched {
-			platformUpper, username = mPlatform, mUser
-			prof = personitem.ProfileOf(data)
-		} else if ref, ok := personitem.Resolve(platformUpper, lookup); ok {
-			username, profileURL = ref.Username, ref.ProfileURL
-			prof = personitem.Profile{FullName: ref.FullName}
-			if !ref.Author {
-				prof = personitem.ProfileOf(data)
-			}
-		} else if website, _ := data["website"].(string); (platformUpper == "" || strings.EqualFold(platformUpper, peoplecontact.PlatformGeneric)) &&
-			(!contact.Empty() || strings.TrimSpace(website) != "") {
-			// A contact with no social platform: keyed by its external
-			// id, email, phone or website.
-			username = peoplecontact.GenericUsername(deref(contact.ExternalID), contact.Emails, contact.Phones, website)
-			if username == "" {
-				continue
-			}
-			platformUpper = peoplecontact.PlatformGeneric
-			prof = personitem.ProfileOf(data)
-		} else {
-			continue // Cannot save without a username.
-		}
-
-		fullName := prof.FullName
-		imageURL := prof.ImageURL
-		website := prof.Website
-		jobTitle := prof.JobTitle
-		if jobTitle == "" {
-			jobTitle = rendered(exprEngine, config["job_title"], exprCtx)
-		}
-
-		introduction := firstString(data, "introduction")
-		if introduction == "" {
-			introduction = rendered(exprEngine, config["introduction"], exprCtx)
-		}
-
-		category := firstString(data, "category")
-		if category == "" {
-			category = rendered(exprEngine, config["category"], exprCtx)
-		}
-
-		// The row of this person under any spelling of the platform is the
-		// one to update; a new person gets the canonical (upper-case) one.
-		platformUpper, err = storage.ResolvePlatform(tx, profileID, platformUpper, username)
-		if err != nil {
-			return nil, fmt.Errorf("people.save: look up %s/%s: %w", platformUpper, username, err)
-		}
-		if contact, err = keepStoredIdentity(ctx, tx, profileID, platformUpper, username, matchOn, contact); err != nil {
-			return nil, fmt.Errorf("people.save: %w", err)
-		}
-
-		if aiRun {
-			stored, err := peoplereview.StoredPerson(ctx, tx, profileID, platformUpper, username)
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-			// The row keeps the stored category and introduction where the
-			// item names none (the upsert's COALESCE).
-			kept, keptIntro := category, introduction
-			if kept == "" {
-				kept = stored.Category
-			}
-			if keptIntro == "" {
-				keptIntro = stored.Introduction
-			}
-			final, err := peoplereview.NotOperatorCategory(stored, kept, category != "", keptIntro, "a workflow run an AI started or changed")
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %s/%s: %w", platformUpper, username, err)
-			}
-			if final != kept {
-				category = final
-			}
-			id, err := personID(ctx, tx, profileID, platformUpper, username)
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-			state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-			if err := peoplepatch.GuardNotOperator(state, contact, "a workflow run an AI started or changed"); err != nil {
-				return nil, fmt.Errorf("people.save: %s/%s: %w", platformUpper, username, err)
-			}
-		}
-
-		isVerified := nullableBool(data, "is_verified")
-
-		followerCount := toNumericString(data, "follower_count", "followers_count", "followersCount")
-		followingCount := toNumericString(data, "following_count")
-		contentCount := toNumericString(data, "content_count")
-
-		var followerInt, followingInt, contentInt int64
-		if followerCount != "" {
-			followerInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(followerCount))
-		}
-		if followingCount != "" {
-			followingInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(followingCount))
-		}
-		if contentCount != "" {
-			contentInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(contentCount))
-		}
-
-		_, err = stmt.ExecContext(ctx,
-			uuid.New().String(),
-			username,
-			platformUpper,
-			nullableStr(fullName),
-			nullableStr(imageURL),
-			nil, // contact_details
-			nullableStr(website),
-			nullableInt(contentInt),
-			nullableInt(followerInt),
-			nullableInt(followingInt),
-			nullableStr(introduction),
-			isVerified,
-			nullableStr(category),
-			nullableStr(jobTitle),
-			nullableStr(prof.Headline),
-			nullableStr(prof.Location),
-			nullableStr(prof.About),
-			nullableStr(prof.Experience),
-			nullableStr(prof.Education),
-			nullableStr(prof.Details),
-			nullableStr(profileURL),
-			profileID,
-			now,
-			now,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("people.save: upsert %s/%s: %w", platformUpper, username, err)
+			return fmt.Errorf("people.save: prepare stmt: %w", err)
 		}
-		var keptNote string
-		if !contact.Empty() {
-			id, err := personID(ctx, tx, profileID, platformUpper, username)
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-			state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
-			if err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-			keptNote = peoplepatch.KeptNote(state, contact)
-			if err := peoplepatch.Apply(ctx, tx, profileID, id, contact); err != nil {
-				return nil, fmt.Errorf("people.save: %w", err)
-			}
-		}
+		defer stmt.Close()
 
-		// Emit the saved item enriched with resolved username.
-		out := make(map[string]interface{}, len(data)+4)
-		for k, v := range data {
-			out[k] = v
-		}
-		out["platform_username"] = username
-		out["platform"] = platformUpper
-		if profileURL != "" {
-			out["profile_url"] = profileURL
-		}
-		if category != "" {
-			out["category"] = category
-		}
-		if introduction != "" {
-			out["introduction"] = introduction
-		}
-		if keptNote != "" {
-			out["people_save_note"] = keptNote
-		}
-		savedItems = append(savedItems, workflow.NewItem(out))
-		if imageURL != "" {
-			saved = append(saved, personphoto.Ref{Platform: platformUpper, Username: username})
-		}
-	}
+		for _, item := range input.Items {
+			data := item.JSON
 
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("people.save: commit: %w", err)
+			exprCtx := workflow.ExpressionContext{
+				JSON:        data,
+				Node:        input.NodeOutputs,
+				WorkflowID:  input.WorkflowID,
+				ExecutionID: input.ExecutionID,
+			}
+
+			// Resolve platform (config override > URL inference > item field).
+			platform := configPlatform
+			if platform == "" {
+				platform = platformFromURL(firstString(data, "profile_url", "url", "href", "author_url"))
+			}
+			if platform == "" {
+				platform, _ = data["platform"].(string)
+			}
+			platformUpper := strings.ToUpper(platform)
+
+			// The person the item is about: its own profile URL, or the author
+			// of a post or comment. A URL that names no person (a post
+			// permalink, a company page) saves nobody.
+			lookup := data
+			if _, ok := data["url"]; !ok {
+				if href, ok := data["href"].(string); ok {
+					lookup = map[string]interface{}{"url": href}
+					for k, v := range data {
+						lookup[k] = v
+					}
+				}
+			}
+			contact, err := contactPatch(data)
+			if err != nil {
+				return fmt.Errorf("people.save: %w", err)
+			}
+			var username, profileURL string
+			var prof personitem.Profile
+			if mPlatform, mUser, matched, err := matchedPerson(ctx, tx, profileID, matchOn, contact); err != nil {
+				return fmt.Errorf("people.save: %w", err)
+			} else if matched {
+				platformUpper, username = mPlatform, mUser
+				prof = personitem.ProfileOf(data)
+			} else if ref, ok := personitem.Resolve(platformUpper, lookup); ok {
+				username, profileURL = ref.Username, ref.ProfileURL
+				prof = personitem.Profile{FullName: ref.FullName}
+				if !ref.Author {
+					prof = personitem.ProfileOf(data)
+				}
+			} else if website, _ := data["website"].(string); (platformUpper == "" || strings.EqualFold(platformUpper, peoplecontact.PlatformGeneric)) &&
+				(!contact.Empty() || strings.TrimSpace(website) != "") {
+				// A contact with no social platform: keyed by its external
+				// id, email, phone or website.
+				username = peoplecontact.GenericUsername(deref(contact.ExternalID), contact.Emails, contact.Phones, website)
+				if username == "" {
+					continue
+				}
+				platformUpper = peoplecontact.PlatformGeneric
+				prof = personitem.ProfileOf(data)
+			} else {
+				continue // Cannot save without a username.
+			}
+
+			fullName := prof.FullName
+			imageURL := prof.ImageURL
+			website := prof.Website
+			jobTitle := prof.JobTitle
+			if jobTitle == "" {
+				jobTitle = rendered(exprEngine, config["job_title"], exprCtx)
+			}
+
+			introduction := firstString(data, "introduction")
+			if introduction == "" {
+				introduction = rendered(exprEngine, config["introduction"], exprCtx)
+			}
+
+			category := firstString(data, "category")
+			if category == "" {
+				category = rendered(exprEngine, config["category"], exprCtx)
+			}
+
+			// The row of this person under any spelling of the platform is the
+			// one to update; a new person gets the canonical (upper-case) one.
+			platformUpper, err = storage.ResolvePlatform(tx, profileID, platformUpper, username)
+			if err != nil {
+				return fmt.Errorf("people.save: look up %s/%s: %w", platformUpper, username, err)
+			}
+			if contact, err = keepStoredIdentity(ctx, tx, profileID, platformUpper, username, matchOn, contact); err != nil {
+				return fmt.Errorf("people.save: %w", err)
+			}
+
+			if aiRun {
+				stored, err := peoplereview.StoredPerson(ctx, tx, profileID, platformUpper, username)
+				if err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+				// The row keeps the stored category and introduction where the
+				// item names none (the upsert's COALESCE).
+				kept, keptIntro := category, introduction
+				if kept == "" {
+					kept = stored.Category
+				}
+				if keptIntro == "" {
+					keptIntro = stored.Introduction
+				}
+				final, err := peoplereview.NotOperatorCategory(stored, kept, category != "", keptIntro, "a workflow run an AI started or changed")
+				if err != nil {
+					return fmt.Errorf("people.save: %s/%s: %w", platformUpper, username, err)
+				}
+				if final != kept {
+					category = final
+				}
+				id, err := personID(ctx, tx, profileID, platformUpper, username)
+				if err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+				state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
+				if err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+				if err := peoplepatch.GuardNotOperator(state, contact, "a workflow run an AI started or changed"); err != nil {
+					return fmt.Errorf("people.save: %s/%s: %w", platformUpper, username, err)
+				}
+			}
+
+			isVerified := nullableBool(data, "is_verified")
+
+			followerCount := toNumericString(data, "follower_count", "followers_count", "followersCount")
+			followingCount := toNumericString(data, "following_count")
+			contentCount := toNumericString(data, "content_count")
+
+			var followerInt, followingInt, contentInt int64
+			if followerCount != "" {
+				followerInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(followerCount))
+			}
+			if followingCount != "" {
+				followingInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(followingCount))
+			}
+			if contentCount != "" {
+				contentInt, _ = util.ConvertAbbreviatedNumber(stripWordSuffix(contentCount))
+			}
+
+			_, err = stmt.ExecContext(ctx,
+				uuid.New().String(),
+				username,
+				platformUpper,
+				nullableStr(fullName),
+				nullableStr(imageURL),
+				nil, // contact_details
+				nullableStr(website),
+				nullableInt(contentInt),
+				nullableInt(followerInt),
+				nullableInt(followingInt),
+				nullableStr(introduction),
+				isVerified,
+				nullableStr(category),
+				nullableStr(jobTitle),
+				nullableStr(prof.Headline),
+				nullableStr(prof.Location),
+				nullableStr(prof.About),
+				nullableStr(prof.Experience),
+				nullableStr(prof.Education),
+				nullableStr(prof.Details),
+				nullableStr(profileURL),
+				profileID,
+				now,
+				now,
+			)
+			if err != nil {
+				return fmt.Errorf("people.save: upsert %s/%s: %w", platformUpper, username, err)
+			}
+			var keptNote string
+			if !contact.Empty() {
+				id, err := personID(ctx, tx, profileID, platformUpper, username)
+				if err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+				state, err := peoplepatch.StoredState(ctx, tx, profileID, id)
+				if err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+				keptNote = peoplepatch.KeptNote(state, contact)
+				if err := peoplepatch.Apply(ctx, tx, profileID, id, contact); err != nil {
+					return fmt.Errorf("people.save: %w", err)
+				}
+			}
+
+			// Emit the saved item enriched with resolved username.
+			out := make(map[string]interface{}, len(data)+4)
+			for k, v := range data {
+				out[k] = v
+			}
+			out["platform_username"] = username
+			out["platform"] = platformUpper
+			if profileURL != "" {
+				out["profile_url"] = profileURL
+			}
+			if category != "" {
+				out["category"] = category
+			}
+			if introduction != "" {
+				out["introduction"] = introduction
+			}
+			if keptNote != "" {
+				out["people_save_note"] = keptNote
+			}
+			savedItems = append(savedItems, workflow.NewItem(out))
+			if imageURL != "" {
+				saved = append(saved, personphoto.Ref{Platform: platformUpper, Username: username})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	// Keep a copy of each photo; one that can't be fetched keeps its URL.
 	_, _ = personphoto.Localize(ctx, globalPeopleDB, profileID, saved)

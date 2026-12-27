@@ -59,9 +59,37 @@ func TestSensitivePath(t *testing.T) {
 	if !SensitivePath(link) {
 		t.Error("symlink to a key not sensitive")
 	}
-	for _, p := range []string{"/etc/shadow", "/etc/sudoers", "/root/.bashrc", "/proc/self/environ", "/proc/self/maps", "/proc/self/fd/0"} {
+	for _, p := range []string{"/etc/shadow", "/etc/sudoers", "/root/.bashrc"} {
 		if !SensitivePath(p) {
 			t.Errorf("%s not sensitive", p)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		for _, p := range []string{"/private/etc/shadow", "/private/etc/sudoers", "/private/etc/master.passwd"} {
+			if !SensitivePath(p) {
+				t.Errorf("%s not sensitive", p)
+			}
+		}
+	}
+	if runtime.GOOS == "linux" {
+		for _, p := range []string{"/proc/self/environ", "/proc/self/maps", "/proc/self/fd/0"} {
+			if !SensitivePath(p) {
+				t.Errorf("%s not sensitive", p)
+			}
+		}
+	}
+	if caseFolds {
+		for _, rel := range []string{".MONOAGENT/monoagent.db", ".MONOAGENT/keyring-passphrase", ".NETRC", ".GIT-CREDENTIALS"} {
+			p := filepath.Join(home, rel)
+			if !SensitivePath(p) {
+				t.Errorf("case-variant %s not sensitive", rel)
+			}
+		}
+		for _, rel := range []string{".MONOAGENT/profiles/p1/folder/a.png", ".MONOAGENT/scratch/documents/cv-1.html"} {
+			p := filepath.Join(home, rel)
+			if SensitivePath(p) {
+				t.Errorf("case-variant allowed path %s wrongly sensitive", rel)
+			}
 		}
 	}
 }
@@ -72,7 +100,11 @@ func TestGuardRefusesSystemCredentialFiles(t *testing.T) {
 	}
 	guardHome(t)
 	ctx := GuardHiddenHome(context.Background(), Guard{})
-	for _, p := range []string{"/etc/shadow", "/etc/sudoers", "/root/x", "/proc/self/maps", "/proc/self/fd/1"} {
+	paths := []string{"/etc/shadow", "/etc/sudoers", "/root/x"}
+	if runtime.GOOS == "linux" {
+		paths = append(paths, "/proc/self/maps", "/proc/self/fd/1")
+	}
+	for _, p := range paths {
 		if _, err := Path(ctx, p); !errors.Is(err, ErrUnapprovedPath) {
 			t.Errorf("read %s: %v", p, err)
 		}

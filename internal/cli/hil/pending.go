@@ -119,7 +119,7 @@ func (d Deps) newHILPendingCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if all {
 				// The turn-aware gate first, as `hil expire`: a damaged turn record refuses as operator_only too.
-				if why := clicore.OperatorRefusal(opgate.Refusal); why != "" {
+				if why := clicore.OperatorRefusal(opgate.RefusalFunc("hil")); why != "" {
 					return clicore.OperatorOnly("hil pending --all reads every profile's queue, which only the user may: %s; run it yourself in your terminal or the app", why)
 				}
 				if err := clicore.RequireOperator(d.RequireOperator, "list the approvals of every profile"); err != nil {
@@ -144,7 +144,7 @@ func (d Deps) newHILPendingCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opgate.Refusal() != "" {
+			if opgate.RefusalFor("hil") != "" {
 				hideReplyTokens(cmd.Context(), db.DB, items)
 			}
 			if d.JSONOutput() {

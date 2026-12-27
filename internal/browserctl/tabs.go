@@ -67,7 +67,10 @@ func (s *Session) OpenTab(url, group string, opts ...OpenOption) (int, error) {
 		TabID   int  `json:"tabId"`
 		Watched bool `json:"watched"`
 	}
-	params := map[string]interface{}{"url": url}
+	params := map[string]interface{}{
+		"url":     url,
+		"timeout": loadTimeout.Milliseconds(),
+	}
 	if s.policy.Agent {
 		params["watch"] = true
 	}

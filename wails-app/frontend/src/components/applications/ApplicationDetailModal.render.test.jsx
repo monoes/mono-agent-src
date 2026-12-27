@@ -137,10 +137,34 @@ describe('ApplicationDetailModal', () => {
     const previewButtons = screen.getAllByRole('button', { name: /Preview/i })
     fireEvent.click(previewButtons[0])
 
-    // FileViewerModal dialog appears
+    // FileViewerModal dialog appears ABOVE ApplicationDetailModal (strictly higher z-index)
     await waitFor(() => {
       expect(screen.getByRole('dialog', { name: /File preview/i })).toBeInTheDocument()
     })
+    const appOverlay = screen.getByRole('dialog', { name: /Lead Systems Architect/i }).parentElement
+    const viewerOverlay = screen.getByRole('dialog', { name: /File preview/i }).parentElement
+    expect(Number(viewerOverlay.style.zIndex)).toBeGreaterThan(Number(appOverlay.style.zIndex))
+  })
+
+  it('hands unsupported file types to OpenPathWithOS like Documents does', async () => {
+    WailsApp.OpenPathWithOS.mockResolvedValue()
+    const assetsWithDocx = {
+      ...mockApplicationAssets,
+      documents: [{ id: 'doc-docx', filename: 'resume.docx', kind: 'cv', source: 'generated', format: 'other', sizeBytes: 12000, attached: true, path: '/tmp/resume.docx' }],
+    }
+
+    render(
+      <ApplicationDetailModal
+        applicationId="app-test-1"
+        detail={mockApplicationDetail}
+        initialAssets={assetsWithDocx}
+        onClose={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Preview/i }))
+    expect(WailsApp.OpenPathWithOS).toHaveBeenCalledWith('/tmp/resume.docx')
+    expect(screen.queryByRole('dialog', { name: /File preview/i })).not.toBeInTheDocument()
   })
 
   it('calls onClose when close button clicked or Escape pressed', () => {

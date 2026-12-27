@@ -67,6 +67,11 @@ type personItemView struct {
 	Next       string `json:"next,omitempty"`
 	NextAction string `json:"nextAction,omitempty"`
 	CheckID    int64  `json:"checkId,omitempty"`
+	// A boss_paused or stalled_mission item (session_person_paused.go): the agent's latest
+	// message explaining what it needs and, for boss_paused, the front-desk conversation id
+	// so the HIL drawer can reply and resume inline.
+	LastMessage string `json:"lastMessage,omitempty"`
+	FrontDesk   string `json:"frontDeskConversationId,omitempty"`
 }
 
 // personTaskView is one task of the plan; long notes and acceptance are cut for the card.
@@ -141,6 +146,9 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 				}
 				views := make([]personItemView, 0, len(items))
 				for _, it := range items {
+					if suppressForPersonInbox(ctx, db.DB, p.ID, it) {
+						continue
+					}
 					v := d.personView(ctx, store, p, it, actor, false)
 					switch it.Kind {
 					case coderhost.ItemAncestorQuestion:
@@ -149,6 +157,8 @@ func (d Deps) newPersonInboxCmd() *cobra.Command {
 						fillBlockedView(ctx, &v, store, db.DB, p.ID, it, actor)
 					case coderhost.ItemPursuitWaiting:
 						fillPursuitWaitView(ctx, &v, db.DB, p.ID, it)
+					case coderhost.ItemBossPaused, coderhost.ItemStalledMission, coderhost.ItemChildStuck:
+						fillPausedAgentView(ctx, &v, db.DB, p.ID, it)
 					}
 					views = append(views, v)
 				}

@@ -79,7 +79,8 @@ func postgresTriggerPlan(cfg map[string]interface{}) (channel string, setup, tea
 		channel = "monoagent_" + base
 	}
 	fn := cfgString(cfg, "function_name")
-	if fn == "" {
+	autoFn := fn == ""
+	if autoFn {
 		fn = "monoagent_notify_" + base
 	}
 	trg := cfgString(cfg, "trigger_name")
@@ -97,13 +98,26 @@ func postgresTriggerPlan(cfg map[string]interface{}) (channel string, setup, tea
 	if event == "DELETE" {
 		row = "OLD"
 	}
+	// Always use CREATE OR REPLACE for auto-generated monoagent_ functions so
+	// restarting after a crash or unclean shutdown does not fail with
+	// "function already exists".
 	create := "CREATE FUNCTION "
-	if cfgBool(cfg, "replace_if_exists", false) {
+	if autoFn || cfgBool(cfg, "replace_if_exists", false) {
 		create = "CREATE OR REPLACE FUNCTION "
 	}
 	lit := "'" + strings.ReplaceAll(channel, "'", "''") + "'"
+	// Guard against PostgreSQL's 8000-byte NOTIFY payload limit and swallow any
+	// notify error so a trigger never aborts the user's own INSERT/UPDATE/DELETE.
+	fnBody := "DECLARE row_json json; payload text; BEGIN BEGIN " +
+		"row_json := row_to_json(" + row + "); " +
+		"payload := row_json::text; " +
+		"IF octet_length(payload) > 7900 THEN " +
+		"payload := json_build_object('truncated', true, 'table', TG_TABLE_NAME, 'op', TG_OP, 'id', row_json->'id')::text; " +
+		"END IF; " +
+		"PERFORM pg_notify(" + lit + ", payload); " +
+		"EXCEPTION WHEN OTHERS THEN NULL; END; RETURN " + row + "; END;"
 	setup = []string{
-		create + qFn + "() RETURNS trigger LANGUAGE plpgsql AS $mono$ BEGIN PERFORM pg_notify(" + lit + ", row_to_json(" + row + ")::text); RETURN " + row + "; END; $mono$",
+		create + qFn + "() RETURNS trigger LANGUAGE plpgsql AS $mono$ " + fnBody + " $mono$",
 		"DROP TRIGGER IF EXISTS " + qTrg + " ON " + qTable,
 		"CREATE TRIGGER " + qTrg + " AFTER " + event + " ON " + qTable + " FOR EACH ROW EXECUTE FUNCTION " + qFn + "()",
 	}

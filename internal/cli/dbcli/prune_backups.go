@@ -26,7 +26,7 @@ func (d Deps) newPruneBackupsCmd() *cobra.Command {
 		Short: "Remove old pre-delete-profile snapshots (keeps the newest 3 and any under 30 days old)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("db"); why != "" {
 				return clicore.OperatorOnly("only the user prunes the profile snapshots (they hold every profile's data); the user runs this in their own terminal: %s", why)
 			}
 			db, err := d.OpenDB()

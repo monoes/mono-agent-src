@@ -94,12 +94,18 @@ func (n *SetNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 
 			// If the value was already resolved to a native Go type by ResolveConfig
 			// (e.g. a []interface{} parsed from a JSON template result), use it directly.
-			// Only call EvaluateValue when the value is still a raw template string.
+			// For string assignments, keep the rendered text verbatim via EvaluateString
+			// so digit-only values (phone numbers, long IDs, versions, "true") are never
+			// JSON-parsed into floats or booleans before convertType runs.
 			rawAssignVal := assign["value"]
 			var rawVal interface{}
 			var err error
 			if valueExpr, isStr := rawAssignVal.(string); isStr {
-				rawVal, err = engine.EvaluateValue(valueExpr, exprCtx)
+				if strings.EqualFold(typeName, "string") {
+					rawVal, err = engine.EvaluateString(valueExpr, exprCtx)
+				} else {
+					rawVal, err = engine.EvaluateValue(valueExpr, exprCtx)
+				}
 				if err != nil {
 					return nil, fmt.Errorf("set node assignment[%d] expression error: %w", i, err)
 				}
@@ -156,7 +162,8 @@ func setNestedKey(m map[string]interface{}, path string, val interface{}) {
 // convertType coerces val into the requested type.
 func convertType(val interface{}, typeName string) (interface{}, error) {
 	// n8n's Set node spellings (imported workflows, agents that know n8n).
-	switch strings.ToLower(typeName) {
+	typeName = strings.ToLower(typeName)
+	switch typeName {
 	case "boolean":
 		typeName = "bool"
 	case "integer", "float":

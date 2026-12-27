@@ -4,6 +4,8 @@
 export const LINES = ['spending', 'destructive_local', 'secrets_vault', 'outbound_third_party', 'install_software', 'host_settings', 'platform_caps']
 // The "everything" preset never ticks the platform caps: they are ticked by name only.
 export const EVERYTHING_LINES = LINES.filter(l => l !== 'platform_caps')
+// The start form defaults to everything except destructive_local (and platform_caps).
+export const DEFAULT_LINES = EVERYTHING_LINES.filter(l => l !== 'destructive_local')
 
 // MAX_LIVE_PER_TREE is the coder host's own limit of live sessions below one root (coderhost.MaxLiveSessionsPerTree): a
 // charter may only lower it, so the form offers no more (#1815).
@@ -40,14 +42,15 @@ export const PER_ASK_CHOICES = {
   runTasks: ['10', '25', '50', '100', '200'],
 }
 
-// The budget has no default: choice is '' until the person picks unlimited or a fixed amount.
+// Smart defaults for the simplified start form: unlimited budget, all authority lines except destructive_local and
+// platform_caps, standard limits, and per-ask limits enabled.
 export const emptyForm = () => ({
   goal: '',
   criteria: [],
   limitsPreset: 'standard',
   limits: { ...LIMIT_PRESETS.standard },
-  budget: { choice: '', usd: '' },
-  lines: [],
+  budget: { choice: 'unlimited', usd: '' },
+  lines: [...DEFAULT_LINES],
   pins: { boss: emptyPin(), verifier: emptyPin(), judging: JUDGING_POLICIES[0] },
   perAsk: { enabled: true, ...PER_ASK_DEFAULTS, access: 'coding' },
 })
@@ -142,9 +145,8 @@ function criteriaOf(list, errors) {
   for (const k of list) {
     if (k.kind === 'command' && k.command?.trim() && k.expected?.trim()) out.push({ kind: 'command', command: k.command.trim(), expected: k.expected.trim() })
     else if (k.kind === 'rubric' && k.text?.trim()) out.push({ kind: 'rubric', text: k.text.trim() })
-    else errors.criteria = 'every success criterion needs its command and expected result, or its rubric text'
+    else errors.criteria = 'every added check needs its command and expected output, or its description'
   }
-  if (!out.length && !errors.criteria) errors.criteria = 'give at least one success criterion'
   return out
 }
 

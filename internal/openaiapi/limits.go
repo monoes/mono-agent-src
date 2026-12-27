@@ -138,6 +138,18 @@ func (s *slotLease) drop() {
 	}
 }
 
+// countingReadCloser counts bytes read from an underlying ReadCloser.
+type countingReadCloser struct {
+	io.ReadCloser
+	n int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // decodeBody reads the request's JSON body into dst, refusing more than
 // limit bytes.
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, dst any) *apiError {

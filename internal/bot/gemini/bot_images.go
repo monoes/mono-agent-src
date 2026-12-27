@@ -11,8 +11,50 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/extension"
+	"github.com/monoes/mono-agent/internal/fsconfine"
 	"github.com/monoes/mono-agent/internal/vault"
 )
+
+// resolveDownloadDir picks the download folder for Gemini image actions and
+// confines it via fsconfine.WritePath. In a confined run with no explicit
+// folder, it defaults to <root>/downloads/gemini instead of ~/.monoagent/downloads.
+func resolveDownloadDir(ctx context.Context, arg interface{}) (string, error) {
+	var downloadDir string
+	if dir, ok := arg.(string); ok {
+		dir = strings.TrimSpace(dir)
+		if dir != "" {
+			if dir == "~" {
+				dir = homeDir()
+			} else if strings.HasPrefix(dir, "~/") {
+				dir = filepath.Join(homeDir(), dir[2:])
+			}
+			downloadDir = dir
+		}
+	}
+	if downloadDir == "" {
+		if root, confined := fsconfine.Root(ctx); confined && root != "" {
+			downloadDir = filepath.Join(root, "downloads", "gemini")
+		} else {
+			downloadDir = filepath.Join(homeDir(), ".monoagent", "downloads")
+		}
+	}
+	confinedDir, err := fsconfine.WritePath(ctx, downloadDir)
+	if err != nil {
+		return "", err
+	}
+	return confinedDir, nil
+}
+
+// writeLatestSymlink updates latest_gemini.png inside downloadDir after
+// checking that the link path itself is allowed by fsconfine.WritePath.
+func writeLatestSymlink(ctx context.Context, downloadDir, target string) {
+	latestLink, err := fsconfine.WritePath(ctx, filepath.Join(downloadDir, "latest_gemini.png"))
+	if err != nil {
+		return
+	}
+	_ = os.Remove(latestLink)
+	_ = os.Symlink(target, latestLink)
+}
 
 func (b *GeminiBot) methodDownloadImages(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "download_images")
@@ -43,23 +85,27 @@ func (b *GeminiBot) methodDownloadImages(ctx context.Context, args ...interface{
 		}
 	}
 
-	downloadDir := filepath.Join(homeDir(), ".monoagent", "downloads")
+	var dirArg interface{}
 	if len(args) >= 3 {
-		if dir, ok := args[2].(string); ok && dir != "" {
-			if strings.HasPrefix(dir, "~/") {
-				dir = filepath.Join(homeDir(), dir[2:])
-			}
-			downloadDir = dir
-		}
+		dirArg = args[2]
 	}
-	_ = os.MkdirAll(downloadDir, 0700)
+	downloadDir, err := resolveDownloadDir(ctx, dirArg)
+	if err != nil {
+		return nil, fmt.Errorf("download_images: %w", err)
+	}
+	if err := os.MkdirAll(downloadDir, 0700); err != nil {
+		return nil, fmt.Errorf("download_images: create dir: %w", err)
+	}
 
 	timestamp := time.Now().Unix()
 	var downloaded []map[string]interface{}
 
 	for i, imgURL := range imageURLs {
 		filename := fmt.Sprintf("gemini_%d_%d.png", timestamp, i)
-		filePath := filepath.Join(downloadDir, filename)
+		filePath, err := fsconfine.WritePath(ctx, filepath.Join(downloadDir, filename))
+		if err != nil {
+			return nil, fmt.Errorf("download_images: %w", err)
+		}
 
 		var b64str string
 		if strings.HasPrefix(imgURL, "data:image") {
@@ -113,9 +159,7 @@ func (b *GeminiBot) methodDownloadImages(ctx context.Context, args ...interface{
 
 	// Create latest symlink.
 	if first, ok := downloaded[0]["path"].(string); ok {
-		latestLink := filepath.Join(downloadDir, "latest_gemini.png")
-		_ = os.Remove(latestLink)
-		_ = os.Symlink(first, latestLink)
+		writeLatestSymlink(ctx, downloadDir, first)
 	}
 
 	// Register each downloaded image in the vault.
@@ -164,16 +208,17 @@ func (b *GeminiBot) methodExtractAndDownloadImages(ctx context.Context, args ...
 		return nil, err
 	}
 
-	downloadDir := filepath.Join(homeDir(), ".monoagent", "downloads")
+	var dirArg interface{}
 	if len(args) >= 2 {
-		if dir, ok := args[1].(string); ok && dir != "" {
-			if strings.HasPrefix(dir, "~/") {
-				dir = filepath.Join(homeDir(), dir[2:])
-			}
-			downloadDir = dir
-		}
+		dirArg = args[1]
 	}
-	_ = os.MkdirAll(downloadDir, 0700)
+	downloadDir, err := resolveDownloadDir(ctx, dirArg)
+	if err != nil {
+		return nil, fmt.Errorf("extract_and_download_images: %w", err)
+	}
+	if err := os.MkdirAll(downloadDir, 0700); err != nil {
+		return nil, fmt.Errorf("extract_and_download_images: create dir: %w", err)
+	}
 
 	timestamp := time.Now().Unix()
 	var downloaded []map[string]interface{}
@@ -201,7 +246,10 @@ func (b *GeminiBot) methodExtractAndDownloadImages(ctx context.Context, args ...
 				continue
 			}
 			filename := fmt.Sprintf("gemini_%d_%d.png", timestamp, i)
-			filePath := filepath.Join(downloadDir, filename)
+			filePath, err := fsconfine.WritePath(ctx, filepath.Join(downloadDir, filename))
+			if err != nil {
+				return nil, fmt.Errorf("extract_and_download_images: %w", err)
+			}
 			if err := os.WriteFile(filePath, decoded, 0600); err != nil {
 				continue
 			}
@@ -244,7 +292,10 @@ func (b *GeminiBot) methodExtractAndDownloadImages(ctx context.Context, args ...
 					continue
 				}
 				filename := fmt.Sprintf("gemini_%d_%d.png", timestamp, i)
-				filePath := filepath.Join(downloadDir, filename)
+				filePath, err := fsconfine.WritePath(ctx, filepath.Join(downloadDir, filename))
+				if err != nil {
+					return nil, fmt.Errorf("extract_and_download_images: %w", err)
+				}
 				if err := os.WriteFile(filePath, decoded, 0600); err != nil {
 					continue
 				}
@@ -262,9 +313,7 @@ func (b *GeminiBot) methodExtractAndDownloadImages(ctx context.Context, args ...
 	}
 
 	if first, ok := downloaded[0]["path"].(string); ok {
-		latestLink := filepath.Join(downloadDir, "latest_gemini.png")
-		_ = os.Remove(latestLink)
-		_ = os.Symlink(first, latestLink)
+		writeLatestSymlink(ctx, downloadDir, first)
 	}
 
 	// Register each downloaded image in the vault.

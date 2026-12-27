@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,6 +13,71 @@ import (
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
+
+// reserveRun atomically checks that key is not already tracked in runningCmds
+// and reserves it with a placeholder entry. Call bind(cmd) once cmd is ready
+// (before Start), or release() if setup or Start fails.
+func (a *App) reserveRun(key string) (bind func(*exec.Cmd), release func(), ok bool) {
+	current := &exec.Cmd{}
+	a.runningMu.Lock()
+	if a.runningCmds == nil {
+		a.runningCmds = make(map[string]*exec.Cmd)
+	}
+	if _, busy := a.runningCmds[key]; busy {
+		a.runningMu.Unlock()
+		return nil, nil, false
+	}
+	a.runningCmds[key] = current
+	a.runningMu.Unlock()
+
+	bind = func(cmd *exec.Cmd) {
+		a.runningMu.Lock()
+		if a.runningCmds[key] == current {
+			a.runningCmds[key] = cmd
+			current = cmd
+		}
+		a.runningMu.Unlock()
+	}
+	release = func() {
+		a.runningMu.Lock()
+		if a.runningCmds[key] == current {
+			delete(a.runningCmds, key)
+		}
+		a.runningMu.Unlock()
+	}
+	return bind, release, true
+}
+
+// lineWriter is an io.Writer that splits streamed bytes into lines without a
+// fixed line-length limit. Assign it directly to cmd.Stdout / cmd.Stderr (with
+// cmd.WaitDelay set) so exec.Cmd.Wait drains all output before returning, then
+// call Flush to deliver any trailing line without a newline.
+type lineWriter struct {
+	buf    []byte
+	onLine func(string)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(bytes.TrimSuffix(w.buf[:i], []byte{'\r'}))
+		w.buf = w.buf[i+1:]
+		w.onLine(line)
+	}
+	return len(p), nil
+}
+
+func (w *lineWriter) Flush() {
+	if len(w.buf) > 0 {
+		line := string(bytes.TrimSuffix(w.buf, []byte{'\r'}))
+		w.buf = nil
+		w.onLine(line)
+	}
+}
 
 // RunWorkflow spawns `monoagentcli workflow run <id>` as a subprocess with no
 // trigger data. Kept as its own binding so existing callers (the Dashboard's
@@ -57,15 +121,18 @@ func (a *App) runWorkflowProcess(id, inputJSON string) error {
 	if !wf.IsActive {
 		return fmt.Errorf("workflow %q is inactive — activate it first", wf.Name)
 	}
-	// Refuse a second concurrent run of the same workflow: runningCmds is
-	// keyed by workflow ID, so starting another would orphan the first
-	// subprocess (unkillable via CancelWorkflow).
-	a.runningMu.Lock()
-	if _, running := a.runningCmds[id]; running {
-		a.runningMu.Unlock()
+	// Atomically check and reserve the registry slot so two concurrent starts
+	// cannot both run and overwrite each other's entry.
+	bindRun, releaseRun, ok := a.reserveRun(id)
+	if !ok {
 		return fmt.Errorf("workflow %s is already running", id)
 	}
-	a.runningMu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			releaseRun()
+		}
+	}()
 
 	cliBin, err := findMonoAgentCLI()
 	if err != nil {
@@ -78,7 +145,9 @@ func (a *App) runWorkflowProcess(id, inputJSON string) error {
 	if err != nil {
 		return err
 	}
-	runArgs := []string{"--profile", pid, "workflow", "run", id}
+	// Pass --timeout 0 (no limit) so long-running workflows started from the
+	// app are not silently cancelled at the CLI's 15-minute default.
+	runArgs := []string{"--profile", pid, "workflow", "run", id, "--timeout", "0"}
 	if inputJSON != "" {
 		runArgs = append(runArgs, "--input", inputJSON)
 	}
@@ -88,65 +157,54 @@ func (a *App) runWorkflowProcess(id, inputJSON string) error {
 	}
 	cmd := exec.CommandContext(ctx, cliBin, runArgs...)
 	suppressConsole(cmd)
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
-
-	// Reserve the registry slot before Start so a concurrent RunWorkflow
-	// call loses the race cleanly; released on Start failure or process exit.
-	a.runningMu.Lock()
-	a.runningCmds[id] = cmd
-	a.runningMu.Unlock()
-
-	if err := cmd.Start(); err != nil {
-		a.runningMu.Lock()
-		delete(a.runningCmds, id)
-		a.runningMu.Unlock()
-		return fmt.Errorf("failed to start workflow: %w", err)
-	}
-	a.emitLog("WORKFLOW", "INFO", fmt.Sprintf("Workflow %s started (pid %d)", id, cmd.Process.Pid))
+	setChatProcessGroup(cmd)
+	cmd.WaitDelay = healthGracePeriod
 
 	var execID string // set once the CLI names the execution
 	notSetup := &agentSetupWatch{}
-	var outputDone sync.WaitGroup
-	outputDone.Add(2)
-	go func() {
-		defer outputDone.Done()
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := scanner.Text()
-			a.emitLog("WORKFLOW", "INFO", line)
-			notSetup.note(line)
-			// Detect execution ID from CLI output and notify the frontend
-			if strings.HasPrefix(line, "Execution started: ") {
-				started := strings.TrimSpace(strings.TrimPrefix(line, "Execution started: "))
-				// Also track the process by execution id, so CancelWorkflow
-				// can kill it without looking the execution up.
-				a.runningMu.Lock()
-				if a.runningCmds[id] == cmd {
-					execID = started
-					a.runningCmds[execID] = cmd
-				}
-				a.runningMu.Unlock()
-				a.emitWorkflowEvent("workflow:exec-started", map[string]interface{}{
-					"workflow_id":  id,
-					"execution_id": started,
-				})
+	stderrTail := &tailCapture{}
+	stdoutW := &lineWriter{onLine: func(line string) {
+		a.emitLog("WORKFLOW", "INFO", line)
+		notSetup.note(line)
+		// Detect execution ID from CLI output and notify the frontend
+		if strings.HasPrefix(line, "Execution started: ") {
+			startedID := strings.TrimSpace(strings.TrimPrefix(line, "Execution started: "))
+			// Also track the process by execution id, so CancelWorkflow
+			// can kill it without looking the execution up.
+			a.runningMu.Lock()
+			if a.runningCmds[id] == cmd {
+				execID = startedID
+				a.runningCmds[execID] = cmd
 			}
+			a.runningMu.Unlock()
+			a.emitWorkflowEvent("workflow:exec-started", map[string]interface{}{
+				"workflow_id":  id,
+				"execution_id": startedID,
+			})
 		}
-	}()
+	}}
+	stderrW := &lineWriter{onLine: func(line string) {
+		a.emitLog("WORKFLOW", "INFO", line)
+		notSetup.note(line)
+		_, _ = stderrTail.Write([]byte(line + "\n"))
+	}}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+
+	bindRun(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed to start workflow: %w", err)
+	}
+	started = true
+	a.emitLog("WORKFLOW", "INFO", fmt.Sprintf("Workflow %s started (pid %d)", id, cmd.Process.Pid))
+
 	go func() {
-		defer outputDone.Done()
-		scanner := bufio.NewScanner(stderr)
-		for scanner.Scan() {
-			a.emitLog("WORKFLOW", "INFO", scanner.Text())
-			notSetup.note(scanner.Text())
-		}
-	}()
-	go func() {
-		waitErr := cmd.Wait()
-		// Wait closed the pipes, so the readers end; notSetup is final.
-		outputDone.Wait()
+		waitErr := waitChatProcess(cmd)
+		// Wait has drained cmd.Stdout and cmd.Stderr; flush any trailing partial lines.
+		stdoutW.Flush()
+		stderrW.Flush()
 		a.runningMu.Lock()
+		startedExecID := execID
 		for key, c := range a.runningCmds {
 			if c == cmd {
 				delete(a.runningCmds, key)
@@ -154,11 +212,24 @@ func (a *App) runWorkflowProcess(id, inputJSON string) error {
 		}
 		a.runningMu.Unlock()
 		if waitErr != nil {
+			errMsg := orgRunFailureMessage(stderrTail.String(), waitErr)
 			a.emitLog("WORKFLOW", "ERROR", fmt.Sprintf("Workflow %s failed: %v", id, waitErr))
-			a.emitWorkflowEvent("workflow:complete", notSetup.apply(map[string]interface{}{"workflow_id": id, "success": false}))
+			ev := map[string]interface{}{"workflow_id": id, "success": false}
+			if startedExecID != "" {
+				ev["execution_id"] = startedExecID
+			}
+			ev = notSetup.apply(ev)
+			if _, hasErr := ev["error"]; !hasErr && errMsg != "" {
+				ev["error"] = errMsg
+			}
+			a.emitWorkflowEvent("workflow:complete", ev)
 		} else {
 			a.emitLog("WORKFLOW", "INFO", fmt.Sprintf("Workflow %s completed", id))
-			a.emitWorkflowEvent("workflow:complete", map[string]interface{}{"workflow_id": id, "success": true})
+			ev := map[string]interface{}{"workflow_id": id, "success": true}
+			if startedExecID != "" {
+				ev["execution_id"] = startedExecID
+			}
+			a.emitWorkflowEvent("workflow:complete", ev)
 		}
 		if a.ctx != nil {
 			eventsEmit(a.ctx, "images:changed", map[string]interface{}{"profileID": pid, "workflow_id": id})
@@ -325,10 +396,8 @@ func (a *App) CancelWorkflow(executionID string) error {
 		return err
 	}
 	a.runningMu.Lock()
-	if cmd, ok := a.runningCmds[executionID]; ok {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	cmd, ok := a.runningCmds[executionID]
+	if ok {
 		for key, c := range a.runningCmds {
 			if c == cmd {
 				delete(a.runningCmds, key)
@@ -336,6 +405,9 @@ func (a *App) CancelWorkflow(executionID string) error {
 		}
 	}
 	a.runningMu.Unlock()
+	if ok && cmd.Process != nil {
+		killChatProcessGroup(cmd)
+	}
 
 	if err := a.runMonoCLI("", nil, "workflow", "cancel", executionID); err != nil {
 		a.emitLog("WORKFLOW", "ERROR", fmt.Sprintf("Execution %s: %v", executionID, err))

@@ -17,8 +17,9 @@ function stateWord(t, status, current) {
 
 // The progress rail in the header: every step the mode shows, with its real
 // status (data-status) and the one the person is on (aria-current). The wire
-// fills up to the current step: where the person is, not what is done.
-export default function Rail({ steps, statuses, index }) {
+// fills up to the current step: where the person is, not what is done. Each
+// step is a button so the person can jump directly to any step from the rail.
+export default function Rail({ steps, statuses, index, onSelect, disabled = false }) {
   const { t } = useTranslation()
   const n = steps.length
   const half = 50 / n
@@ -31,15 +32,24 @@ export default function Rail({ steps, statuses, index }) {
           const status = statuses[s.id] || 'todo'
           const current = i === index
           const name = railLabel(t, s.id)
+          const itemLabel = t('onboarding.shell.railItem', { n: i + 1, name, state: stateWord(t, status, current) })
           return (
             <li key={s.id} data-step={s.id} data-status={status} className={current ? `${status} current` : status} aria-current={current ? 'step' : undefined}>
-              <span className="onb-rail-dot" role="img" aria-label={t('onboarding.shell.railItem', { n: i + 1, name, state: stateWord(t, status, current) })}>
-                {current ? i + 1 : status === 'done' ? <Check /> : status === 'skipped' ? <Skipped /> : i + 1}
-              </span>
-              <span className="onb-rail-lbl" aria-hidden="true">
-                {name}
-                {status === 'skipped' && !current && <em>{t('onboarding.shell.skipped')}</em>}
-              </span>
+              <button
+                type="button"
+                className="onb-rail-btn"
+                onClick={() => { if (!disabled && onSelect) onSelect(s.id) }}
+                disabled={disabled}
+                aria-label={itemLabel}
+              >
+                <span className="onb-rail-dot" role="img" aria-label={itemLabel}>
+                  {current ? i + 1 : status === 'done' ? <Check /> : status === 'skipped' ? <Skipped /> : i + 1}
+                </span>
+                <span className="onb-rail-lbl" aria-hidden="true">
+                  {name}
+                  {status === 'skipped' && !current && <em>{t('onboarding.shell.skipped')}</em>}
+                </span>
+              </button>
             </li>
           )
         })}

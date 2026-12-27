@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -13,10 +14,10 @@ import (
 
 // stripeExecuteOp runs the PaymentIntent, Refund and Checkout operations.
 // They live here to keep stripe.go under the file-size limit.
-func stripeExecuteOp(ctx context.Context, operation, apiKey string, config map[string]interface{}, limit int, currency string) ([]workflow.Item, error) {
+func stripeExecuteOp(ctx context.Context, operation, apiKey, idempotencyKey string, config map[string]interface{}, limit int, currency string) ([]workflow.Item, error) {
 	switch operation {
 	case "create_refund":
-		return stripeCreateRefund(ctx, apiKey, config)
+		return stripeCreateRefund(ctx, apiKey, idempotencyKey, config)
 	case "get_payment_intent":
 		id := strVal(config, "payment_intent_id")
 		if id == "" {
@@ -34,7 +35,7 @@ func stripeExecuteOp(ctx context.Context, operation, apiKey string, config map[s
 		}
 		return stripeGetList(ctx, "/payment_intents", apiKey, params)
 	case "create_checkout_session":
-		return stripeCreateCheckoutSession(ctx, apiKey, config, currency)
+		return stripeCreateCheckoutSession(ctx, apiKey, idempotencyKey, config, currency)
 	}
 	return nil, fmt.Errorf("stripe: unknown operation %q", operation)
 }
@@ -44,9 +45,50 @@ var stripeRefundReasons = map[string]bool{
 	"duplicate": true, "fraudulent": true, "requested_by_customer": true,
 }
 
+// stripeRefundAmount parses an optional refund amount. When amount is absent,
+// nil, or an empty string, it returns (0, false, nil) so the caller omits the
+// parameter (full refund). Any other value must be a positive whole number;
+// invalid, zero, negative, or fractional values return an error instead of
+// silently falling back to a full refund.
+func stripeRefundAmount(config map[string]interface{}) (int, bool, error) {
+	raw, exists := config["amount"]
+	if !exists || raw == nil {
+		return 0, false, nil
+	}
+	switch v := raw.(type) {
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return 0, false, nil
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 {
+			return 0, false, fmt.Errorf("stripe: amount %q must be a positive whole number", v)
+		}
+		return n, true, nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || math.Trunc(v) != v {
+			return 0, false, fmt.Errorf("stripe: amount %v must be a positive whole number", v)
+		}
+		return int(v), true, nil
+	case int:
+		if v <= 0 {
+			return 0, false, fmt.Errorf("stripe: amount %d must be a positive whole number", v)
+		}
+		return v, true, nil
+	case int64:
+		if v <= 0 {
+			return 0, false, fmt.Errorf("stripe: amount %d must be a positive whole number", v)
+		}
+		return int(v), true, nil
+	default:
+		return 0, false, fmt.Errorf("stripe: amount must be a positive whole number, got %T", raw)
+	}
+}
+
 // stripeCreateRefund refunds a PaymentIntent or a legacy Charge — in full,
 // or partially when amount is set.
-func stripeCreateRefund(ctx context.Context, apiKey string, config map[string]interface{}) ([]workflow.Item, error) {
+func stripeCreateRefund(ctx context.Context, apiKey, idempotencyKey string, config map[string]interface{}) ([]workflow.Item, error) {
 	params := map[string]interface{}{}
 	piID := strVal(config, "payment_intent_id")
 	chargeID := strVal(config, "charge_id")
@@ -60,7 +102,11 @@ func stripeCreateRefund(ctx context.Context, apiKey string, config map[string]in
 	default:
 		return nil, fmt.Errorf("stripe: payment_intent_id or charge_id is required for create_refund")
 	}
-	if amount := intVal(config, "amount"); amount > 0 {
+	amount, hasAmount, err := stripeRefundAmount(config)
+	if err != nil {
+		return nil, err
+	}
+	if hasAmount {
 		params["amount"] = strconv.Itoa(amount)
 	}
 	if reason := strVal(config, "reason"); reason != "" {
@@ -69,7 +115,7 @@ func stripeCreateRefund(ctx context.Context, apiKey string, config map[string]in
 		}
 		params["reason"] = reason
 	}
-	data, err := stripePost(ctx, "/refunds", apiKey, params)
+	data, err := stripePost(ctx, "/refunds", apiKey, idempotencyKey, params)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +125,7 @@ func stripeCreateRefund(ctx context.Context, apiKey string, config map[string]in
 // stripeCreateCheckoutSession creates a hosted Checkout Session. line_items
 // (a list of {price, quantity}) is required in payment and subscription
 // mode; setup mode takes none but needs a currency.
-func stripeCreateCheckoutSession(ctx context.Context, apiKey string, config map[string]interface{}, currency string) ([]workflow.Item, error) {
+func stripeCreateCheckoutSession(ctx context.Context, apiKey, idempotencyKey string, config map[string]interface{}, currency string) ([]workflow.Item, error) {
 	mode := strVal(config, "mode")
 	if mode == "" {
 		mode = "payment"
@@ -111,7 +157,7 @@ func stripeCreateCheckoutSession(ctx context.Context, apiKey string, config map[
 		params[fmt.Sprintf("line_items[%d][price]", i)] = li.price
 		params[fmt.Sprintf("line_items[%d][quantity]", i)] = strconv.Itoa(li.quantity)
 	}
-	data, err := stripePost(ctx, "/checkout/sessions", apiKey, params)
+	data, err := stripePost(ctx, "/checkout/sessions", apiKey, idempotencyKey, params)
 	if err != nil {
 		return nil, err
 	}

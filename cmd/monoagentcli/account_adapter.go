@@ -25,7 +25,7 @@ func newAccountCmd(cfg *globalConfig) *cobra.Command {
 		AddSignIn: func(cmd *cobra.Command, name string) func(*cobra.Command) (account.Status, bool, error) {
 			return addSignIn(cfg, cmd, name)
 		},
-		Refusal: opgate.Refusal,
+		Refusal: opgate.RefusalFunc("account"),
 	})
 }
 

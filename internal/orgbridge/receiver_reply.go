@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/orgdesign"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -85,8 +86,55 @@ func (r *Receiver) reply(ctx context.Context, j replyJob) error {
 		ProfileID: j.profileID, Root: root, Org: targetOrg, To: to, From: j.org + ":" + j.role,
 		Subject: "re: " + subject, Body: body, Trace: Trace{ChainID: j.chainID, Hop: j.hop},
 		OriginOrg: j.org, Direction: DirEndpointReply, WorkflowID: exec.WorkflowID, ExecutionID: exec.ID,
+		Limits: LimitsFor(root, j.org),
 	})
+	var refused *ErrRefused
+	if errors.As(err, &refused) {
+		r.notifyRefused(ctx, root, j.org, j.role, from, subject, refused.Reason)
+	}
 	return err
+}
+
+// notifyRefused sends a short out-of-chain refusal notice back to the sender
+// so a role waiting on an automation role does not hang silently when loop
+// control refuses the message or its reply.
+func (r *Receiver) notifyRefused(ctx context.Context, root, org, role, from, subject, reason string) {
+	if root == "" || from == "" {
+		return
+	}
+	targetOrg, to := org, from
+	if i := strings.IndexByte(from, ':'); i > 0 {
+		targetOrg, to = from[:i], from[i+1:]
+	}
+	_, _ = inboxFunc(ctx, root, targetOrg, monomind.InboxMessage{
+		To:      to,
+		From:    org + ":" + role,
+		Subject: "re: " + subject,
+		Body:    fmt.Sprintf("[automation refused] %s:%s could not deliver message/reply: %s", org, role, reason),
+	})
+}
+
+// notifyStartFailed sends a failure reply back to the sender when an
+// automation role's workflow could not be started after retries, matching the
+// JSON shape ReplyBody produces for a failed execution.
+func (r *Receiver) notifyStartFailed(ctx context.Context, root, org, role, from, subject string, cause error) {
+	if root == "" || from == "" {
+		return
+	}
+	targetOrg, to := org, from
+	if i := strings.IndexByte(from, ':'); i > 0 {
+		targetOrg, to = from[:i], from[i+1:]
+	}
+	b, _ := json.Marshal(map[string]interface{}{
+		"status": "failed",
+		"error":  fmt.Sprintf("start workflow: %v", cause),
+	})
+	_, _ = inboxFunc(ctx, root, targetOrg, monomind.InboxMessage{
+		To:      to,
+		From:    org + ":" + role,
+		Subject: "re: " + subject,
+		Body:    string(b),
+	})
 }
 
 // ReplyBody renders a finished run as the automation role's reply: the

@@ -83,6 +83,10 @@ type Server struct {
 	// record.* request methods (see recording.go).
 	recordingState
 
+	// ackedCaptures remembers recently written unsolicited capture ids
+	// (protected by pendMu) so a reconnect resend is dropped and re-acked.
+	ackedCaptures map[string]time.Time
+
 	// pairingNonces backs the one-time, loopback-only auto-pairing flow
 	// (see handlePairPage/handlePairExchange): a short-lived, single-use
 	// nonce that exchanges for the real token, so the long-lived secret

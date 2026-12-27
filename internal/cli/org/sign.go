@@ -277,7 +277,7 @@ func signBlocker() string {
 	if m := operator.Marker(); m != "" {
 		return m
 	}
-	return opgate.Refusal()
+	return opgate.RefusalFor("orgsign")
 }
 
 // orgSignBlocked is `org sign --yes` refused under an agent-context marker (or

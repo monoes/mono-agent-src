@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/account"
+	"github.com/monoes/mono-agent/internal/autostart"
 	"github.com/monoes/mono-agent/internal/cli/apiruntime"
 	"github.com/monoes/mono-agent/internal/cli/bridge"
 	"github.com/monoes/mono-agent/internal/cli/capturehooks"
@@ -36,7 +37,7 @@ import (
 // engine deactivates all triggers on Stop(), which happens as soon as the
 // activating command exits.
 func NewCommand(d Deps) *cobra.Command {
-	var apiOn, allowMutations, bridgeOn bool
+	var apiOn, allowMutations, bridgeOn, serviceManaged bool
 	var apiAddr string
 	var stopGrace time.Duration
 	var api apiruntime.Flags
@@ -86,6 +87,10 @@ func NewCommand(d Deps) *cobra.Command {
 				return fmt.Errorf("daemon lock: %w", err)
 			}
 			defer releaseLock()
+			if serviceManaged {
+				_ = autostart.WriteServiceMarker(os.Getpid())
+				defer autostart.RemoveServiceMarker(os.Getpid())
+			}
 
 			// A service manager (launchd, systemd) starts the daemon with a bare PATH, so the runtimes the
 			// bridge lists (claude, codex, agy) and the tools it starts would be invisible; take the login
@@ -152,6 +157,8 @@ func NewCommand(d Deps) *cobra.Command {
 				fmt.Fprintf(os.Stderr, "warning: OpenAI-compatible API not served: %v\n", apiRT.Disabled())
 			}
 			forcedExitAPI.Store(apiRT)
+			apiRT.EnableTurnTracking()
+			defer apiRT.ClearTurnTracking()
 			defer apiRT.Drain() // runs before the database closes: no agent CLI outlives the daemon
 
 			if err := engine.Start(ctx); err != nil {
@@ -228,6 +235,8 @@ func NewCommand(d Deps) *cobra.Command {
 	// root's --profile is never set by it).
 	c.Flags().String("profile", "", "Deprecated and ignored: the daemon runs every profile's workflows, each under its own profile")
 	_ = c.Flags().MarkHidden("profile")
+	c.Flags().BoolVar(&serviceManaged, "service-managed", false, "Internal: set by OS service definitions so update can verify service ownership")
+	_ = c.Flags().MarkHidden("service-managed")
 	c.AddCommand(newDaemonInstallCmd(d), newDaemonUninstallCmd(d), NewRestartCommand(d))
 	return c
 }

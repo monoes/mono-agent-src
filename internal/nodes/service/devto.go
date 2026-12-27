@@ -84,8 +84,22 @@ func (n *DevToNode) publishArticle(ctx context.Context, apiKey string, config ma
 		article["canonical_url"] = canonicalURL
 	}
 	published := true
-	if v, ok := config["published"].(bool); ok {
-		published = v
+	if raw, ok := config["published"]; ok && raw != nil {
+		switch v := raw.(type) {
+		case bool:
+			published = v
+		case string:
+			s := strings.TrimSpace(v)
+			if s != "" {
+				parsed, err := strconv.ParseBool(s)
+				if err != nil {
+					return nil, fmt.Errorf("service.devto: 'published' must be a boolean (true/false), got %q", v)
+				}
+				published = parsed
+			}
+		default:
+			return nil, fmt.Errorf("service.devto: 'published' must be a boolean, got %T", raw)
+		}
 	}
 	article["published"] = published
 

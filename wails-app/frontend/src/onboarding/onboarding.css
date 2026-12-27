@@ -55,7 +55,14 @@
 .onb-journey ol{list-style:none;margin:0;padding:0;display:grid;position:relative}
 .onb-wire{position:absolute;top:15px;height:2px;background:linear-gradient(90deg,var(--onb-line-2),var(--onb-line));border-radius:2px}
 .onb-wire i{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,var(--onb-accent-2),var(--onb-accent));border-radius:2px;box-shadow:0 0 12px var(--onb-accent);transition:width 1.2s var(--onb-ease)}
-.onb-journey li{display:flex;flex-direction:column;align-items:center;gap:6px;position:relative}
+.onb-journey li{display:flex;flex-direction:column;align-items:center;position:relative}
+.onb-rail-btn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;border:none;background:transparent;color:inherit;cursor:pointer;border-radius:12px;transition:opacity .2s var(--onb-ease)}
+.onb-rail-btn:hover:not(:disabled) .onb-rail-dot{border-color:var(--onb-ink-2);color:var(--onb-ink);transform:scale(1.06)}
+.onb-journey li.done .onb-rail-btn:hover:not(:disabled) .onb-rail-dot{border-color:var(--onb-accent);color:var(--onb-accent-ink)}
+.onb-journey li.current .onb-rail-btn:hover:not(:disabled) .onb-rail-dot{border-color:var(--onb-ink);color:var(--onb-bg)}
+.onb-rail-btn:hover:not(:disabled) .onb-rail-lbl{color:var(--onb-ink)}
+.onb-rail-btn:focus-visible{outline:2px solid var(--onb-accent);outline-offset:3px;border-radius:12px}
+.onb-rail-btn:disabled{cursor:not-allowed;opacity:.55}
 .onb-rail-dot{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:oklch(0.16 0.04 288 / .9);border:1px solid var(--onb-line-2);color:var(--onb-ink-3);font-size:12px;font-weight:650;position:relative;transition:all .5s var(--onb-ease)}
 .onb-rail-dot svg{width:14px;height:14px}
 .onb-journey li.done .onb-rail-dot{background:var(--onb-accent);border-color:var(--onb-accent);color:var(--onb-accent-ink);box-shadow:0 0 18px oklch(0.83 0.15 72 / .55)}
@@ -177,4 +184,4 @@ textarea.onb-input{min-height:96px;padding:12px 14px;resize:vertical;line-height
 /* over the running app (OnboardingGate keeps it mounted underneath) */
 .onb-root.onb-over{z-index:100000}
 .onb-root:focus{outline:none}
-.onb-back-app{flex:none}
+.onb-back-app,.onb-skip-all{flex:none}

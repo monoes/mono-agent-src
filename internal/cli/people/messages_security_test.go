@@ -161,36 +161,80 @@ func TestOutlookResultMessageIDFixtureShapes(t *testing.T) {
 	}
 }
 
-// TestReplyCapturesGraphMessageIDAndOwnSender exercises `people messages
-// reply`: the recorded reply must carry the Graph id from the node's
-// message_id field (previously always empty — a later reply/send-draft on
-// that row could not work), and must not stamp the counterparty as Sender.
+// TestReplyPreservesOriginalMessageAndRecordsOwnSender exercises `people
+// messages reply` and `compose --reply-to`: Graph's /reply endpoint returns
+// no new message id (the old node echoed config["message_id"]), so an
+// immediate reply must never overwrite the original inbound message, later
+// replies must also be recorded as distinct rows, and outbound Sender must
+// never be stamped with the counterparty.
 func TestReplyCapturesGraphMessageIDAndOwnSender(t *testing.T) {
 	dbPath := newMessagesCLITestDB(t)
 	seedPersonMessage(t, dbPath, "m-orig", "AAA-111", "inbound", "alice@x.com", "sent", `{"connection_id":"outlook"}`)
 
-	stubOutlookNode(t, func(_ *sql.DB, _ map[string]interface{}) ([]workflow.NodeOutput, error) {
-		return nodeOutput(map[string]interface{}{"status": "sent", "message_id": "REP-2", "reply_all": true}), nil
+	// Return config["message_id"] as message_id (even if a caller/stub still
+	// echoes the original id, the CLI must not reuse it as the reply's key).
+	stubOutlookNode(t, func(_ *sql.DB, cfg map[string]interface{}) ([]workflow.NodeOutput, error) {
+		return nodeOutput(map[string]interface{}{
+			"status":      "sent",
+			"message_id":  cfg["message_id"],
+			"in_reply_to": cfg["message_id"],
+			"reply_all":   true,
+		}), nil
 	})
 
-	cmd := testDeps(&testConfig{DBPath: dbPath, ProfileID: "default"}).newPeopleMessagesReplyCmd()
-	cmd.SetArgs([]string{"m-orig", "--connection", "outlook", "--body", "hey", "--reply-all"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("reply: %v", err)
+	for i, body := range []string{"first reply", "second reply"} {
+		cmd := testDeps(&testConfig{DBPath: dbPath, ProfileID: "default"}).newPeopleMessagesReplyCmd()
+		cmd.SetArgs([]string{"m-orig", "--connection", "outlook", "--body", body, "--reply-all"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("reply %d: %v", i+1, err)
+		}
 	}
 
-	msg := fetchPersonMessage(t, dbPath, "m-orig")
-	_ = msg
-	// The reply is a new row, keyed by the Graph id the node reported.
-	reply := fetchPersonMessageByExternalID(t, dbPath, "REP-2")
-	if reply == nil {
-		t.Fatal("reply row with Graph external id REP-2 not recorded")
+	// Also exercise `compose --reply-to` without --draft.
+	composeCmd := testDeps(&testConfig{DBPath: dbPath, ProfileID: "default"}).newPeopleMessagesComposeCmd()
+	composeCmd.SetArgs([]string{"p1", "--connection", "outlook", "--body", "third reply via compose", "--reply-to", "m-orig"})
+	if err := composeCmd.Execute(); err != nil {
+		t.Fatalf("compose --reply-to: %v", err)
 	}
-	if reply.Direction != "outbound" {
-		t.Errorf("reply direction = %q, want outbound", reply.Direction)
+
+	orig := fetchPersonMessage(t, dbPath, "m-orig")
+	if orig == nil {
+		t.Fatal("original inbound message m-orig disappeared")
 	}
-	if reply.Sender == "alice@x.com" {
-		t.Errorf("outbound reply Sender = counterparty %q — sender is the connected account, never the counterparty", reply.Sender)
+	if orig.Direction != "inbound" || orig.Sender != "alice@x.com" || orig.Body != "orig body" || orig.ExternalID != "AAA-111" {
+		t.Errorf("original inbound message was overwritten: %+v", orig)
+	}
+
+	db, err := storage.NewDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("NewDatabase: %v", err)
+	}
+	defer db.Close()
+	rows, err := db.ListPersonMessages("p1", "outlook", "default", 20, 0)
+	if err != nil {
+		t.Fatalf("ListPersonMessages: %v", err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("message count = %d, want 4 (1 inbound + 3 outbound replies)", len(rows))
+	}
+	outboundCount := 0
+	for _, r := range rows {
+		if r.ID == "m-orig" {
+			continue
+		}
+		outboundCount++
+		if r.Direction != "outbound" || r.Status != "sent" {
+			t.Errorf("reply row %s: direction=%q status=%q, want outbound/sent", r.ID, r.Direction, r.Status)
+		}
+		if r.Sender == "alice@x.com" {
+			t.Errorf("outbound reply %s Sender = counterparty %q", r.ID, r.Sender)
+		}
+		if r.ExternalID == "AAA-111" || r.ExternalID != r.ID {
+			t.Errorf("outbound immediate reply %s ExternalID = %q, want its own id %q (not original AAA-111)", r.ID, r.ExternalID, r.ID)
+		}
+	}
+	if outboundCount != 3 {
+		t.Errorf("outbound reply rows = %d, want 3", outboundCount)
 	}
 }
 

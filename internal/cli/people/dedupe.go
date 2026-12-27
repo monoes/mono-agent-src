@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,8 +24,10 @@ type dedupeReport struct {
 
 func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 	var (
-		apply  bool
-		backup string
+		apply   bool
+		backup  string
+		only    []int
+		exclude []int
 	)
 	cmd := &cobra.Command{
 		Use:   "dedupe",
@@ -50,12 +53,15 @@ func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if apply {
-				if why := opgate.Refusal(); why != "" {
+				if why := opgate.RefusalFor("people"); why != "" {
 					return clicore.OperatorOnly("only the user merges people (it removes rows): the user runs this in their own terminal after reading the dry run; this is not the user's terminal: %s", why)
 				}
 			}
 			if backup != "" && !apply {
 				return d.InvalidInput("--backup needs --apply")
+			}
+			if len(only) > 0 && len(exclude) > 0 {
+				return d.InvalidInput("use either --group or --exclude, not both")
 			}
 			db, err := d.OpenDB()
 			if err != nil {
@@ -66,6 +72,10 @@ func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 			groups, err := peopledupes.Find(cmd.Context(), db.DB, d.ProfileID())
 			if err != nil {
 				return err
+			}
+			groups, err = filterDedupeGroups(groups, only, exclude)
+			if err != nil {
+				return d.InvalidInput("%v", err)
 			}
 			rep := dedupeReport{Applied: apply, Groups: groups}
 			if groups == nil {
@@ -101,7 +111,49 @@ func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "Merge the groups (default is a dry run that changes nothing)")
 	cmd.Flags().StringVar(&backup, "backup", "", "Where --apply writes the undo file (default: ~/.monoagent/backups/people-dedupe-<time>.json)")
+	cmd.Flags().IntSliceVar(&only, "group", nil, "Only include these 1-based group numbers from the dry run (e.g. --group 1,3)")
+	cmd.Flags().IntSliceVar(&exclude, "exclude", nil, "Skip these 1-based group numbers from the dry run (e.g. --exclude 2)")
 	return cmd
+}
+
+func filterDedupeGroups(groups []peopledupes.Group, only, exclude []int) ([]peopledupes.Group, error) {
+	if len(only) == 0 && len(exclude) == 0 {
+		return groups, nil
+	}
+	check := func(nums []int, flag string) (map[int]bool, error) {
+		m := make(map[int]bool, len(nums))
+		for _, n := range nums {
+			if n < 1 || n > len(groups) {
+				return nil, fmt.Errorf("%s %s is out of range (1..%d)", flag, strconv.Itoa(n), len(groups))
+			}
+			m[n] = true
+		}
+		return m, nil
+	}
+	if len(only) > 0 {
+		keep, err := check(only, "--group")
+		if err != nil {
+			return nil, err
+		}
+		var out []peopledupes.Group
+		for i, g := range groups {
+			if keep[i+1] {
+				out = append(out, g)
+			}
+		}
+		return out, nil
+	}
+	drop, err := check(exclude, "--exclude")
+	if err != nil {
+		return nil, err
+	}
+	var out []peopledupes.Group
+	for i, g := range groups {
+		if !drop[i+1] {
+			out = append(out, g)
+		}
+	}
+	return out, nil
 }
 
 func defaultDedupeBackup() (string, error) {
@@ -123,13 +175,13 @@ func (d Deps) printDedupe(rep dedupeReport) {
 	}
 	for i, g := range rep.Groups {
 		fmt.Printf("Group %d: %s (%s)\n", i+1, g.Key, g.Reason)
-		table := d.NewTable(os.Stdout, []string{"", "ID", "Platform", "Username", "Category", "Fields", "Messages", "Tags"}, nil)
+		table := d.NewTable(os.Stdout, []string{"", "ID", "Platform", "Username", "Name", "Category", "Fields", "Messages", "Tags"}, nil)
 		for _, m := range g.Members {
 			role := "merge into winner"
 			if m.ID == g.Winner {
 				role = "WINNER"
 			}
-			table.Append([]string{role, m.ID, m.Platform, truncateStr(m.Username, 30), m.Category,
+			table.Append([]string{role, m.ID, m.Platform, truncateStr(m.Username, 30), truncateStr(m.FullName, 24), m.Category,
 				fmt.Sprint(m.Score), fmt.Sprint(m.Messages), fmt.Sprint(m.Tags)})
 		}
 		table.Render()

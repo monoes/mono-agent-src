@@ -216,6 +216,19 @@ func runSQLOps(ctx context.Context, nodeType string, d *sqlDialect, runner sqlRu
 }
 
 func runSQLItem(ctx context.Context, d *sqlDialect, r sqlRunner, op string, base map[string]interface{}, item workflow.Item, input workflow.NodeInput) ([]workflow.Item, error) {
+	// Split a raw string query_replacement on top-level commas (or JSON array)
+	// BEFORE rendering templates so commas inside rendered values do not split
+	// into extra parameters and empty rendered values are preserved.
+	if raw, ok := base["query_replacement"].(string); ok {
+		if parts := splitQueryReplacement(raw); parts != nil {
+			cp := make(map[string]interface{}, len(base))
+			for k, v := range base {
+				cp[k] = v
+			}
+			cp["query_replacement"] = parts
+			base = cp
+		}
+	}
 	cfg, err := resolveForItem(ctx, base, sqlPerItemFields, item, input)
 	if err != nil {
 		return nil, err
@@ -340,10 +353,14 @@ func planExecuteQuery(d *sqlDialect, cfg map[string]interface{}, item workflow.I
 	case nil:
 	case []interface{}:
 		dollarArgs = v
-	default:
-		for _, s := range toStringList(v) {
+	case []string:
+		for _, s := range v {
 			dollarArgs = append(dollarArgs, s)
 		}
+	case string:
+		dollarArgs = splitQueryReplacement(v)
+	default:
+		dollarArgs = append(dollarArgs, v)
 	}
 	for _, f := range toStringList(cfg["query_params_fields"]) {
 		dollarArgs = append(dollarArgs, item.JSON[f])

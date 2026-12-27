@@ -26,7 +26,7 @@ var applyMu sync.Mutex
 // refuseProposalDecision is the gate of confirm and decline. It asks first, before the id is looked up, so a
 // refused caller learns nothing about any row; nothing stored in a row stands in for the answer.
 func refuseProposalDecision(what string) error {
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("org"); why != "" {
 		return clicore.OperatorOnly("%s is the user's to do: %s; run it yourself from a terminal or the app", what, why)
 	}
 	return nil

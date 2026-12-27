@@ -147,7 +147,7 @@ func TestRecoverStaleExecutions_ResumableQueued(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	if err := s.RecoverStaleExecutions(ctx); err != nil {
+	if _, err := s.RecoverStaleExecutions(ctx); err != nil {
 		t.Fatalf("RecoverStaleExecutions: %v", err)
 	}
 
@@ -180,7 +180,7 @@ func TestRecoverStaleExecutions_ClearsResumeStateOnTerminal(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	if err := s.RecoverStaleExecutions(ctx); err != nil {
+	if _, err := s.RecoverStaleExecutions(ctx); err != nil {
 		t.Fatalf("RecoverStaleExecutions: %v", err)
 	}
 
@@ -221,7 +221,7 @@ func TestReapStaleRunningExecutions(t *testing.T) {
 	insertRunning("fresh-dead", dead, fresh) // kept: not old enough
 	insertRunning("no-pid-old", 0, old)      // kept: unknown owner, conservative
 
-	if err := s.ReapStaleRunningExecutions(ctx, time.Now().UTC().Add(-24*time.Hour)); err != nil {
+	if _, err := s.ReapStaleRunningExecutions(ctx, time.Now().UTC().Add(-24*time.Hour)); err != nil {
 		t.Fatalf("ReapStaleRunningExecutions: %v", err)
 	}
 

@@ -337,9 +337,14 @@ func readJSONObject(path string) (map[string]json.RawMessage, error) {
 
 // editJSONObject applies edit to a JSON object config: the original is
 // kept as <path>.bak, and the new content is written to a temp file and
-// renamed over it, with the original's permissions.
+// renamed over it, with the original's permissions. A symlink at path is
+// written through so the link itself is preserved.
 func editJSONObject(path string, edit func(map[string]json.RawMessage) error) error {
-	root, err := readJSONObject(path)
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	root, err := readJSONObject(target)
 	if err != nil {
 		return err
 	}
@@ -352,25 +357,28 @@ func editJSONObject(path string, edit func(map[string]json.RawMessage) error) er
 	}
 	out = append(out, '\n')
 	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
+	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
-		orig, err := os.ReadFile(path)
+		orig, err := os.ReadFile(target)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(path+".bak", orig, mode); err != nil {
-			return fmt.Errorf("back up %s: %w", path, err)
+		if err := os.WriteFile(target+".bak", orig, mode); err != nil {
+			return fmt.Errorf("back up %s: %w", target, err)
 		}
 	}
-	dir := filepath.Dir(path)
+	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	_, werr := tmp.Write(out)
+	if werr == nil {
+		werr = tmp.Sync()
+	}
 	if cerr := tmp.Close(); werr == nil {
 		werr = cerr
 	}
@@ -378,7 +386,7 @@ func editJSONObject(path string, edit func(map[string]json.RawMessage) error) er
 		werr = os.Chmod(tmp.Name(), mode)
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
+		werr = os.Rename(tmp.Name(), target)
 	}
 	if werr != nil {
 		_ = os.Remove(tmp.Name())

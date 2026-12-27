@@ -1270,6 +1270,7 @@
   "timeout": {"label":"Tiempo límite (segundos)"},
   "pagination_type": {"label":"Paginación","help":"offset: parámetros de consulta page/per_page. update_parameter: define parámetros en cada petición a partir de {{ $response }} y {{ $pageCount }}. next_url: sigue una URL que indique la respuesta."},
   "page_field": {"label":"Parámetro de página"},
+  "start_page": {"label":"Página inicial","help":"Número de primera página enviado como page_field (1 para APIs basadas en 1, 0 para APIs basadas en 0)."},
   "page_size": {"label":"Tamaño de página","help":"Se envía como per_page; una página más corta termina la paginación."},
   "pagination_parameters": {"label":"Parámetros de paginación (JSON)","help":"Una lista de {type: query|header|body, name, value}. value es una plantilla; $response es la respuesta anterior (body, headers, statusCode) y $pageCount las páginas obtenidas hasta ahora.","placeholder":"[{ \"type\": \"query\", \"name\": \"page\", \"value\": \"{{ add $pageCount 1 }}\" }]"},
   "pagination_next_url": {"label":"URL siguiente","help":"Plantilla de la URL de la página siguiente a partir de la respuesta anterior; si queda vacía, termina la paginación.","placeholder":"{{ $response.body.next }}"},

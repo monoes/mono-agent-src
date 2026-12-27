@@ -102,7 +102,7 @@ func TestRecoverStaleExecutionsClosesRunningNodes(t *testing.T) {
 		('n1','e1','a','A','SUCCESS',''), ('n2','e1','b','B','RUNNING','')`, pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecoverStaleExecutions(context.Background()); err != nil {
+	if _, err := store.RecoverStaleExecutions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	exec, err := store.GetExecution(context.Background(), "e1")
@@ -142,6 +142,33 @@ func TestStartStopRepeatedly(t *testing.T) {
 		signal()
 		if err := eng.Stop(); err != nil {
 			t.Fatalf("Stop: %v", err)
+		}
+	}
+}
+
+// Stopping an in-process engine (stopGrace == 0) with RunTimeoutError records
+// "timed out after ..." instead of ErrEngineStopping ("daemon stopping").
+func TestTimeoutStopCauseRecordsTimedOut(t *testing.T) {
+	eng, store, id := startStopEngine(t, context.Background(), 0, time.Minute)
+
+	_ = eng.StopWithCause(RunTimeoutError(15 * time.Minute))
+
+	exec, err := store.GetExecution(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exec.Status != "CANCELLED" {
+		t.Fatalf("status = %s, want CANCELLED", exec.Status)
+	}
+	if !strings.Contains(exec.ErrorMessage, "timed out after 15m0s") {
+		t.Fatalf("error_message = %q, want 'timed out after 15m0s'", exec.ErrorMessage)
+	}
+	if strings.Contains(exec.ErrorMessage, "daemon stopping") {
+		t.Fatalf("error_message = %q should not mention daemon stopping", exec.ErrorMessage)
+	}
+	for _, n := range exec.Nodes {
+		if n.NodeID == "n" && (n.Status != "FAILED" || !strings.Contains(n.ErrorMessage, "timed out after 15m0s")) {
+			t.Fatalf("node = %s %q, want FAILED with timed out after 15m0s", n.Status, n.ErrorMessage)
 		}
 	}
 }

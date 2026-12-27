@@ -39,12 +39,14 @@ func TestCurrentModel(t *testing.T) {
 	catalogAt(t, `{"codex":["gpt-6.2-sol","gpt-6-luna"]}`)
 	for _, c := range []struct{ runtime, in, want string }{
 		{"claude", "claude-haiku-4-5-20251001", "claude-haiku-5-5"},
-		{"claude", "claude-opus-4-8", "claude-opus-5-5"},
-		{"claude", "claude-opus-4-7[1m]", "claude-opus-5-5"},
-		{"claude", "claude-sonnet-4-20250514", "claude-sonnet-5-5"},
-		{"claude", "claude-3-5-sonnet-20241022", "claude-sonnet-5-5"},
+		{"claude", "claude-opus-4-8", "claude-opus-5-6"},
+		{"claude", "claude-opus-4-7[1m]", "claude-opus-5-6"},
+		{"claude", "claude-opus-5-5", "claude-opus-5-6"},
+		{"claude", "claude-sonnet-4-20250514", "claude-sonnet-5-6"},
+		{"claude", "claude-3-5-sonnet-20241022", "claude-sonnet-5-6"},
+		{"claude", "claude-sonnet-5-5", "claude-sonnet-5-6"},
 		{"claude", "claude-fable-5", "claude-fable-5-1"},
-		{"claude", "claude-opus-5-5", "claude-opus-5-5"},
+		{"claude", "claude-opus-5-6", "claude-opus-5-6"},
 		{"claude", "claude-opus-6", "claude-opus-6"},
 		{"claude", "opus", "opus"},
 		{"claude", "", ""},
@@ -62,7 +64,7 @@ func TestCurrentModel(t *testing.T) {
 
 func TestCatalogRaisesTheNewestModel(t *testing.T) {
 	catalogAt(t, `{"claude":["opus","claude-opus-6-1","claude-haiku-4-5-20251001"],"_updatedAt":1}`)
-	if got := CurrentModel("claude", "claude-opus-5-5"); got != "claude-opus-6-1" {
+	if got := CurrentModel("claude", "claude-opus-5-6"); got != "claude-opus-6-1" {
 		t.Errorf("a newer listed model replaces the floor: got %q", got)
 	}
 	if got := CurrentModel("claude", "claude-haiku-4-5-20251001"); got != "claude-haiku-5-5" {
@@ -79,14 +81,14 @@ func TestOtherRuntimesAreJudgedByTheirOwnListOnly(t *testing.T) {
 
 func TestOneModelUnderTwoNames(t *testing.T) {
 	catalogAt(t, "")
-	if !SameModel("claude", "claude-opus-5", "Claude-Opus-5-5") || SameModel("claude", "claude-opus-5-5", "claude-sonnet-5-5") {
+	if !SameModel("claude", "claude-opus-5", "Claude-Opus-5-6") || SameModel("claude", "claude-opus-5-6", "claude-sonnet-5-6") {
 		t.Error("SameModel reads a superseded id as its replacement")
 	}
 	firstPartyClaude(t)
-	if !SameModel("claude", "opus", "claude-opus-5") || !SameModel("claude", "opus[1m]", "claude-opus-5-5") || SameModel("claude", "opus", "sonnet") {
+	if !SameModel("claude", "opus", "claude-opus-5") || !SameModel("claude", "opus[1m]", "claude-opus-5-6") || SameModel("claude", "opus", "sonnet") {
 		t.Error("an alias is its family's newest model")
 	}
-	if got := CurrentPin(" Claude/claude-opus-4-8@2.1 "); got != "claude/claude-opus-5-5" {
+	if got := CurrentPin(" Claude/claude-opus-4-8@2.1 "); got != "claude/claude-opus-5-6" {
 		t.Errorf("CurrentPin = %q", got)
 	}
 	for id, want := range map[string]string{"opus": "opus", "opus[1m]": "opus", "claude-opus-4-8": "opus", "kimi-k3": "kimi-k3"} {
@@ -98,7 +100,7 @@ func TestOneModelUnderTwoNames(t *testing.T) {
 		t.Error("LeadRank orders opus, fable, sonnet, others, small")
 	}
 	t.Setenv("ANTHROPIC_BASE_URL", "http://gateway")
-	if SameModel("claude", "claude-opus-4-8", "claude-opus-5-5") {
+	if SameModel("claude", "claude-opus-4-8", "claude-opus-5-6") {
 		t.Error("a gateway's two ids are two models")
 	}
 }
@@ -108,8 +110,8 @@ func TestOneModelUnderTwoNames(t *testing.T) {
 func TestCurrentPinReadsEveryNameAsWhatRuns(t *testing.T) {
 	catalogAt(t, "")
 	firstPartyClaude(t)
-	for _, same := range []string{"claude/opus", "claude/claude-opus-5@1", "Claude/Claude-Opus-5-5"} {
-		if got := CurrentPin(same); got != "claude/claude-opus-5-5" {
+	for _, same := range []string{"claude/opus", "claude/claude-opus-5@1", "Claude/Claude-Opus-5-5", "Claude/Claude-Opus-5-6"} {
+		if got := CurrentPin(same); got != "claude/claude-opus-5-6" {
 			t.Errorf("CurrentPin(%q) = %q", same, got)
 		}
 	}

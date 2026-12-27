@@ -120,9 +120,8 @@ func (mt *MonoagentTools) getWorkflow(args string) (string, error) {
 		connections = append(connections, c)
 	}
 
-	return marshalJSON(map[string]interface{}{
+	return marshalBoundedList("nodes", nodes, map[string]interface{}{
 		"workflow":    w,
-		"nodes":       nodes,
 		"connections": connections,
 	})
 }

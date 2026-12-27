@@ -1,8 +1,8 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { ExternalLink, Clock, X, Building2, Calendar } from 'lucide-react'
+import { ExternalLink, Clock, X, Building2, Check } from 'lucide-react'
 import * as WailsApp from '../../wailsjs/go/main/App'
-import { StatusBadge, subtleBtnStyle } from './constants.jsx'
+import { StatusBadge, AgentSubmittedBadge, hasSubmittedConfirmedTag, subtleBtnStyle } from './constants.jsx'
 import SendToCoderButton from '../SendToCoderButton.jsx'
 import ApplyWithCoderButton from '../ApplyWithCoderButton.jsx'
 import { selectionText } from '../SendToCoderApi.js'
@@ -22,6 +22,9 @@ export default function ApplicationHeader({ detail, assets, onSetStatus, onClose
   const deadline = detail.submission_deadline || detail.submissionDeadline || assets?.posting?.deadline
   const postingUrl = detail.url || assets?.posting?.url
   const canCancel = ['pending', 'awaiting_submit', 'needs_you'].includes(detail.status)
+  const isSubmittedByAgent = hasSubmittedConfirmedTag(detail)
+  const showAgentSubmittedBadge = detail.status === 'pending' && isSubmittedByAgent
+  const canMarkApplied = detail.status !== 'applied' && isSubmittedByAgent
 
   const handleOpenUrl = (e) => {
     e.preventDefault()
@@ -62,6 +65,7 @@ export default function ApplicationHeader({ detail, assets, onSetStatus, onClose
               {title}
             </h2>
             <StatusBadge status={detail.status} />
+            {showAgentSubmittedBadge && <AgentSubmittedBadge />}
           </div>
 
           <div
@@ -116,6 +120,22 @@ export default function ApplicationHeader({ detail, assets, onSetStatus, onClose
         </div>
 
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flex: '0 1 auto', minWidth: 0, maxWidth: '100%', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {canMarkApplied && onSetStatus && (
+            <button
+              type="button"
+              onClick={() => onSetStatus(detail.id, 'applied')}
+              style={{
+                ...subtleBtnStyle,
+                color: '#10b981',
+                borderColor: 'rgba(16,185,129,0.4)',
+                background: 'rgba(16,185,129,0.15)',
+              }}
+              aria-label={t('ui6PagesApps.mark_applied_this')}
+            >
+              <Check size={13} />
+              {t('ui6PagesApps.mark_applied')}
+            </button>
+          )}
           {canCancel && <ApplyWithCoderButton applicationId={detail.id} />}
           <SendToCoderButton label={t('ui6PagesApps.discuss')} goal="Discuss this application with me: its fit, the posting, and what to do next."
             applicationId={detail.id} origin={{ page: 'applications', label: t('ui6PagesApps.applications') }}

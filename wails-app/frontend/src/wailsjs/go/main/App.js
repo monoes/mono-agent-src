@@ -86,8 +86,8 @@ export function AccountStatus() {
   return window['go']['main']['App']['AccountStatus']();
 }
 
-export function AddApplication(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['main']['App']['AddApplication'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function AddApplication(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['AddApplication'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function AddAutomationRole(arg1, arg2) {
@@ -164,6 +164,10 @@ export function AgentRosterRemove(arg1, arg2) {
 
 export function AgentValidatePlan(arg1, arg2, arg3) {
   return window['go']['main']['App']['AgentValidatePlan'](arg1, arg2, arg3);
+}
+
+export function AllowBrowserProfiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['AllowBrowserProfiles'](arg1, arg2, arg3);
 }
 
 export function AnalyzeRecording(arg1, arg2, arg3) {
@@ -524,6 +528,10 @@ export function DoomsdayStatus() {
 
 export function DoomsdayStop() {
   return window['go']['main']['App']['DoomsdayStop']();
+}
+
+export function DoomsdaySuggestCriteria(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DoomsdaySuggestCriteria'](arg1, arg2, arg3);
 }
 
 export function EnableAutomation(arg1) {
@@ -1282,6 +1290,14 @@ export function NodeConfigFromCurl(arg1) {
   return window['go']['main']['App']['NodeConfigFromCurl'](arg1);
 }
 
+export function OpGateList() {
+  return window['go']['main']['App']['OpGateList']();
+}
+
+export function OpGateSet(arg1, arg2) {
+  return window['go']['main']['App']['OpGateSet'](arg1, arg2);
+}
+
 export function OpenAnyFilePicker(arg1) {
   return window['go']['main']['App']['OpenAnyFilePicker'](arg1);
 }
@@ -1560,6 +1576,10 @@ export function RevealProfileFolder(arg1) {
 
 export function RevealProfileInfo(arg1) {
   return window['go']['main']['App']['RevealProfileInfo'](arg1);
+}
+
+export function RevokeBrowser(arg1) {
+  return window['go']['main']['App']['RevokeBrowser'](arg1);
 }
 
 export function RollbackAutomation(arg1) {

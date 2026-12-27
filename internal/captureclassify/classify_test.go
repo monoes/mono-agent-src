@@ -151,3 +151,18 @@ func TestLoadInputRefusesRecordings(t *testing.T) {
 		t.Fatalf("LoadInput(recording) = %v, want ErrRecording", err)
 	}
 }
+
+func TestLoadInputRefusesPrivateCaptures(t *testing.T) {
+	for _, tags := range []string{`["private"]`, `["work", " Private "]`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"url":"https://bank.test/acct","tags":`+tags+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "readable.md"), []byte("secret balance"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadInput(dir); !errors.Is(err, ErrPrivate) {
+			t.Fatalf("LoadInput(tags=%s) = %v, want ErrPrivate", tags, err)
+		}
+	}
+}

@@ -19,20 +19,27 @@ func messageSnippet(message string) string {
 	return snippet(message)
 }
 
+// countMatchingBubbles counts how many rendered message bubbles contain the
+// message snippet.
+func countMatchingBubbles(bubbleTexts []string, message string) int {
+	snip := messageSnippet(message)
+	n := 0
+	for _, bubble := range bubbleTexts {
+		if strings.Contains(normSpace(bubble), snip) {
+			n++
+		}
+	}
+	return n
+}
+
 // sendVerified reports whether the observable page state confirms the message
-// was sent: the composer is cleared, or a message bubble containing the
-// message snippet has rendered in the thread.
-func sendVerified(composerText string, bubbleTexts []string, message string) bool {
+// was sent: the composer is cleared, or more message bubbles containing the
+// message snippet have rendered in the thread than before typing.
+func sendVerified(composerText string, bubbleTexts []string, message string, bubblesBefore int) bool {
 	if strings.TrimSpace(composerText) == "" {
 		return true
 	}
-	snip := messageSnippet(message)
-	for _, bubble := range bubbleTexts {
-		if strings.Contains(normSpace(bubble), snip) {
-			return true
-		}
-	}
-	return false
+	return countMatchingBubbles(bubbleTexts, message) > bubblesBefore
 }
 
 // messageEntryJS finds how to start a conversation from a profile page:
@@ -132,6 +139,17 @@ const sendButtonJS = `(edTok, tok) => {
 	return { state: 'ready' };
 }`
 
+// threadBubblesJS returns the texts of the message bubbles currently rendered
+// in the conversation holding the composer edTok, used to snapshot existing
+// bubbles before sending so an older identical message cannot verify a failed
+// send.
+const threadBubblesJS = `(edTok) => {
+	const ed = L.marked(edTok);
+	const scope = ed ? (ed.closest('.msg-overlay-conversation-bubble, .msg-convo-wrapper, .msg-thread, [role="dialog"]') || (ed.getRootNode() !== document ? ed.getRootNode() : document)) : document;
+	return Array.from(scope.querySelectorAll('.msg-s-event-listitem__body, p.msg-s-event-listitem__body, .msg-s-message-list__event, .msg-s-message-group__msg, [data-event-urn] p'))
+		.map((b) => L.text(b));
+}`
+
 // sentStateJS reports the composer's text and the texts of the message
 // bubbles in its conversation.
 const sentStateJS = `(edTok) => {
@@ -192,6 +210,9 @@ func (b *LinkedInBot) sendInComposer(ctx context.Context, page browser.PageInter
 	if strings.TrimSpace(before) != "" {
 		return fmt.Errorf("linkedin: the message composer already holds a draft (%q); not sending on top of it", truncate(before, 60))
 	}
+	var existingBubbles []string
+	_ = run(page, threadBubblesJS, &existingBubbles, tok)
+	bubblesBefore := countMatchingBubbles(existingBubbles, message)
 	if err := typeMarked(ctx, page, tok, message); err != nil {
 		return fmt.Errorf("linkedin: typing the message failed: %w", err)
 	}
@@ -235,11 +256,11 @@ func (b *LinkedInBot) sendInComposer(ctx context.Context, page browser.PageInter
 			return false, nil
 		}
 		if !last.Present {
-			// The composer went away with the conversation; only a bubble
+			// The composer went away with the conversation; only a new bubble
 			// counts then.
-			return sendVerified("x", last.Bubbles, message), nil
+			return sendVerified("x", last.Bubbles, message, bubblesBefore), nil
 		}
-		return sendVerified(last.Composer, last.Bubbles, message), nil
+		return sendVerified(last.Composer, last.Bubbles, message, bubblesBefore), nil
 	})
 	if err != nil {
 		return fmt.Errorf("linkedin: send could not be verified (composer still holds %q and no message bubble with the text rendered): %w", truncate(last.Composer, 60), err)

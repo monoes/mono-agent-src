@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
+	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/i18n"
 	"github.com/monoes/mono-agent/internal/operator"
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -71,11 +73,12 @@ func (d Deps) newSearchCmd() *cobra.Command {
 			}
 			var hits []hit
 
+			pflag := browserctl.ProfileFlag(d.ProfileID())
 			for _, t := range workflow.ListTemplates() {
 				if !matches(t.ID, t.Name, t.Description) {
 					continue
 				}
-				runCmd := "monoagentcli workflow templates run " + t.ID
+				runCmd := fmt.Sprintf("monoagentcli %s workflow templates run %s", pflag, t.ID)
 				if ex := ExampleInputJSON(t.Inputs); ex != "" {
 					runCmd += " --input '" + ex + "'"
 				}
@@ -107,7 +110,7 @@ func (d Deps) newSearchCmd() *cobra.Command {
 					ID:      wf.ID,
 					Name:    wf.Name,
 					Active:  wf.IsActive,
-					Command: "monoagentcli workflow run " + wf.ID,
+					Command: fmt.Sprintf("monoagentcli %s workflow run %s", pflag, wf.ID),
 				})
 			}
 
@@ -120,7 +123,7 @@ func (d Deps) newSearchCmd() *cobra.Command {
 
 			if len(hits) == 0 {
 				fmt.Fprintf(os.Stdout, "Nothing matches %q.\n", query)
-				fmt.Fprintln(os.Stdout, "Try `monoagentcli workflow search` with no query, or `monoagentcli ref templates`.")
+				fmt.Fprintf(os.Stdout, "Try `monoagentcli %s workflow search` with no query, or `monoagentcli ref templates`.\n", pflag)
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -228,7 +231,7 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tmplFile, ok := workflow.GetTemplate(args[0])
 			if !ok {
-				return fmt.Errorf("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
+				return clicore.NotFound("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
 			}
 			var meta workflow.Template
 			for _, t := range workflow.ListTemplates() {
@@ -237,15 +240,20 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 					break
 				}
 			}
+			placeholders := workflow.TemplatePlaceholderIssues(tmplFile)
 
 			if d.JSONOutput() {
-				return json.NewEncoder(os.Stdout).Encode(map[string]interface{}{
+				out := map[string]interface{}{
 					"id":          meta.ID,
 					"name":        tmplFile.Name,
 					"description": tmplFile.Description,
 					"inputs":      meta.Inputs,
 					"definition":  tmplFile,
-				})
+				}
+				if len(placeholders) > 0 {
+					out["needs_setup"] = placeholders
+				}
+				return json.NewEncoder(os.Stdout).Encode(out)
 			}
 
 			fmt.Fprintf(os.Stdout, "%s  (%s)\n\n%s\n\n", tmplFile.Name, args[0], tmplFile.Description)
@@ -260,12 +268,20 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(os.Stdout, "\nRun it:\n  monoagentcli workflow templates run %s", args[0])
+			if len(placeholders) > 0 {
+				fmt.Fprintln(os.Stdout, "\nNeeds setup (replace placeholders before running):")
+				for _, is := range placeholders {
+					fmt.Fprintf(os.Stdout, "  - [%s] %s\n", is.NodeID, is.Message)
+				}
+			}
+
+			pflag := browserctl.ProfileFlag(d.ProfileID())
+			fmt.Fprintf(os.Stdout, "\nRun it:\n  monoagentcli %s workflow templates run %s", pflag, args[0])
 			if ex := ExampleInputJSON(meta.Inputs); ex != "" {
 				fmt.Fprintf(os.Stdout, " --input '%s'", ex)
 			}
 			fmt.Fprintln(os.Stdout)
-			fmt.Fprintf(os.Stdout, "\nSave an editable copy instead:\n  monoagentcli workflow templates use %s\n", args[0])
+			fmt.Fprintf(os.Stdout, "\nSave an editable copy instead:\n  monoagentcli %s workflow templates use %s\n", pflag, args[0])
 			fmt.Fprintln(os.Stdout, "\nNode config details:  monoagentcli ref node <type>")
 			return nil
 		},
@@ -289,7 +305,8 @@ func (d Deps) newTemplatesListCmd() *cobra.Command {
 			if err := w.Flush(); err != nil {
 				return err
 			}
-			fmt.Fprintln(os.Stdout, "\nRun one:     monoagentcli workflow templates run <id> --input '{\"<key>\":\"...\"}'")
+			pflag := browserctl.ProfileFlag(d.ProfileID())
+			fmt.Fprintf(os.Stdout, "\nRun one:     monoagentcli %s workflow templates run <id> --input '{\"<key>\":\"...\"}'\n", pflag)
 			fmt.Fprintln(os.Stdout, "Inspect one: monoagentcli workflow templates show <id>")
 			return nil
 		},
@@ -309,7 +326,7 @@ func (d Deps) newTemplatesUseCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tmplFile, ok := workflow.GetTemplate(args[0])
 			if !ok {
-				return fmt.Errorf("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
+				return clicore.NotFound("unknown template %q. Run `monoagentcli workflow templates list` to see available IDs", args[0])
 			}
 			if err := d.CheckNodeTypes(args[0], tmplFile); err != nil {
 				return err
@@ -352,7 +369,13 @@ func (d Deps) newTemplatesUseCmd() *cobra.Command {
 			}
 			fmt.Fprintf(os.Stdout, "Created workflow %q from template %q  (id: %s, %d nodes, %d connections)\n",
 				wf.Name, args[0], wf.ID, len(wf.Nodes), len(wf.Connections))
-			fmt.Fprintln(os.Stdout, "It starts inactive — set any required credentials, then `monoagentcli workflow activate "+wf.ID+"`.")
+			if placeholders := workflow.TemplatePlaceholderIssues(tmplFile); len(placeholders) > 0 {
+				fmt.Fprintln(os.Stdout, "Needs setup (replace placeholders before activating):")
+				for _, is := range placeholders {
+					fmt.Fprintf(os.Stdout, "  - [%s] %s\n", is.NodeID, is.Message)
+				}
+			}
+			fmt.Fprintf(os.Stdout, "It starts inactive — set any required credentials, then `monoagentcli %s workflow activate %s`.\n", browserctl.ProfileFlag(d.ProfileID()), wf.ID)
 			return nil
 		},
 	}

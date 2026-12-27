@@ -91,3 +91,22 @@ func gmailDecodeForTest(t *testing.T, raw string) string {
 	}
 	return string(b)
 }
+
+func TestGmailBuildRFC2822EncodesNonASCIISubject(t *testing.T) {
+	raw, err := gmailBuildRFC2822(gmailMessageOpts{
+		From:    "me@example.com",
+		To:      "a@x.com",
+		Subject: "Grüße 你好",
+		Body:    "Hallo Grüße",
+	})
+	if err != nil {
+		t.Fatalf("gmailBuildRFC2822: %v", err)
+	}
+	decoded := gmailDecodeForTest(t, raw)
+	if strings.Contains(decoded, "Subject: Grüße") {
+		t.Errorf("Subject contains raw UTF-8 instead of RFC 2047 encoding:\n%s", decoded)
+	}
+	if !strings.Contains(decoded, "Subject: =?utf-8?q?") {
+		t.Errorf("Subject is not RFC 2047 Q-encoded:\n%s", decoded)
+	}
+}

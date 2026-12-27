@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	slackgo "github.com/slack-go/slack"
 
@@ -27,6 +29,9 @@ import (
 //	"user_id"    (string): Slack user ID (for get_user)
 type SlackNode struct{}
 
+// slackAPIURL overrides the Slack API base URL in tests when non-empty.
+var slackAPIURL string
+
 func (n *SlackNode) Type() string { return "comm.slack" }
 
 func (n *SlackNode) Execute(ctx context.Context, input workflow.NodeInput, config map[string]interface{}) ([]workflow.NodeOutput, error) {
@@ -46,7 +51,11 @@ func (n *SlackNode) Execute(ctx context.Context, input workflow.NodeInput, confi
 		return nil, fmt.Errorf("comm.slack: operation is required")
 	}
 
-	client := slackgo.New(token)
+	var slackOpts []slackgo.Option
+	if slackAPIURL != "" {
+		slackOpts = append(slackOpts, slackgo.OptionAPIURL(slackAPIURL))
+	}
+	client := slackgo.New(token, slackOpts...)
 
 	var resultItem workflow.Item
 
@@ -83,18 +92,29 @@ func (n *SlackNode) Execute(ctx context.Context, input workflow.NodeInput, confi
 		if filePath == "" {
 			return nil, fmt.Errorf("comm.slack: file_path is required for upload_file")
 		}
-		filename, _ := config["filename"].(string)
-		if filename == "" {
-			filename = filePath
-		}
 		filePath, err := fsconfine.Path(ctx, filePath)
 		if err != nil {
 			return nil, fmt.Errorf("comm.slack: upload_file: %w", err)
+		}
+		info, err := os.Stat(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("comm.slack: upload_file: %w", err)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("comm.slack: upload_file: %q is a directory", filepath.Base(filePath))
+		}
+		if info.Size() == 0 {
+			return nil, fmt.Errorf("comm.slack: upload_file: file %q is empty", filepath.Base(filePath))
+		}
+		filename, _ := config["filename"].(string)
+		if filename == "" {
+			filename = filepath.Base(filePath)
 		}
 
 		params := slackgo.UploadFileParameters{
 			Filename: filename,
 			File:     filePath,
+			FileSize: int(info.Size()),
 			Channel:  channel,
 		}
 

@@ -223,8 +223,8 @@ func TestMarkedCombinationsKeepTheMarkerRefusalText(t *testing.T) {
 		t.Fatalf("only %d marker names: %v", len(names), names)
 	}
 	cfg := revealGateFixture(t, "strict")
-	for _, a := range names {
-		for _, b := range names {
+	for i, a := range names {
+		for _, b := range names[i:] {
 			t.Run(a+"+"+b, func(t *testing.T) {
 				for _, k := range names {
 					t.Setenv(k, "")

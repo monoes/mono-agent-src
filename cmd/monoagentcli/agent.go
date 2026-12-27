@@ -31,7 +31,7 @@ func agentDeps(cfg *globalConfig) agentcli.Deps {
 	d.JSONOutput = func() bool { return cfg.JSONOutput }
 	d.OpenDB = func() (*storage.Database, error) { return initDB(cfg) }
 	d.ProfileID = func() string { return cfg.ProfileID }
-	d.Refusal = opgate.Refusal
+	d.Refusal = opgate.RefusalFunc("agent")
 	return d
 }
 

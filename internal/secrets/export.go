@@ -85,7 +85,14 @@ var systemMetaColumns = map[string][]string{
 // internal/connections, so it cannot ask that package to do
 // this for it. Returns nil (not an error) if there is no linked row, which
 // simply means the exported entry carries no Meta.
-func systemMeta(ctx context.Context, db *sql.DB, kind, vaultID string) map[string]string {
+//
+// For "connection" entries, systemMeta also exports the decrypted non-secret
+// connections.data JSON (as meta["data_json"]) and any stored per-profile
+// OAuth client credentials (as meta["oauth_client_id"] / meta["oauth_client_secret"])
+// so connections restore with their hosts, ports, expires_at, and refresh
+// credentials intact. Everything in Meta lives inside the encrypted export
+// payload.
+func systemMeta(ctx context.Context, db *sql.DB, profileID, kind, vaultID string) map[string]string {
 	table, ok := systemTableForKind[kind]
 	if !ok {
 		return nil
@@ -104,10 +111,34 @@ func systemMeta(ctx context.Context, db *sql.DB, kind, vaultID string) map[strin
 	if err := row.Scan(ptrs...); err != nil {
 		return nil
 	}
-	meta := make(map[string]string, len(cols))
+	meta := make(map[string]string, len(cols)+3)
 	for i, c := range cols {
 		if s, ok := vals[i].(string); ok {
 			meta[c] = s
+		}
+	}
+	if kind == "connection" {
+		var rawData sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT data FROM connections WHERE vault_ref = ?`, vaultID).Scan(&rawData); err == nil && rawData.Valid && rawData.String != "" {
+			if plain, decErr := DecryptBlob(ctx, db, profileID, rawData.String); decErr == nil && len(plain) > 0 {
+				var obj map[string]interface{}
+				if json.Unmarshal(plain, &obj) == nil && len(obj) > 0 {
+					meta["data_json"] = string(plain)
+				}
+			}
+		}
+		if meta["method"] == "oauth" && meta["platform"] != "" && profileID != "" {
+			var clientID, encSecret string
+			if err := db.QueryRowContext(ctx,
+				`SELECT client_id, client_secret FROM platform_oauth_credentials WHERE platform = ? AND profile_id = ?`,
+				meta["platform"], profileID).Scan(&clientID, &encSecret); err == nil && clientID != "" {
+				meta["oauth_client_id"] = clientID
+				if encSecret != "" {
+					if plain, decErr := DecryptBlob(ctx, db, profileID, encSecret); decErr == nil {
+						meta["oauth_client_secret"] = string(plain)
+					}
+				}
+			}
 		}
 	}
 	return meta
@@ -159,7 +190,7 @@ func Export(ctx context.Context, db *sql.DB, profileID, passphrase string) (data
 		}
 		payload.Entries = append(payload.Entries, exportEntry{
 			Kind: e.Kind, Name: e.Name, Username: e.Username, URL: e.URL,
-			Notes: notes, Fields: fields, Meta: systemMeta(ctx, db, e.Kind, e.ID),
+			Notes: notes, Fields: fields, Meta: systemMeta(ctx, db, profileID, e.Kind, e.ID),
 			CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 		})
 		exported++
@@ -199,6 +230,32 @@ func sealExport(payload exportPayload, passphrase string) ([]byte, error) {
 		return nil, fmt.Errorf("marshaling envelope: %w", err)
 	}
 	return out, nil
+}
+
+type importClaimedKey struct{}
+
+// MarkImportClaimed records a linked row ID (such as a connections.id) that
+// has already been created or updated during the current Import call so later
+// entries in the same batch never collide with or overwrite it.
+func MarkImportClaimed(ctx context.Context, id string) {
+	if id == "" {
+		return
+	}
+	if m, ok := ctx.Value(importClaimedKey{}).(map[string]bool); ok {
+		m[id] = true
+	}
+}
+
+// IsImportClaimed reports whether id was already created or updated by an
+// earlier entry in the current Import call.
+func IsImportClaimed(ctx context.Context, id string) bool {
+	if id == "" {
+		return false
+	}
+	if m, ok := ctx.Value(importClaimedKey{}).(map[string]bool); ok {
+		return m[id]
+	}
+	return false
 }
 
 // RematerializeFunc reconstructs the linked row for one system-managed
@@ -263,6 +320,8 @@ func Import(ctx context.Context, db *sql.DB, profileID, passphrase string, fileD
 		existingNames[e.Name] = true
 	}
 
+	ctx = context.WithValue(ctx, importClaimedKey{}, make(map[string]bool))
+
 	rematerializers := map[string]RematerializeFunc{
 		"connection": rematerializeConnection,
 		"session":    rematerializeSession,
@@ -287,16 +346,19 @@ func Import(ctx context.Context, db *sql.DB, profileID, passphrase string, fileD
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "warning: skipping import of %q: %v\n", entry.Name, err)
+			skipped++
 			continue
 		}
 		existingNames[entry.Name] = true
-		imported++
 
 		if rematerialize := rematerializers[kind]; rematerialize != nil {
 			if err := rematerialize(ctx, db, profileID, id, entry.Name, entry.Meta); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: imported %q but failed to reconnect it: %v\n", entry.Name, err)
+				skipped++
+				continue
 			}
 		}
+		imported++
 	}
 	return imported, skipped, nil
 }

@@ -243,3 +243,38 @@ func TestLoopbackAllowedHosts(t *testing.T) {
 		}
 	})
 }
+
+func TestNonLoopbackPlaintextWarning(t *testing.T) {
+	if w := nonLoopbackPlaintextWarning("127.0.0.1:9322"); w != "" {
+		t.Errorf("unexpected plaintext warning on loopback: %q", w)
+	}
+	if w := nonLoopbackPlaintextWarning("[::1]:9322"); w != "" {
+		t.Errorf("unexpected plaintext warning on IPv6 loopback: %q", w)
+	}
+	w := nonLoopbackPlaintextWarning("0.0.0.0:9322")
+	for _, want := range []string{"0.0.0.0:9322", "plain HTTP", "unencrypted"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("plaintext warning %q lacks %q", w, want)
+		}
+	}
+}
+
+func TestServeWarnsPlaintextEvenWithAllowedHosts(t *testing.T) {
+	s := newTestServer(t, false)
+	s.opts.AllowedHosts = []string{"nas.lan:9322"}
+	var buf bytes.Buffer
+	s.warnOut = &buf
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Skip("cannot bind a wildcard address")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Serve(ctx, ln); close(done) }()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	if !strings.Contains(buf.String(), "plain HTTP") {
+		t.Errorf("expected plaintext warning even with AllowedHosts set, got %q", buf.String())
+	}
+}

@@ -38,6 +38,14 @@ func forKey(o modelObject, pr Principal, eff Policy) modelObject {
 	return o
 }
 
+func forKeyModel(o modelObject, m ModelInfo, pr Principal, eff Policy) modelObject {
+	o = forKey(o, pr, eff)
+	if !eff.Allows(m.ImageClass()) {
+		o.Monoagent.Capabilities = slices.DeleteFunc(slices.Clone(o.Monoagent.Capabilities), func(c string) bool { return c == capImage })
+	}
+	return o
+}
+
 // catalogError turns a failure to list models into a response. The error goes
 // to the log (apiError.detail), never to the caller.
 func catalogError(err error) *apiError {
@@ -72,7 +80,7 @@ func (g *Gateway) handleModels(p Policy) func(http.ResponseWriter, *http.Request
 		}
 		out := modelList{Object: "list", Data: make([]modelObject, 0, len(models)+1)}
 		for _, m := range models {
-			out.Data = append(out.Data, forKey(objectFor(m, g.cfg.Capabilities(m)), pr, eff))
+			out.Data = append(out.Data, forKeyModel(objectFor(m, g.cfg.Capabilities(m)), m, pr, eff))
 		}
 		// Auto comes last, where it works: a client that takes the first model of
 		// the list must not be moved to it, and its prompts to TypeSafe, by an
@@ -113,7 +121,8 @@ func (g *Gateway) handleModel(p Policy) func(http.ResponseWriter, *http.Request,
 		case !policyFor(p, pr).Allows(m.Class):
 			writeError(w, errModelNotFound(id))
 		default:
-			writeJSON(w, http.StatusOK, forKey(objectFor(m, g.cfg.Capabilities(m)), pr, policyFor(p, pr)))
+			eff := policyFor(p, pr)
+			writeJSON(w, http.StatusOK, forKeyModel(objectFor(m, g.cfg.Capabilities(m)), m, pr, eff))
 		}
 	}
 }

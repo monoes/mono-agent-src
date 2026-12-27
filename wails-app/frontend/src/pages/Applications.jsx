@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Plus, ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { statusWord } from '../components/applications/constants.jsx'
+import { statusWord, AgentSubmittedBadge, hasSubmittedConfirmedTag } from '../components/applications/constants.jsx'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { confirm } from '../components/ConfirmDialog.jsx'
 import { notify } from '../services/api.js'
@@ -76,7 +76,7 @@ function emptyAddForm() {
 }
 
 // Add form overlay: a real dialog (role, Escape, focus in/out, labelled inputs).
-function AddApplicationDialog({ addForm, setAddForm, onSubmit, onClose }) {
+function AddApplicationDialog({ addForm, setAddForm, duplicateError, onSubmit, onAddAnyway, onClose }) {
   useTranslation()
   const dialog = useDialog(onClose)
   const set = (k) => (e) => setAddForm(f => ({ ...f, [k]: e.target.value }))
@@ -98,6 +98,16 @@ function AddApplicationDialog({ addForm, setAddForm, onSubmit, onClose }) {
             <input aria-label={t('ui6PagesApps.field_deadline')} style={inputStyle} placeholder={t('ui6PagesApps.field_deadline')} required value={addForm.submissionDeadline} onChange={set('submissionDeadline')} />
           </>
         )}
+        {duplicateError && (
+          <div role="alert" style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 6, padding: '8px 10px', fontSize: 11, color: '#fbbf24', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span>{duplicateError}</span>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" style={{ ...headerBtnStyle, background: 'rgba(245,158,11,0.2)', border: '1px solid rgba(245,158,11,0.5)', color: '#fbbf24' }} onClick={onAddAnyway}>
+                Add anyway
+              </button>
+            </div>
+          </div>
+        )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
           <button type="button" style={headerBtnStyle} onClick={onClose}>{t('ui6PagesApps.cancel')}</button>
           <button type="submit" style={{ ...headerBtnStyle, background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', color: '#10b981' }}>{t('ui6PagesApps.add')}</button>
@@ -117,6 +127,7 @@ export default function Applications({ isActive = true, navData = null, onNaviga
   const [detail, setDetail] = useState(null)
   const [showAdd, setShowAdd] = useState(false)
   const [addForm, setAddForm] = useState(emptyAddForm())
+  const [duplicateError, setDuplicateError] = useState(null)
   const [showProcessPending, setShowProcessPending] = useState(false)
   // Applications ticked for "Apply selected with coder".
   const [picked, setPicked] = useState(() => new Set())
@@ -171,20 +182,30 @@ export default function Applications({ isActive = true, navData = null, onNaviga
 
   const closeDetail = () => { setSelectedId(null); setDetail(null) }
 
-  const handleAdd = async (e) => {
-    e.preventDefault()
+  const submitAdd = async (allowDuplicate = false) => {
     setError(null)
+    setDuplicateError(null)
     try {
       await WailsApp.AddApplication(
         addForm.kind, addForm.title, addForm.company, addForm.url,
-        addForm.issuingOrg, addForm.submissionDeadline,
+        addForm.issuingOrg, addForm.submissionDeadline, allowDuplicate,
       )
       setAddForm(emptyAddForm())
       setShowAdd(false)
       load()
     } catch (e) {
-      setError(t('ui6PagesApps.add_failed', { error: String(e) }))
+      const msg = e?.message || String(e)
+      if (!allowDuplicate && msg.includes('duplicate_application:')) {
+        setDuplicateError(msg.replace(/^.*?duplicate_application:\s*/, ''))
+        return
+      }
+      setError(t('ui6PagesApps.add_failed', { error: msg }))
     }
+  }
+
+  const handleAdd = async (e) => {
+    e.preventDefault()
+    await submitAdd(false)
   }
 
   const handleSetStatus = async (id, status) => {
@@ -255,7 +276,12 @@ export default function Applications({ isActive = true, navData = null, onNaviga
                 <td style={{ padding: '8px' }}>{a.company}</td>
                 <td style={{ padding: '8px' }}>{statusWord(KIND_KEYS, a.kind || '')}</td>
                 <td style={{ padding: '8px' }}>
-                  <StatusBadge status={a.status} />
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <StatusBadge status={a.status} />
+                    {a.status === 'pending' && hasSubmittedConfirmedTag(a) && (
+                      <AgentSubmittedBadge style={{ fontSize: 9, padding: '1px 6px', borderRadius: 3, letterSpacing: 'normal' }} />
+                    )}
+                  </div>
                   {a.status === 'awaiting_submit' && <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>{t('ui6PagesApps.waiting_submit')}</div>}
                   {a.status === 'needs_you' && <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>{t('ui6PagesApps.reopen_refill')}</div>}
                 </td>
@@ -285,9 +311,11 @@ export default function Applications({ isActive = true, navData = null, onNaviga
       {showAdd && (
         <AddApplicationDialog
           addForm={addForm}
-          setAddForm={setAddForm}
+          setAddForm={(updater) => { setDuplicateError(null); setAddForm(updater) }}
+          duplicateError={duplicateError}
           onSubmit={handleAdd}
-          onClose={() => setShowAdd(false)}
+          onAddAnyway={() => submitAdd(true)}
+          onClose={() => { setDuplicateError(null); setShowAdd(false) }}
         />
       )}
 

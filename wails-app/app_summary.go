@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"strconv"
 	"time"
 )
@@ -38,8 +37,7 @@ func (a *App) runRawCLI(timeout time.Duration, full []string) string {
 	}
 	ctx, cancel := context.WithTimeout(a.parentCtx(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, full...)
 	out, err := cmd.Output()
 	return cliResultJSON(cliBin, out, err)
 }

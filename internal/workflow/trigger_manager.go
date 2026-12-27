@@ -2,12 +2,15 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/secrets"
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog"
 )
@@ -80,6 +83,7 @@ type TriggerManager struct {
 	mu            sync.Mutex
 	active        map[string]map[string]*triggerEntry // workflowID → nodeID → entry
 	fingerprints  map[string]string                   // workflowID → triggerFingerprint registered
+	profiles      map[string]string                   // workflowID → profileID for secret resolution
 	providers     map[string]TriggerSource            // node type → provider
 	apps          appWebhookDeps                      // app webhook registration (webhook_appactivate.go)
 	renewFails    appRenewFailures                    // app webhook renewal retries (webhook_renew.go)
@@ -102,6 +106,7 @@ func NewTriggerManager(
 		triggerFn:     triggerFn,
 		active:        make(map[string]map[string]*triggerEntry),
 		fingerprints:  make(map[string]string),
+		profiles:      make(map[string]string),
 		providers:     make(map[string]TriggerSource),
 		apps:          appWebhookDeps{store: &appWebhookStore{}},
 		logger:        logger,
@@ -180,6 +185,10 @@ func (tm *TriggerManager) ActivateWorkflow(ctx context.Context, w *Workflow) err
 	if _, ok := tm.fingerprints[w.ID]; !ok {
 		tm.fingerprints[w.ID] = fp
 	}
+	if tm.profiles == nil {
+		tm.profiles = make(map[string]string)
+	}
+	tm.profiles[w.ID] = w.ProfileID
 	tm.mu.Unlock()
 
 	for i := range w.Nodes {
@@ -325,6 +334,52 @@ func (tm *TriggerManager) activateSchedule(workflowID string, node *WorkflowNode
 	return nil
 }
 
+func (tm *TriggerManager) secretDB() *sql.DB {
+	if deps := tm.appDeps(); deps.store != nil && deps.store.db != nil {
+		return deps.store.db
+	}
+	if r, ok := tm.store.(interface{ RawDB() *sql.DB }); ok {
+		return r.RawDB()
+	}
+	return nil
+}
+
+func (tm *TriggerManager) workflowProfileID(workflowID string) string {
+	tm.mu.Lock()
+	p := tm.profiles[workflowID]
+	tm.mu.Unlock()
+	if p != "" {
+		return p
+	}
+	if tm.store != nil {
+		if w, err := tm.store.GetWorkflow(context.Background(), workflowID); err == nil && w != nil && w.ProfileID != "" {
+			return w.ProfileID
+		}
+	}
+	return ""
+}
+
+func (tm *TriggerManager) resolveWebhookSecret(ctx context.Context, profileID, field, val string) (string, error) {
+	if !strings.HasPrefix(val, "@secret:") {
+		return val, nil
+	}
+	if profileID == "" {
+		return "", fmt.Errorf("trigger.webhook: %s %q: workflow has no profile_id to resolve secret", field, val)
+	}
+	db := tm.secretDB()
+	if db == nil {
+		return "", fmt.Errorf("trigger.webhook: %s %q: no vault database available to resolve secret", field, val)
+	}
+	resolved, err := secrets.Resolve(ctx, db, profileID, val)
+	if err != nil {
+		return "", fmt.Errorf("trigger.webhook: %s: %w", field, err)
+	}
+	if resolved == "" {
+		return "", fmt.Errorf("trigger.webhook: %s %q resolved to an empty value", field, val)
+	}
+	return resolved, nil
+}
+
 // registerWebhookRoute registers a webhook route for a trigger.webhook node
 // (or a node type with an app registrar, whose path defaults to
 // defaultPath). verify, when set, checks each delivery. It returns the path
@@ -355,6 +410,18 @@ func (tm *TriggerManager) registerWebhookRoute(workflowID string, node *Workflow
 	hmacSecret, _ := node.Config["hmac_secret"].(string)
 	authHeader, _ := node.Config["auth_header"].(string)
 	authToken, _ := node.Config["auth_token"].(string)
+	authHeader = strings.TrimSpace(authHeader)
+	if authToken != "" && authHeader == "" {
+		return "", false, fmt.Errorf("trigger.webhook: auth_token is set without auth_header")
+	}
+	profileID := tm.workflowProfileID(workflowID)
+	var err error
+	if authToken, err = tm.resolveWebhookSecret(context.Background(), profileID, "auth_token", authToken); err != nil {
+		return "", false, err
+	}
+	if hmacSecret, err = tm.resolveWebhookSecret(context.Background(), profileID, "hmac_secret", hmacSecret); err != nil {
+		return "", false, err
+	}
 
 	// Capture loop variables for the closure.
 	wfID := workflowID
@@ -421,6 +488,7 @@ func (tm *TriggerManager) registerWebhookRoute(workflowID string, node *Workflow
 func (tm *TriggerManager) DeactivateWorkflow(workflowID string) {
 	tm.mu.Lock()
 	delete(tm.fingerprints, workflowID)
+	delete(tm.profiles, workflowID)
 	entries := tm.active[workflowID]
 	var apps []*appHookState
 	for key, entry := range entries {

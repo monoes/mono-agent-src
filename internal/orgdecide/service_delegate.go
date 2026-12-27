@@ -3,6 +3,7 @@ package orgdecide
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -85,9 +86,33 @@ func (s *Service) delegate(ctx context.Context, profileID, root, org, level stri
 	return d, "", err
 }
 
+const (
+	maxFallbackAttempts    = 3
+	fallbackBaseBackoff    = 15 * time.Second
+	claimedRecoveryTimeout = 5 * time.Minute
+)
+
+func (s *Service) nextFallbackAttempt(id string) int {
+	s.fallbackMu.Lock()
+	defer s.fallbackMu.Unlock()
+	if s.fallbackAttempts == nil {
+		s.fallbackAttempts = map[string]int{}
+	}
+	s.fallbackAttempts[id]++
+	return s.fallbackAttempts[id]
+}
+
+func (s *Service) clearFallbackAttempts(id string) {
+	s.fallbackMu.Lock()
+	defer s.fallbackMu.Unlock()
+	delete(s.fallbackAttempts, id)
+}
+
 // SweepDelegations sends every delegation whose decider timed out to the
 // fallback model, and closes delegations whose item was resolved elsewhere.
 func (s *Service) SweepDelegations(ctx context.Context, profileID, root string) {
+	// Recover any delegation left in 'claimed' by a prior process that stopped mid-fallback.
+	_, _ = s.Store.RecoverStaleClaimedDelegations(ctx, profileID, s.clock().Add(-claimedRecoveryTimeout))
 	pending, err := s.Store.PendingDelegations(ctx, profileID)
 	if err != nil {
 		return
@@ -118,6 +143,10 @@ func (s *Service) SweepDelegations(ctx context.Context, profileID, root string) 
 		}
 		doc, _ := orgdesign.Load(root, org)
 		for _, d := range dels {
+			cur, err := s.Store.Get(ctx, profileID, org)
+			if err != nil || cur.EffectiveLevel(s.clock()) != level {
+				break
+			}
 			it, stillPending := live[d.Item.Kind+"|"+d.Item.Ref]
 			if !stillPending {
 				// A partial list cannot tell "resolved elsewhere" from "the
@@ -128,19 +157,37 @@ func (s *Service) SweepDelegations(ctx context.Context, profileID, root string) 
 					continue
 				}
 				_, _ = s.Store.CloseDelegation(ctx, d.ID, DelegationResolved)
+				s.clearFallbackAttempts(d.ID)
 				continue
 			}
 			if s.clock().Before(d.DeadlineAt) {
 				continue
 			}
-			if ok, _ := s.Store.CloseDelegation(ctx, d.ID, DelegationExpired); !ok {
+			if ok, _ := s.Store.ClaimDelegation(ctx, d.ID); !ok {
 				continue
 			}
 			fallback := *a
 			fallback.Decider.Kind = orgdesign.DeciderModel
 			if _, err := s.decide(ctx, profileID, root, org, runID, level, &fallback, doc, it); err != nil {
-				s.Logf("orgdecide: fallback for %s: %v", d.ID, err)
+				if errors.Is(err, errLevelChanged) {
+					_, _ = s.Store.FinalizeClaimedDelegation(ctx, d.ID, DelegationExpired)
+					s.clearFallbackAttempts(d.ID)
+					break
+				}
+				attempt := s.nextFallbackAttempt(d.ID)
+				if attempt < maxFallbackAttempts {
+					backoff := fallbackBaseBackoff << (attempt - 1)
+					_, _ = s.Store.ReopenClaimedDelegation(ctx, d.ID, s.clock().Add(backoff))
+					s.Logf("orgdecide: fallback for %s (attempt %d/%d, retry in %s): %v", d.ID, attempt, maxFallbackAttempts, backoff, err)
+				} else {
+					_, _ = s.Store.FinalizeClaimedDelegation(ctx, d.ID, DelegationExpired)
+					s.clearFallbackAttempts(d.ID)
+					s.Logf("orgdecide: fallback for %s exhausted %d attempts: %v", d.ID, maxFallbackAttempts, err)
+				}
+				continue
 			}
+			_, _ = s.Store.FinalizeClaimedDelegation(ctx, d.ID, DelegationExpired)
+			s.clearFallbackAttempts(d.ID)
 		}
 	}
 }

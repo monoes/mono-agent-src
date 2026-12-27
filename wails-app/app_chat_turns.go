@@ -25,14 +25,19 @@ type chatAdmission struct {
 	Turn     ai.TurnRecord `json:"turn"`
 }
 
+// maxChatPromptBytes matches the CLI's --prompt-stdin cap (256 KiB).
+const maxChatPromptBytes = 256 * 1024
+
 // chatTurnArgs builds the turn process's argv. --json makes a turn that
 // fails before admission print {"error","code"} as its only stdout line.
+// The prompt itself travels over stdin (--prompt-stdin) so it is never
+// exposed in process listings or truncated by OS argv limits.
 // A coder conversation's turn is started with tools=false: the CLI takes
 // its mode and folder from the conversation and refuses --tools for it.
 // Each attachment is one --attach (coder turns only; the CLI copies it
 // into the conversation's folder).
-func chatTurnArgs(profileID, conversationID, turnID, instanceID, message string, tools, allowRuns bool, attachments ...string) []string {
-	args := []string{"--profile", profileID, "--json", "chat", "--conversation", conversationID, "--turn", turnID, "--instance", instanceID}
+func chatTurnArgs(profileID, conversationID, turnID, instanceID string, tools, allowRuns bool, attachments ...string) []string {
+	args := []string{"--profile", profileID, "--json", "chat", "--conversation", conversationID, "--turn", turnID, "--instance", instanceID, "--prompt-stdin"}
 	if tools {
 		toolsFlag := "monoagent"
 		if allowRuns {
@@ -43,7 +48,7 @@ func chatTurnArgs(profileID, conversationID, turnID, instanceID, message string,
 	for _, p := range attachments {
 		args = append(args, "--attach="+p)
 	}
-	return append(args, "--", message)
+	return args
 }
 
 // turnOutput is what a turn process's pipes produced: its JSON stdout lines
@@ -88,6 +93,9 @@ func (o *turnOutput) exited(proc chatProcess) (waitErr error, stderr string) {
 // It returns the StartChatTurn response; on success the turn keeps
 // streaming in the background.
 func (sup *chatSupervisor) startTurn(h *chatTurnHandle, message string, tools, allowRuns bool, attachments []string) (string, error) {
+	if len(message) > maxChatPromptBytes {
+		return "", fmt.Errorf("message is too long (%d bytes; maximum is %d KiB)", len(message), maxChatPromptBytes/1024)
+	}
 	cliBin, err := sup.findCLI()
 	if err != nil {
 		return "", err
@@ -96,8 +104,8 @@ func (sup *chatSupervisor) startTurn(h *chatTurnHandle, message string, tools, a
 	h.mu.Lock()
 	h.cancel = cancel
 	h.mu.Unlock()
-	args := chatTurnArgs(h.profileID, h.conversationID, h.turnID, sup.instanceID, message, tools, allowRuns, attachments...)
-	proc, err := sup.launcher(ctx, cliBin, args)
+	args := chatTurnArgs(h.profileID, h.conversationID, h.turnID, sup.instanceID, tools, allowRuns, attachments...)
+	proc, err := sup.launcher(ctx, cliBin, args, strings.NewReader(message))
 	if err != nil {
 		cancel()
 		return "", err

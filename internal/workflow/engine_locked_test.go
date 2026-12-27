@@ -69,6 +69,7 @@ func TestResumeTickGate(t *testing.T) {
 		store := newEngineGateStore(engineGateWorkflow())
 		store.waitingOn = "exec-waiting"
 		eng := newTriggerEngine(store)
+		eng.allowAllProfiles = true
 
 		eng.resumeTick(context.Background())
 

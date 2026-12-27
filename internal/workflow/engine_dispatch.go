@@ -36,9 +36,25 @@ func ownerPID() int { return os.Getpid() }
 // sweep of this or another engine could take. A row someone else already
 // owns is left alone; the QUEUED → RUNNING guard settles who runs it.
 func (e *WorkflowEngine) claimLocal(executionID string) {
+	e.ownExecution(executionID)
 	dctx, cancel := dbCtx()
 	defer cancel()
 	if _, err := e.store.ClaimQueuedExecution(dctx, executionID); err != nil {
 		e.logger.Warn().Err(err).Str("execution_id", executionID).Msg("engine: claiming locally enqueued execution")
 	}
+}
+
+func (e *WorkflowEngine) ownExecution(executionID string) {
+	if executionID != "" {
+		e.ownedExecs.Store(executionID, struct{}{})
+	}
+}
+
+func (e *WorkflowEngine) disownExecution(executionID string) {
+	e.ownedExecs.Delete(executionID)
+}
+
+func (e *WorkflowEngine) ownsExecution(executionID string) bool {
+	_, ok := e.ownedExecs.Load(executionID)
+	return ok
 }

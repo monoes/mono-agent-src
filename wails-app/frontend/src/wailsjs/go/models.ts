@@ -1092,6 +1092,10 @@ export namespace main {
 	    conflict: boolean;
 	    version: string;
 	    connected_at: string;
+	    paired_id: string;
+	    restricted: boolean;
+	    allowed_profiles: string[];
+	    any: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BrowserRow(source);
@@ -1109,6 +1113,10 @@ export namespace main {
 	        this.conflict = source["conflict"];
 	        this.version = source["version"];
 	        this.connected_at = source["connected_at"];
+	        this.paired_id = source["paired_id"];
+	        this.restricted = source["restricted"];
+	        this.allowed_profiles = source["allowed_profiles"];
+	        this.any = source["any"];
 	    }
 	}
 	export class AssignReport {
@@ -1162,10 +1170,36 @@ export namespace main {
 	    }
 	}
 	
+	export class PairedBrowserRow {
+	    id: string;
+	    label: string;
+	    instance: string;
+	    paired_at: string;
+	    restricted: boolean;
+	    allowed_profiles: string[];
+	    any: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PairedBrowserRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.instance = source["instance"];
+	        this.paired_at = source["paired_at"];
+	        this.restricted = source["restricted"];
+	        this.allowed_profiles = source["allowed_profiles"];
+	        this.any = source["any"];
+	    }
+	}
 	export class BrowsersReport {
 	    running: boolean;
 	    hint: string;
 	    browsers: BrowserRow[];
+	    paired: PairedBrowserRow[];
+	    paired_error: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new BrowsersReport(source);
@@ -1176,6 +1210,8 @@ export namespace main {
 	        this.running = source["running"];
 	        this.hint = source["hint"];
 	        this.browsers = this.convertValues(source["browsers"], BrowserRow);
+	        this.paired = this.convertValues(source["paired"], PairedBrowserRow);
+	        this.paired_error = source["paired_error"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1532,11 +1568,11 @@ export namespace main {
 	    current: boolean;
 	    version: string;
 	    updatable: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ExtensionInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -2391,6 +2427,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	
 	
 	export class PendingPersonApproval {

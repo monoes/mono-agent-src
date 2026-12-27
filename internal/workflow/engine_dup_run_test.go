@@ -201,7 +201,7 @@ func TestRecoverStale_DeadOwnerQueuedRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.RecoverStaleExecutions(ctx); err != nil {
+	if _, err := s.RecoverStaleExecutions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]struct {

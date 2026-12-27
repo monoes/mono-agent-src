@@ -224,37 +224,47 @@ func TestNotionQueryDatabase_FollowsCursor(t *testing.T) {
 	}
 }
 
-// TestJiraListIssues_FollowsStartAtAndBearerAuth verifies list_issues pages
-// via startAt until total/isLast and that an access_token authenticates via
-// Bearer without email/api_token.
-func TestJiraListIssues_FollowsStartAtAndBearerAuth(t *testing.T) {
+// TestJiraListIssues_FollowsNextPageTokenAndBearerAuth verifies list_issues
+// posts to /rest/api/3/search/jql, pages via nextPageToken until isLast, and
+// authenticates via Bearer when access_token is provided without email/api_token.
+func TestJiraListIssues_FollowsNextPageTokenAndBearerAuth(t *testing.T) {
 	var requests int32
 	srv := withServiceServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/api/3/search" {
-			t.Errorf("unexpected path %q", r.URL.Path)
+		if r.Method != "POST" {
+			t.Errorf("method = %q, want POST", r.Method)
+		}
+		if r.URL.Path != "/rest/api/3/search/jql" {
+			t.Errorf("unexpected path %q, want /rest/api/3/search/jql", r.URL.Path)
 		}
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-oauth" {
 			t.Errorf("Authorization = %q, want Bearer tok-oauth", got)
 		}
 		var body map[string]interface{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, hasStartAt := body["startAt"]; hasStartAt {
+			t.Errorf("request body must not include retired startAt field: %v", body)
+		}
+		if body["jql"] != "project = X" {
+			t.Errorf("jql = %v, want project = X", body["jql"])
+		}
 		w.Header().Set("Content-Type", "application/json")
 		n := atomic.AddInt32(&requests, 1)
 		switch n {
 		case 1:
-			if body["startAt"] != float64(0) {
-				t.Errorf("page 1 startAt = %v, want 0", body["startAt"])
+			if _, hasToken := body["nextPageToken"]; hasToken {
+				t.Errorf("page 1 must not include nextPageToken, got %v", body["nextPageToken"])
 			}
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"startAt": 0, "maxResults": 2, "total": 3,
-				"issues": []interface{}{map[string]interface{}{"key": "A-1"}, map[string]interface{}{"key": "A-2"}},
+				"isLast":        false,
+				"nextPageToken": "tok-page-2",
+				"issues":        []interface{}{map[string]interface{}{"key": "A-1"}, map[string]interface{}{"key": "A-2"}},
 			})
 		case 2:
-			if body["startAt"] != float64(2) {
-				t.Errorf("page 2 startAt = %v, want 2", body["startAt"])
+			if body["nextPageToken"] != "tok-page-2" {
+				t.Errorf("page 2 nextPageToken = %v, want tok-page-2", body["nextPageToken"])
 			}
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"startAt": 2, "maxResults": 2, "total": 3, "isLast": true,
+				"isLast": true,
 				"issues": []interface{}{map[string]interface{}{"key": "A-3"}},
 			})
 		default:
@@ -268,20 +278,71 @@ func TestJiraListIssues_FollowsStartAtAndBearerAuth(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("expected 3 issues across 2 pages, got %d", len(items))
 	}
+	if items[0].JSON["pagination_truncated"] == true {
+		t.Error("pagination_truncated must not be set when all pages were fetched")
+	}
+}
+
+// TestJiraListIssues_RequiresBoundedJQL verifies list_issues rejects calls with
+// neither jql nor project_key/status, as Jira Cloud's /search/jql requires a
+// bounded query.
+func TestJiraListIssues_RequiresBoundedJQL(t *testing.T) {
+	srv := withServiceServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected HTTP request %s %s when JQL is empty", r.Method, r.URL.Path)
+	})
+	_, err := (&JiraNode{}).Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
+		"domain": srv.URL, "access_token": "tok-oauth", "operation": "list_issues",
+	})
+	if err == nil || !strings.Contains(err.Error(), "jql") {
+		t.Fatalf("expected error requiring jql/project_key, got %v", err)
+	}
+}
+
+// TestJiraListIssues_TruncationFlagged verifies the maxListPages cap on
+// nextPageToken pagination marks returned items with pagination_truncated=true.
+func TestJiraListIssues_TruncationFlagged(t *testing.T) {
+	var requests int32
+	srv := withServiceServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&requests, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"isLast":        false,
+			"nextPageToken": fmt.Sprintf("tok-%d", n+1),
+			"issues":        []interface{}{map[string]interface{}{"key": fmt.Sprintf("A-%d", n)}},
+		})
+	})
+
+	items := executeMain(t, &JiraNode{}, map[string]interface{}{
+		"domain": srv.URL, "access_token": "tok-oauth", "project_key": "A", "operation": "list_issues",
+	})
+	if got := atomic.LoadInt32(&requests); got != maxListPages {
+		t.Fatalf("expected %d requests, got %d", maxListPages, got)
+	}
+	if len(items) != maxListPages {
+		t.Fatalf("expected %d items, got %d", maxListPages, len(items))
+	}
+	for i, it := range items {
+		if it.JSON["pagination_truncated"] != true {
+			t.Fatalf("item %d missing pagination_truncated=true: %v", i, it.JSON)
+		}
+	}
 }
 
 // TestJiraBasicAuthPath verifies the legacy email+api_token path still
 // authenticates with Basic auth.
 func TestJiraBasicAuthPath(t *testing.T) {
 	srv := withServiceServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/api/3/search/jql" {
+			t.Errorf("unexpected path %q, want /rest/api/3/search/jql", r.URL.Path)
+		}
 		if got := r.Header.Get("Authorization"); got != "Basic YUBiLmNvbTp0b2s=" { // base64("a@b.com:tok")
 			t.Errorf("Authorization = %q, want Basic YUBiLmNvbTp0b2s=", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"issues": []interface{}{}})
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"isLast": true, "issues": []interface{}{}})
 	})
 	executeMain(t, &JiraNode{}, map[string]interface{}{
-		"domain": srv.URL, "email": "a@b.com", "api_token": "tok", "operation": "list_issues",
+		"domain": srv.URL, "email": "a@b.com", "api_token": "tok", "project_key": "ENG", "operation": "list_issues",
 	})
 }
 

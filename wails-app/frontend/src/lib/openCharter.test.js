@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LINES, EVERYTHING_LINES, LIMIT_PRESETS, emptyForm, modelChoices, catalogChoices, defaultPins, JUDGING_POLICIES, PER_ASK_CHOICES, budgetChoice, buildCharter, effectiveCapUsd, usdToMicro } from './openCharter.js'
+import { LINES, EVERYTHING_LINES, DEFAULT_LINES, LIMIT_PRESETS, emptyForm, modelChoices, catalogChoices, defaultPins, JUDGING_POLICIES, PER_ASK_CHOICES, budgetChoice, buildCharter, effectiveCapUsd, usdToMicro } from './openCharter.js'
 
 const pin = (provider, model, version) => ({ provider, model, version })
 const good = (over = {}) => ({
@@ -12,15 +12,17 @@ const good = (over = {}) => ({
 })
 
 describe('the seven lifted lines', () => {
-  it('are the charter\'s names in its order, and "everything" never has the platform caps', () => {
+  it('are the charter\'s names in its order, "everything" excludes platform caps, and defaults exclude destructive_local too', () => {
     expect(LINES).toEqual(['spending', 'destructive_local', 'secrets_vault', 'outbound_third_party', 'install_software', 'host_settings', 'platform_caps'])
     expect(EVERYTHING_LINES).toEqual(LINES.slice(0, 6))
+    expect(DEFAULT_LINES).toEqual(['spending', 'secrets_vault', 'outbound_third_party', 'install_software', 'host_settings'])
+    expect(emptyForm().lines).toEqual(DEFAULT_LINES)
   })
 })
 
-describe('the budget is chosen, never defaulted', () => {
-  it('has no choice at first, and the charter is refused until one is made', () => {
-    expect(emptyForm().budget.choice).toBe('')
+describe('the budget defaults to unlimited and still validates explicit choices', () => {
+  it('defaults to unlimited, and still refuses an empty choice if cleared', () => {
+    expect(emptyForm().budget).toEqual({ choice: 'unlimited', usd: '' })
     const r = buildCharter(good({ budget: { choice: '', usd: '' } }))
     expect(r.charter).toBeNull()
     expect(r.errors.budget).toBeTruthy()
@@ -65,10 +67,13 @@ describe('buildCharter', () => {
     })
     expect(LIMIT_PRESETS.standard).toEqual({ tree_depth: 4, live_per_tree: 12, max_concurrent: 12, spawn_rate: 6, open_sessions: 50, max_total: 100 })
   })
-  it('needs a goal, at least one success criterion, and pins that differ', () => {
+  it('needs a goal and pins that differ; criteria are optional but any added criterion must be complete', () => {
     expect(buildCharter(good({ goal: '  ' })).errors.goal).toBeTruthy()
-    expect(buildCharter(good({ criteria: [] })).errors.criteria).toBeTruthy()
+    const emptyCrit = buildCharter(good({ criteria: [] }))
+    expect(emptyCrit.errors).toEqual({})
+    expect(emptyCrit.charter.criteria).toEqual([])
     expect(buildCharter(good({ criteria: [{ kind: 'rubric', text: '' }] })).errors.criteria).toBeTruthy()
+    expect(buildCharter(good({ criteria: [{ kind: 'command', command: 'npm test', expected: '' }] })).errors.criteria).toBeTruthy()
     expect(buildCharter(good({ criteria: [{ kind: 'rubric', text: 'reads well' }] })).charter.criteria).toEqual([{ kind: 'rubric', text: 'reads well' }])
     const same = pin('a', 'm', '1')
     expect(buildCharter(good({ pins: { boss: same, verifier: { ...same }, judging: 'j' } })).errors.verifier).toBeTruthy()
@@ -76,7 +81,7 @@ describe('buildCharter', () => {
     expect(buildCharter(good({ pins: { boss: same, verifier: pin('a', 'n', '1'), judging: '' } })).errors.judging).toBeTruthy()
   })
   it('lines are only what is ticked, by name, and an unknown name is refused', () => {
-    expect(buildCharter(good()).charter.lines).toEqual([])
+    expect(buildCharter(good({ lines: [] })).charter.lines).toEqual([])
     expect(buildCharter(good({ lines: ['host_settings', 'spending'] })).charter.lines).toEqual(['spending', 'host_settings'])
     expect(buildCharter(good({ lines: ['everything'] })).errors.lines).toBeTruthy()
   })
@@ -148,13 +153,16 @@ describe('the defaults of the start form', () => {
     expect(r.charter.per_ask.ask_tasks).toBeGreaterThan(0)
     expect(r.charter.per_ask.ask_spend_micro).toBeGreaterThan(0)
   })
-  it('start with the judging policy and a careful per-ask limit set, and need only the goal, a criterion and a budget', () => {
+  it('start with unlimited budget, default lines without destructive_local, judging policy, and per-ask limits, needing only goal and pins', () => {
     const f = emptyForm()
     expect(JUDGING_POLICIES).toContain(f.pins.judging)
     for (const k of Object.keys(PER_ASK_CHOICES)) expect(PER_ASK_CHOICES[k]).toContain(f.perAsk[k])
     const pins = { boss: pin('claude', 'sonnet', '2.1'), verifier: pin('codex', 'gpt', '0.9'), judging: f.pins.judging }
-    const r = buildCharter({ ...f, goal: 'g', criteria: [{ kind: 'rubric', text: 'r' }], budget: { choice: 'unlimited', usd: '' }, pins, perAsk: { ...f.perAsk, enabled: true } })
+    const r = buildCharter({ ...f, goal: 'g', pins })
     expect(r.errors).toEqual({})
+    expect(r.charter.criteria).toEqual([])
+    expect(r.charter.limits.no_ceiling).toBe(true)
+    expect(r.charter.lines).toEqual(DEFAULT_LINES)
     expect(r.charter.per_ask.run_tasks).toBeGreaterThanOrEqual(r.charter.per_ask.ask_tasks)
   })
   it('keep the per-ask run caps at least as large as the per-ask limits in every choice', () => {

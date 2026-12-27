@@ -364,3 +364,23 @@ func TestMetaNormalizeTrimsProfile(t *testing.T) {
 		t.Errorf("Profile = %q, want %q", m.Profile, "work")
 	}
 }
+
+func TestMetaPrivate(t *testing.T) {
+	cases := []struct {
+		tags []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"work", "reading"}, false},
+		{[]string{"private"}, true},
+		{[]string{"work", " Private "}, true},
+		{[]string{"PRIVATE"}, true},
+		{[]string{"private-ish"}, false},
+	}
+	for _, tc := range cases {
+		m := Meta{Tags: tc.tags}
+		if got := m.Private(); got != tc.want {
+			t.Errorf("Meta{Tags:%v}.Private() = %v, want %v", tc.tags, got, tc.want)
+		}
+	}
+}

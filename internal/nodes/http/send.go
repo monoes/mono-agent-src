@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -266,7 +267,7 @@ func send(ctx context.Context, client *http.Client, ob *outbound, maxBody int64,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeSendError(err, ob.auth)
 	}
 	if resp.StatusCode == http.StatusUnauthorized && ob.auth.digest {
 		if ch, ok := parseDigestChallenge(resp.Header); ok {
@@ -283,7 +284,7 @@ func send(ctx context.Context, client *http.Client, ob *outbound, maxBody int64,
 				req = credhttp.Mark(req, pol.sensitive...)
 			}
 			if resp, err = client.Do(req); err != nil {
-				return nil, err
+				return nil, sanitizeSendError(err, ob.auth)
 			}
 		}
 	}
@@ -303,6 +304,57 @@ func send(ctx context.Context, client *http.Client, ob *outbound, maxBody int64,
 		return nil, fmt.Errorf("response body exceeds max_body_mb (%d): use max_body_mb to raise%s", maxBody>>20, detail)
 	}
 	return &fetched{status: resp.StatusCode, header: resp.Header, body: data, url: resp.Request.URL}, nil
+}
+
+// sanitizeSendError strips path, query, and userinfo from any *url.Error and
+// redacts auth secrets (raw and URL-escaped) so failed network calls never
+// leak query-string API keys or credentials into logs or run history.
+func sanitizeSendError(err error, auth authPlan) error {
+	if err == nil {
+		return nil
+	}
+	secretVals := auth.secrets()
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &url.Error{
+			Op:  urlErr.Op,
+			URL: stripURLPathAndQuery(urlErr.URL),
+			Err: scrubSecretsFromErr(urlErr.Err, secretVals),
+		}
+	}
+	return scrubSecretsFromErr(err, secretVals)
+}
+
+func stripURLPathAndQuery(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[redacted-url]"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func scrubSecretsFromErr(err error, secretVals []string) error {
+	if err == nil || len(secretVals) == 0 {
+		return err
+	}
+	msg := err.Error()
+	scrubbed := msg
+	for _, s := range secretVals {
+		if s == "" {
+			continue
+		}
+		scrubbed = strings.ReplaceAll(scrubbed, s, "[REDACTED]")
+		if qe := url.QueryEscape(s); qe != s {
+			scrubbed = strings.ReplaceAll(scrubbed, qe, "[REDACTED]")
+		}
+		if pe := url.PathEscape(s); pe != s {
+			scrubbed = strings.ReplaceAll(scrubbed, pe, "[REDACTED]")
+		}
+	}
+	if scrubbed == msg {
+		return err
+	}
+	return errors.New(scrubbed)
 }
 
 // buildRequest assembles the http.Request for ob. digestAuthz, when set,

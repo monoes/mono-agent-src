@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -94,7 +95,7 @@ func (d Deps) BuildNodeRefPage(reg *workflow.NodeTypeRegistry, typ string) (*Nod
 	}
 	registered := reg.Has(typ)
 	if doc == nil && !registered {
-		return nil, fmt.Errorf("unknown node type %q — run 'monoagentcli ref nodes --all' to see all types", typ)
+		return nil, clicore.NotFound("unknown node type %q — run 'monoagentcli ref nodes --all' to see all types", typ)
 	}
 
 	schema, err := workflow.LoadDefaultSchema(typ)

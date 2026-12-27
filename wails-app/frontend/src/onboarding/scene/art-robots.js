@@ -25,8 +25,8 @@ export function bot(c, o = {}) {
     + limb(7, -15, Object.assign({ st: -10 }, o.front), 'oklch(0.64 0.02 260)', 2.4, 7) + '</g>'
 }
 
-/* a small drone parked on its pad between the first house and the windmill; it appears with the finished village */
-export const DRONE_SVG = `<g class="actor onb-drone" data-need="village" data-hit="drone" transform="translate(474 561)">
+/* a small drone parked on its pad between the first house and the windmill; it appears with the windmill */
+export const DRONE_SVG = `<g class="actor onb-drone" data-need="windmill" data-hit="drone" transform="translate(474 561)">
   <ellipse cx="0" cy="1.5" rx="15" ry="4.2" fill="oklch(0.27 0.03 265)" stroke="oklch(0.42 0.03 265)" stroke-width=".8"/><path d="M-5 1.5h10" stroke="oklch(0.83 0.15 72 / .55)" stroke-width="1.2"/>
   <circle class="blink" cx="-11.5" cy="1.5" r="1.1" fill="oklch(0.86 0.12 165)"/><circle class="blink" style="animation-delay:-1s" cx="11.5" cy="1.5" r="1.1" fill="oklch(0.86 0.12 165)"/>
   <g class="dmove"><g class="dlift"><rect x="-23" y="-30" width="46" height="34" fill="transparent"/><g class="dtilt"><g class="dhov"><g transform="scale(1.5)">

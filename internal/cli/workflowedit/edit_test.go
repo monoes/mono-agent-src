@@ -183,3 +183,59 @@ func TestEditErrors(t *testing.T) {
 		}
 	}
 }
+
+// SaveDocument preserves stored workflow-level settings when a saved document
+// omits "settings" (e.g. desktop editor save), updates them when provided, and
+// clears them when explicitly set to {}.
+func TestSavePreservesAndUpdatesSettings(t *testing.T) {
+	for _, k := range operator.MarkerEnv() {
+		t.Setenv(k, "")
+	}
+	cfg := newTestDB(t, "")
+	const withSettings = `{"id":"wf-s","name":"with-settings","description":"keep me",
+	  "settings":{"error_workflow":"err-1","timezone":"Europe/Berlin","executionTimeout":300,"variables":{"env":"prod"}},
+	  "nodes":[{"id":"n1","node_type":"trigger.manual","name":"Start","config":{}}],
+	  "connections":[]}`
+	if _, err := run(t, cfg, withSettings, "save"); err != nil {
+		t.Fatalf("initial save: %v", err)
+	}
+	got := load(t, cfg, "wf-s")
+	if got.Settings["error_workflow"] != "err-1" || got.Settings["timezone"] != "Europe/Berlin" {
+		t.Fatalf("initial settings = %#v", got.Settings)
+	}
+
+	// Re-save without "settings" key (like desktop editor): settings must survive.
+	const withoutSettings = `{"id":"wf-s","name":"moved-node","description":"keep me",
+	  "nodes":[{"id":"n1","node_type":"trigger.manual","name":"Start","config":{},"position_x":42}],
+	  "connections":[]}`
+	if _, err := run(t, cfg, withoutSettings, "save"); err != nil {
+		t.Fatalf("save without settings: %v", err)
+	}
+	got = load(t, cfg, "wf-s")
+	if got.Settings["error_workflow"] != "err-1" || got.Settings["timezone"] != "Europe/Berlin" || got.Settings["executionTimeout"] != float64(300) {
+		t.Fatalf("settings lost after save without settings key: %#v", got.Settings)
+	}
+	vars, _ := got.Settings["variables"].(map[string]interface{})
+	if vars["env"] != "prod" {
+		t.Fatalf("variables lost after save without settings key: %#v", got.Settings)
+	}
+
+	// Explicit "settings" replaces them; explicit "{}" clears them.
+	const updatedSettings = `{"id":"wf-s","name":"updated","settings":{"timezone":"UTC"}}`
+	if _, err := run(t, cfg, updatedSettings, "save"); err != nil {
+		t.Fatalf("save with updated settings: %v", err)
+	}
+	got = load(t, cfg, "wf-s")
+	if len(got.Settings) != 1 || got.Settings["timezone"] != "UTC" {
+		t.Fatalf("updated settings = %#v", got.Settings)
+	}
+
+	const clearedSettings = `{"id":"wf-s","name":"cleared","settings":{}}`
+	if _, err := run(t, cfg, clearedSettings, "save"); err != nil {
+		t.Fatalf("save with empty settings: %v", err)
+	}
+	got = load(t, cfg, "wf-s")
+	if len(got.Settings) != 0 {
+		t.Fatalf("expected cleared settings, got %#v", got.Settings)
+	}
+}

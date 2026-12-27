@@ -7,6 +7,9 @@ on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    # Nightly run so OS-tagged tests on macOS and Windows run even on quiet days.
+    - cron: '0 4 * * *'
 
 # A newer commit on the same PR supersedes the older run. Only pull_request
 # runs are cancelled: push runs get a group of their own (run_id), so neither
@@ -771,6 +774,41 @@ jobs:
       - name: Storage migration lock (Windows)
         if: runner.os == 'Windows'
         run: go test ./internal/storage/ -run 'TestLockFileEx|TestLockHolderHelper|TestApplyMigrationsConcurrentProcesses|TestRecordMigration|TestNewDatabaseGivesUpOnALockedDatabase|TestNewDatabaseRetriesBusyThenSucceeds' -count=1 -timeout 10m
+
+  # Nightly and master-push test coverage on macOS and Windows for the packages
+  # that hold darwin-only and windows-only tests (launchd, process binding,
+  # Windows ACLs, job objects, self-update, storage locks, etc.).
+  os-tests:
+    name: OS-tagged tests (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Test OS-tagged packages
+        run: >-
+          go test -count=1 -timeout 35m
+          ./internal/autostart/...
+          ./internal/procbind/...
+          ./internal/procchain/...
+          ./internal/coderhost/...
+          ./internal/cli/chat/...
+          ./internal/cli/agentmode/...
+          ./internal/cli/update/...
+          ./internal/credfile/...
+          ./internal/monomind/...
+          ./internal/tasks/osmenu/...
+          ./internal/doomsday/stop/...
+          ./internal/storage/...
 
   # Social platforms are built by default; this job keeps the opt-out
   # (-tags nosocial) build compiling and passing.

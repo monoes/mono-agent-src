@@ -49,7 +49,9 @@ func (s *Store) openBlockedTaskItems(profileID string) ([]PersonItem, error) {
 		JOIN tasks t ON t.id = i.ref_id AND t.profile_id = i.profile_id
 		JOIN task_sessions se ON se.id = t.session_id
 		WHERE i.profile_id = ? AND i.kind = ? AND t.blocked = 1 AND t.status NOT IN ('done', 'archived')
-		AND se.state = 'running' AND se.archived_at = '' ORDER BY i.id LIMIT ?`, profileID, ItemBlockedTask, listLimitMax)
+		AND se.state = 'running' AND se.archived_at = ''
+		AND NOT EXISTS (SELECT 1 FROM coder_sessions cs WHERE cs.profile_id = i.profile_id AND cs.conversation_id = i.conversation_id AND cs.state IN ('paused', 'stopped'))
+		ORDER BY i.id LIMIT ?`, profileID, ItemBlockedTask, listLimitMax)
 	if err != nil {
 		return nil, err
 	}

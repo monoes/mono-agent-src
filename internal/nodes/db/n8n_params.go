@@ -19,6 +19,7 @@ package dbnodes
 type N8nNodeMapping struct {
 	MonoType   string
 	Params     map[string]string
+	V1Params   map[string]string // used when typeVersion < 2 (comma-list columns, updateKey, ...)
 	Operations map[string]string
 	Defaults   map[string]interface{}
 	Trigger    bool
@@ -53,6 +54,8 @@ var sqlV2Params = map[string]string{
 	"options.stmtBatching":               "query_batching",
 	"options.params.values":              "bind_params",
 	"options.connectionTimeout":          "",
+	"options.connectionTimeoutMillis":    "",
+	"options.decimalNumbers":             "",
 	"options.largeNumbersOutput":         "",
 	"options.nodeVersion":                "",
 	"options.detailedOutput":             "",
@@ -85,10 +88,10 @@ var sqlV1Params = map[string]string{
 
 // N8nNodeMappings is keyed by the n8n node type.
 var N8nNodeMappings = map[string]N8nNodeMapping{
-	"n8n-nodes-base.postgres": {MonoType: "db.postgres", Params: sqlV2Params,
-		Defaults: map[string]interface{}{"n8n_compat": true, "limit": 50}},
-	"n8n-nodes-base.mySql": {MonoType: "db.mysql", Params: sqlV2Params,
-		Defaults: map[string]interface{}{"n8n_compat": true, "limit": 50}},
+	"n8n-nodes-base.postgres": {MonoType: "db.postgres", Params: sqlV2Params, V1Params: sqlV1Params,
+		Defaults: map[string]interface{}{"operation": "insert", "n8n_compat": true, "limit": 50}},
+	"n8n-nodes-base.mySql": {MonoType: "db.mysql", Params: sqlV2Params, V1Params: sqlV1Params,
+		Defaults: map[string]interface{}{"operation": "insert", "n8n_compat": true, "limit": 50}},
 	"n8n-nodes-base.oracleDatabase": {MonoType: "db.oracle", Params: sqlV2Params,
 		Defaults: map[string]interface{}{"limit": 50}},
 	"n8n-nodes-base.microsoftSql": {MonoType: "db.mssql", Params: sqlV1Params,

@@ -301,8 +301,18 @@ func (a *App) ConfirmSocialLogin(platform string) string {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, cliBin, "--profile", profile, "login", "confirm", pid)
 		suppressConsole(cmd)
-		stdout, _ := cmd.StdoutPipe()
-		stderr, _ := cmd.StderrPipe()
+		cmd.WaitDelay = healthGracePeriod
+		var username string
+		stdoutW := &lineWriter{onLine: func(line string) {
+			if strings.HasPrefix(line, "username: ") {
+				username, _ = strings.CutPrefix(line, "username: ")
+			}
+		}}
+		stderrW := &lineWriter{onLine: func(line string) {
+			emit(line, "info")
+		}}
+		cmd.Stdout = stdoutW
+		cmd.Stderr = stderrW
 
 		if startErr := cmd.Start(); startErr != nil {
 			emit(fmt.Sprintf("Failed to start: %v", startErr), "error")
@@ -310,23 +320,9 @@ func (a *App) ConfirmSocialLogin(platform string) string {
 			return
 		}
 
-		go func() {
-			scanner := bufio.NewScanner(stderr)
-			for scanner.Scan() {
-				emit(scanner.Text(), "info")
-			}
-		}()
-
-		scanner := bufio.NewScanner(stdout)
-		var username string
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, "username: ") {
-				username, _ = strings.CutPrefix(line, "username: ")
-			}
-		}
-
 		waitErr := cmd.Wait()
+		stdoutW.Flush()
+		stderrW.Flush()
 		if waitErr != nil {
 			eventsEmit(a.ctx, "conn:done", map[string]interface{}{"platform": pid, "success": false, "error": waitErr.Error()})
 			return

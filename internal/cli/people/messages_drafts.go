@@ -80,7 +80,7 @@ func (d Deps) newPeopleMessagesSendDraftCmd() *cobra.Command {
 			"subject and text live in the mailbox, so an approval card for an agent's send-draft could not show them.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				return clicore.OperatorOnly("people messages send-draft sends a draft as the mailbox holds it, its recipients and text included, which no approval card shows, so only the user sends it: %s; "+
 					"they send %s in their own terminal or the app", why, args[0])
 			}
@@ -176,7 +176,7 @@ func (d Deps) newPeopleMessagesRejectDraftCmd() *cobra.Command {
 			"one the user wrote, and its mailbox copy goes with it.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("people"); why != "" {
 				return clicore.OperatorOnly("people messages reject-draft deletes a draft and its mailbox copy, whoever wrote it, so only the user discards one: %s; "+
 					"they discard %s in their own terminal or the app", why, args[0])
 			}

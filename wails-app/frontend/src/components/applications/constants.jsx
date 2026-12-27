@@ -47,6 +47,37 @@ export function StatusBadge({ status, style = {} }) {
   )
 }
 
+export function hasSubmittedConfirmedTag(app) {
+  return Array.isArray(app?.tags) && app.tags.includes('submitted-confirmed')
+}
+
+export function AgentSubmittedBadge({ style = {} }) {
+  useTranslation()
+  const label = t('ui6PagesApps.submitted_by_agent')
+  return (
+    <span
+      role="status"
+      aria-label={label}
+      style={{
+        background: 'rgba(16,185,129,0.14)',
+        border: '1px solid rgba(16,185,129,0.35)',
+        borderRadius: 4,
+        padding: '2px 8px',
+        fontFamily: 'var(--font-mono)',
+        fontSize: 10,
+        fontWeight: 600,
+        color: '#10b981',
+        display: 'inline-flex',
+        alignItems: 'center',
+        letterSpacing: '0.02em',
+        ...style,
+      }}
+    >
+      {label}
+    </span>
+  )
+}
+
 export function fmtBytes(bytes) {
   const b = Number(bytes)
   if (isNaN(b) || b <= 0) return '0 B'

@@ -101,7 +101,21 @@ const (
 	// extension (internal/recording): events.jsonl, dom-<eventId>.html
 	// snippets and network.jsonl rather than a page snapshot.
 	SourceRecording = "recording"
+
+	// PrivateTag marks a capture whose text must stay on this machine.
+	PrivateTag = "private"
 )
+
+// Private reports whether m carries PrivateTag (case-insensitive, ignoring
+// surrounding whitespace).
+func (m Meta) Private() bool {
+	for _, tag := range m.Tags {
+		if strings.EqualFold(strings.TrimSpace(tag), PrivateTag) {
+			return true
+		}
+	}
+	return false
+}
 
 // UnmarshalJSON decodes field by field instead of in one shot, so a single
 // field of the wrong type (a JS `httpStatus: "200"`, say) costs that one

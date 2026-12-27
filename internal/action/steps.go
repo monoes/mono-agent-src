@@ -194,13 +194,17 @@ func (ae *ActionExecutor) stepNavigate(ctx context.Context, step StepDef) (*Step
 	}
 
 	// Wait strategy.
+	var waitErr error
 	switch step.WaitFor {
 	case "dom_ready":
-		_ = ae.page.WaitDOMStable(timeout)
+		waitErr = ae.page.WaitDOMStable(timeout)
 	case "network_idle":
-		_ = ae.page.WaitIdle(timeout)
+		waitErr = ae.page.WaitIdle(timeout)
 	default: // "page_load" or empty
-		_ = ae.page.WaitLoad()
+		waitErr = ae.page.WaitLoad()
+	}
+	if waitErr != nil {
+		ae.logger.Warn().Err(waitErr).Str("stepID", step.ID).Str("waitFor", step.WaitFor).Msg("post-navigate wait failed")
 	}
 
 	// Update current URL in context.

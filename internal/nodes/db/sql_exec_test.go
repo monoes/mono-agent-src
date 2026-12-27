@@ -247,3 +247,92 @@ func TestBuildRowModes(t *testing.T) {
 		t.Errorf("define row from JSON string = %v", row)
 	}
 }
+
+// Regression test for nodes-core-6: query_replacement must split on top-level
+// commas BEFORE rendering templates (so commas inside values stay intact and
+// empty values are not dropped), and reject excess parameters.
+func TestQueryReplacementPreservesCommasAndBlanks(t *testing.T) {
+	t.Run("comma_inside_value_mysql", func(t *testing.T) {
+		mock := withMockSQL(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`INSERT INTO contacts(name, city) VALUES (?, ?)`).
+			WithArgs("Smith, John", "Paris").
+			WillReturnRows(sqlmock.NewRows(nil))
+		mock.ExpectCommit()
+
+		_, err := (&MySQLNode{}).Execute(context.Background(), items(map[string]interface{}{
+			"name": "Smith, John",
+			"city": "Paris",
+		}), map[string]interface{}{
+			"connection_string": "u:p@tcp(h:3306)/db",
+			"operation":         "executeQuery",
+			"query":             "INSERT INTO contacts(name, city) VALUES ($1, $2)",
+			"query_replacement": "{{ $json.name }}, {{ $json.city }}",
+		})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	})
+
+	t.Run("blank_value_not_dropped", func(t *testing.T) {
+		mock := withMockSQL(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`INSERT INTO contacts(name, city) VALUES (?, ?)`).
+			WithArgs("", "Paris").
+			WillReturnRows(sqlmock.NewRows(nil))
+		mock.ExpectCommit()
+
+		_, err := (&MySQLNode{}).Execute(context.Background(), items(map[string]interface{}{
+			"name": "",
+			"city": "Paris",
+		}), map[string]interface{}{
+			"connection_string": "u:p@tcp(h:3306)/db",
+			"operation":         "executeQuery",
+			"query":             "INSERT INTO contacts(name, city) VALUES ($1, $2)",
+			"query_replacement": "{{ $json.name }}, {{ $json.city }}",
+		})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	})
+
+	t.Run("json_array_query_replacement", func(t *testing.T) {
+		mock := withMockSQL(t)
+		mock.ExpectBegin()
+		mock.ExpectQuery(`INSERT INTO contacts(name, city) VALUES ($1, $2)`).
+			WithArgs("Smith, John", "Paris").
+			WillReturnRows(sqlmock.NewRows(nil))
+		mock.ExpectCommit()
+
+		_, err := (&PostgresNode{}).Execute(context.Background(), items(map[string]interface{}{
+			"name": "Smith, John",
+			"city": "Paris",
+		}), map[string]interface{}{
+			"connection_string": "postgres://x",
+			"operation":         "executeQuery",
+			"query":             "INSERT INTO contacts(name, city) VALUES ($1, $2)",
+			"query_replacement": `["{{ $json.name }}", "{{ $json.city }}"]`,
+		})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	})
+
+	t.Run("extra_values_error", func(t *testing.T) {
+		mock := withMockSQL(t)
+		mock.ExpectBegin()
+		mock.ExpectRollback()
+
+		_, err := (&MySQLNode{}).Execute(context.Background(), items(map[string]interface{}{
+			"a": "1", "b": "2", "c": "3",
+		}), map[string]interface{}{
+			"connection_string": "u:p@tcp(h:3306)/db",
+			"operation":         "executeQuery",
+			"query":             "INSERT INTO contacts(name, city) VALUES ($1, $2)",
+			"query_replacement": "{{ $json.a }}, {{ $json.b }}, {{ $json.c }}",
+		})
+		if err == nil {
+			t.Fatal("expected error when more query_replacement values are given than query references")
+		}
+	})
+}

@@ -36,8 +36,9 @@ const (
 	// the host could not run, "round=N fault: WHY" (it closes the request but is not one of the boss's MaxFinishChecks).
 	KindFinishChecked = "finish-check"
 	// checkPassedSQL and checkFailedSQL pick the check rows by their outcome word, the field after "round=N", so a detail
-	// that happens to end in " pass" does not make a failed check read as passed.
-	checkPassedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) = 'pass'"
+	// that happens to end in " pass" does not make a failed check read as passed. 'pass, stopping' is written durably
+	// before Stop so a host crash mid-stop still counts as host-checked and can be resumed.
+	checkPassedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) IN ('pass', 'pass, stopping')"
 	checkFailedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'fail:%'"
 	// MaxFinishChecks is how many failed checks the boss gets before the person decides.
 	MaxFinishChecks = 3
@@ -207,10 +208,11 @@ func (e *FinishEngine) BossFinishRequest(ctx context.Context) (BeginReport, erro
 
 // FinishCheckResult is what one check found.
 type FinishCheckResult struct {
-	Round   int64
-	Passed  bool
-	Failed  []string // "c1: fail (exit 1)" per machine criterion that did not pass
-	Rubrics []string // the rubric criteria, left to the person
+	Round          int64
+	Passed         bool
+	MachineChecked int      // number of machine (non-rubric) criteria evaluated
+	Failed         []string // "c1: fail (exit 1)" per machine criterion that did not pass
+	Rubrics        []string // the rubric criteria, left to the person
 }
 
 // checkCriteria snapshots the subject and runs the charter's machine criteria on the snapshot, in the run's own unit.
@@ -230,6 +232,20 @@ func (e *FinishEngine) checkCriteria(ctx context.Context, run store.Run, req fin
 			return facts.Charter.Criteria[i].ID
 		}
 		return "c" + strconv.Itoa(i+1)
+	}
+	var hasMachine bool
+	for i, k := range c.Criteria {
+		if k.Kind == "rubric" {
+			out.Rubrics = append(out.Rubrics, id(i))
+		} else {
+			hasMachine = true
+		}
+	}
+	if !hasMachine {
+		// No machine criteria to verify: never auto-pass and stop the run on
+		// the boss's word alone. The caller holds the finish for the person.
+		out.Passed = false
+		return out, nil
 	}
 	dir := filepath.Join(e.area(), "checks", fmt.Sprintf("g%d-r%d", run.Generation, req.Round))
 	finish.RemoveTree(dir) // a crashed earlier attempt
@@ -254,9 +270,9 @@ func (e *FinishEngine) checkCriteria(ctx context.Context, run store.Run, req fin
 	defer end()
 	for i, k := range c.Criteria {
 		if k.Kind == "rubric" {
-			out.Rubrics = append(out.Rubrics, id(i))
 			continue
 		}
+		out.MachineChecked++
 		m := finish.Measured{Result: finish.ResError}
 		if plan, perr := finish.ParsePlan(k.Kind, k.Spec, k.Expected); perr != nil {
 			m.Detail = perr.Error()
@@ -275,7 +291,7 @@ func (e *FinishEngine) checkCriteria(ctx context.Context, run store.Run, req fin
 			out.Failed = append(out.Failed, line)
 		}
 	}
-	out.Passed = len(out.Failed) == 0
+	out.Passed = out.MachineChecked > 0 && len(out.Failed) == 0
 	return out, nil
 }
 
@@ -323,6 +339,34 @@ func (e *FinishEngine) DriveFinish(ctx context.Context) (string, error) {
 	return e.advanceStoppedFinish(ctx)
 }
 
+// pendingPassStop reports whether the newest finish-check row of gen is a
+// durable 'pass, stopping' left behind by a host that stopped or crashed
+// before finishing Stop.
+func pendingPassStop(ctx context.Context, db *sql.DB, profile string, gen int64) (int64, bool, error) {
+	if db == nil {
+		return 0, false, nil
+	}
+	var kind, payload string
+	err := db.QueryRowContext(ctx, `SELECT kind, payload FROM doomsday_audit WHERE profile = ? AND generation = ? AND kind IN (?, ?)
+		ORDER BY seq DESC LIMIT 1`, profile, gen, KindFinishRequest, KindFinishChecked).Scan(&kind, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if kind != KindFinishChecked {
+		return 0, false, nil
+	}
+	head, outcome, ok := strings.Cut(payload, " ")
+	if !ok || outcome != "pass, stopping" {
+		return 0, false, nil
+	}
+	_, roundStr, _ := strings.Cut(head, "=")
+	round, _ := strconv.ParseInt(roundStr, 10, 64)
+	return round, true, nil
+}
+
 func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	w := e.W
 	runs, err := w.Store.OpenRuns(ctx, w.Profile)
@@ -337,6 +381,25 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	}
 	if run == nil {
 		return "", nil
+	}
+	// Resume a stop that crashed after recording 'pass, stopping'.
+	if round, resuming, err := pendingPassStop(ctx, w.DB, w.Profile, run.Generation); err != nil {
+		return "", err
+	} else if resuming {
+		if w.Tokens == nil {
+			return "", errors.New("token revocation is not wired; the passed finish check did not stop the run")
+		}
+		rep := w.Stopper("finish", e.ender()).Stop(ctx, uint64(run.Generation), run.CharterID, store.FinishCause)
+		if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d pass", round)); err != nil {
+			return "", err
+		}
+		line := fmt.Sprintf("finish check %d passed (resumed stop): the run is stopping (cause finish), state %s", round, rep.Final)
+		if runEnded(rep) {
+			if l := e.endFinishSessions(ctx, *run); len(l) > 0 {
+				line += "; " + strings.Join(l, "; ")
+			}
+		}
+		return line, nil
 	}
 	req, ok, err := openFinishRequest(ctx, w.DB, w.Profile, run.Generation)
 	if err != nil || !ok {
@@ -355,6 +418,19 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	}
 	if err != nil {
 		return e.checkFault(ctx, *run, req.Round, cleanLine(err.Error()))
+	}
+	if res.MachineChecked == 0 && len(res.Failed) == 0 {
+		if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d awaiting_person: no machine criteria", res.Round)); err != nil {
+			return "", err
+		}
+		line := fmt.Sprintf("finish check %d held for person: charter has no machine criteria (run stays active)", res.Round)
+		if err := e.tellPerson(ctx, *run); err != nil {
+			line += fmt.Sprintf("; the person could not be told: %v", err)
+		}
+		if err := e.tellBoss(ctx, *run, finishNeedsPersonMessage(res)); err != nil {
+			line += fmt.Sprintf("; the boss could not be told: %v", err)
+		}
+		return line, nil
 	}
 	if !res.Passed {
 		if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d fail: %s", res.Round, strings.Join(res.Failed, "; "))); err != nil {
@@ -376,6 +452,11 @@ func (e *FinishEngine) checkOpenRequest(ctx context.Context) (string, error) {
 	}
 	if _, err := e.subjectRoot(run.Generation, req.Subject); err != nil {
 		return e.checkFault(ctx, *run, req.Round, "the subject cannot be recorded: "+cleanLine(err.Error()))
+	}
+	// Record durable intent BEFORE Stop so a crash between Stop and the final
+	// 'pass' row is still recognized as host-checked and resumed.
+	if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d pass, stopping", res.Round)); err != nil {
+		return "", err
 	}
 	rep := w.Stopper("finish", e.ender()).Stop(ctx, uint64(run.Generation), run.CharterID, store.FinishCause)
 	if _, err := w.Chained().AppendAudit(ctx, w.Profile, run.Generation, KindFinishChecked, fmt.Sprintf("round=%d pass", res.Round)); err != nil {
@@ -420,8 +501,15 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 		return "", nil
 	}
 	passed, err := (AuditCounter{DB: w.DB}).count(ctx, w.Profile, run.Generation, checkPassedSQL)
-	if err != nil || passed == 0 {
-		return "", err // a finish the operator began: the person drives it
+	if err != nil {
+		return "", err
+	}
+	if passed == 0 {
+		// Also recover a finish whose Stop succeeded with cause=finish while a
+		// host finish-check-request was still open (e.g. crash before pass row).
+		if _, open, oerr := openFinishRequest(ctx, w.DB, w.Profile, run.Generation); oerr != nil || !open {
+			return "", oerr // a finish the operator began: the person drives it
+		}
 	}
 	f, err := w.Chained().FinishLedger(w.Profile, run.Generation).Facts(ctx)
 	if err == nil && f.State == string(store.StateQuiescent) && f.Round.N == 0 {
@@ -438,6 +526,14 @@ func (e *FinishEngine) advanceStoppedFinish(ctx context.Context) (string, error)
 		return fmt.Sprintf("the finish of generation %d is finished", run.Generation), nil
 	}
 	return fmt.Sprintf("the finish of generation %d is %s %s", run.Generation, r.State, strings.Join(r.Waiting, ", ")), nil
+}
+
+// finishNeedsPersonMessage is what the boss is told when the charter has no machine criteria to verify automatically.
+func finishNeedsPersonMessage(r FinishCheckResult) string {
+	return fmt.Sprintf("[CHECK-IN] Your finish request (check %d) cannot be auto-verified because this charter has no machine criteria (only rubric criteria, or none). "+
+		"The run was NOT stopped and goes on while the person reviews your work via their inbox item. "+
+		"Wait for the person to approve and finish the run, or address any feedback they send.\n"+
+		"This message was written by the host, not by the person or by any session.", r.Round)
 }
 
 // finishFailedMessage is what the boss is told when a check failed: what failed, how many checks are left.

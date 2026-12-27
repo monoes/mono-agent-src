@@ -257,4 +257,67 @@ describe('the onboarding shell', () => {
     expect(actions.onFinish).toHaveBeenCalledWith(undefined)
     expect(actions.complete).not.toHaveBeenCalled()
   })
+
+  it('clicking a step in the rail jumps directly to that step, forward and backward', () => {
+    show({ state: stateOf({ currentStep: 'system' }, { welcome: 'done' }) })
+    const rail = screen.getByRole('navigation', { name: 'Setup progress' })
+    expect(heading()).toHaveTextContent('System check')
+    // jump forward to Browser
+    fireEvent.click(within(rail).getByRole('button', { name: /Browser/ }))
+    expect(heading()).toHaveTextContent('Connect your browser')
+    expect(rail.querySelector('[data-step="browser"]')).toHaveAttribute('aria-current', 'step')
+    // jump backward to Welcome
+    fireEvent.click(within(rail).getByRole('button', { name: /Welcome/ }))
+    expect(heading()).toHaveTextContent('Welcome')
+    expect(rail.querySelector('[data-step="welcome"]')).toHaveAttribute('aria-current', 'step')
+  })
+
+  it('clicking a step in the rail is ignored while busy', async () => {
+    let finishWork
+    show({ startStep: 'about' })
+    act(() => { seen.about.setOnContinue(() => new Promise(r => { finishWork = r })) })
+    allow()
+    fireEvent.click(button('Continue'))
+    const rail = screen.getByRole('navigation', { name: 'Setup progress' })
+    const browserBtn = within(rail).getByRole('button', { name: /Browser/ })
+    expect(browserBtn).toBeDisabled()
+    fireEvent.click(browserBtn)
+    expect(heading()).toHaveTextContent('About you')
+    await act(async () => { finishWork(false) })
+    expect(browserBtn).toBeEnabled()
+  })
+
+  it('Skip setup completes onboarding and calls onFinish in full mode', async () => {
+    let resolveComplete
+    actions.complete = vi.fn(() => new Promise(r => { resolveComplete = r }))
+    show({ startStep: 'welcome' })
+    const skipBtn = button('Skip setup')
+    expect(skipBtn).toBeInTheDocument()
+    fireEvent.click(skipBtn)
+    // disabled while busy to prevent double-clicks
+    expect(skipBtn).toBeDisabled()
+    fireEvent.click(skipBtn)
+    expect(actions.complete).toHaveBeenCalledTimes(1)
+    expect(actions.onFinish).not.toHaveBeenCalled()
+    await act(async () => { resolveComplete({ ok: true }) })
+    expect(actions.onFinish).toHaveBeenCalledTimes(1)
+    expect(actions.onFinish).toHaveBeenCalledWith(undefined)
+  })
+
+  it('Skip setup stays on the step and shows the error when complete fails', async () => {
+    actions.complete = vi.fn(() => Promise.resolve({ ok: false, loginRequired: false, message: 'disk full' }))
+    show({ startStep: 'system' })
+    fireEvent.click(button('Skip setup'))
+    await flush()
+    expect(actions.complete).toHaveBeenCalledTimes(1)
+    expect(actions.onFinish).not.toHaveBeenCalled()
+    expect(heading()).toHaveTextContent('System check')
+    expect(screen.getByRole('alert')).toHaveTextContent('disk full')
+  })
+
+  it('Skip setup is hidden when opened over the app with Back to MonoAgent', () => {
+    show({ startStep: 'system', over: true, onBack: vi.fn() })
+    expect(button('Back to MonoAgent')).toBeInTheDocument()
+    expect(button('Skip setup')).toBeNull()
+  })
 })

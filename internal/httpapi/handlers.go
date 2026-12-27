@@ -239,6 +239,10 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	timeout := clampTimeoutSeconds(body.TimeoutSeconds)
+	// Extend the connection's write deadline beyond the run's wait timeout so
+	// waits longer than http.Server.WriteTimeout (5m) still deliver the JSON
+	// response instead of dropping the connection.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 30*time.Second))
 	exec := waitForExecution(ctx, s.rt, execID, timeout, throughSubs)
 	// A key holder can be an agent, as over MCP: reply tokens in the run's
 	// data are hidden (workflow.ReplyRedactor), X-Full-Outputs or not.
@@ -307,11 +311,14 @@ func waitForExecution(ctx context.Context, rt *runtime, executionID string, time
 		select {
 		case <-ticker.C:
 			status, inFlight, err := runInFlight(ctx, rt, executionID, throughSubs)
-			if err != nil || status == "" {
+			if err != nil {
+				if time.Now().After(deadline) {
+					return load()
+				}
 				continue
 			}
-			if !inFlight || time.Now().After(deadline) {
-				return load() // final, or paused (WAITING)
+			if status == "" || !inFlight || time.Now().After(deadline) {
+				return load() // missing, final, paused (WAITING), or timed out
 			}
 		case <-ctx.Done():
 			return load()

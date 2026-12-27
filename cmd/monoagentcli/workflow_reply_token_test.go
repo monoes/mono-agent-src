@@ -97,7 +97,7 @@ func TestReplyTokenInALogLineIsHiddenFromAMarkedProcess(t *testing.T) {
 	}
 	var ids []string
 	for _, n := range [][3]string{{"trigger.manual", "Start", `{}`},
-		{"http.request", "Call", `{"url":"http://127.0.0.1:1/reply/` + token + `","method":"GET"}`}} {
+		{"core.stop_error", "Call", `{"message":"http://127.0.0.1:1/reply/` + token + `"}`}} {
 		var node workflow.WorkflowNode
 		if err := json.Unmarshal([]byte(runWorkflowSubcmd(t, cfg, "node", "add", created.ID, "--type", n[0], "--name", n[1], "--config", n[2])), &node); err != nil {
 			t.Fatal(err)

@@ -47,7 +47,7 @@ export function AccountLogout():Promise<string>;
 
 export function AccountStatus():Promise<string>;
 
-export function AddApplication(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<string>;
+export function AddApplication(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<string>;
 
 export function AddAutomationRole(arg1:string,arg2:string):Promise<string>;
 
@@ -86,6 +86,8 @@ export function AgentRosterAutoRevalidate():Promise<string>;
 export function AgentRosterRemove(arg1:string,arg2:string):Promise<string>;
 
 export function AgentValidatePlan(arg1:Array<string>,arg2:Array<string>,arg3:boolean):Promise<string>;
+
+export function AllowBrowserProfiles(arg1:string,arg2:Array<string>,arg3:boolean):Promise<main.PairedBrowserRow>;
 
 export function AnalyzeRecording(arg1:string,arg2:string,arg3:boolean):Promise<string>;
 
@@ -266,6 +268,8 @@ export function DoomsdayStart(arg1:string,arg2:string,arg3:string,arg4:string):P
 export function DoomsdayStatus():Promise<string>;
 
 export function DoomsdayStop():Promise<string>;
+
+export function DoomsdaySuggestCriteria(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function EnableAutomation(arg1:string):Promise<string>;
 
@@ -645,6 +649,10 @@ export function MoveProfileFolder(arg1:string,arg2:string):Promise<void>;
 
 export function NodeConfigFromCurl(arg1:string):Promise<main.CurlImport>;
 
+export function OpGateList():Promise<string>;
+
+export function OpGateSet(arg1:string,arg2:boolean):Promise<string>;
+
 export function OpenAnyFilePicker(arg1:string):Promise<string>;
 
 export function OpenAnyFilesPicker(arg1:string):Promise<Array<string>>;
@@ -784,6 +792,8 @@ export function RevealChatPath(arg1:string,arg2:string):Promise<void>;
 export function RevealProfileFolder(arg1:string):Promise<void>;
 
 export function RevealProfileInfo(arg1:string):Promise<string>;
+
+export function RevokeBrowser(arg1:string):Promise<void>;
 
 export function RollbackAutomation(arg1:string):Promise<string>;
 

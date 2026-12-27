@@ -3,6 +3,8 @@ package crawl
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -127,9 +129,15 @@ func (d Deps) newCrawlCaptureCmd() *cobra.Command {
 			if jsonOut {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
-				return enc.Encode(sum)
+				if encErr := enc.Encode(sum); encErr != nil {
+					return encErr
+				}
+				return allSeedsFailedErr(sum)
 			}
-			return printCrawlSummary(cmd, sum, inbox)
+			if err := printCrawlSummary(cmd, sum, inbox); err != nil {
+				return err
+			}
+			return allSeedsFailedErr(sum)
 		},
 	}
 	cmd.Flags().IntVar(&depth, "depth", crawlsite.DefaultMaxDepth, "How many links from each seed to follow (0 captures only the seeds)")
@@ -182,4 +190,40 @@ func printCrawlSummary(cmd *cobra.Command, sum *crawlsite.Summary, inbox string)
 		fmt.Fprintf(cmd.ErrOrStderr(), "stopped at --max-pages; raise it to go further\n")
 	}
 	return nil
+}
+
+// allSeedsFailedErr returns a non-nil error when a crawl captured zero pages
+// and at least one page failed (e.g. every seed failed), suggesting
+// --allow-host when a redirect was refused for being out of scope.
+func allSeedsFailedErr(sum *crawlsite.Summary) error {
+	if sum == nil || len(sum.Pages) > 0 || len(sum.Failed) == 0 {
+		return nil
+	}
+	const redirectMarker = "refusing redirect out of scope to "
+	var allowHints []string
+	seen := map[string]bool{}
+	for _, f := range sum.Failed {
+		if idx := strings.Index(f.Reason, redirectMarker); idx >= 0 {
+			raw := strings.TrimSpace(f.Reason[idx+len(redirectMarker):])
+			if sp := strings.IndexAny(raw, " \t\r\n"); sp >= 0 {
+				raw = raw[:sp]
+			}
+			if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+				h := strings.ToLower(u.Hostname())
+				if !seen[h] {
+					seen[h] = true
+					allowHints = append(allowHints, h)
+				}
+			}
+		}
+	}
+	if len(allowHints) > 0 {
+		var flags []string
+		for _, h := range allowHints {
+			flags = append(flags, "--allow-host "+h)
+		}
+		return fmt.Errorf("no pages captured (%d failed: %s); retry with %s",
+			len(sum.Failed), sum.Failed[0].Reason, strings.Join(flags, " "))
+	}
+	return fmt.Errorf("no pages captured (%d failed: %s)", len(sum.Failed), sum.Failed[0].Reason)
 }

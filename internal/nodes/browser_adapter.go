@@ -248,13 +248,26 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		return nil, fmt.Errorf("nodes: %w", err)
 	}
 
-	// A retry runs only the targets an earlier attempt did not finish
-	// (browser_adapter_items.go).
+	// A retry (within one execution) or a follow-up run after a loop cap
+	// (across executions) runs only the targets not yet completed
+	// (browser_adapter_items.go, action_storage.go).
+	allTargets := selectedListItems
 	var progress *targetProgress
-	if len(selectedListItems) > 0 {
-		progress = newTargetProgress(ctx, selectedListItems)
-		if selectedListItems = progress.remaining(selectedListItems); len(selectedListItems) == 0 {
+	inExecutionDone := 0
+	if len(allTargets) > 0 {
+		progress = newTargetProgress(ctx, allTargets)
+		// Targets already succeeded in earlier retry attempts of THIS execution
+		// still count toward the per-session maxItems cap; cross-execution cap
+		// progress loaded below is a new session and does not.
+		inExecutionDone = len(progress.state.Done)
+		if len(progress.state.Done) == 0 {
+			if savedDone := loadCapProgress(ctx, input, allTargets); len(savedDone) > 0 {
+				progress.state.Done = savedDone
+			}
+		}
+		if selectedListItems = progress.remaining(allTargets); len(selectedListItems) == 0 {
 			progress.finish()
+			clearCapProgress(ctx, input)
 			return withSkipped(passThroughOutputs(input), skippedTargets), nil
 		}
 	}
@@ -307,6 +320,7 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 	executor.ItemGate = func(ctx context.Context, item interface{}) (string, error) {
 		return hilsend.SuppressedItem(ctx, b.Type(), config, item)
 	}
+	executor.InitialProcessed = inExecutionDone
 	// Record each confirmed publishing step immediately: later waits or other
 	// targets can fail, and merged output cannot preserve per-target text.
 	sequence := 0
@@ -415,10 +429,104 @@ func (b *BrowserNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		}
 		return nil, fmt.Errorf("nodes: BrowserNode execute %s/%s: %w", b.platform, b.actionType, err)
 	}
-	if progress != nil {
+	capInfo := executor.LoopCapInfo()
+	if capInfo != nil {
+		// Keep the done list and persist it across executions so the next run
+		// of the same target list continues from the cap boundary instead of
+		// repeating the first N targets.
+		if progress != nil {
+			saveCapProgress(ctx, input, progress.state)
+		}
+	} else if progress != nil {
 		progress.finish()
+		clearCapProgress(ctx, input)
 	}
 	// 7. Convert the result to the node's outputs.
 	outs, _ := b.outputs(input, executor, result)
-	return withSkipped(outs, skippedTargets), nil
+	outs = withSkipped(outs, skippedTargets)
+	if capInfo != nil {
+		capMeta := buildLoopCapMeta(capInfo, progress, allTargets)
+		unprocessedCount, _ := capMeta["unprocessed_count"].(int)
+		logger.Warn().
+			Str("platform", b.platform).
+			Str("action", b.actionType).
+			Str("reason", capInfo.Reason).
+			Int("cap", capInfo.Cap).
+			Int("processed", capInfo.Processed).
+			Int("unprocessed", unprocessedCount).
+			Msg("browser node stopped at loop cap with unprocessed targets")
+		fmt.Fprintf(os.Stderr, "Warning: %s/%s stopped (%s, cap %d): %d processed, %d unprocessed\n",
+			b.platform, b.actionType, capInfo.Reason, capInfo.Cap, capInfo.Processed, unprocessedCount)
+		outs = withCapReached(outs, capMeta)
+	}
+	return outs, nil
+}
+
+// buildLoopCapMeta formats a LoopCapInfo for node output, mapping loop-local
+// indexes back to the full target list when the loop iterated targets.
+func buildLoopCapMeta(info *action.LoopCapInfo, progress *targetProgress, allTargets []interface{}) map[string]interface{} {
+	unprocessedIndexes := make([]int, 0, len(info.UnprocessedIndexes))
+	var unprocessedTargets []interface{}
+	total := info.Total
+	if info.IteratesTargets && progress != nil && len(allTargets) > 0 {
+		total = len(allTargets)
+		for _, localIdx := range info.UnprocessedIndexes {
+			if localIdx >= 0 && localIdx < len(progress.run) {
+				fullIdx := progress.run[localIdx]
+				unprocessedIndexes = append(unprocessedIndexes, fullIdx)
+				if fullIdx >= 0 && fullIdx < len(allTargets) {
+					unprocessedTargets = append(unprocessedTargets, targetName(allTargets[fullIdx]))
+				}
+			}
+		}
+	} else {
+		unprocessedIndexes = append(unprocessedIndexes, info.UnprocessedIndexes...)
+	}
+	meta := map[string]interface{}{
+		"loop_id":             info.LoopID,
+		"reason":              info.Reason,
+		"cap":                 info.Cap,
+		"processed":           info.Processed,
+		"total":               total,
+		"unprocessed_count":   len(unprocessedIndexes),
+		"unprocessed_indexes": unprocessedIndexes,
+	}
+	if info.Count > 0 {
+		meta["daily_count"] = info.Count
+	}
+	if len(unprocessedTargets) > 0 {
+		meta["unprocessed_targets"] = unprocessedTargets
+	}
+	return meta
+}
+
+// withCapReached attaches loop_cap_reached metadata to main output items,
+// mirroring withSkipped so downstream nodes and UI/CLI callers see which
+// targets were left unprocessed when a loop cap stopped the run.
+func withCapReached(outs []workflow.NodeOutput, capMeta map[string]interface{}) []workflow.NodeOutput {
+	if len(capMeta) == 0 {
+		return outs
+	}
+	out := make([]workflow.NodeOutput, len(outs))
+	copy(out, outs)
+	for i, o := range out {
+		if o.Handle != "main" && o.Handle != "" {
+			continue
+		}
+		items := make([]workflow.Item, len(o.Items))
+		for j, it := range o.Items {
+			js := make(map[string]interface{}, len(it.JSON)+1)
+			for k, v := range it.JSON {
+				js[k] = v
+			}
+			js["loop_cap_reached"] = capMeta
+			it.JSON = js
+			items[j] = it
+		}
+		if len(items) == 0 {
+			items = []workflow.Item{workflow.NewItem(map[string]interface{}{"loop_cap_reached": capMeta})}
+		}
+		out[i].Items = items
+	}
+	return out
 }

@@ -235,7 +235,11 @@ func New(opts Options) (*Crawler, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.scope.add(hostOf(norm))
+		seedHost := hostOf(norm)
+		c.scope.add(seedHost)
+		if alt := wwwAlternate(seedHost); alt != "" {
+			c.scope.add(alt)
+		}
 		if c.seen[norm] {
 			continue
 		}

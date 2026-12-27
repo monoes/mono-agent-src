@@ -97,12 +97,10 @@ func (ct *CanvasTools) getWorkflowState(args string) (string, error) {
 		return "", fmt.Errorf("iterate connections: %w", err)
 	}
 
-	result := map[string]interface{}{
+	return marshalBoundedList("nodes", nodes, map[string]interface{}{
 		"workflow_id": a.WorkflowID,
-		"nodes":       nodes,
 		"connections": connections,
-	}
-	return marshalJSON(result)
+	})
 }
 
 type createWorkflowArgs struct {

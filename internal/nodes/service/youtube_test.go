@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -164,5 +167,80 @@ func TestYoutubeBuildUploadMetadata(t *testing.T) {
 	status := meta["status"].(map[string]interface{})
 	if status["privacyStatus"] != "public" {
 		t.Errorf("privacyStatus = %v, want public", status["privacyStatus"])
+	}
+}
+
+func TestYouTubeUploadVideoResumesAfterInterruption(t *testing.T) {
+	payload := []byte("0123456789")
+	videoPath := filepath.Join(t.TempDir(), "clip.mp4")
+	if err := os.WriteFile(videoPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var received []byte
+	putCount := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/upload":
+			if got := r.Header.Get("X-Upload-Content-Length"); got != "10" {
+				t.Errorf("X-Upload-Content-Length = %q, want 10", got)
+			}
+			w.Header().Set("Location", srv.URL+"/session/yt1")
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPut && r.URL.Path == "/session/yt1":
+			cr := r.Header.Get("Content-Range")
+			if cr == "bytes */10" {
+				w.Header().Set("Range", "bytes=0-4")
+				w.WriteHeader(http.StatusPermanentRedirect)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			putCount++
+			if putCount == 1 {
+				if cr != "bytes 0-9/10" {
+					t.Errorf("first PUT Content-Range = %q, want bytes 0-9/10", cr)
+				}
+				received = append(received, body[:5]...)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("transient"))
+				return
+			}
+			if cr != "bytes 5-9/10" {
+				t.Errorf("resumed PUT Content-Range = %q, want bytes 5-9/10", cr)
+			}
+			received = append(received, body...)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"yt-vid-1"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	orig := youtubeUploadURL
+	youtubeUploadURL = srv.URL + "/upload"
+	t.Cleanup(func() { youtubeUploadURL = orig })
+
+	n := &YouTubeNode{}
+	out, err := n.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
+		"operation":       "upload_video",
+		"access_token":    "yt-tok",
+		"title":           "Demo",
+		"video_file_path": videoPath,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	items := mainItems(out)
+	if len(items) != 1 || items[0].JSON["id"] != "yt-vid-1" {
+		t.Fatalf("items = %+v, want id=yt-vid-1", items)
+	}
+	if string(received) != string(payload) {
+		t.Fatalf("reassembled payload = %q, want %q", received, payload)
+	}
+	if putCount != 2 {
+		t.Fatalf("putCount = %d, want 2", putCount)
 	}
 }

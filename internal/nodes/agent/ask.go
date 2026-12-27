@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -149,23 +150,59 @@ func (n *AskNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 
 	t := &asker{bin: bin, cfg: cfg, input: input, db: db, tools: buildTools(input)}
 	items := make([]workflow.Item, len(input.Items))
+	errs := make([]error, len(input.Items))
 	if concurrency == 1 || len(input.Items) <= 1 {
 		for i, item := range input.Items {
+			if ctx.Err() != nil {
+				for j := i; j < len(input.Items); j++ {
+					errs[j] = ctx.Err()
+				}
+				break
+			}
 			out, err := t.ask(ctx, item)
 			if err != nil {
-				return nil, err
+				errs[i] = err
+				if isFatalItemErr(ctx, err) {
+					for j := i + 1; j < len(input.Items); j++ {
+						errs[j] = err
+					}
+					break
+				}
+				continue
 			}
 			items[i] = out
 		}
 	} else {
-		if err := t.askAll(ctx, input.Items, items, concurrency); err != nil {
-			return nil, err
-		}
+		t.askAll(ctx, input.Items, items, errs, concurrency)
 	}
 
-	return []workflow.NodeOutput{
-		{Handle: "main", Items: items},
-	}, nil
+	var succeeded []workflow.Item
+	var failedIdx []int
+	var failedErrs []error
+	for i := range input.Items {
+		if errs[i] != nil {
+			failedIdx = append(failedIdx, i)
+			failedErrs = append(failedErrs, errs[i])
+		} else {
+			succeeded = append(succeeded, items[i])
+		}
+	}
+	if len(failedIdx) == 0 {
+		return []workflow.NodeOutput{
+			{Handle: "main", Items: items},
+		}, nil
+	}
+	if len(succeeded) == 0 {
+		return nil, failedErrs[0]
+	}
+	outs := []workflow.NodeOutput{
+		{Handle: "main", Items: succeeded},
+	}
+	return outs, &workflow.PartialItemsError{
+		Succeeded:     outs,
+		FailedIndexes: failedIdx,
+		Errs:          failedErrs,
+	}
 }
 
 // withSubNodes applies the AI sub-nodes attached to the node over its own
@@ -213,25 +250,45 @@ type asker struct {
 	tools *agentTools // ai_tool sub-nodes; nil = no tools
 }
 
-// askAll runs items up to n at a time into out (same order). The first
-// item to fail stops the rest and is the error returned.
-func (t *asker) askAll(ctx context.Context, items, out []workflow.Item, n int) error {
-	ctx, cancel := context.WithCancel(ctx)
+// isFatalItemErr reports whether an item error is a cancellation or a setup/config
+// failure that would fail every remaining item, so the batch should stop early.
+func isFatalItemErr(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return true
+	}
+	return monomind.IsAgentNotSetup(err) || errors.Is(err, workflow.ErrInvalidConfig)
+}
+
+// askAll runs items up to n at a time into out (same order), recording per-item
+// errors in errs. Non-fatal item failures do not cancel sibling turns so completed
+// answers are kept for PartialItemsError; cancellation and setup errors stop early.
+func (t *asker) askAll(ctx context.Context, items, out []workflow.Item, errs []error, n int) {
+	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
 		wg       sync.WaitGroup
-		once     sync.Once
-		firstErr error
+		mu       sync.Mutex
+		fatalErr error
 		sem      = make(chan struct{}, n)
 	)
 	waits, dones := t.sessionOrder(items)
 	for i, item := range items {
 		select {
 		case sem <- struct{}{}:
-		case <-ctx.Done():
+		case <-runCtx.Done():
 		}
-		if ctx.Err() != nil {
-			break
+		if runCtx.Err() != nil {
+			mu.Lock()
+			fe := fatalErr
+			mu.Unlock()
+			if fe == nil {
+				fe = runCtx.Err()
+			}
+			errs[i] = fe
+			if dones != nil {
+				close(dones[i])
+			}
+			continue
 		}
 		wg.Add(1)
 		go func(i int, item workflow.Item) {
@@ -242,24 +299,35 @@ func (t *asker) askAll(ctx context.Context, items, out []workflow.Item, n int) e
 				if waits[i] != nil {
 					select {
 					case <-waits[i]:
-					case <-ctx.Done():
+					case <-runCtx.Done():
+						mu.Lock()
+						fe := fatalErr
+						mu.Unlock()
+						if fe == nil {
+							fe = runCtx.Err()
+						}
+						errs[i] = fe
 						return
 					}
 				}
 			}
-			res, err := t.ask(ctx, item)
+			res, err := t.ask(runCtx, item)
 			if err != nil {
-				once.Do(func() { firstErr = err; cancel() })
+				errs[i] = err
+				if isFatalItemErr(ctx, err) {
+					mu.Lock()
+					if fatalErr == nil {
+						fatalErr = err
+					}
+					mu.Unlock()
+					cancel()
+				}
 				return
 			}
 			out[i] = res
 		}(i, item)
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return firstErr
-	}
-	return ctx.Err()
 }
 
 // ask runs one item: a turn, and with output_schema one re-ask on a mismatch.
@@ -493,13 +561,25 @@ func copyItemJSON(item workflow.Item) map[string]interface{} {
 }
 
 // resolve evaluates a prompt template ({{ }} expressions, as in any other
-// config field) against one item. The legacy {{$json.FIELD}} form of the
-// deprecated ai.* nodes is expanded first, as before.
+// config field) against one item in a single pass so template syntax inside
+// item values is never evaluated. Legacy {{$json.FIELD}} placeholders whose
+// field is absent from item.JSON are kept literally, as before.
 func (t *asker) resolve(tmpl string, item workflow.Item) (string, error) {
-	tmpl = expandTemplate(tmpl, item)
 	if !strings.Contains(tmpl, "{{") {
 		return tmpl, nil
 	}
+	tmpl = templatePattern.ReplaceAllStringFunc(tmpl, func(match string) string {
+		parts := templatePattern.FindStringSubmatch(match)
+		if len(parts) < 2 {
+			return match
+		}
+		if item.JSON != nil {
+			if _, ok := item.JSON[parts[1]]; ok {
+				return match
+			}
+		}
+		return fmt.Sprintf("{{ %q }}", match)
+	})
 	return workflow.NewExpressionEngine().EvaluateString(tmpl, workflow.ExpressionContext{
 		JSON:        item.JSON,
 		Node:        t.input.NodeOutputs,

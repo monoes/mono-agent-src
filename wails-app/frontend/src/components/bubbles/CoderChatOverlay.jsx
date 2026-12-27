@@ -23,11 +23,12 @@ import { ChatResetBar } from '../chat/ChatResetBar.jsx'
 import { COMPACT_PROMPT, compactSummary, compactSeed } from '../../lib/chatCompact.js'
 import { TaskHeaderCard } from './TaskHeaderCard.jsx'
 import { shouldCollapseOnBackdrop } from '../../lib/coderBubbles.js'
-import { LEAD_ID } from '../../lib/orgStage.js'
+import { LEAD_ID, initialStage } from '../../lib/orgStage.js'
 import { LitePaneHeader } from './LitePaneHeader.jsx'
 import { OpenRunNotice, firstTurnFailedIn } from '../chat/OpenRunNotice.jsx'
 import { useFirstTurnWatch } from '../chat/useFirstTurnWatch.js'
-import { orbitOf, bossOf, frontDeskOf, activeBoss, runRoster } from '../../lib/sessionOrbit.js'
+import { orbitOf, bossOf, frontDeskOf, activeBoss, runRoster, orbitState } from '../../lib/sessionOrbit.js'
+import { sessionTree } from '../../lib/taskSessionModel.js'
 import { RunRoster } from './RunRoster.jsx'
 import { RoleChat } from './RoleChat.jsx'
 import { OrgStage } from '../stage/OrgStage.jsx'
@@ -36,6 +37,75 @@ import './bubbles.css'
 import { isModalOpenAbove } from './modalAbove.js'
 import { underOnboarding } from '../../lib/underOnboarding.js'
 import i18nOr from '../../lib/i18nOr.js'
+
+const ORBIT_TO_STAGE_STATUS = {
+  running: 'working',
+  waiting: 'waiting_user',
+  paused: 'waiting_user',
+  done: 'done',
+  failed: 'failed',
+  stopped: 'cancelled',
+  idle: 'idle',
+}
+
+// mergeSessionTreeIntoStage adds spawned child task sessions (mission_session_spawn)
+// below this conversation into the OrgStage graph so they appear on the canvas just
+// like org_spawn workers, and clicking one opens its chat.
+function mergeSessionTreeIntoStage(baseStage, orbitSessions, conversationId) {
+  if (!conversationId || !Array.isArray(orbitSessions) || orbitSessions.length === 0) return baseStage
+  const roots = sessionTree(orbitSessions.filter(s => s && !s.archived))
+  const findByConv = (nodes) => {
+    const stack = [...nodes]
+    while (stack.length) {
+      const n = stack.shift()
+      if (n.session?.conversation_id === conversationId) return n
+      stack.unshift(...(n.children || []))
+    }
+    return null
+  }
+  const root = findByConv(roots)
+  if (!root || !root.children?.length) return baseStage
+  const src = baseStage || initialStage()
+  const nodes = { ...src.nodes }
+  const order = [...(src.order || [LEAD_ID])]
+  const edges = [...(src.edges || [])]
+  const walk = (children, parentStageId) => {
+    for (const child of children) {
+      const s = child.session
+      const id = `session-${s.id}`
+      if (!nodes[id]) {
+        const st = orbitState(s)
+        const title = String(s.title || '').trim() || `#${s.id}`
+        nodes[id] = {
+          id,
+          parentId: parentStageId,
+          role: title,
+          status: ORBIT_TO_STAGE_STATUS[st] || 'idle',
+          cost: Number(s.spent_usd) || 0,
+          toolCount: Number(s.counts?.done) || 0,
+          fileCount: Number(s.counts?.total) || 0,
+          calls: [],
+          parts: [],
+          messages: [],
+          files: [],
+          leases: [],
+          tokens: { in: 0, out: 0 },
+          sessionCircle: {
+            id: s.id,
+            conversationId: s.conversation_id || '',
+            title,
+            state: st,
+          },
+        }
+        order.push(id)
+        edges.push({ from: parentStageId, to: id })
+      }
+      if (child.children?.length) walk(child.children, id)
+    }
+  }
+  walk(root.children, LEAD_ID)
+  return { ...src, nodes, order, edges }
+}
 
 const mono = 'var(--font-mono)'
 const chip = { fontFamily: mono, fontSize: 9.5, color: 'var(--text-muted)', border: '1px solid var(--border)', borderRadius: 999, padding: '1px 7px', whiteSpace: 'nowrap' }
@@ -299,14 +369,22 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
   }
 
   const shown = shownTurn(conv)
-  const stage = shown?.state?.stage || null
+  const rawStage = shown?.state?.stage || null
+  const stage = mergeSessionTreeIntoStage(rawStage, orbitSessions, bubble.conversationId)
   // Worker ids repeat per turn (w1, w2, …): a selection belongs to the turn
   // the stage shows, and a new turn clears it.
   const shownTurnId = shown?.turnId || ''
   useEffect(() => { setSelectedAgent(null) }, [shownTurnId])
   const selectedNode = selectedAgent ? (stage?.nodes?.[selectedAgent] || null) : null
   selectedRef.current = selectedNode ? selectedAgent : null
-  const selectAgent = useCallback(id => setSelectedAgent(cur => (cur === id ? null : id)), [])
+  const selectAgent = useCallback(id => {
+    const circle = stage?.nodes?.[id]?.sessionCircle
+    if (circle) {
+      onOpenAgent?.(bubble, circle)
+      return
+    }
+    setSelectedAgent(cur => (cur === id ? null : id))
+  }, [stage, onOpenAgent, bubble])
   const agentFilter = selectedNode ? chatAgentOf(stage, selectedNode.id) : null
   const filterName = selectedNode ? (selectedNode.id === LEAD_ID ? t('bubbles.lead') : stage.nodes[agentFilter]?.role || agentFilter) : ''
   // stopAgent stops one node of the running turn (#255): a worker alone,

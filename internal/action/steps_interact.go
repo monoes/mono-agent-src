@@ -83,10 +83,14 @@ func (ae *ActionExecutor) waitAfterClick(step StepDef) {
 
 	switch waitStrategy {
 	case "navigation", "page_load":
-		_ = ae.page.WaitLoad()
+		if err := ae.page.WaitLoad(); err != nil {
+			ae.logger.Warn().Err(err).Str("stepID", step.ID).Str("waitAfter", waitStrategy).Msg("post-click wait failed")
+		}
 
 	case "ajax", "network_idle":
-		_ = ae.page.WaitIdle(10 * time.Second)
+		if err := ae.page.WaitIdle(10 * time.Second); err != nil {
+			ae.logger.Warn().Err(err).Str("stepID", step.ID).Str("waitAfter", waitStrategy).Msg("post-click wait failed")
+		}
 
 	case "race":
 		// Wait for any of the race selectors to appear.

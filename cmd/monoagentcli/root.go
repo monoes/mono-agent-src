@@ -53,6 +53,7 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 	cfg := &globalConfig{}
 	if installProvider {
 		installSandboxFallbackProvider(cfg)
+		installOpGateProvider(cfg)
 		if !inTestBinary() { // tests bind the gate to their own config (opgate.SetForTest)
 			registerOperatorGate(cfg)
 		}

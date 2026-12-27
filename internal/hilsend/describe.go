@@ -1,7 +1,10 @@
 package hilsend
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"mime"
 	"net/url"
 	"os"
@@ -268,13 +271,35 @@ func attachments(config map[string]interface{}) []Attachment {
 					a.Kind = "image"
 				}
 			}
-			if st, err := os.Stat(ref); err == nil && st.Mode().IsRegular() {
-				a.Size = st.Size()
+			if size, sum, ok := hashLocalFile(ref); ok {
+				a.Size = size
+				a.SHA256 = sum
 			}
 			out = append(out, a)
 		}
 	}
 	return out
+}
+
+// hashLocalFile returns the size and SHA-256 hex digest of a regular local
+// file. It returns ok=false when the path cannot be opened or is not a regular
+// file.
+func hashLocalFile(path string) (int64, string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return 0, "", false
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return 0, "", false
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), true
 }
 
 // one is a single send to prepare: a recipient and the config/input that

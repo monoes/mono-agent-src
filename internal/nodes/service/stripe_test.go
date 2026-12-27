@@ -160,3 +160,143 @@ func TestStripeHTTPErrorSurfacesStatus(t *testing.T) {
 	err := capRunErr(t, &StripeNode{}, map[string]interface{}{"secret_key": "sk", "operation": "create_refund", "charge_id": "ch"})
 	capWantErr(t, err, "402", "card declined")
 }
+
+func TestStripeCreateRefundAmountParsing(t *testing.T) {
+	t.Run("string amount from template sends partial refund", func(t *testing.T) {
+		c := newStripeCapture(t)
+		capRun(t, &StripeNode{}, workflow.NodeInput{}, map[string]interface{}{
+			"secret_key":        "sk_test_123",
+			"operation":         "create_refund",
+			"payment_intent_id": "pi_1",
+			"amount":            "250",
+		})
+		form := c.only(t).form(t)
+		if got := form.Get("amount"); got != "250" {
+			t.Errorf("amount = %q, want 250", got)
+		}
+	})
+
+	t.Run("empty string amount omits amount for full refund", func(t *testing.T) {
+		c := newStripeCapture(t)
+		capRun(t, &StripeNode{}, workflow.NodeInput{}, map[string]interface{}{
+			"secret_key":        "sk_test_123",
+			"operation":         "create_refund",
+			"payment_intent_id": "pi_1",
+			"amount":            "   ",
+		})
+		form := c.only(t).form(t)
+		if form.Has("amount") {
+			t.Errorf("form has amount=%q, want absent", form.Get("amount"))
+		}
+	})
+
+	invalidAmounts := []struct {
+		name string
+		val  interface{}
+	}{
+		{"zero string", "0"},
+		{"negative string", "-50"},
+		{"non-numeric string", "abc"},
+		{"decimal string", "12.50"},
+		{"zero float", float64(0)},
+		{"negative float", float64(-10)},
+		{"decimal float", float64(12.5)},
+		{"zero int", 0},
+		{"bool", true},
+	}
+	for _, tc := range invalidAmounts {
+		t.Run("invalid amount "+tc.name, func(t *testing.T) {
+			c := newStripeCapture(t)
+			err := capRunErr(t, &StripeNode{}, map[string]interface{}{
+				"secret_key":        "sk_test_123",
+				"operation":         "create_refund",
+				"payment_intent_id": "pi_1",
+				"amount":            tc.val,
+			})
+			capWantErr(t, err, "amount", "positive whole number")
+			if n := len(c.all()); n != 0 {
+				t.Errorf("sent %d requests for invalid amount %v, want 0", n, tc.val)
+			}
+		})
+	}
+}
+
+func TestStripeStringAmountForChargeAndPaymentIntent(t *testing.T) {
+	for _, op := range []string{"create_charge", "create_payment_intent"} {
+		t.Run(op, func(t *testing.T) {
+			c := newStripeCapture(t)
+			capRun(t, &StripeNode{}, workflow.NodeInput{}, map[string]interface{}{
+				"secret_key": "sk_test_123",
+				"operation":  op,
+				"amount":     "750",
+			})
+			if got := c.only(t).form(t).Get("amount"); got != "750" {
+				t.Errorf("amount = %q, want 750", got)
+			}
+		})
+	}
+}
+
+func TestStripeIdempotencyKey(t *testing.T) {
+	input := workflow.NodeInput{
+		ExecutionID: "exec-123",
+		NodeID:      "node-stripe",
+		Items:       []workflow.Item{workflow.NewItem(map[string]interface{}{"order_id": "ord_1"})},
+	}
+
+	writeOps := []struct {
+		name   string
+		config map[string]interface{}
+	}{
+		{"create_customer", map[string]interface{}{"operation": "create_customer", "email": "a@b.co"}},
+		{"create_charge", map[string]interface{}{"operation": "create_charge", "amount": "500"}},
+		{"create_subscription", map[string]interface{}{"operation": "create_subscription", "customer_id": "cus_1", "price_id": "price_1"}},
+		{"create_payment_intent", map[string]interface{}{"operation": "create_payment_intent", "amount": "1200"}},
+		{"create_refund", map[string]interface{}{"operation": "create_refund", "payment_intent_id": "pi_1", "amount": "250"}},
+		{"create_checkout_session", map[string]interface{}{"operation": "create_checkout_session", "mode": "setup", "success_url": "https://x.test/ok"}},
+	}
+
+	for _, tc := range writeOps {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newStripeCapture(t)
+			cfg := capMerge(map[string]interface{}{"secret_key": "sk_test_123"}, tc.config)
+			capRun(t, &StripeNode{}, input, cfg)
+			capRun(t, &StripeNode{}, input, cfg) // simulated retry with same NodeInput
+			reqs := c.all()
+			if len(reqs) != 2 {
+				t.Fatalf("got %d requests, want 2", len(reqs))
+			}
+			k1 := reqs[0].Header.Get("Idempotency-Key")
+			k2 := reqs[1].Header.Get("Idempotency-Key")
+			if k1 == "" {
+				t.Fatalf("expected non-empty Idempotency-Key on %s", tc.name)
+			}
+			if k1 != k2 {
+				t.Errorf("Idempotency-Key changed across retry: %q vs %q", k1, k2)
+			}
+		})
+	}
+
+	t.Run("distinct items get distinct keys", func(t *testing.T) {
+		c := newStripeCapture(t)
+		in1 := workflow.NodeInput{ExecutionID: "exec-1", NodeID: "n1", ItemKeys: []string{"item-key-a"}}
+		in2 := workflow.NodeInput{ExecutionID: "exec-1", NodeID: "n1", ItemKeys: []string{"item-key-b"}}
+		cfg := map[string]interface{}{"secret_key": "sk", "operation": "create_refund", "charge_id": "ch_1"}
+		capRun(t, &StripeNode{}, in1, cfg)
+		capRun(t, &StripeNode{}, in2, cfg)
+		reqs := c.all()
+		if reqs[0].Header.Get("Idempotency-Key") == reqs[1].Header.Get("Idempotency-Key") {
+			t.Errorf("distinct items produced identical Idempotency-Key %q", reqs[0].Header.Get("Idempotency-Key"))
+		}
+	})
+
+	t.Run("absent without execution ID or item keys", func(t *testing.T) {
+		c := newStripeCapture(t)
+		capRun(t, &StripeNode{}, workflow.NodeInput{}, map[string]interface{}{
+			"secret_key": "sk", "operation": "create_refund", "charge_id": "ch_1",
+		})
+		if got := c.only(t).Header.Get("Idempotency-Key"); got != "" {
+			t.Errorf("Idempotency-Key = %q, want empty without execution ID", got)
+		}
+	})
+}

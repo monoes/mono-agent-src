@@ -194,3 +194,57 @@ func TestFallbackPortHint_SilentOnAnExplicitPort(t *testing.T) {
 		t.Errorf("blamed another program for a port the operator chose:\n%s", got)
 	}
 }
+
+func TestEnsureConnectedNotInstalledGuidesInstallAndPair(t *testing.T) {
+	t.Setenv(extension.ExtensionPortEnv, "")
+	prevInst, prevDir := isExtensionInstalled, getExtensionDir
+	t.Cleanup(func() {
+		isExtensionInstalled = prevInst
+		getExtensionDir = prevDir
+	})
+	isExtensionInstalled = func() bool { return false }
+
+	noopHints := Hints{
+		Route:    func(ConnChecker) string { return "" },
+		Lifetime: func(ConnChecker) string { return "" },
+	}
+
+	// Case 1: extension not unpacked yet (getExtensionDir returns "").
+	getExtensionDir = func() string { return "" }
+	err := EnsureConnected(&mockBridge{}, time.Second, noopHints)
+	if err == nil {
+		t.Fatal("expected error when extension is not installed")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"1. Run: monoagentcli extension install",
+		".monoagent",
+		"monoagentcli extension pair --open",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("missing %q in error:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "select: chrome-extension") {
+		t.Errorf("must not return bare relative chrome-extension:\n%s", msg)
+	}
+
+	// Case 2: extension already unpacked at an absolute path.
+	getExtensionDir = func() string { return "/tmp/custom/.monoagent/extension" }
+	err = EnsureConnected(&mockBridge{}, time.Second, noopHints)
+	if err == nil {
+		t.Fatal("expected error when extension is not installed")
+	}
+	msg = err.Error()
+	for _, want := range []string{
+		"/tmp/custom/.monoagent/extension",
+		"monoagentcli extension pair --open",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("missing %q in error:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "monoagentcli extension install") {
+		t.Errorf("should not tell user to install when already unpacked:\n%s", msg)
+	}
+}

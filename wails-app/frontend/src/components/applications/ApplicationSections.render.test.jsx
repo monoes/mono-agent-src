@@ -89,6 +89,36 @@ describe('ApplicationHeader', () => {
     )
     expect(screen.queryByRole('button', { name: /Cancel this application/i })).not.toBeInTheDocument()
   })
+
+  it('shows Submitted (agent) badge and Mark Applied button for pending submitted-confirmed applications', () => {
+    const onSetStatus = vi.fn()
+    render(
+      <ApplicationHeader
+        detail={{ ...mockApplicationDetail, status: 'pending', tags: ['submitted-confirmed', 'fit:strong-fit'] }}
+        assets={mockApplicationAssets}
+        onSetStatus={onSetStatus}
+      />
+    )
+
+    expect(screen.getByRole('status', { name: /Submitted \(agent\)/i })).toBeInTheDocument()
+    const markAppliedBtn = screen.getByRole('button', { name: /Mark this application as applied/i })
+    expect(markAppliedBtn).toBeInTheDocument()
+    fireEvent.click(markAppliedBtn)
+    expect(onSetStatus).toHaveBeenCalledWith('app-test-1', 'applied')
+  })
+
+  it('hides Submitted (agent) badge and Mark Applied button once status is applied', () => {
+    render(
+      <ApplicationHeader
+        detail={{ ...mockApplicationDetail, status: 'applied', tags: ['submitted-confirmed'] }}
+        assets={mockApplicationAssets}
+        onSetStatus={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('status', { name: /Submitted \(agent\)/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mark this application as applied/i })).not.toBeInTheDocument()
+  })
 })
 
 describe('ApplicationPostingSection', () => {

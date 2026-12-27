@@ -230,6 +230,19 @@ func (e *WorkflowEngine) handleExecution(ctx context.Context, req ExecutionReque
 		log.Warn().Err(runErr).Str("final_status", "FAILED").Msg("engine: execution finished with error")
 		e.persistExecutionFinished(log, req.ExecutionID, failureStatus(runErr), runErr.Error())
 	}
+
+	// Short-lived CLI / cron engines never live long enough for pruneLoop's
+	// hourly ticker to fire; prune the workflow that just finished so its
+	// history stays bounded.
+	if !e.allowAllProfiles && e.maxExecHistory > 0 && req.WorkflowID != "" && !errors.Is(runErr, ErrExecutionPaused) {
+		pctx, pcancel := dbCtx()
+		if account.Require(pctx) == nil {
+			if err := e.store.PruneExecutions(pctx, req.WorkflowID, e.maxExecHistory); err != nil {
+				log.Warn().Err(err).Str("workflow_id", req.WorkflowID).Msg("engine: post-run prune failed")
+			}
+		}
+		pcancel()
+	}
 }
 
 // persistExecutionFinished records an execution's terminal status using a
@@ -238,6 +251,7 @@ func (e *WorkflowEngine) handleExecution(ctx context.Context, req ExecutionReque
 // forever — the CLI wait hangs and the next startup's recovery marks it
 // FAILED. A failed write is logged at error level and retried once.
 func (e *WorkflowEngine) persistExecutionFinished(log zerolog.Logger, executionID, status, errMsg string) {
+	defer e.disownExecution(executionID)
 	defer e.onExecutionFinished(executionID) // wakes a parent waiting on this sub-workflow run
 	defer e.afterExecutionFinished(log, executionID, status, errMsg)
 	e.recordFinishedClass(executionID, status, errMsg)

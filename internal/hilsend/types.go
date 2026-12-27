@@ -161,10 +161,11 @@ type Recipient struct {
 
 // Attachment is one previewable item. Kind is image, file or link.
 type Attachment struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	Path string `json:"path,omitempty"`
-	URL  string `json:"url,omitempty"`
-	Size int64  `json:"size,omitempty"`
-	Mime string `json:"mime,omitempty"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Path   string `json:"path,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Size   int64  `json:"size,omitempty"`
+	Mime   string `json:"mime,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }

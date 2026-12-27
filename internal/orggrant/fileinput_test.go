@@ -88,3 +88,29 @@ func TestFileInputWarning(t *testing.T) {
 		t.Fatalf("unconfined warning = %q", w)
 	}
 }
+
+func TestFileInputNodes_FlagsPythonStdioMCPAndGemini(t *testing.T) {
+	wf := wfOf(
+		node("Py", "core.code", map[string]interface{}{"language": "python", "code": "return []"}),
+		node("JS", "core.code", map[string]interface{}{"language": "javascript", "code": "return []"}),
+		node("StdioMCP", "mcp.call", map[string]interface{}{"transport": "stdio", "command": "npx", "tool": "read"}),
+		node("VaultMCP", "mcp.call", map[string]interface{}{"server": "my-mcp", "tool": "read"}),
+		node("HttpMCP", "mcp.call", map[string]interface{}{"transport": "http", "url": "https://mcp.test", "tool": "read"}),
+		node("HttpImplicitMCP", "mcp.call", map[string]interface{}{"url": "https://mcp.test", "tool": "read"}),
+		node("GenImg", "gemini.generate_image", map[string]interface{}{"downloadDir": "{{ $json.input.dir }}"}),
+	)
+	got := FileInputNodes(wf)
+	want := []FileInputNode{
+		{Node: "GenImg (gemini.generate_image)", Type: "gemini.generate_image", Field: "downloadDir", Access: AccessWrite, Confined: true},
+		{Node: "Py (core.code)", Type: "core.code", Field: "code", Access: AccessExec, Confined: false},
+		{Node: "StdioMCP (mcp.call)", Type: "mcp.call", Field: "command", Access: AccessExec, Confined: false},
+		{Node: "VaultMCP (mcp.call)", Type: "mcp.call", Field: "command", Access: AccessExec, Confined: false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FileInputNodes =\n%+v\nwant\n%+v", got, want)
+	}
+	w := FileInputWarning(got)
+	if !strings.Contains(w, "Py (core.code)") || !strings.Contains(w, "StdioMCP (mcp.call)") {
+		t.Fatalf("warning missing unconfined nodes: %q", w)
+	}
+}

@@ -1,7 +1,6 @@
 package extension
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -65,14 +64,10 @@ func (i ConnInfo) ProfileSet() []string {
 }
 
 // SupportsProfileSets reports whether an extension of this version can run
-// more than one profile (1.12.0 and later). An extension that cannot keeps
-// only the first profile it is sent.
+// more than one profile (ProfileSetsExtension and later). An extension that
+// cannot keeps only the first profile it is sent.
 func SupportsProfileSets(version string) bool {
-	var major, minor int
-	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err != nil {
-		return false
-	}
-	return major > 1 || (major == 1 && minor >= 12)
+	return !olderThan(version, ProfileSetsExtension)
 }
 
 // SetKnown reports whether ProfileSet is the browser's whole set. A bridge

@@ -114,23 +114,27 @@ function MdCodePre({ children, ...rest }) {
 
 const codeStyle = { background: '#020509', padding: '1px 4px', borderRadius: 3 }
 
+// Never auto-fetch remote Markdown images — no <img> is ever rendered, so the
+// browser never issues the request itself. A same-scheme-gated link lets the
+// user open it explicitly instead. Shared with FileViewerModal, CaptureViewerModal
+// and PersonItemViews so all untrusted Markdown surfaces enforce the same rule.
+export function SafeMarkdownImage({ src, alt }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 6px', border: '1px dashed rgba(148,163,184,0.4)', borderRadius: 4, color: '#94a3b8', fontSize: 10, verticalAlign: 'middle' }}>
+      <ImageOff size={11} />
+      {alt || i18nOr('ui7Chat.image_alt')}
+      {isAllowedURL(src) && (
+        <a href={src} title={i18nOr('ui7Chat.open_in_browser', { url: src })} onClick={(e) => { e.preventDefault(); if (!isUserGesture(e)) return; openApproved(src) }} style={{ color: '#00b4d8' }}>{i18nOr('ui7Chat.open_link')}</a>
+      )}
+    </span>
+  )
+}
+
 function makeComponents(noPaths) {
   return {
     p: (p) => <p style={{ margin: '0.35em 0' }} {...p} />,
     a: ({ node, href, children, ...rest }) => <MdLink href={href} {...rest}>{children}</MdLink>,
-    // Never auto-fetch remote Markdown images (plan: "Do not auto-fetch
-    // remote Markdown images") — no <img> is ever rendered, so the browser
-    // never issues the request itself. A same-scheme-gated link lets the
-    // user open it explicitly instead.
-    img: ({ src, alt }) => (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 6px', border: '1px dashed rgba(148,163,184,0.4)', borderRadius: 4, color: '#94a3b8', fontSize: 10, verticalAlign: 'middle' }}>
-        <ImageOff size={11} />
-        {alt || i18nOr('ui7Chat.image_alt')}
-        {isAllowedURL(src) && (
-          <a href={src} title={i18nOr('ui7Chat.open_in_browser', { url: src })} onClick={(e) => { e.preventDefault(); if (!isUserGesture(e)) return; openApproved(src) }} style={{ color: '#00b4d8' }}>{i18nOr('ui7Chat.open_link')}</a>
-        )}
-      </span>
-    ),
+    img: SafeMarkdownImage,
     ul: (p) => <ul style={{ margin: '0.3em 0', paddingLeft: 18 }} {...p} />,
     ol: (p) => <ol style={{ margin: '0.3em 0', paddingLeft: 18 }} {...p} />,
     li: (p) => <li style={{ margin: '0.1em 0' }} {...p} />,

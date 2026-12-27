@@ -278,9 +278,9 @@ func TestARuleIsBoundToTheSendingNumberAndMailbox(t *testing.T) {
 func TestTheCardNamesTheAddressAndTagsOnlyAnExactPerson(t *testing.T) {
 	asAgent(t)
 	db := testDB(t)
-	if _, err := db.Exec(`INSERT INTO people (id, platform_username, platform, full_name, contact_details) VALUES
-		('p1', 'ada', 'EMAIL', 'Ada Lovelace', '{"email":"Ada@Example.test","phone":"+15550100"}'),
-		('p2', 'ceo', 'EMAIL', 'The UK CEO', 'ceo@acme.co.uk')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO people (id, profile_id, platform_username, platform, full_name, contact_details) VALUES
+		('p1', 'p1', 'ada', 'EMAIL', 'Ada Lovelace', '{"email":"Ada@Example.test","phone":"+15550100"}'),
+		('p2', 'p1', 'ceo', 'EMAIL', 'The UK CEO', 'ceo@acme.co.uk')`); err != nil {
 		t.Fatal(err)
 	}
 	st := Store{db, "p1"}

@@ -104,7 +104,7 @@ func (r *bossRig) paused(t *testing.T) bool {
 	}
 	item := false
 	for _, it := range items {
-		if it.Kind == ItemBossPaused && it.RefID == r.boss.ID && it.ConversationID == "m" {
+		if it.ID > 0 && it.Kind == ItemBossPaused && it.RefID == r.boss.ID && it.ConversationID == "m" {
 			item = true
 		}
 	}
@@ -308,5 +308,37 @@ func TestNoWakeWhileTheRunsBudgetIsUsedUp(t *testing.T) {
 	}
 	if r.paused(t) {
 		t.Fatal("a run that waits for its budget is not a paused boss")
+	}
+}
+
+func TestBossIdleOneSurfacesInInboxWithoutPausingChildren(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	r.wake(t, t0)
+	// Wake 1 follows the person's first turn (progress -> Idle=0); wake 2 sets Pending (Idle=0);
+	// wake 3 counts wake 2 as the first idle wake (Idle=1 < MaxBossIdleWakes).
+	got, _ := idleWakes(t, r, t0, 3)
+	if len(got) != 3 {
+		t.Fatalf("wakes = %d, want 3", len(got))
+	}
+	// Mark the second wake's turn done so the boss is idle with no pending commands.
+	if paused, err := r.st.BossWakePaused("p", r.boss.ID); err != nil || paused {
+		t.Fatalf("BossWakePaused at Idle=1 = %v, %v; want false", paused, err)
+	}
+	items, err := r.st.OpenPersonItems("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSynthetic := false
+	for _, it := range items {
+		if it.ID == -r.boss.ID && it.Kind == ItemBossPaused && it.RefID == r.boss.ID && it.ConversationID == "m" {
+			foundSynthetic = true
+		}
+	}
+	if !foundSynthetic {
+		t.Fatalf("expected synthetic idle-boss inbox item at Idle=1, got %+v", items)
+	}
+	// Child sessions below the boss must still be allowed to run turns at Idle=1.
+	if why := r.h.Store.runLive("p", r.boss.ID, false); why != "" {
+		t.Fatalf("child k1 blocked at Idle=1: %q", why)
 	}
 }

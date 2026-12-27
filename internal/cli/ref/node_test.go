@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/workflow"
 )
 
@@ -65,8 +66,8 @@ func TestBuildNodeRefPageLayersTheCatalogueOverTheSchema(t *testing.T) {
 	if !strings.Contains(buf.String(), "NODE: service.github") || !strings.Contains(buf.String(), "No hand-written guide") {
 		t.Errorf("schema-only text:\n%s", buf.String())
 	}
-	if _, err := d.BuildNodeRefPage(d.Registry(), "no.such_type"); err == nil || !strings.Contains(err.Error(), "unknown node type") {
-		t.Errorf("unknown type: %v", err)
+	if _, err := d.BuildNodeRefPage(d.Registry(), "no.such_type"); err == nil || !strings.Contains(err.Error(), "unknown node type") || clicore.ExitCodeFor(err) != 2 {
+		t.Errorf("unknown type: err=%v exit=%d, want exit 2", err, clicore.ExitCodeFor(err))
 	}
 }
 

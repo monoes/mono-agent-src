@@ -81,7 +81,7 @@ func (a *App) DoomsdayRubricDecide(id string, approve bool, dossierHash, note st
 	if err != nil {
 		return taskRefusal(err.Error())
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("doomsday"); why != "" {
 		return taskRefusal("only the user can answer a rubric of the finish: " + why + " (operator_only)")
 	}
 	body := fmt.Sprintf("Approve rubric %s of the open-ended run's finish? You confirm the dossier you read (hash %s) meets it. An approve does not finish the run by itself.", id, dossierHash[:8])

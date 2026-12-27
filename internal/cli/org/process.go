@@ -31,7 +31,7 @@ func newOrgServeCmd(env *orgEnv) *cobra.Command {
 		Long: "One org daemon per profile folder runs every org, delivers messages between them, and fires " +
 			"scheduled orgs. Without --foreground it starts in the background (log: <folder>/.monomind/serve.log) " +
 			"unless one is already running. --stop asks every org running out of the folder to stop, then stops " +
-			"the folder's daemon (SIGTERM, then SIGKILL after 10 s).",
+			"the folder's daemon (SIGTERM, then SIGKILL after 35 s).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := env.RootErr()
@@ -49,8 +49,14 @@ func newOrgServeCmd(env *orgEnv) *cobra.Command {
 				return rep.serveStopErr
 			}
 			if foreground {
-				ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-				defer cancel()
+				ctx, stopSig := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stopSig()
+				// Restore default signal handling after the first signal so a second
+				// Ctrl-C / SIGTERM forces immediate exit if graceful shutdown stalls.
+				go func() {
+					<-ctx.Done()
+					stopSig()
+				}()
 				return monomind.OrgServeRun(ctx, root)
 			}
 			pid, already, err := monomind.OrgServeStart(cmd.Context(), root)

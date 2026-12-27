@@ -59,7 +59,7 @@ func loginDeps(cfg *globalConfig) logincli.Deps {
 		AuthConnection: errAuthConnection,
 		WriteJSON:      writeJSONTo,
 		NewTable:       newPlainTable,
-		Refusal:        opgate.Refusal,
+		Refusal:        opgate.RefusalFunc("login"),
 	}
 }
 

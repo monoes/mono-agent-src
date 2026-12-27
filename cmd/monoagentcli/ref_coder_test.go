@@ -79,20 +79,19 @@ func TestCoderReferenceEntriesNameOnlyRealCommandsAndFlags(t *testing.T) {
 	}
 }
 
-// AGENTS.md's section on persistent coder sessions states numbers and names that live in
+// docs/agents/assistant-chat.md's section on persistent coder sessions states numbers and names that live in
 // the code; it is held to them so it cannot quietly drift.
 func TestAgentsMdPersistentSessionsSectionMatchesTheCode(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "AGENTS.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "agents", "assistant-chat.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(raw)
 	i := strings.Index(text, "### Persistent coder sessions")
-	j := strings.Index(text, "## How AI works in mono-agent")
-	if i < 0 || j < i {
-		t.Fatal("AGENTS.md has no 'Persistent coder sessions' section before 'How AI works'")
+	if i < 0 {
+		t.Fatal("docs/agents/assistant-chat.md has no 'Persistent coder sessions' section")
 	}
-	section := text[i:j]
+	section := text[i:]
 	want := func(what, s string) {
 		t.Helper()
 		if !strings.Contains(section, s) {

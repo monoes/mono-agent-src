@@ -42,7 +42,14 @@ func (s *Store) BossApprovePlan(ctx context.Context, sc CallerScope, profileID s
 		}
 		return tasks.Session{}, fmt.Errorf("%w (%v)", ErrParked, d.Exceeded)
 	}
-	return tasks.NewStore(s.db).ApprovePlanAsBoss(ctx, profileID, session, actor, tasks.PlanGuard{Rev: rev, Digest: digest})
+	se, err := tasks.NewStore(s.db).ApprovePlanAsBoss(ctx, profileID, session, actor, tasks.PlanGuard{Rev: rev, Digest: digest})
+	if err != nil {
+		return tasks.Session{}, err
+	}
+	if se.State == tasks.SessionRunning && se.ConversationID != "" {
+		_, _, _ = s.QueueMissionContinue(profileID, se.ConversationID, se.ID, se.Rev)
+	}
+	return se, nil
 }
 
 // BossPending is what waits for the boss of an open-ended run (#1814): the draft plans of its own child sessions, with

@@ -213,6 +213,16 @@ func missionActor() tasks.Actor { return tasks.Actor{Kind: tasks.Agent, Name: mi
 // the newest open one, else the newest of any state (for the final report). Naming
 // another session is refused, so a lead can neither read nor start another's tasks.
 func (c *Conductor) sessionOf(ctx context.Context, mc *MissionRun, named int64) (int64, error) {
+	return c.sessionOfWithDescendant(ctx, mc, named, false)
+}
+
+// sessionOfReport is sessionOf for read-only reporting (mission_report): a boss or lead
+// may also read the report of a descendant task session it spawned.
+func (c *Conductor) sessionOfReport(ctx context.Context, mc *MissionRun, named int64) (int64, error) {
+	return c.sessionOfWithDescendant(ctx, mc, named, true)
+}
+
+func (c *Conductor) sessionOfWithDescendant(ctx context.Context, mc *MissionRun, named int64, allowDescendant bool) (int64, error) {
 	if pm := c.cfg.Mission; pm != nil && pm.Store != nil {
 		se, err := pm.active(ctx)
 		if err == nil && se == nil {
@@ -225,6 +235,9 @@ func (c *Conductor) sessionOf(ctx context.Context, mc *MissionRun, named int64) 
 			return 0, fmt.Errorf("this conversation has no task session yet: plan the mission first (mission_plan)")
 		}
 		if named > 0 && named != se.ID {
+			if allowDescendant && isDescendantTaskSession(ctx, pm.Store, pm.ProfileID, se.ID, named) {
+				return named, nil
+			}
 			return 0, fmt.Errorf("session #%d is not this conversation's mission", named)
 		}
 		return se.ID, nil
@@ -236,6 +249,25 @@ func (c *Conductor) sessionOf(ctx context.Context, mc *MissionRun, named int64) 
 		return mc.Session, nil
 	}
 	return 0, fmt.Errorf("say which task session: pass session (its number)")
+}
+
+// isDescendantTaskSession reports whether targetID has ancestorID in its parent_session_id chain.
+func isDescendantTaskSession(ctx context.Context, store *tasks.Store, profileID string, ancestorID, targetID int64) bool {
+	if store == nil || ancestorID <= 0 || targetID <= 0 {
+		return false
+	}
+	cur := targetID
+	for depth := 0; depth < 8 && cur > 0; depth++ {
+		se, err := store.GetSession(ctx, profileID, cur, missionActor())
+		if err != nil {
+			return false
+		}
+		if se.ParentSessionID == ancestorID {
+			return true
+		}
+		cur = se.ParentSessionID
+	}
+	return false
 }
 
 // StepResult is what mission_next reports.

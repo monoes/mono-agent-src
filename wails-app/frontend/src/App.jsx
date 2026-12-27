@@ -56,6 +56,8 @@ export { PAGE_IDS }
 // (it stays mounted underneath); each new object navigates once.
 export default function App({ banners = null, initialNav = null, navRequest = null }) {
   const [activePage, setActivePage] = useState('dashboard')
+  const activePageRef = useRef(activePage)
+  activePageRef.current = activePage
   const [navData, setNavData] = useState(null) // extra data passed to a page (e.g., executionId)
   const [profileId, setProfileId] = useState(null)
   const [postId, setPostId] = useState(null)
@@ -270,8 +272,16 @@ export default function App({ banners = null, initialNav = null, navRequest = nu
   useEffect(() => {
     const off = subscribeEvent('workflow:complete', async (data) => {
       // A run that failed because the AI agent is not set up says so, with
-      // the link to the AI agents page (Toasts).
-      if (data?.success === false && isAgentNotSetup(data?.code)) notify(i18n.t('ui6Set.op_run_workflow'), data.error || '', data.code)
+      // the link to the AI agents page (Toasts). Any other pre-start failure
+      // (no execution_id) shows the CLI's stderr reason unless NodeRunner's
+      // own run listener is already handling it.
+      if (data?.success === false) {
+        if (isAgentNotSetup(data?.code)) {
+          notify(i18n.t('ui6Set.op_run_workflow'), data.error || '', data.code)
+        } else if (!data?.execution_id && data?.error && activePageRef.current !== 'noderunner') {
+          notify(i18n.t('ui6Set.op_run_workflow'), data.error)
+        }
+      }
       const s = await api.getDashboardStats()
       if (s) setStats(s)
       setPeopleRefreshKey(k => k + 1)

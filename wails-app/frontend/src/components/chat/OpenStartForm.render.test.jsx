@@ -5,10 +5,11 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import '../../i18n.js'
 
-// The entry screen and the start form of the open-ended chat mode. The CLI decides (availability, the charter, the
-// phrase); the form shows what the person must read and has one Approve button (the native dialog is the barrier).
+// The entry warning alert and the simplified start form of the open-ended chat mode. The CLI decides (availability,
+// the charter, the phrase); the form shows a concise warning + OK first, then a clean form with smart defaults tucked
+// inside collapsible Advanced options, and one Approve button (the native dialog is the barrier).
 const getChat = vi.fn(), onChat = vi.fn()
-const { openStartApi } = vi.hoisted(() => ({ openStartApi: { entry: vi.fn(), render: vi.fn(), start: vi.fn(), roster: vi.fn(), catalog: vi.fn() } }))
+const { openStartApi } = vi.hoisted(() => ({ openStartApi: { entry: vi.fn(), render: vi.fn(), start: vi.fn(), roster: vi.fn(), catalog: vi.fn(), suggestCriteria: vi.fn() } }))
 vi.mock('../../lib/openStartApi.js', () => ({ openStartApi }))
 
 import { OpenStartForm } from './OpenStartForm.jsx'
@@ -26,97 +27,243 @@ beforeEach(() => {
   openStartApi.catalog.mockResolvedValue([])
   openStartApi.render.mockResolvedValue(PREVIEW)
   openStartApi.start.mockResolvedValue({ ok: true, started: true, output: '{"run_id":"p/1"}', detail: '', code: '' })
+  openStartApi.suggestCriteria.mockResolvedValue({ criteria: [{ kind: 'rubric', text: 'All acceptance criteria for shipping are verified.' }], source: 'ai' })
 })
 afterEach(cleanup)
 
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-async function fillForm({ budget = 'unlimited' } = {}) {
-  type('Goal', 'ship it')
-  fireEvent.click(screen.getByRole('button', { name: 'Add a command criterion' }))
-  type('Criterion 1 command', 'go test ./...')
-  type('Criterion 1 expected result', 'ok')
-  fireEvent.click(screen.getByLabelText('Spending'))
-  fireEvent.click(screen.getByLabelText('Host settings'))
-  type('Boss provider', 'anthropic'); type('Boss model', 'opus'); type('Boss version', '4')
-  type('Verifier provider', 'anthropic'); type('Verifier model', 'sonnet'); type('Verifier version', '4')
-  type('Judging policy', 'default')
-  if (budget) fireEvent.click(screen.getByLabelText(budget === 'fixed' ? 'A fixed budget' : 'Unlimited (no ceiling of its own)'))
-  if (budget === 'fixed') type('Budget in USD', '5')
+async function dismissAlert() {
+  await screen.findByTestId('open-warning-alert')
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+  await screen.findByLabelText('Goal')
 }
 
-describe('the entry screen', () => {
-  it('says there is no human approval, that typing is steering, where Stop is, and what this machine does not defend against', async () => {
+function openAdvanced() {
+  const toggle = screen.getByTestId('open-advanced-toggle')
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+}
+
+async function fillForm({ budget = 'unlimited', withPins = true } = {}) {
+  type('Goal', 'ship it')
+  fireEvent.click(screen.getByRole('button', { name: '+ Add command check' }))
+  type('Check 1: Command to run', 'go test ./...')
+  type('Check 1: Expected output', 'ok')
+  if (budget === 'fixed') {
+    fireEvent.click(screen.getByLabelText('Fixed budget'))
+    type('Budget in USD', '5')
+  } else if (budget === 'unlimited') {
+    fireEvent.click(screen.getByLabelText('Unlimited'))
+  }
+  if (withPins) {
+    openAdvanced()
+    type('Boss provider', 'anthropic'); type('Boss model', 'opus'); type('Boss version', '4')
+    type('Verifier provider', 'anthropic'); type('Verifier model', 'sonnet'); type('Verifier version', '4')
+    type('Judging policy', 'default')
+  }
+}
+
+describe('the entry warning alert', () => {
+  it('shows a concise warning about not stopping until done and AI credit overuse with an OK button, then reveals the form', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    expect(await screen.findByText(/There is no human approval during the run/)).toBeInTheDocument()
-    expect(screen.getByText(/You can steer by typing in this chat; typing is steering for the boss, never an answer to a boss question/)).toBeInTheDocument()
-    expect(screen.getByText(/Stop is in the chat header/)).toBeInTheDocument()
-    expect(screen.getByTestId('open-not-defended')).toHaveTextContent('does NOT defend against')
-    expect(screen.getByTestId('open-platform')).toHaveTextContent('linux')
+    const alert = await screen.findByTestId('open-warning-alert')
+    expect(alert).toHaveAttribute('role', 'alertdialog')
+    expect(alert).toHaveTextContent(/won't stop until/i)
+    expect(alert).toHaveTextContent(/AI credits/i)
+    expect(screen.queryByLabelText('Goal')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+    expect(screen.queryByText(/There is no human approval during the run/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(screen.queryByTestId('open-warning-alert')).toBeNull()
+    expect(screen.getByLabelText('Goal')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
+    expect(screen.queryByTestId('open-howto')).toBeNull()
   })
-  it('shows the unmissable "running without peer-credential binding" warning in the start form, and none for a bound machine', async () => {
+  it('shows the unmissable "running without peer-credential binding" warning, and none for a bound machine', async () => {
     const W = 'running without peer-credential binding: this machine cannot run it (old kernel)'
     openStartApi.entry.mockResolvedValue({ ...ENTRY, warning: W })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
     expect(await screen.findByTestId('open-unbound-warning')).toHaveTextContent(W)
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(screen.getByTestId('open-unbound-warning')).toHaveTextContent(W)
     expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
     cleanup()
     openStartApi.entry.mockResolvedValue(ENTRY)
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByTestId('open-not-defended')
+    await dismissAlert()
     expect(screen.queryByTestId('open-unbound-warning')).toBeNull()
   })
-  it('names the reason and offers nothing to review when the mode cannot start here', async () => {
+  it('names the reason immediately without an OK gate when the mode cannot start here', async () => {
     openStartApi.entry.mockResolvedValue({ ...ENTRY, mode_available: false, reason: 'containment unavailable: cgroup v2 delegation to the user: not writable' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
     expect(await screen.findByTestId('open-unavailable')).toHaveTextContent('cgroup v2 delegation to the user')
+    expect(screen.queryByTestId('open-warning-alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'OK' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
   })
   it('does not offer a form when the probe could not be read', async () => {
     openStartApi.entry.mockResolvedValue({ error: 'the CLI is not here' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
     expect(await screen.findByTestId('open-unavailable')).toHaveTextContent('the CLI is not here')
+    expect(screen.queryByTestId('open-warning-alert')).toBeNull()
   })
 })
 
-describe('the form', () => {
-  it('has no budget chosen at first and will not review until one is, then maps unlimited and fixed to the charter', async () => {
+describe('the simplified form and defaults', () => {
+  it('defaults budget to Unlimited, shows USD input only for Fixed, and maps both to the charter', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
-    expect(screen.getByLabelText('A fixed budget')).not.toBeChecked()
-    expect(screen.getByLabelText('Unlimited (no ceiling of its own)')).not.toBeChecked()
-    await fillForm({ budget: '' })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    expect(await screen.findByText(/Choose unlimited or a fixed budget/)).toBeInTheDocument()
-    expect(openStartApi.render).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByLabelText('A fixed budget'))
-    type('Budget in USD', '5')
+    await dismissAlert()
+    expect(screen.getByLabelText('Unlimited')).toBeChecked()
+    expect(screen.getByLabelText('Fixed budget')).not.toBeChecked()
+    expect(screen.queryByLabelText('Budget in USD')).toBeNull()
+    await fillForm({ budget: 'fixed' })
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(openStartApi.render).toHaveBeenCalledTimes(1))
     expect(openStartApi.render.mock.calls[0][0].limits.budget_micro).toBe(5000000)
     expect(openStartApi.render.mock.calls[0][0].limits.no_ceiling).toBeUndefined()
   })
-  it('lists the seven lifted lines by name, the platform caps by name only', async () => {
+  it('suggests a check when none are filled, and validates any added check that is left blank', async () => {
+    openStartApi.roster.mockResolvedValue(ROSTER)
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
-    for (const name of ['Spending', 'Destructive local actions', 'Secrets and the vault', 'Outbound to third parties', 'Installing software', 'Host settings', 'Platform caps']) {
-      expect(screen.getByLabelText(name)).not.toBeChecked()
-    }
-    expect(screen.getByTestId('open-line-platform_caps')).toHaveTextContent(/by name only/)
-  })
-  it('asks for at least one success criterion', async () => {
-    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
-    type('Goal', 'x')
+    await dismissAlert()
+    type('Goal', 'ship it')
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    expect(await screen.findByText(/at least one success criterion/)).toBeInTheDocument()
+    expect(await screen.findByTestId('open-suggest-criteria')).toBeInTheDocument()
+    expect(openStartApi.render).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('open-suggest-accept'))
+    await waitFor(() => expect(openStartApi.render).toHaveBeenCalledTimes(1))
+    expect(openStartApi.render.mock.calls[0][0].criteria).toEqual([{ kind: 'rubric', text: 'All acceptance criteria for shipping are verified.' }])
+    expect(openStartApi.render.mock.calls[0][0].limits.no_ceiling).toBe(true)
+    expect(openStartApi.render.mock.calls[0][0].lines).toEqual(['spending', 'secrets_vault', 'outbound_third_party', 'install_software', 'host_settings'])
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add goal check' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByText(/complete each added check/i)).toBeInTheDocument()
+    expect(openStartApi.render).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AI success criterion suggestion on Review', () => {
+  it('calls suggestCriteria(goal, bossPin) with empty criteria and does not call render until Accept & continue', async () => {
+    openStartApi.roster.mockResolvedValue(ROSTER)
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    await waitFor(() => expect(openStartApi.roster).toHaveBeenCalled())
+    type('Goal', 'build a dark mode toggle')
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+
+    const card = await screen.findByTestId('open-suggest-criteria')
+    expect(card).toHaveAttribute('role', 'region')
+    expect(openStartApi.suggestCriteria).toHaveBeenCalledWith('build a dark mode toggle', { provider: 'claude', model: 'opus', version: '2.1' })
+    expect(openStartApi.render).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('open-suggest-accept'))
+    await waitFor(() => expect(openStartApi.render).toHaveBeenCalledTimes(1))
+    expect(openStartApi.render.mock.calls[0][0].criteria).toEqual([{ kind: 'rubric', text: 'All acceptance criteria for shipping are verified.' }])
+    expect(await screen.findByTestId('open-review')).toBeInTheDocument()
+    expect(screen.queryByTestId('open-suggest-criteria')).toBeNull()
+  })
+
+  it('lets the user edit the suggested criterion before accepting, and passes the edited text to render', async () => {
+    openStartApi.roster.mockResolvedValue(ROSTER)
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    type('Goal', 'build a dark mode toggle')
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+
+    await screen.findByTestId('open-suggest-criteria')
+    const input = screen.getByLabelText('Suggested check 1')
+    expect(input).toHaveValue('All acceptance criteria for shipping are verified.')
+    fireEvent.change(input, { target: { value: 'Dark mode persists across reloads and passes unit tests.' } })
+
+    fireEvent.click(screen.getByTestId('open-suggest-accept'))
+    await waitFor(() => expect(openStartApi.render).toHaveBeenCalledTimes(1))
+    expect(openStartApi.render.mock.calls[0][0].criteria).toEqual([{ kind: 'rubric', text: 'Dark mode persists across reloads and passes unit tests.' }])
+    expect(await screen.findByTestId('open-review')).toBeInTheDocument()
+  })
+
+  it('dismisses the suggestion card without calling render when clicking Write my own', async () => {
+    openStartApi.roster.mockResolvedValue(ROSTER)
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    type('Goal', 'ship it')
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+
+    await screen.findByTestId('open-suggest-criteria')
+    fireEvent.click(screen.getByTestId('open-suggest-dismiss'))
+    expect(screen.queryByTestId('open-suggest-criteria')).toBeNull()
+    expect(openStartApi.render).not.toHaveBeenCalled()
+  })
+
+  it('skips suggestCriteria and calls render directly when criteria are already filled', async () => {
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    await fillForm()
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+
+    await waitFor(() => expect(openStartApi.render).toHaveBeenCalledTimes(1))
+    expect(openStartApi.suggestCriteria).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('open-suggest-criteria')).toBeNull()
+  })
+
+  it('shows an error alert when suggestCriteria fails and clears pending suggestions when goal is edited', async () => {
+    openStartApi.roster.mockResolvedValue(ROSTER)
+    openStartApi.suggestCriteria.mockResolvedValueOnce({ error: 'model unavailable' })
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    type('Goal', 'ship it')
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('model unavailable')
+    expect(openStartApi.render).not.toHaveBeenCalled()
+
+    // Retry succeeds, then editing goal clears the card
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByTestId('open-suggest-criteria')
+    type('Goal', 'ship it v2')
+    expect(screen.queryByTestId('open-suggest-criteria')).toBeNull()
+  })
+})
+
+describe('advanced options', () => {
+  it('is collapsed by default and holds authority lines (all except destructive_local and platform_caps checked), limits, pins, per-ask, and not_defended', async () => {
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    const toggle = screen.getByTestId('open-advanced-toggle')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('open-advanced-panel')).toBeNull()
+    expect(screen.queryByTestId('open-not-defended')).toBeNull()
+    expect(screen.queryByLabelText('Spending')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('open-advanced-panel')).toBeInTheDocument()
+    for (const name of ['Spending', 'Secrets and the vault', 'Outbound to third parties', 'Installing software', 'Host settings']) {
+      expect(screen.getByLabelText(name)).toBeChecked()
+    }
+    expect(screen.getByLabelText('Destructive local actions')).not.toBeChecked()
+    expect(screen.getByLabelText('Platform caps')).not.toBeChecked()
+    expect(screen.getByTestId('open-line-platform_caps')).toHaveTextContent(/by name only/)
+    expect(screen.getByTestId('open-not-defended')).toHaveTextContent('does NOT defend against')
+    expect(screen.getByTestId('open-platform')).toHaveTextContent('linux')
+  })
+  it('auto-expands Advanced options when clicking Review fails on an advanced field (such as missing model pins)', async () => {
+    render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    expect(screen.getByTestId('open-advanced-toggle')).toHaveAttribute('aria-expanded', 'false')
+    type('Goal', 'ship it')
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByTestId('open-advanced-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('open-advanced-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/Pin the boss/)).toBeInTheDocument()
+    expect(openStartApi.render).not.toHaveBeenCalled()
   })
 })
 
 describe('the review and the one Approve button', () => {
   async function toReview(props = { getChat, onChat }, opts) {
     render(<OpenStartForm {...props} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm(opts)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     return screen.findByTestId('open-review')
@@ -142,7 +289,7 @@ describe('the review and the one Approve button', () => {
     const args = openStartApi.start.mock.calls[0]
     expect(args).toHaveLength(3) // charter, token, chat: no phrase
     const [charter, token, chat] = args
-    expect([token, chat, charter.goal, charter.lines]).toEqual(['tok-1', { id: 'chat-7' }, 'ship it', ['spending', 'host_settings']])
+    expect([token, chat, charter.goal, charter.lines]).toEqual(['tok-1', { id: 'chat-7' }, 'ship it', ['spending', 'secrets_vault', 'outbound_third_party', 'install_software', 'host_settings']])
     expect(JSON.stringify(args)).not.toContain(PHRASE)
     expect(await screen.findByTestId('open-started')).toBeInTheDocument()
   })
@@ -186,7 +333,7 @@ describe('the review and the one Approve button', () => {
   it('shows the CLI\'s words when the preview is refused', async () => {
     openStartApi.render.mockResolvedValue({ error: 'the charter is invalid: the goal is empty', code: 'invalid_input' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('the goal is empty')
@@ -197,7 +344,7 @@ describe('the review and the one Approve button', () => {
 describe('after the start', () => {
   async function toStart(props = { getChat, onChat }) {
     render(<OpenStartForm {...props} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -207,7 +354,7 @@ describe('after the start', () => {
     const onStarted = vi.fn(); const seen = vi.fn()
     window.addEventListener('monoagent:controlroom-changed', seen)
     render(<OpenStartForm getChat={getChat} onChat={onChat} onStarted={onStarted} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -237,11 +384,11 @@ describe('after the start', () => {
 describe('accessibility', () => {
   it('gives each Remove button its own name, and links an error to its field', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
-    fireEvent.click(screen.getByRole('button', { name: 'Add a command criterion' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Add a rubric criterion' }))
-    expect(screen.getByRole('button', { name: 'Remove criterion 1' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove criterion 2' })).toBeInTheDocument()
+    await dismissAlert()
+    fireEvent.click(screen.getByRole('button', { name: '+ Add command check' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add goal check' }))
+    expect(screen.getByRole('button', { name: 'Remove check 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove check 2' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     const err = await screen.findByText(/Say what the run is for/)
     expect(screen.getByLabelText('Goal')).toHaveAttribute('aria-describedby', err.id)
@@ -249,7 +396,7 @@ describe('accessibility', () => {
   })
   it('moves focus to the review when it appears', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     const review = await screen.findByTestId('open-review')
@@ -260,7 +407,7 @@ describe('accessibility', () => {
 describe('the goal counter and a failed call', () => {
   it('shows how many of 2000 characters the goal has and refuses more', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     type('Goal', 'x'.repeat(2001))
     expect(screen.getByTestId('open-goal-count')).toHaveTextContent('2001/2000')
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
@@ -270,7 +417,7 @@ describe('the goal counter and a failed call', () => {
   it('shows the unknown state, not a plain error, when the start call itself throws', async () => {
     openStartApi.start.mockRejectedValue(new Error('bridge closed'))
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -284,7 +431,7 @@ describe('the started view and a second review', () => {
   it('shows only the CLI\'s words for a started run, not its raw document', async () => {
     openStartApi.start.mockResolvedValue({ ok: true, started: true, state: 'started', output: '{"run_id":"p/1","charter_id":"c","hash":"deadbeef","generation":1,"anchor_bound":false}', detail: '', code: '' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -297,7 +444,7 @@ describe('the started view and a second review', () => {
     openStartApi.start.mockResolvedValue({ ok: false, started: false, state: 'not_started', detail: 'the confirmation was declined; nothing started', code: 'declined' })
     openStartApi.render.mockResolvedValueOnce({ ...PREVIEW, start_token: 'tok-1' }).mockResolvedValueOnce({ ...PREVIEW, start_token: 'tok-2' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -315,7 +462,7 @@ describe('after an unknown outcome', () => {
   it('warns that a run may exist on the next review', async () => {
     openStartApi.start.mockResolvedValue({ ok: false, started: false, state: 'unknown', detail: 'the run may have started', code: 'unknown' })
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -328,7 +475,7 @@ describe('after an unknown outcome', () => {
 describe('the chat of the start and the boss\'s first turn', () => {
   async function toStart() {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
     await fillForm()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await screen.findByTestId('open-review')
@@ -375,7 +522,8 @@ describe('the lists of the form', () => {
   it('fill the boss and a different verifier from the roster, as lists', async () => {
     openStartApi.roster.mockResolvedValue(ROSTER)
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
+    openAdvanced()
     await waitFor(() => expect(screen.getByLabelText('Boss provider')).toHaveValue('claude'))
     expect(screen.getByLabelText('Boss provider').tagName).toBe('SELECT')
     expect(screen.getByLabelText('Boss model')).toHaveValue('opus')
@@ -388,6 +536,8 @@ describe('the lists of the form', () => {
   it('follow the provider: its models only, and a chosen model keeps the pin whole', async () => {
     openStartApi.roster.mockResolvedValue(ROSTER)
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    openAdvanced()
     await waitFor(() => expect(screen.getByLabelText('Boss provider')).toHaveValue('claude'))
     expect([...screen.getByLabelText('Boss model').options].map(o => o.value)).toEqual(['sonnet', 'opus'])
     fireEvent.change(screen.getByLabelText('Boss provider'), { target: { value: 'codex' } })
@@ -398,31 +548,33 @@ describe('the lists of the form', () => {
     let resolve
     openStartApi.roster.mockReturnValue(new Promise(r => { resolve = r }))
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
+    openAdvanced()
     type('Boss provider', 'mine'); type('Boss model', 'm'); type('Boss version', '1')
     resolve(ROSTER)
     await new Promise(r => setTimeout(r, 20))
     expect(screen.getByLabelText('Boss provider')).toHaveValue('mine')
   })
-  it('start a charter with the defaults alone: only the goal, a criterion and the budget are written', async () => {
+  it('starts a charter with only the goal written when the roster fills the pins (after accepting suggested criterion)', async () => {
     openStartApi.roster.mockResolvedValue(ROSTER)
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await waitFor(() => expect(screen.getByLabelText('Boss provider')).toHaveValue('claude'))
+    await dismissAlert()
     type('Goal', 'ship it')
-    fireEvent.click(screen.getByRole('button', { name: 'Add a rubric criterion' }))
-    type('Criterion 1 rubric', 'it works')
-    fireEvent.click(screen.getByLabelText('Unlimited (no ceiling of its own)'))
-    expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByTestId('open-suggest-criteria')
+    fireEvent.click(screen.getByTestId('open-suggest-accept'))
     await waitFor(() => expect(openStartApi.render).toHaveBeenCalled())
     const charter = openStartApi.render.mock.calls[0][0]
+    expect(charter.criteria).toEqual([{ kind: 'rubric', text: 'All acceptance criteria for shipping are verified.' }])
+    expect(charter.limits.no_ceiling).toBe(true)
     expect(charter.pins.judging_policy).toBe('default')
     expect(charter.pins.boss.provider).toBe('claude')
     expect(charter.per_ask.ask_tasks).toBe(5)
   })
   it('make the per-ask limits lists', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
+    openAdvanced()
     expect(screen.getByLabelText('Let the boss approve small asks by itself')).toBeChecked() // on by default (#1814)
     for (const l of ['Per-ask spend (USD)', 'Per-ask tasks', 'Per-ask depth', 'Run cap spend (USD)', 'Run cap tasks']) expect(screen.getByLabelText(l).tagName).toBe('SELECT')
   })
@@ -430,17 +582,18 @@ describe('the lists of the form', () => {
     openStartApi.roster.mockResolvedValue({ runtimes: [{ runtime: 'claude', installed: true, version: '2', models: [] }] })
     openStartApi.catalog.mockResolvedValue([{ provider: 'claude', version: '2.1', models: ['opus', 'sonnet'] }, { provider: 'codex', version: 'unknown', models: ['gpt-x'] }])
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
+    await dismissAlert()
+    openAdvanced()
     await waitFor(() => expect(screen.getByLabelText('Boss provider').tagName).toBe('SELECT'))
     expect(screen.getByLabelText('Boss provider')).toHaveValue('claude')
     expect(screen.getByLabelText('Boss model')).toHaveValue('opus')
     expect(screen.getByLabelText('Boss version')).toHaveValue('2.1')
     expect(screen.getByLabelText('Verifier model')).toHaveValue('sonnet')
   })
-
-  it('keep the typed pin fields when the roster is empty or unreadable, and say how to start', async () => {
+  it('keep the typed pin fields when the roster is empty or unreadable', async () => {
     render(<OpenStartForm getChat={getChat} onChat={onChat} />)
-    await screen.findByLabelText('Goal')
+    await dismissAlert()
+    openAdvanced()
     expect(screen.getByLabelText('Boss provider').tagName).toBe('INPUT')
-    expect(screen.getByTestId('open-howto')).toHaveTextContent(/press Review/)
   })
 })

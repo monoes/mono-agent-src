@@ -26,10 +26,10 @@ func TestRosterHidesAModelOnlyOnceItsReplacementAnswers(t *testing.T) {
 	if got := listed(old); got != "claude-opus-4-8" {
 		t.Errorf("alone = %s", got)
 	}
-	if got := listed(old, row("claude-opus-5-5", StatusAuth)); got != "claude-opus-4-8 claude-opus-5-5" {
+	if got := listed(old, row("claude-opus-5-6", StatusAuth)); got != "claude-opus-4-8 claude-opus-5-6" {
 		t.Errorf("replacement failed = %s", got)
 	}
-	for _, newer := range []string{"claude-opus-5-5", "opus"} {
+	for _, newer := range []string{"claude-opus-5-6", "opus"} {
 		if got := listed(old, row(newer, StatusOK)); got != newer {
 			t.Errorf("replaced by %s = %s", newer, got)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -143,6 +144,9 @@ func (c *captureClassifier) run(dir, profile string) {
 	defer cancel()
 	r, err := classifyCaptureDir(ctx, db.DB, profile, dir)
 	if err != nil {
+		if errors.Is(err, captureclassify.ErrPrivate) || errors.Is(err, captureclassify.ErrRecording) {
+			return
+		}
 		c.log("capture classification failed for %s: %v", dir, err)
 		return
 	}

@@ -81,7 +81,8 @@ func (eh *ErrorHandler) Handle(
 				Error:   result.Error,
 			}
 		}
-		// Retries exhausted — fall through to onFailure.
+		// Retries exhausted — reset counter so subsequent loop items get a fresh budget.
+		eh.ResetRetries(result.StepID)
 		return eh.handleOnFailure(def, result, execCtx)
 
 	case ErrorActionTryAlternative:
@@ -106,7 +107,8 @@ func (eh *ErrorHandler) Handle(
 				Error:   result.Error,
 			}
 		}
-		// Alternatives exhausted — fall through to onFailure.
+		// Alternatives exhausted — reset counter so subsequent loop items get a fresh budget.
+		eh.ResetRetries(result.StepID)
 		return eh.handleOnFailure(def, result, execCtx)
 
 	case ErrorActionMarkFailed:

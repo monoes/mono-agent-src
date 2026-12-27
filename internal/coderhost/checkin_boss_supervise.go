@@ -136,6 +136,7 @@ func (s *Store) openChildStuckItems(profileID string) ([]PersonItem, error) {
 		JOIN task_sessions t ON t.id = i.ref_id AND t.profile_id = i.profile_id
 		WHERE i.profile_id = ? AND i.kind = ? AND t.state = 'running' AND t.archived_at = ''
 		AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = t.profile_id AND r.charter_id = t.doomsday_charter_id AND r.generation = t.doomsday_generation AND r.state = 'running')
+		AND NOT EXISTS (SELECT 1 FROM coder_sessions cs WHERE cs.profile_id = i.profile_id AND cs.conversation_id = i.conversation_id AND cs.state IN ('paused', 'stopped'))
 		ORDER BY i.id LIMIT ?`, profileID, ItemChildStuck, listLimitMax)
 	if err != nil {
 		return nil, err

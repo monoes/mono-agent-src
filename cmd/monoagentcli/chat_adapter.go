@@ -23,8 +23,8 @@ func chatDeps(cfg *globalConfig) chatcli.Deps {
 		DBPath:            func() string { return cfg.DBPath },
 		OpenDB:            func() (*storage.Database, error) { return initDB(cfg) },
 		ResolveProfileID:  resolveProfileID,
-		RequireOperator:   cfg.requireOperator,
-		OperatorRefusal:   opgate.Refusal,
+		RequireOperator:   cfg.requireOperatorFor("coder"),
+		OperatorRefusal:   opgate.RefusalFunc("coder"),
 		PublicationPrompt: func() string { return publicationAgentPrompt(cfg) },
 		RunCLI:            func(ctx context.Context, args ...string) ([]byte, error) { return runCLIInProcess(ctx, cfg, args) },
 	}

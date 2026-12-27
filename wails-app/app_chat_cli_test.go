@@ -137,7 +137,7 @@ func TestApp_StartChatTurn_RunsTheCLITurnAndRelaysItsEvents(t *testing.T) {
 		t.Errorf("emitted %d events, want 3", n)
 	}
 	got := withoutCoderProbe(readArgsLog(t, argsLog))
-	want := "--profile work --json chat --conversation conv-1 --turn turn-1 --instance " + a.chatSup.instanceID + " --tools monoagent,runs -- hello world"
+	want := "--profile work --json chat --conversation conv-1 --turn turn-1 --instance " + a.chatSup.instanceID + " --prompt-stdin --tools monoagent,runs"
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("CLI calls = %q\nwant one: %q (a turn that finished itself needs no finish call)", got, want)
 	}

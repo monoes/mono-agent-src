@@ -48,7 +48,6 @@ export function createFinale(ctx) {
   function seqReset() { seq.wm = 0; seq.stage = 0 }
   /* true when this click set the rampage off */
   function secret(k) {
-    if (!ctx.isLast()) return false
     if (k === 'windmill') {
       if (seq.stage === 2 && drone.up) { seqReset(); ctx.ramp.start(); return true }
       if (seq.stage) seqReset()

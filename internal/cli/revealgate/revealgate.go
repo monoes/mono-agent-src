@@ -15,7 +15,7 @@ import (
 // process is not the operator's own terminal (opgate.Refusal: the environment
 // markers, an agent token, a process inside a coder session's turn): exit 3 and
 // the code operator_only, with the reason. It is nil for the operator.
-func Refuse(what string) error { return refuse(what, opgate.Refusal()) }
+func Refuse(what string) error { return refuse(what, opgate.RefusalFor("reveal")) }
 
 // RefuseFor is Refuse for a command that has an agent path next to the operator's (a reveal under
 // the profile's Reveal access level): the caller asks opgate.Refusal once, takes the agent path

@@ -74,7 +74,8 @@ func TestDoomsdayArgvIsAnAllowlist(t *testing.T) {
 // and Stop were four; the open-ended start form adds three, reviewed as a set: OpenEntry (the probe verb), Render (the
 // preview) and Start (operator-gated, the typed phrase re-derived by the CLI, TestDoomsdayRenderAndStartNeedTheOperator). The
 // finish's rubrics add two (#1835): Rubrics (the list) and RubricDecide (operator-gated, the native dialog, a fixed argv:
-// TestDoomsdayRubricDecideAsksThePersonFirst).
+// TestDoomsdayRubricDecideAsksThePersonFirst). SuggestCriteria is a read-only criteria suggestion helper that invokes
+// `monoagentcli chat --no-history` with no tools and raises no authority.
 func TestDoomsdayBindingsAreExactlyTheReviewedOnes(t *testing.T) {
 	typ := reflect.TypeOf(&App{})
 	var got []string
@@ -83,7 +84,7 @@ func TestDoomsdayBindingsAreExactlyTheReviewedOnes(t *testing.T) {
 			got = append(got, n)
 		}
 	}
-	if strings.Join(got, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayRubricDecide,DoomsdayRubrics,DoomsdayStart,DoomsdayStatus,DoomsdayStop" {
+	if strings.Join(got, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayRubricDecide,DoomsdayRubrics,DoomsdayStart,DoomsdayStatus,DoomsdayStop,DoomsdaySuggestCriteria" {
 		t.Fatalf("doomsday bindings: %v", got)
 	}
 }
@@ -234,6 +235,7 @@ func TestDoomsdayProbeAnswersAndCaches(t *testing.T) {
 }
 
 func TestDoomsdayStopRunsOnlyStopAndShowsTheOutcome(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	log, _ := taskCLIFake(t, "stopped\n", 0)
 	a := newTaskTestApp(t)
 	var d struct {
@@ -249,6 +251,7 @@ func TestDoomsdayStopRunsOnlyStopAndShowsTheOutcome(t *testing.T) {
 }
 
 func TestDoomsdayStopNotStoppedIsNeverOK(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	taskCLIFake(t, "NOT stopped: 2 process(es) survive: 11, 12\n", 1)
 	var d struct {
 		OK, Stopped    bool
@@ -261,6 +264,7 @@ func TestDoomsdayStopNotStoppedIsNeverOK(t *testing.T) {
 }
 
 func TestDoomsdayStopShowsTheCLIGateRefusal(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	taskCLIFake(t, `{"error":"operator only","code":"operator_only"}`, 3)
 	var d struct {
 		OK           bool
@@ -288,6 +292,7 @@ func TestDoomsdayStopIsRefusedForANonOperatorWithoutRunningTheCLI(t *testing.T) 
 }
 
 func TestDoomsdayStopRefusesASecondStopInFlight(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	log, _ := taskCLIFake(t, "stopped\n", 0)
 	doomsdayStopMu.Lock()
 	got := newTaskTestApp(t).DoomsdayStop()
@@ -308,6 +313,7 @@ func TestDoomsdayStopRefusesASecondStopInFlight(t *testing.T) {
 // Stop's reply must not wait for a probe that is still running the CLI, and that probe's late answer must not be cached
 // over the invalidation.
 func TestDoomsdayStopDoesNotWaitForAnInFlightProbe(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	t.Setenv("MONOAGENTCLI_BIN", fakeCLI(t,

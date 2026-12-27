@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -10,6 +11,23 @@ import (
 	"github.com/monoes/mono-agent/internal/logging"
 	"github.com/monoes/mono-agent/internal/operator"
 )
+
+// chatUntrustedSource reports the untrusted-content source when the current
+// chat turn has read external/untrusted data (either from a prior turn via
+// MONOAGENT_CHAT_UNTRUSTED or mid-turn via MONOAGENT_CHAT_UNTRUSTED_FILE).
+func chatUntrustedSource() string {
+	if s := strings.TrimSpace(os.Getenv("MONOAGENT_CHAT_UNTRUSTED")); s != "" {
+		return s
+	}
+	if p := strings.TrimSpace(os.Getenv("MONOAGENT_CHAT_UNTRUSTED_FILE")); p != "" {
+		if data, err := os.ReadFile(p); err == nil {
+			if s := strings.TrimSpace(string(data)); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
 
 // installChatRunsGate refuses a chat turn that was started without run
 // execution (operator.ChatWithoutRuns) every command but those that read, stop
@@ -36,16 +54,22 @@ func gateChatRuns(c *cobra.Command, rootPrefix string) {
 		if allowed && flag != "" {
 			allowed, _ = cmd.Flags().GetBool(flag)
 		}
-		if allowed && operator.ChatWithoutRuns() {
+		if allowed && (operator.ChatWithoutRuns() || chatUntrustedSource() != "") {
 			if f := forbiddenChatFlag(cmd, path); f != "" {
 				return errInvalidInput("%q with --%s is refused: this chat was started without run execution, so its shell writes "+
 					"no file it names and acts only on the default database. Leave --%s out", path, f, f)
 			}
 		}
-		if !allowed && operator.ChatWithoutRuns() {
-			return errInvalidInput("%q is refused: this chat was started without run execution, and this command starts, arms or wakes "+
-				"a run, or has not been cleared for such a chat. Ask the user to restart the chat with runs enabled (CLI: --tools "+
-				"monoagent,runs; app: the run-execution setting) or to run it in their own terminal", path)
+		if !allowed {
+			if src := chatUntrustedSource(); src != "" {
+				return errInvalidInput("%q is refused: this chat has read untrusted content (%s), so write and run commands are blocked "+
+					"against prompt injection. Ask the user to confirm in a fresh turn or run it in their own terminal", path, src)
+			}
+			if operator.ChatWithoutRuns() {
+				return errInvalidInput("%q is refused: this chat was started without run execution, and this command starts, arms or wakes "+
+					"a run, or has not been cleared for such a chat. Ask the user to restart the chat with runs enabled (CLI: --tools "+
+					"monoagent,runs; app: the run-execution setting) or to run it in their own terminal", path)
+			}
 		}
 		if runE != nil {
 			return runE(cmd, args)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/monoes/mono-agent/internal/ai"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
 	"github.com/monoes/mono-agent/internal/mcp"
@@ -106,7 +107,8 @@ func refuseBossTurnWithoutHostIdentity(ctx context.Context, cfg *Deps, profileID
 	return clicore.InvalidInput("conversation %s is a boss's: a turn there runs only as the host launches it from a queued message (`coder sessions steer %s`)", conversationID, front)
 }
 
-// exposeBossTools is called once refuseBossTurnWithoutHostIdentity has passed: when the turn is a boss's, the process environment
+// exposeBossTools is called once refuseBossTurnWithoutHostIdentity has passed, before the turn reads its conversation: a boss's
+// turn is a Dynamic org turn whatever was stored, since only that has the spawn and boss tools, and the process environment
 // (which the runtime and the MCP server it starts inherit, as they do the session token) carries mcp.BossToolsEnv, so that server
 // lists the session_boss_* tools although the user registered it without --allow-mutations. Another conversation's turn gets
 // nothing; the tools still check the session token and that a run is going.
@@ -117,6 +119,9 @@ func exposeBossTools(ctx context.Context, cfg *Deps, profileID, conversationID s
 	}
 	defer db.Close()
 	if _, _, ok, err := tasks.BossFrontDesk(ctx, db.DB, profileID, conversationID); err != nil || !ok {
+		return err
+	}
+	if _, err := setOrgMode(cfg, conversationID, ai.OrgModeDynamic); err != nil {
 		return err
 	}
 	return os.Setenv(mcp.BossToolsEnv, "1")

@@ -299,3 +299,51 @@ func marshalJSON(v interface{}) (string, error) {
 	}
 	return string(b), nil
 }
+
+// marshalBoundedList marshals a JSON object containing items under listKey
+// (plus any extra top-level fields) while cutting whole trailing list entries
+// instead of slicing mid-JSON if the result would exceed maxToolResultBytes.
+// When entries are omitted, "truncated": true and "omitted": N are set.
+func marshalBoundedList[T any](listKey string, items []T, extra map[string]interface{}) (string, error) {
+	build := func(n int) ([]byte, error) {
+		m := make(map[string]interface{}, len(extra)+3)
+		for k, v := range extra {
+			m[k] = v
+		}
+		m[listKey] = items[:n]
+		if omitted := len(items) - n; omitted > 0 {
+			m["truncated"] = true
+			m["omitted"] = omitted
+		}
+		return json.Marshal(m)
+	}
+	b, err := build(len(items))
+	if err != nil {
+		return "", fmt.Errorf("marshal result: %w", err)
+	}
+	if len(b) <= maxToolResultBytes {
+		return string(b), nil
+	}
+	// Binary search for the largest prefix of items that fits in maxToolResultBytes.
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		cand, err := build(mid)
+		if err != nil {
+			return "", fmt.Errorf("marshal result: %w", err)
+		}
+		if len(cand) <= maxToolResultBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	b, err = build(lo)
+	if err != nil {
+		return "", fmt.Errorf("marshal result: %w", err)
+	}
+	if len(b) > maxToolResultBytes {
+		b = append(b[:maxToolResultBytes:maxToolResultBytes], truncatedResultMarker...)
+	}
+	return string(b), nil
+}

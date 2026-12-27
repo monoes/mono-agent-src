@@ -2,11 +2,15 @@ package hilsend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/secrets"
@@ -94,6 +98,11 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 	// The references are checked with the edit applied in memory, before it is
 	// saved: a refused approval does not keep a bad edit. Nothing is read or
 	// audited by the check; a refusal leaves the card pending.
+	// Verify local attachment contents match the SHA-256 recorded when the card
+	// was created and copy each file into a private per-approval snapshot dir so
+	// a later rewrite of the source file cannot change what the send transmits.
+	var attSnap map[string]string
+	cleanupSnap := func() {}
 	if r, ferr := st.find(ctx, id); ferr == nil {
 		if p0, rp0, perr := r.payload(); perr == nil && p0.State == StatePending {
 			if edit.Text != nil {
@@ -105,8 +114,14 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 			if _, _, _, err := st.resolveHeldReplay(ctx, p0, rp0, replayConfig(p0, rp0), true); err != nil {
 				return p0, err
 			}
+			var serr error
+			attSnap, cleanupSnap, serr = snapshotAttachments(p0)
+			if serr != nil {
+				return p0, serr
+			}
 		}
 	}
+	defer cleanupSnap()
 	if edit.IfDigest == "" && (edit.Text != nil || edit.Subject != nil) {
 		// A non-pending item can't be edited; claim below reports its state.
 		// A card with no text (or no subject) to edit is not approved with
@@ -144,6 +159,9 @@ func Resolve(ctx context.Context, st Store, id string, approve bool, edit Edit, 
 		// The grant went between the check and the claim: nothing is sent.
 		return st.finishErr(ctx, p.ID, herr)
 	}
+	if len(attSnap) > 0 {
+		rewriteAttachmentPaths(cfg, attSnap)
+	}
 	stopBeat := st.beat(ctx, p.ID)
 	result, runErr := run(ctx, Run{NodeType: rp.NodeType, Config: cfg, Input: input, ApprovalID: p.ID, Proof: proof, PreparedBy: p.PreparedBy})
 	stopBeat()
@@ -172,7 +190,7 @@ func replayConfig(p Payload, rp replay) map[string]interface{} {
 	if rp.TextField != "" {
 		setAt(cfg, rp.TextField, p.Text)
 	}
-	if rp.SubjectKey != "" && p.Subject != "" {
+	if rp.SubjectKey != "" {
 		setAt(cfg, rp.SubjectKey, p.Subject)
 	}
 	return cfg
@@ -257,5 +275,167 @@ func AttachmentFile(p Payload, n int, roots []string) (File, error) {
 	if st.Size() > MaxPreviewBytes {
 		return File{}, fmt.Errorf("attachment %d is %d bytes, over the %d byte preview limit", n, st.Size(), MaxPreviewBytes)
 	}
+	if a.SHA256 != "" {
+		if _, got, ok := hashLocalFile(resolved); !ok || got != a.SHA256 {
+			return File{}, fmt.Errorf("attachment %d (%s): %w", n, a.Name, ErrChanged)
+		}
+	}
 	return File{Path: resolved, Name: a.Name, Mime: a.Mime, Size: st.Size(), Kind: a.Kind}, nil
+}
+
+// snapshotAttachments verifies every local file attachment on p against its
+// recorded SHA-256 and copies each verified file into a private 0700 directory
+// (preserving its base filename). It returns a map from original attachment
+// path to snapshot path and a cleanup function that removes the directory.
+// Any missing, unreadable, newly-appearing, or modified file fails with
+// ErrChanged so the item stays pending and nothing is sent.
+func snapshotAttachments(p Payload) (map[string]string, func(), error) {
+	noop := func() {}
+	if len(p.Attachments) == 0 {
+		return nil, noop, nil
+	}
+	var snapDir string
+	cleanup := func() {
+		if snapDir != "" {
+			_ = os.RemoveAll(snapDir)
+		}
+	}
+	replacements := make(map[string]string)
+	for i, a := range p.Attachments {
+		if a.Path == "" {
+			continue // link
+		}
+		if a.SHA256 == "" {
+			// File was absent or not regular at queue time; if a regular file
+			// appeared at that path since, refuse so unreviewed bytes are never sent.
+			if st, err := os.Stat(a.Path); err == nil && st.Mode().IsRegular() {
+				cleanup()
+				return nil, noop, fmt.Errorf("send item %s: attachment %q appeared after card was created: %w", p.ID, a.Name, ErrChanged)
+			}
+			continue
+		}
+		if _, done := replacements[a.Path]; done {
+			continue
+		}
+		if snapDir == "" {
+			dir, err := os.MkdirTemp("", "monoagent-hilsend-*")
+			if err != nil {
+				return nil, noop, fmt.Errorf("send item %s: snapshot attachments: %w", p.ID, err)
+			}
+			_ = os.Chmod(dir, 0700)
+			snapDir = dir
+		}
+		sub := filepath.Join(snapDir, strconv.Itoa(i))
+		if err := os.MkdirAll(sub, 0700); err != nil {
+			cleanup()
+			return nil, noop, fmt.Errorf("send item %s: snapshot attachments: %w", p.ID, err)
+		}
+		base := filepath.Base(a.Path)
+		if base == "" || base == "." || base == string(filepath.Separator) {
+			base = fmt.Sprintf("attachment-%d", i)
+		}
+		snapPath := filepath.Join(sub, base)
+		if err := copyAndVerifySHA256(a.Path, snapPath, a.SHA256); err != nil {
+			cleanup()
+			return nil, noop, fmt.Errorf("send item %s: attachment %q: %w", p.ID, a.Name, err)
+		}
+		replacements[a.Path] = snapPath
+	}
+	return replacements, cleanup, nil
+}
+
+func copyAndVerifySHA256(srcPath, dstPath, wantSHA256 string) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("no longer readable: %w", ErrChanged)
+	}
+	defer src.Close()
+	st, err := src.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file: %w", ErrChanged)
+	}
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(dst, h), src)
+	closeErr := dst.Close()
+	if copyErr != nil {
+		return fmt.Errorf("read failed: %w", ErrChanged)
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA256 {
+		return fmt.Errorf("contents changed since card was created: %w", ErrChanged)
+	}
+	return nil
+}
+
+// rewriteAttachmentPaths updates every attachment key in cfg whose value
+// matches an original path in replacements to point at the verified snapshot.
+func rewriteAttachmentPaths(cfg map[string]interface{}, replacements map[string]string) {
+	if cfg == nil || len(replacements) == 0 {
+		return
+	}
+	for _, k := range attachmentKeys {
+		v, ok := cfg[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch x := v.(type) {
+		case string:
+			trimmed := strings.TrimSpace(x)
+			if rep, ok := replacements[trimmed]; ok {
+				cfg[k] = rep
+				continue
+			}
+			// Handle comma/semicolon-separated attachment strings.
+			if strings.ContainsAny(x, ",;") {
+				sep := ","
+				if !strings.Contains(x, ",") && strings.Contains(x, ";") {
+					sep = ";"
+				}
+				parts := strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ';' })
+				changed := false
+				for i, p := range parts {
+					pt := strings.TrimSpace(p)
+					if rep, ok := replacements[pt]; ok {
+						parts[i] = rep
+						changed = true
+					} else {
+						parts[i] = pt
+					}
+				}
+				if changed {
+					cfg[k] = strings.Join(parts, sep)
+				}
+			}
+		case []string:
+			out := make([]string, len(x))
+			for i, p := range x {
+				pt := strings.TrimSpace(p)
+				if rep, ok := replacements[pt]; ok {
+					out[i] = rep
+				} else {
+					out[i] = p
+				}
+			}
+			cfg[k] = out
+		case []interface{}:
+			out := make([]interface{}, len(x))
+			for i, e := range x {
+				if s, ok := e.(string); ok {
+					st := strings.TrimSpace(s)
+					if rep, ok := replacements[st]; ok {
+						out[i] = rep
+						continue
+					}
+				}
+				out[i] = e
+			}
+			cfg[k] = out
+		}
+	}
 }

@@ -153,9 +153,7 @@ func (a *App) RunHealthCheck(mode string) string {
 		return aiError(fmt.Errorf("a %s check is already running", mode))
 	}
 	defer endHealthRun(key, run)
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
-	stopGracefully(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	out, runErr := cmd.Output()
 	if run.cancelled.Load() {
 		return `{"error":"cancelled","cancelled":true}`
@@ -268,6 +266,17 @@ func (a *App) RunHealthFix(fixID string) string {
 	return a.startStreamed(cliBin, fixID, args, fmt.Sprintf("%s is already running", fixID))
 }
 
+// cliCommandContext builds a monoagentcli command with console suppression
+// and graceful cancellation (SIGTERM via terminateCLI + WaitDelay) so a
+// context timeout lets the CLI clean up its children and never blocks
+// indefinitely on an output pipe held open by a surviving descendant.
+func cliCommandContext(ctx context.Context, cliBin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, cliBin, args...)
+	suppressConsole(cmd)
+	stopGracefully(cmd)
+	return cmd
+}
+
 // stopGracefully makes the context's cancel (Cancel, a timeout, the app
 // closing) ask the CLI to stop instead of killing it outright, so it can
 // end the installers it started; WaitDelay then kills it, and stops a child
@@ -371,9 +380,7 @@ func (a *App) emitFixEvent(ev healthFixEvent) {
 // that ends without a final event becomes an error with its stderr.
 func (a *App) streamHealthFix(ctx context.Context, run *healthRun, cliBin, fixID string, args []string, emit func(healthFixEvent)) healthFixEvent {
 	a.emitLog("HEALTH", "INFO", fmt.Sprintf("$ %s %s", cliBin, strings.Join(args, " ")))
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
-	stopGracefully(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return healthFixEvent{FixID: fixID, Kind: "error", Message: err.Error()}

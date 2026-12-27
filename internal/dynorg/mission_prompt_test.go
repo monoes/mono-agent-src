@@ -278,6 +278,25 @@ func TestMissionPromptHasTheDirectionPhasesAndTheNoForcedSpawnRule(t *testing.T)
 	}
 }
 
+func TestMissionPromptResearchAccessAndFailedWorkerGuidance(t *testing.T) {
+	running := leadAt(t, "mission", "running")
+	tools := LeadToolSpecs(context.Background(), true, running, false)
+	p := MissionPrompt(running, tools)
+	for _, must := range []string{
+		"coding",
+		"scoped",
+		"no shell, CLI or file tools",
+		"never workspace or full",
+		"missing tools",
+		"respawn",
+		"repost",
+	} {
+		if !strings.Contains(strings.ToLower(p), strings.ToLower(must)) {
+			t.Errorf("mission prompt lacks %q:\n%s", must, p)
+		}
+	}
+}
+
 // The lead's prompt keeps the rule that one session does the work when it can, and says so before any phase asks it to spawn.
 func TestMissionPromptKeepsTheNoSpawnWhenOneSessionCanRule(t *testing.T) {
 	st := missionStore(t)

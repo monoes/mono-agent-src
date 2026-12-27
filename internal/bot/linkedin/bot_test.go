@@ -46,21 +46,24 @@ func TestGetMethodByNameAcceptsPageInterface(t *testing.T) {
 // is a verification failure that must surface as an error.
 func TestSendVerified(t *testing.T) {
 	cases := []struct {
-		name     string
-		composer string
-		bubbles  []string
-		message  string
-		want     bool
+		name          string
+		composer      string
+		bubbles       []string
+		message       string
+		bubblesBefore int
+		want          bool
 	}{
-		{"composer cleared", "", nil, "hello", true},
-		{"composer whitespace only", "   \n", nil, "hello", true},
-		{"bubble contains message", "hello", []string{"earlier msg", "hello"}, "hello", true},
-		{"composer uncleared, no bubbles", "hello", nil, "hello", false},
-		{"composer uncleared, bubble mismatch", "hello", []string{"different"}, "hello", false},
+		{"composer cleared", "", nil, "hello", 0, true},
+		{"composer whitespace only", "   \n", nil, "hello", 0, true},
+		{"new bubble contains message", "hello", []string{"earlier msg", "hello"}, "hello", 0, true},
+		{"old identical bubble does not verify uncleared composer", "hello", []string{"earlier msg", "hello"}, "hello", 1, false},
+		{"second identical bubble verifies", "hello", []string{"hello", "hello"}, "hello", 1, true},
+		{"composer uncleared, no bubbles", "hello", nil, "hello", 0, false},
+		{"composer uncleared, bubble mismatch", "hello", []string{"different"}, "hello", 0, false},
 	}
 	for _, c := range cases {
-		if got := sendVerified(c.composer, c.bubbles, c.message); got != c.want {
-			t.Errorf("%s: sendVerified(%q, %v, %q) = %v, want %v", c.name, c.composer, c.bubbles, c.message, got, c.want)
+		if got := sendVerified(c.composer, c.bubbles, c.message, c.bubblesBefore); got != c.want {
+			t.Errorf("%s: sendVerified(%q, %v, %q, %d) = %v, want %v", c.name, c.composer, c.bubbles, c.message, c.bubblesBefore, got, c.want)
 		}
 	}
 }

@@ -21,9 +21,9 @@ func extensionDeps(cfg *globalConfig) extensioncli.Deps {
 		ResolveProfileID: resolveProfileID,
 		Version:          getVersion,
 		ServingCommand:   func(c *cobra.Command) *cobra.Command { return servingCommand(c) },
-		Refusal:          opgate.Refusal,
-		RecoveryRefusal:  opgate.RecoveryRefusal,
-		RecoveryCheck:    opgate.RecoveryCheck,
+		Refusal:          opgate.RefusalFunc("browser"),
+		RecoveryRefusal:  opgate.RecoveryRefusalFunc("browser"),
+		RecoveryCheck:    opgate.RecoveryCheckFunc("browser"),
 	}
 }
 

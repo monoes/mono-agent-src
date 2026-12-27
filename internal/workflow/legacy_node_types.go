@@ -22,9 +22,9 @@ var legacyNodeTypes = map[string]string{
 	"if": "core.if", "switch": "core.switch", "merge": "core.merge", "set": "core.set",
 	"code": "core.code", "filter": "core.filter", "sort": "core.sort", "limit": "core.limit",
 	"aggregate": "core.aggregate", "wait": "core.wait",
-	"http_request": "http.request", "http_response": "http.response",
+	"http_request": "http.request",
 	"execute_command": "system.execute_command", "rss_read": "system.rss_read",
-	"read_write_file": "system.read_write_file",
+	"read_write_file": "data.read_write_file",
 
 	"comm.bluesky":      "service.bluesky",
 	"comm.mastodon":     "service.mastodon",

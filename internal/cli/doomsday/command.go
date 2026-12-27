@@ -57,15 +57,15 @@ type Deps struct {
 	BossMCPRegistered func(runtimeID string) (registered, known bool)
 }
 
-// warnBossTools prints a warning when the boss's runtime has no monoagent MCP server: the boss's tools come from that
-// server, so without it the boss finds none of them and the run does nothing until Stop (#1837). It warns and never
-// refuses: a server registered for one project only is not seen.
+// warnBossTools prints a note when the boss's runtime has no monoagent MCP server in its own settings.
+// The boss's own session_boss_* tools are served directly on the turn, so the run still works without
+// a global MCP registration, though registering the MCP server also exposes general monoagent MCP tools.
 func (d Deps) warnBossTools(w io.Writer, runtimeID string) {
 	if d.BossMCPRegistered == nil || runtimeID == "" {
 		return
 	}
 	if registered, known := d.BossMCPRegistered(runtimeID); known && !registered {
-		fmt.Fprintf(w, "warning: %s has no monoagent MCP server in its settings, so the boss may find none of its tools and the run would do nothing: run `monoagentcli doctor --fix` first (a server registered for one project only is not seen here)\n", runtimeID)
+		fmt.Fprintf(w, "note: %s has no monoagent MCP server in its settings (boss tools are still served directly on the turn; run `monoagentcli doctor --fix` if you also want general monoagent MCP tools)\n", runtimeID)
 	}
 }
 

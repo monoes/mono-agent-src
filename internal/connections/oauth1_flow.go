@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -32,6 +33,10 @@ func RunOAuth1Flow(ctx context.Context, cfg OAuth1Config, consumerKey, consumerS
 	if port == 0 {
 		port = 9876
 	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return nil, fmt.Errorf("oauth1 callback listener: %w", err)
+	}
 	callback := fmt.Sprintf("http://localhost:%d/callback", port)
 
 	temp, err := oauth1Post(cfg.RequestTokenURL, OAuth1Params{
@@ -39,12 +44,14 @@ func RunOAuth1Flow(ctx context.Context, cfg OAuth1Config, consumerKey, consumerS
 		SignatureMethod: cfg.SignatureMethod, Extra: map[string]string{"oauth_callback": callback},
 	})
 	if err != nil {
+		_ = ln.Close()
 		return nil, fmt.Errorf("oauth1 request token: %w", err)
 	}
 	tempToken, tempSecret := temp.Get("oauth_token"), temp.Get("oauth_token_secret")
 
 	authURL, err := url.Parse(cfg.AuthURL)
 	if err != nil {
+		_ = ln.Close()
 		return nil, fmt.Errorf("oauth1: parse authorization URL: %w", err)
 	}
 	q := authURL.Query()
@@ -75,18 +82,17 @@ func RunOAuth1Flow(ctx context.Context, cfg OAuth1Config, consumerKey, consumerS
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(q.Get("oauth_token")), []byte(tempToken)) != 1 {
-			send("", fmt.Errorf("oauth_token mismatch in callback"))
 			http.Error(w, "token mismatch", http.StatusBadRequest)
-			return
+			return // keep waiting for the real redirect
 		}
 		// Some providers (Trello) send no verifier when it is not needed.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!DOCTYPE html><html><body><h2>&#x2713; Connected! You can close this tab.</h2></body></html>`)
 		send(q.Get("oauth_verifier"), nil)
 	})
-	srv := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", port), Handler: mux}
+	srv := &http.Server{Handler: mux}
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			send("", fmt.Errorf("http server: %w", err))
 		}
 	}()

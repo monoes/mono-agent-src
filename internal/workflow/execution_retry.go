@@ -70,12 +70,14 @@ func executeWithRetry(
 		// where a node retries before it routes to its error output: retry
 		// while attempts are left, then route the last attempt's items.
 		routed := false
+		routedPartial := false
 		if err == nil {
 			msg, failed := errorOutputFailure(outputs)
 			if !failed || attempt == maxRetries {
 				return items.succeed(outputs)
 			}
 			err, routed = errors.New(msg), true
+			routedPartial = items.absorbErrorOutput(outputs, err)
 		}
 		lastErr = err
 
@@ -87,6 +89,8 @@ func executeWithRetry(
 		}
 
 		switch {
+		case routedPartial:
+			// Already absorbed non-error successes and remaining failed indexes.
 		case partial != nil && items.absorb(outputs, partial):
 		case items.partial:
 			// The retried items failed as a whole.
@@ -109,6 +113,9 @@ func executeWithRetry(
 		retry, delay := classifyRetry(ctx, executor.Type(), err, attempt+1, config)
 		if !retry {
 			if routed {
+				if routedPartial {
+					return items.finishRouted()
+				}
 				return items.succeed(outputs)
 			}
 			break
@@ -164,12 +171,13 @@ func runAttempt(ctx context.Context, executor NodeExecutor, input NodeInput, con
 // reported a *PartialItemsError. Until then (partial == false) every attempt
 // runs the whole input, exactly as before.
 type itemRetry struct {
-	orig      NodeInput
-	partial   bool
-	remaining []int         // original indexes the next attempt runs
-	pending   map[int]error // last error of each remaining item
-	failed    map[int]error // items that will not be retried, by original index
-	merged    []NodeOutput  // successful outputs of all attempts so far
+	orig       NodeInput
+	partial    bool
+	remaining  []int         // original indexes the next attempt runs
+	pending    map[int]error // last error of each remaining item
+	failed     map[int]error // items that will not be retried, by original index
+	merged     []NodeOutput  // successful outputs of all attempts so far
+	lastErrOut []NodeOutput  // error-handle outputs from the last routedPartial attempt
 }
 
 // input is the node input for the next attempt: the remaining items, each
@@ -227,6 +235,60 @@ func (r *itemRetry) absorb(outputs []NodeOutput, pe *PartialItemsError) bool {
 	r.merged = mergeOutputs(r.merged, outputs)
 	r.setPending(pending)
 	return true
+}
+
+// absorbErrorOutput narrows subsequent retries to only the input indexes that
+// produced items on the "error" handle (when the node populated FailedIndexes),
+// preserving non-error outputs from this attempt so already-succeeded items
+// are never re-sent.
+func (r *itemRetry) absorbErrorOutput(outputs []NodeOutput, err error) bool {
+	n := len(r.orig.Items)
+	if r.partial {
+		n = len(r.remaining)
+	}
+	if n == 0 {
+		return false
+	}
+	orig := func(i int) int {
+		if r.partial {
+			return r.remaining[i]
+		}
+		return i
+	}
+	pending := map[int]error{}
+	var nonErr, errOuts []NodeOutput
+	for _, out := range outputs {
+		if out.Handle == "error" && len(out.Items) > 0 {
+			errOuts = append(errOuts, out)
+			for _, i := range out.FailedIndexes {
+				if i >= 0 && i < n {
+					pending[orig(i)] = err
+				}
+			}
+			continue
+		}
+		nonErr = append(nonErr, out)
+	}
+	if len(pending) == 0 {
+		return false
+	}
+	r.partial = true
+	r.merged = mergeOutputs(r.merged, nonErr)
+	r.lastErrOut = errOuts
+	r.setPending(pending)
+	return true
+}
+
+// finishRouted returns the merged successes plus the last attempt's error
+// outputs when the retry classifier decides not to retry further.
+func (r *itemRetry) finishRouted() ([]NodeOutput, error) {
+	out := mergeOutputs(r.merged, r.lastErrOut)
+	r.setPending(nil)
+	if len(r.failed) == 0 {
+		return out, nil
+	}
+	r.merged = out
+	return r.result()
 }
 
 // failAll applies an attempt-wide error to every item that attempt ran.

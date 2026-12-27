@@ -546,7 +546,7 @@ func TestFollowUpTurnSpendIsSettledAgainstTheTasksCaps(t *testing.T) {
 		task.ID, r.convID, "generic", 5); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO ai_chat_turns (id, conversation_id, profile_id, prompt, created_at, updated_at) VALUES ('prev',?, 'default','p','x','x')`, r.convID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO ai_chat_turns (id, conversation_id, profile_id, prompt, status, created_at, updated_at) VALUES ('prev',?, 'default','p','completed','x','x')`, r.convID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO ai_chat_events (profile_id, conversation_id, turn_id, seq, created_at, version, type, payload) VALUES ('default',?,'prev',1,'x',1,'usage.updated',?)`,
@@ -592,7 +592,7 @@ func TestFollowUpTurnIsAdmittedAgainstTheRemainingCap(t *testing.T) {
 	}
 	spend := func(turn string, seq int, cost string) {
 		t.Helper()
-		if _, err := st.DB.Exec(`INSERT OR IGNORE INTO ai_chat_turns (id, conversation_id, profile_id, prompt, created_at, updated_at) VALUES (?,?, 'default','p','x','x')`, turn, r.convID); err != nil {
+		if _, err := st.DB.Exec(`INSERT OR IGNORE INTO ai_chat_turns (id, conversation_id, profile_id, prompt, status, created_at, updated_at) VALUES (?,?, 'default','p','completed','x','x')`, turn, r.convID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.DB.Exec(`INSERT INTO ai_chat_events (profile_id, conversation_id, turn_id, seq, created_at, version, type, payload) VALUES ('default',?,?,?,'x',1,'usage.updated',?)`,

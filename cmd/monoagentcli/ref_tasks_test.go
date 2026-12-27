@@ -233,7 +233,7 @@ func refDocSection(t *testing.T, file string) string {
 // sections of AGENTS.md and SECURITY.md.
 func refDocTexts(t *testing.T) []string {
 	t.Helper()
-	docs := []string{refTasksText, refDocSection(t, "AGENTS.md"), refDocSection(t, "SECURITY.md")}
+	docs := []string{refTasksText, refDocSection(t, "docs/agents/task-board.md"), refDocSection(t, "SECURITY.md")}
 	for _, d := range refTaskEntries() {
 		docs = append(docs, d.Name+": "+d.Short, d.Usage, d.Flags)
 	}
@@ -303,7 +303,7 @@ func TestRefTasksStatesTheLimitsAndDefaultsTheCodeHas(t *testing.T) {
 	// that a comment renews it or that one should comment before its last 30 minutes.
 	minutes := int(tasks.DefaultLease.Minutes())
 	extends, fewer := fmt.Sprintf("extends it to %d minutes from the comment", minutes), fmt.Sprintf("fewer than %d minutes", minutes)
-	for where, text := range map[string]string{"THE AGENT LOOP of `ref tasks`": refSection("THE AGENT LOOP"), "AGENTS.md": refDocSection(t, "AGENTS.md")} {
+	for where, text := range map[string]string{"THE AGENT LOOP of `ref tasks`": refSection("THE AGENT LOOP"), "docs/agents/task-board.md": refDocSection(t, "docs/agents/task-board.md")} {
 		for _, want := range []string{extends, "never shortens it", fewer} {
 			if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
 				t.Errorf("%s does not say %q", where, want)

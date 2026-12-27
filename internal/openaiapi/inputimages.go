@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/monomind"
 )
 
 // Defaults of Config.MaxInputImages and Config.MaxInputImageBytes.
 const (
 	defaultMaxInputImages     = 4
-	defaultMaxInputImageBytes = 1536 << 10 // 1.5 MiB, under the default request body limit
+	defaultMaxInputImageBytes = 1536 << 10 // 1.5 MiB decoded (~2 MiB base64); chatBodyLimit adds headroom on top of BodyLimit
 )
 
 // defaultImageInputRuntimes show a model the images of a request. Read only.
@@ -28,7 +30,13 @@ func (c Config) ImageInputRuntimeList() []string {
 }
 
 // CanReadImages reports whether a request with inline images may run on m.
+// Antigravity receives attached images as file paths rather than natively, so
+// under monomind's read-only sandbox (which blocks every native file tool) it
+// cannot open them.
 func (c Config) CanReadImages(m ModelInfo) bool {
+	if m.Runtime == "antigravity" && m.SandboxMode == monomind.SandboxReadOnly {
+		return false
+	}
 	return slices.Contains(c.ImageInputRuntimeList(), m.Runtime)
 }
 
@@ -44,6 +52,28 @@ func (c Config) maxInputImageBytes() int64 {
 		return c.MaxInputImageBytes
 	}
 	return defaultMaxInputImageBytes
+}
+
+// chatBodyLimit is the wire byte limit for POST /v1/chat/completions: BodyLimit
+// for text and JSON structure, plus headroom for the base64-encoded inline images
+// the gateway allows when image input is enabled.
+func (c Config) chatBodyLimit() int64 {
+	if len(c.ImageInputRuntimeList()) == 0 {
+		return c.BodyLimit
+	}
+	perImage := (c.maxInputImageBytes()+2)/3*4 + 256
+	return c.BodyLimit + int64(c.maxInputImages())*perImage
+}
+
+// imagePayloadBytes returns the total wire-size byte length of inline image
+// payloads carried in req, so non-image content can still be bounded by BodyLimit.
+func imagePayloadBytes(req *ChatRequest) int64 {
+	parts, _ := requestImages(req)
+	var total int64
+	for _, p := range parts {
+		total += int64(len(p.URL)) + int64(len(p.Data))
+	}
+	return total
 }
 
 // inputImage is a decoded, checked image of a request. Its bytes are never logged.

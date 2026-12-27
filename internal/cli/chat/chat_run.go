@@ -259,7 +259,17 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 			selfBin, _ := os.Executable()
 			home, _ := os.UserHomeDir()
 			monoTools = newChatMonoagentTools(db, selfBin, home, profileID, conversationID, wantRuns, pageRead)
+			if src, seen := loadChatUntrusted(db.DB, profileID, conversationID, resume); seen {
+				monoTools.MarkUntrusted(src)
+			}
 		}
+	}
+
+	var liveUntrusted *chatUntrustedLiveFile
+	if monoTools != nil && !pageRead {
+		var cleanupLive func()
+		liveUntrusted, cleanupLive = newChatUntrustedLiveFile()
+		defer cleanupLive()
 	}
 
 	// No --cwd override for canvas-only turns: an earlier version of
@@ -398,11 +408,24 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 		// prompt-injected instruction hidden in one could otherwise
 		// try to walk the model into running something well outside
 		// what "help me create an org" ever needs.
-		opts.AllowBashPrefixes = chatShellPrefixes(wantRuns)
-		systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
-		if !wantRuns {
+		untrustedSrc, alreadyUntrusted := monoTools.UntrustedContentSeen()
+		if liveUntrusted != nil && liveUntrusted.Path() != "" {
+			opts.Env[EnvChatUntrustedFile] = liveUntrusted.Path()
+		}
+		if alreadyUntrusted {
+			liveUntrusted.Mark(untrustedSrc)
+			opts.Env[EnvChatUntrusted] = untrustedSrc
 			opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
-			systemPromptParts = append(systemPromptParts, chatNoRunsNote)
+			opts.AllowBashPrefixes = chatShellPrefixesUntrusted()
+			systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
+			systemPromptParts = append(systemPromptParts, chatUntrustedNote)
+		} else {
+			opts.AllowBashPrefixes = chatShellPrefixes(wantRuns)
+			systemPromptParts = append(systemPromptParts, chatBashPrompt(projectRoot, profileID))
+			if !wantRuns {
+				opts.Env[operator.EnvChatRuns] = operator.ChatRunsOff
+				systemPromptParts = append(systemPromptParts, chatNoRunsNote)
+			}
 		}
 	}
 	// Only the EMPTY case gets extra framing. An earlier version also
@@ -434,28 +457,21 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 	if len(toolSpecs) > 0 {
 		opts.Tools = toolSpecs
 		opts.ToolTimeout = 2 * time.Minute
+		var kgRunner func(context.Context, string, json.RawMessage) (string, error)
+		if db != nil {
+			monomindDir := profiledir.MonomindDir(db.DB, profileID)
+			kgRunner = func(ctx context.Context, name string, args json.RawMessage) (string, error) {
+				return runKGTool(ctx, bin, name, args, monomindDir)
+			}
+		}
+		onUntrusted := func(source string) {
+			liveUntrusted.Mark(source)
+			if db != nil {
+				saveChatUntrusted(db.DB, profileID, conversationID, resume, source)
+			}
+		}
 		opts.OnToolCall = func(ctx context.Context, name string, args json.RawMessage) (string, error) {
-			if !pageRead && (name == "monograph_search" || name == "memory_kg_search") {
-				return runKGTool(ctx, bin, name, args, profiledir.MonomindDir(db.DB, profileID))
-			}
-			// A builder tool nobody has cleared is refused like any other.
-			if !wantRuns {
-				if err := aichat.RefusedWithoutRuns(name); err != nil {
-					return "", err
-				}
-			}
-			if canvas != nil {
-				if text, err := canvas.Execute(name, string(args)); err == nil || !strings.HasPrefix(err.Error(), "unknown tool:") {
-					return text, err
-				}
-			}
-			if monoTools != nil {
-				// ExecuteContext threads this turn's ctx into
-				// run-tool subprocesses so they are cancelled with
-				// the turn (no Background-derived orphans).
-				return monoTools.ExecuteContext(ctx, name, string(args))
-			}
-			return "", fmt.Errorf("unknown tool: %s", name)
+			return dispatchChatTool(ctx, name, args, wantRuns, pageRead, canvas, monoTools, kgRunner, onUntrusted)
 		}
 	}
 
@@ -484,6 +500,11 @@ func runChat(cfg *Deps, cmd *cobra.Command, args []string, f *chatFlags) (retErr
 	}
 	if err != nil {
 		return err
+	}
+	if monoTools != nil && db != nil {
+		if source, seen := monoTools.UntrustedContentSeen(); seen {
+			saveChatUntrusted(db.DB, profileID, conversationID, res.SessionID, source)
+		}
 	}
 	// Both messages are saved together, after the turn completes,
 	// so the (possibly newly-assigned) res.SessionID is known for

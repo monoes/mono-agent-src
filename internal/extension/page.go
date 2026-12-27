@@ -72,7 +72,10 @@ func (ep *ExtensionPage) send(cmdType string, params map[string]interface{}) (*R
 // ---------------------------------------------------------------------------
 
 func (ep *ExtensionPage) Navigate(url string) error {
-	_, err := ep.send(CmdNavigate, map[string]interface{}{"url": url})
+	_, err := ep.send(CmdNavigate, map[string]interface{}{
+		"url":     url,
+		"timeout": ep.effectiveTimeout().Milliseconds(),
+	})
 	return err
 }
 
@@ -98,7 +101,9 @@ func (ep *ExtensionPage) WaitIdle(timeout time.Duration) error {
 }
 
 func (ep *ExtensionPage) Reload() error {
-	_, err := ep.send(CmdReload, nil)
+	_, err := ep.send(CmdReload, map[string]interface{}{
+		"timeout": ep.effectiveTimeout().Milliseconds(),
+	})
 	return err
 }
 

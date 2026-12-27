@@ -63,7 +63,7 @@ func (a *App) PursuitResume(sessionId int64) string {
 	if bad != "" {
 		return bad
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return taskRefusal("only the user can resume a mission's pursuit: " + why + " (operator_only)")
 	}
 	if bad := personConfirm(a, resumeDialogTitle, "Resume the pursuit of mission #"+sid+"? While you are away it wakes the lead and calls the judge again, so spending restarts (within its away limits)."); bad != "" {
@@ -86,7 +86,7 @@ func (a *App) PursuitSetJudge(pin string) string {
 	if !coderhost.ValidPursuitPin(pin) || strings.HasPrefix(pin, "-") || len(pin) > 200 {
 		return taskRefusal("the judge model is runtime/model[@version], for example claude/haiku")
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return taskRefusal("only the user can choose the pursuit's judge model: " + why + " (operator_only)")
 	}
 	if bad := personConfirm(a, judgeDialogTitle, "Use "+pin+" as the judge of mission pursuits, and restart the coder host so it takes effect? The judge is called while you are away (each call is capped), and running turns keep going across the restart. While an open-ended run is open whose turns run in a process group (as on macOS), the restart is refused: stop the run first."); bad != "" {
@@ -107,7 +107,7 @@ func (a *App) CoderHostRestart() string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return taskRefusal("only the user can restart the coder host: " + why + " (operator_only)")
 	}
 	if bad := personConfirm(a, hostRestartDialogTitle, "Restart the coder host so it reads the saved settings? Running turns keep going and the new host picks them up. While an open-ended run is open whose turns run in a process group (as on macOS), the restart is refused: stop the run first."); bad != "" {
@@ -128,7 +128,7 @@ func (a *App) SetLeadSpendLimit(conversationID string, usd float64) string {
 	if conversationID == "" || strings.HasPrefix(conversationID, "-") || checkChatID(conversationID) != nil {
 		return taskRefusal("no chat to set the limit of")
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("coder"); why != "" {
 		return taskRefusal("only the user can set the lead's spend limit: " + why + " (operator_only)")
 	}
 	amount := fmt.Sprintf("%.2f", usd)

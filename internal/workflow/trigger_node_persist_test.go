@@ -45,6 +45,7 @@ func twoTriggerWorkflow(t *testing.T, ctx context.Context, eng *WorkflowEngine, 
 func TestTriggerNodeID_PersistedThroughAdoptAndRetry(t *testing.T) {
 	store := newFullEngineStore(t)
 	eng := newTestEngine(t, store, NewNodeTypeRegistry())
+	eng.allowAllProfiles = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var a, b int32

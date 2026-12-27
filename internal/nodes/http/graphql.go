@@ -74,17 +74,23 @@ func (n *GraphQLNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		items = []workflow.Item{{JSON: map[string]interface{}{}}}
 	}
 	var mainItems, errItems []workflow.Item
-	for _, item := range items {
+	var failedIndexes []int
+	for i, item := range items {
 		m, e := r.runItem(ctx, config, item)
 		mainItems = append(mainItems, m...)
-		errItems = append(errItems, e...)
+		if len(e) > 0 {
+			errItems = append(errItems, e...)
+			if len(input.Items) > 0 {
+				failedIndexes = append(failedIndexes, i)
+			}
+		}
 	}
 	var outputs []workflow.NodeOutput
 	if len(mainItems) > 0 {
 		outputs = append(outputs, workflow.NodeOutput{Handle: "main", Items: mainItems})
 	}
 	if len(errItems) > 0 {
-		outputs = append(outputs, workflow.NodeOutput{Handle: "error", Items: errItems})
+		outputs = append(outputs, workflow.NodeOutput{Handle: "error", Items: errItems, FailedIndexes: failedIndexes})
 	}
 	return outputs, nil
 }

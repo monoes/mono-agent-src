@@ -81,7 +81,7 @@ func (d Deps) newHILExpireCmd() *cobra.Command {
 			}
 			// The turn-aware gate, as the other converted verbs: a damaged turn record refuses as
 			// operator_only too, instead of surfacing the database error.
-			if why := clicore.OperatorRefusal(opgate.Refusal); why != "" {
+			if why := clicore.OperatorRefusal(opgate.RefusalFunc("hil")); why != "" {
 				return clicore.OperatorOnly("hil expire rejects pending sends so they can never be sent, which only the user decides: %s; run it yourself in your terminal or the app", why)
 			}
 			if err := clicore.RequireOperator(d.RequireOperator, "expire a send"); err != nil {

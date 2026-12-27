@@ -90,7 +90,7 @@ func TestHandshakeGraphValidationToken(t *testing.T) {
 
 func TestHandshakeXHookSecret(t *testing.T) {
 	for _, withDB := range []bool{false, true} {
-		s, fired := handshakeServer(t, func(r *WebhookRegistration) { r.AuthHeader = "" })
+		s, fired := handshakeServer(t, func(r *WebhookRegistration) { r.AuthHeader = ""; r.AuthToken = "" })
 		if withDB {
 			s.SetStateDB(newStateDB(t))
 		}

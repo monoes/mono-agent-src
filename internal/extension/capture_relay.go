@@ -34,20 +34,96 @@ func isCaptureResponse(resp *Response) bool {
 	return hasMeta && hasArtifacts
 }
 
+// captureAckType is the response type sent back to the extension once an
+// unsolicited page_capture has been written to disk (or failed).
+const captureAckType = "capture_ack"
+
+const (
+	ackedCaptureTTL = time.Hour
+	ackedCaptureMax = 512
+)
+
+func (s *Server) wasCaptureAcked(id string) bool {
+	if id == "" {
+		return false
+	}
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	if s.ackedCaptures == nil {
+		return false
+	}
+	at, ok := s.ackedCaptures[id]
+	if !ok {
+		return false
+	}
+	if time.Since(at) > ackedCaptureTTL {
+		delete(s.ackedCaptures, id)
+		return false
+	}
+	return true
+}
+
+func (s *Server) markCaptureAcked(id string) {
+	if id == "" {
+		return
+	}
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	if s.ackedCaptures == nil {
+		s.ackedCaptures = make(map[string]time.Time)
+	}
+	now := time.Now()
+	if len(s.ackedCaptures) >= ackedCaptureMax {
+		for k, t := range s.ackedCaptures {
+			if now.Sub(t) > ackedCaptureTTL {
+				delete(s.ackedCaptures, k)
+			}
+		}
+	}
+	s.ackedCaptures[id] = now
+}
+
+func (s *Server) ackCapture(c *extConn, id string, ok bool, errMsg string) {
+	if c == nil || id == "" {
+		return
+	}
+	blob, err := json.Marshal(&Response{
+		ID:      id,
+		Type:    captureAckType,
+		Success: ok,
+		Error:   errMsg,
+	})
+	if err != nil {
+		return
+	}
+	if err := c.write(blob); err != nil {
+		s.logger.Debug().Err(err).Str("id", id).Msg("could not ack capture frame")
+	}
+}
+
 // acceptUnsolicitedCapture feeds a flushed-queue capture through the same
 // assembler and writer as a requested one. Called from the read loop, so
 // the disk write is handed to a goroutine — a 60MB envelope must not hold
-// up the extension connection.
-func (s *Server) acceptUnsolicitedCapture(resp *Response) {
+// up the extension connection. Once written (or on error) it replies with a
+// capture_ack frame carrying resp.ID so the extension only removes queued
+// captures after durable storage.
+func (s *Server) acceptUnsolicitedCapture(c *extConn, resp *Response) {
 	assembler, writer := s.captureParts()
 	if !resp.Success {
 		s.logger.Warn().Str("id", resp.ID).Str("error", resp.Error).Msg("queued capture failed in the extension")
+		s.ackCapture(c, resp.ID, false, resp.Error)
 		s.reportCapture(nil, fmt.Errorf("extension error: %s", resp.Error))
+		return
+	}
+	if s.wasCaptureAcked(resp.ID) {
+		s.logger.Debug().Str("id", resp.ID).Msg("dropping duplicate unsolicited capture already written")
+		s.ackCapture(c, resp.ID, true, "")
 		return
 	}
 	env, err := assembler.Accept(resp.ID, resp.dataMap())
 	if err != nil {
 		s.logger.Error().Err(err).Str("id", resp.ID).Msg("queued capture could not be assembled")
+		s.ackCapture(c, resp.ID, false, err.Error())
 		s.reportCapture(nil, err)
 		return
 	}
@@ -59,8 +135,11 @@ func (s *Server) acceptUnsolicitedCapture(resp *Response) {
 		res, err := writer.Write(env)
 		if err != nil {
 			s.logger.Error().Err(err).Str("id", resp.ID).Msg("queued capture could not be written")
+			s.ackCapture(c, resp.ID, false, err.Error())
 		} else {
+			s.markCaptureAcked(resp.ID)
 			s.logger.Info().Str("path", res.Path).Msg("wrote a capture the extension had queued")
+			s.ackCapture(c, resp.ID, true, "")
 			s.written(res)
 		}
 		s.reportCapture(res, err)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -48,12 +49,29 @@ func loadImportIndex() []importIndexEntry {
 	return idx
 }
 
-// recordImport upserts the entry for id (one entry per workflow).
+var importIndexMu sync.Mutex
+
+// recordImport upserts the entry for id (one entry per workflow). It refuses to
+// overwrite a damaged (unparseable) index file, preserves symlinks, and writes
+// via a unique temp file + fsync + rename.
 func recordImport(e importIndexEntry) {
+	importIndexMu.Lock()
+	defer importIndexMu.Unlock()
+
 	if e.ImportedAt.IsZero() {
 		e.ImportedAt = time.Now().UTC()
 	}
-	idx := loadImportIndex()
+	path := importIndexPath()
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	var idx []importIndexEntry
+	if b, err := os.ReadFile(target); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		if err := json.Unmarshal(b, &idx); err != nil {
+			return // do not silently overwrite a damaged index
+		}
+	}
 	out := idx[:0]
 	for _, old := range idx {
 		if old.ID != e.ID {
@@ -65,13 +83,30 @@ func recordImport(e importIndexEntry) {
 	if err != nil {
 		return
 	}
-	path := importIndexPath()
-	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+	dir := filepath.Dir(target)
+	if os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(b)
+	if werr == nil {
+		werr = tmp.Sync()
+	}
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmpName, 0o600)
+	}
+	if werr == nil {
+		werr = os.Rename(tmpName, target)
+	}
+	if werr != nil {
+		_ = os.Remove(tmpName)
 	}
 }
 
@@ -115,8 +150,12 @@ func workflowContentHash(wf *workflow.Workflow) string {
 		conns = append(conns, strings.Join([]string{keys[c.SourceNodeID], c.SourceHandle, keys[c.TargetNodeID], c.TargetHandle}, "\x00"))
 	}
 	sort.Strings(conns)
+	parts := []any{wf.Name, wf.Description, nodes, conns}
+	if len(wf.Settings) > 0 {
+		parts = append(parts, wf.Settings)
+	}
 	h := sha256.New()
-	_ = json.NewEncoder(h).Encode([]any{wf.Name, wf.Description, nodes, conns})
+	_ = json.NewEncoder(h).Encode(parts)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

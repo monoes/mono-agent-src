@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -75,13 +77,15 @@ func (a *App) ListOrgDesigns() string {
 		RoleCount int    `json:"roleCount"`
 		// Kind is "holding" for a holding org (plan §6.1), else "" or
 		// "standard" — the org list uses it to offer the group view.
-		Kind string `json:"kind,omitempty"`
+		Kind  string `json:"kind,omitempty"`
+		Error string `json:"error,omitempty"`
 	}
 	items := make([]item, 0, len(names))
 	for _, name := range names {
 		d, err := orgdesign.Load(root, name)
 		if err != nil {
-			continue // skip a config that fails to parse rather than failing the whole list
+			items = append(items, item{Name: name, Status: "invalid", Error: err.Error()})
+			continue
 		}
 		items = append(items, item{Name: d.Name, Goal: d.Goal, Status: d.Status, RoleCount: len(d.Roles), Kind: orgDocKind(d)})
 	}
@@ -129,6 +133,8 @@ func (a *App) CreateOrgDesign(specJSON string) string {
 	root := a.orgDesignRoot()
 	if _, err := orgdesign.Load(root, spec.Name); err == nil {
 		return aiError(fmt.Errorf("an org named %q already exists", spec.Name))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return aiError(fmt.Errorf("cannot create org %q: %w", spec.Name, err))
 	}
 	var scheduleRaw json.RawMessage
 	if spec.Schedule != "" {

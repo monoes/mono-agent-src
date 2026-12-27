@@ -16,7 +16,15 @@ var (
 )
 
 func shellWords(list []string) string {
-	return strings.Join(list, " ")
+	quoted := make([]string, len(list))
+	for i, s := range list {
+		if strings.ContainsAny(s, " \t'\"\\$`") {
+			quoted[i] = "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		} else {
+			quoted[i] = s
+		}
+	}
+	return strings.Join(quoted, " ")
 }
 
 func bwrapProfile() string {

@@ -105,6 +105,24 @@ func TestCrawlCaptureJSONSummary(t *testing.T) {
 	}
 }
 
+func TestCrawlCaptureReturnsErrorWhenAllSeedsFail(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://other.example.net/landing", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+
+	_, _, err := runCrawlCmd(t, false, "capture", srv.URL+"/",
+		"--out", inbox, "--depth", "0", "--delay", "0", "--robots=false", "--allow-private-hosts")
+	if err == nil {
+		t.Fatal("expected non-zero error when all seeds fail")
+	}
+	if !strings.Contains(err.Error(), "--allow-host other.example.net") {
+		t.Fatalf("expected --allow-host suggestion, got: %v", err)
+	}
+}
+
 func TestCrawlCaptureRejectsBadFlags(t *testing.T) {
 	t.Parallel()
 	cases := [][]string{

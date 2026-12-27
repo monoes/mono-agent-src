@@ -298,7 +298,7 @@ func (d Deps) newDeleteCmd() *cobra.Command {
 			var refused error
 			if existing != nil {
 				refused = workflow.RefuseDelete(actx, preDB.DB, workflowID)
-				if refused == nil && opgate.Refusal() != "" {
+				if refused == nil && opgate.RefusalFor("workflows") != "" {
 					refused = operator.WorkflowReviewRefusal(actx, preDB.DB, d.ProfileID(), workflowID)
 				}
 			}
@@ -483,7 +483,7 @@ func (d Deps) newExecutionsCmd() *cobra.Command {
 // turn and one the gate cannot place (workflow.ReplyRedactor); the user's own
 // terminal gets nil.
 func replyRedactor(ctx context.Context, db *sql.DB, executionIDs ...string) *workflow.ReplyRedactor {
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("workflows") == "" {
 		return nil
 	}
 	return workflow.NewReplyRedactor(ctx, db, executionIDs...)

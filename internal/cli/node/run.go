@@ -98,12 +98,12 @@ platform name to override. Token refresh is handled automatically for OAuth conn
   monoagentcli node run comm.slack --config '{"token":"xoxb-...","operation":"post_message","channel":"#general","message":"hello"}'
 
   # Run with input items from JSON
-  monoagentcli node run control.set \
+  monoagentcli node run core.set \
     --config '{"fields":{"status":"done"}}' \
     --input '[{"json":{"id":1,"name":"Alice"}}]'
 
   # Filter items
-  monoagentcli node run control.filter \
+  monoagentcli node run core.filter \
     --config '{"condition":"{{eq $json.active true}}"}' \
     --input '[{"json":{"id":1,"active":true}},{"json":{"id":2,"active":false}}]'
 
@@ -145,7 +145,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 					Input  json.RawMessage `json:"input"`
 				}
 				if err := json.Unmarshal(raw, &payload); err != nil {
-					return fmt.Errorf("invalid --stdin JSON payload: %w", err)
+					return d.InvalidInput("invalid --stdin JSON payload: %v", err)
 				}
 				if len(payload.Config) > 0 {
 					configJSON = string(payload.Config)
@@ -185,7 +185,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			config := map[string]interface{}{}
 			if configJSON != "" {
 				if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
-					return fmt.Errorf("invalid --config JSON: %w", err)
+					return d.InvalidInput("invalid --config JSON: %v", err)
 				}
 			}
 			// Decided before anything is resolved: the saved connection below, the secret references in the
@@ -194,7 +194,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			// else why not (a marked agent, the chat, a workflow, an agent token, a process inside a coder
 			// turn that cleared its markers). Everything below that tells an agent's run from the user's
 			// reads it; nothing asks again.
-			callerWhy := opgate.Refusal()
+			callerWhy := opgate.RefusalFor("workflows")
 			if nodeType == "vault.secret_get" {
 				name, _ := config["name"].(string)
 				allowed, err := secrets.CanAgentReveal(cmd.Context(), rawDB, d.ProfileID(), name)
@@ -270,7 +270,7 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 					// Also try parsing a single object as a one-item array
 					var single map[string]interface{}
 					if err2 := json.Unmarshal([]byte(inputJSON), &single); err2 != nil {
-						return fmt.Errorf("invalid --input JSON (expected array of items or single object): %w", err)
+						return d.InvalidInput("invalid --input JSON (expected array of items or single object): %v", err)
 					}
 					inputItems = []workflow.Item{{JSON: single}}
 				}

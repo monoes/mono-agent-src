@@ -240,6 +240,9 @@ func coderItems(ctx context.Context, o Options) (map[string]int, []int64, error)
 	}
 	counts, ids := map[string]int{}, []int64{}
 	for _, it := range items {
+		if coderhost.SuppressForPersonInbox(ctx, o.DB, o.ProfileID, it) {
+			continue
+		}
 		counts[it.Kind]++
 		ids = append(ids, it.ID)
 	}

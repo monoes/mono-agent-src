@@ -25,7 +25,7 @@ import (
 // when a family ships. Claude needs it because an older Claude Code lists old
 // models only. The other runtimes are judged against their own list alone:
 // which models an account there has is not known here.
-var latestFloor = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"}
+var latestFloor = []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-1"}
 
 var (
 	claudeModelID = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$`)

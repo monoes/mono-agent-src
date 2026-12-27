@@ -204,7 +204,7 @@ func newOrgGrantAddCmd(env *orgEnv) *cobra.Command {
 			ctx := cmd.Context()
 			// What is not the operator's own terminal (an agent, the chat, a workflow, a process inside a
 			// coder turn: opgate) gets no grant at all (class B), and learns nothing from a lookup first.
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("org"); why != "" {
 				if cmd.Flags().Changed("approval") && approval == "none" {
 					return env.d.InvalidInput("a grant with --approval none lets role %q run %q without asking, which is the user's to give: %s; "+
 						"leave --approval out (or pass required), or run it yourself from a terminal or the app", role, alias, why)

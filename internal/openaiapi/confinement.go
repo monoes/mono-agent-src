@@ -84,6 +84,20 @@ func ClassFromNativeSandbox(native string) Class {
 	return Unconfined
 }
 
+// ImageClass is the confinement class of an image-generation turn on m.
+// Image turns need to write files into the turn's folder (workspace-write), so
+// a runtime whose sandbox mode is not workspace-write (for example antigravity
+// under read-only) runs unconfined for image generation.
+func (m ModelInfo) ImageClass() Class {
+	if m.Class < Sandboxed {
+		return m.Class
+	}
+	if m.SandboxMode == monomind.SandboxWorkspaceWrite {
+		return m.Class
+	}
+	return Unconfined
+}
+
 // Policy is what a listener serves.
 type Policy struct {
 	// Max is the strongest class the listener serves.

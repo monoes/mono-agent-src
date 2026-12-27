@@ -222,6 +222,7 @@ func startDynamicOrg(ctx context.Context, cfg *Deps, journal *turnJournal, setti
 		opts.Tools = append(opts.Tools, dynorg.StoredMergeToolSpec())
 	}
 	opts.OnToolCall = cond.Handle
+	addBossTools(ctx, cfg, db.DB, journal.conversationID, opts)
 	opts.ToolTimeout = dynorg.ToolTimeout
 	opts.Env = dynorg.LeadToolEnv(opts.Env)
 	// The profile context is already in the lead's prompt (coderLeadSystemPrompt).

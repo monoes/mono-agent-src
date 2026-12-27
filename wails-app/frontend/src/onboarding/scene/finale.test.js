@@ -58,13 +58,32 @@ describe('the last step', () => {
     expect(boosted()).toBe(false)
   })
 
-  it('a drone click does nothing when finish is done but another step is current', () => {
-    scene.setState(Object.assign({}, ALL_DONE, { finish: 'done' }), 'browser')
+  it('the parked drone appears once the windmill is built and lifts on click before the last step', () => {
+    scene.setState(Object.assign({}, ALL_DONE, { monomind: 'todo', agents: 'todo', browser: 'todo', permissions: 'todo', firstRun: 'todo' }), 'monomind')
     const drone = hit('drone')
-    expect(drone.classList.contains('on')).toBe(true)
+    expect(drone.classList.contains('on')).toBe(false)
     click(drone)
     expect(drone.classList.contains('dup')).toBe(false)
-    expect(vi.getTimerCount()).toBe(0)
+
+    scene.setState(Object.assign({}, ALL_DONE, { agents: 'todo', browser: 'todo', permissions: 'todo', firstRun: 'todo' }), 'agents')
+    expect(drone.classList.contains('on')).toBe(true)
+    click(drone)
+    expect(drone.classList.contains('dup')).toBe(true)
+    vi.advanceTimersByTime(6000 + 900)
+    expect(drone.classList.contains('dup')).toBe(false)
+  })
+
+  it('the combination triggers the rampage whenever windmill and campfire are built, including in finished mode', () => {
+    scene.setState(ALL_DONE, 'firstRun')
+    combination()
+    expect(raging()).toBe(true)
+    scene.rebuild()
+    expect(raging()).toBe(false)
+
+    scene.setState({}, 'browser', { finished: true })
+    expect(hit('drone').classList.contains('on')).toBe(true)
+    combination()
+    expect(raging()).toBe(true)
   })
 
   it('a resize in the ruin moves the Rebuild control with the window', () => {

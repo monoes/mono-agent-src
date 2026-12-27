@@ -27,7 +27,7 @@ func (d Deps) newSecretRebindCmd() *cobra.Command {
 		Example: `  monoagentcli --profile work secret rebind --from /home/old/.monoagent/monoagent.db`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			why, busy := opgate.RecoveryCheck()
+			why, busy := opgate.RecoveryCheckFor("vault")
 			if busy != nil {
 				return busy
 			}

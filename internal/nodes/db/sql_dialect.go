@@ -176,18 +176,34 @@ var (
 // dialect's placeholders and returns the bind args in the order the rewritten
 // query needs them. Text inside single-quoted literals, double-quoted
 // identifiers and comments is left untouched. For "$N"-native dialects the
-// query is returned unchanged.
+// query is returned unchanged after validating the parameter count.
 func rewriteDollarParams(d *sqlDialect, query string, args []interface{}) (string, []interface{}, error) {
-	if d.placeholder(1) == "$1" || len(args) == 0 {
+	if len(args) == 0 {
 		return query, args, nil
 	}
+	nativeDollar := d.placeholder(1) == "$1"
 	var b strings.Builder
 	var out []interface{}
-	seq := 0
-	inSingle, inDouble := false, false
+	seq, maxRef := 0, 0
+	inSingle, inDouble, inLineComment, inBlockComment := false, false, false, false
 	for i := 0; i < len(query); i++ {
 		c := query[i]
 		switch {
+		case inLineComment:
+			if c == '\n' {
+				inLineComment = false
+			}
+			b.WriteByte(c)
+			continue
+		case inBlockComment:
+			if c == '*' && i+1 < len(query) && query[i+1] == '/' {
+				inBlockComment = false
+				b.WriteString("*/")
+				i++
+				continue
+			}
+			b.WriteByte(c)
+			continue
 		case inSingle:
 			if c == '\'' {
 				inSingle = false
@@ -199,6 +215,16 @@ func rewriteDollarParams(d *sqlDialect, query string, args []interface{}) (strin
 				inDouble = false
 			}
 			b.WriteByte(c)
+			continue
+		case c == '-' && i+1 < len(query) && query[i+1] == '-':
+			inLineComment = true
+			b.WriteString("--")
+			i++
+			continue
+		case c == '/' && i+1 < len(query) && query[i+1] == '*':
+			inBlockComment = true
+			b.WriteString("/*")
+			i++
 			continue
 		case c == '\'':
 			inSingle = true
@@ -214,17 +240,33 @@ func rewriteDollarParams(d *sqlDialect, query string, args []interface{}) (strin
 			if n > len(args) {
 				return "", nil, fmt.Errorf("query references $%d but only %d query parameter(s) were given", n, len(args))
 			}
-			if d.reorderArgs {
-				seq++
-				b.WriteString(d.placeholder(seq))
-				out = append(out, args[n-1])
-			} else {
-				b.WriteString(d.placeholder(n))
+			if n > maxRef {
+				maxRef = n
+			}
+			if !nativeDollar {
+				if d.reorderArgs {
+					seq++
+					b.WriteString(d.placeholder(seq))
+					out = append(out, args[n-1])
+				} else {
+					b.WriteString(d.placeholder(n))
+				}
 			}
 			i = j - 1
 			continue
 		}
-		b.WriteByte(c)
+		if !nativeDollar {
+			b.WriteByte(c)
+		}
+	}
+	if maxRef < len(args) {
+		if maxRef == 0 {
+			return "", nil, fmt.Errorf("query references no $N parameters but %d query parameter(s) were given", len(args))
+		}
+		return "", nil, fmt.Errorf("query references %d parameter(s) (up to $%d) but %d query parameter(s) were given", maxRef, maxRef, len(args))
+	}
+	if nativeDollar {
+		return query, args, nil
 	}
 	if !d.reorderArgs {
 		out = args

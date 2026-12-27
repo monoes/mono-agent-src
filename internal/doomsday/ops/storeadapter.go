@@ -54,7 +54,7 @@ func (a StoreAdapter) grantCeiling(c store.Charter) int64 {
 }
 
 func (a StoreAdapter) constraints(c store.Charter) Constraints {
-	out := Constraints{}
+	out := Constraints{NoCeiling: c.Limits.NoCeiling}
 	if c.PerAsk.Declared {
 		lim := AskLimits{SpendMicro: c.PerAsk.SpendMicro, Tasks: c.PerAsk.Tasks, Access: c.PerAsk.Access, Depth: c.PerAsk.Depth}
 		out.PlanApprove = &PlanApprove{lim}

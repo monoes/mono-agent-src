@@ -242,6 +242,11 @@ func (s *Store) Move(ctx context.Context, profileID string, id int64, to Status,
 			out = cur
 			return nil
 		}
+		if to != StatusDone {
+			if err := s.refuseOpenWithArchivedDeps(ctx, x, cur, nil); err != nil {
+				return err
+			}
+		}
 		if err := s.moveTx(ctx, x, profileID, cur, to, p, actor, "moved", ""); err != nil {
 			return err
 		}
@@ -424,6 +429,40 @@ func (s *Store) refuseArchiveOfDependency(ctx context.Context, cur Task, archivi
 	return nil
 }
 
+// refuseOpenWithArchivedDeps refuses to move or unarchive a session task into
+// an open column while any of its dependencies remain archived (and are not
+// being unarchived in the same call): an archived task never settles, so the
+// reopened task would sit in Ready unable to be claimed.
+func (s *Store) refuseOpenWithArchivedDeps(ctx context.Context, x dbx, cur Task, unarchiving []int64) error {
+	if cur.SessionID == 0 {
+		return nil
+	}
+	rows, err := x.QueryContext(ctx,
+		`SELECT p.id FROM task_deps d JOIN tasks p ON p.id = d.depends_on_task_id
+		 WHERE d.task_id = ? AND p.status = 'archived' ORDER BY p.id`, cur.ID)
+	if err != nil {
+		return fmt.Errorf("tasks: reading archived dependencies of #%d: %w", cur.ID, err)
+	}
+	defer rows.Close()
+	var archived []string
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("tasks: reading archived dependencies of #%d: %w", cur.ID, err)
+		}
+		if !slices.Contains(unarchiving, id) {
+			archived = append(archived, "#"+strconv.FormatInt(id, 10))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("tasks: reading archived dependencies of #%d: %w", cur.ID, err)
+	}
+	if len(archived) > 0 {
+		return invalid("task #%d cannot be opened: it depends on archived %s, and an archived task never settles (unarchive them first)", cur.ID, strings.Join(archived, ", "))
+	}
+	return nil
+}
+
 // ArchiveStatus archives every task of one column, in the order it is in, and
 // returns how many. An empty column writes nothing.
 func (s *Store) ArchiveStatus(ctx context.Context, profileID string, status Status, actor Actor) (int, error) {
@@ -493,6 +532,11 @@ func (s *Store) Unarchive(ctx context.Context, profileID string, ids []int64, ac
 			}
 			if to == StatusInProgress {
 				to = StatusReady
+			}
+			if to != StatusDone {
+				if err := s.refuseOpenWithArchivedDeps(ctx, x, cur, ids); err != nil {
+					return err
+				}
 			}
 			return s.moveTx(ctx, x, profileID, cur, to, Placement{}, actor, "unarchived", "")
 		})

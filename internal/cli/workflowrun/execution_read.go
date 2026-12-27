@@ -95,7 +95,7 @@ func (r executionRead) readPage(ctx context.Context, db *sql.DB, profileID, exec
 		return nodePage{}, clicore.NotFound("%v", err)
 	}
 	var rr *workflow.ReplyRedactor
-	if opgate.Refusal() != "" {
+	if opgate.RefusalFor("workflows") != "" {
 		rr = workflow.NewReplyRedactor(ctx, db, executionID)
 	}
 	items := n.OutputItems

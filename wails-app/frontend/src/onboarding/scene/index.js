@@ -138,8 +138,15 @@ export function createScene(options = {}) {
   function render() {
     if (!root) return
     const { statuses, current, finished } = state, last = current === 'finish'
-    if (!last) { ctx.ramp.stop(); ctx.finale.leave() }
-    const building = ctx.builds.building, built = new Set()
+    const building = ctx.builds.building
+    const windmillBuilt = (finished || statuses.monomind === 'done') && !building.has('windmill')
+    if (!last) ctx.finale.boostOff()
+    if (!windmillBuilt) {
+      if (ctx.ramp.active()) ctx.ramp.stop()
+      ctx.finale.droneReset()
+      ctx.finale.seqReset()
+    }
+    const built = new Set()
     ctx.qa('.onb-vsvg .plot').forEach(g => {
       const plot = g.dataset.plot, step = STEP_FOR_PLOT[plot], st = statuses[step] || 'todo'
       /* finished: the whole village stands, whatever the statuses say */
@@ -171,8 +178,7 @@ export function createScene(options = {}) {
     const k = h ? h.dataset.hit : ''
     if (ctx.ramp.active() || ctx.finale.secret(k)) return
     if (k === 'windmill' && ctx.isLast()) ctx.finale.boost()
-    /* the drone, like the boost and the combination, belongs to the last step only */
-    if (k === 'drone') { if (ctx.isLast()) ctx.finale.droneFly(); return }
+    if (k === 'drone') { ctx.finale.droneFly(); return }
     const f = h && ctx.finds.HIT[k]
     if (f) f(h, e)
   }
@@ -203,9 +209,14 @@ export function createScene(options = {}) {
     /* opts.finished: the finished village (all plots built, no sunrise, no
        plan tag), for the short setup of a later profile */
     setState(statuses, currentStep, opts) {
+      const stepChanged = state.current !== null && state.current !== currentStep
       state.statuses = Object.assign({}, statuses)
       state.current = currentStep
       state.finished = !!(opts && opts.finished)
+      if (stepChanged) {
+        ctx.ramp.stop()
+        ctx.finale.leave()
+      }
       render()
     },
     playBuild(stepId) {

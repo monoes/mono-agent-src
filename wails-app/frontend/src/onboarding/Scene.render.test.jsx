@@ -122,4 +122,14 @@ describe('Scene', () => {
     rerender(<Scene statuses={{}} currentStep="firstRun" />)
     expect(screen.queryByRole('button')).toBeNull()
   })
+
+  it('keeps the Rebuild button on the same non-finish step and removes it when the step changes', () => {
+    const { rerender } = render(<Scene statuses={{}} currentStep="browser" finished />)
+    act(() => last().opts.onRampageEnd({ left: 0, top: 0 }))
+    expect(screen.getByRole('button')).toBeInTheDocument()
+    rerender(<Scene statuses={{ browser: 'done' }} currentStep="browser" finished />)
+    expect(screen.getByRole('button')).toBeInTheDocument()
+    rerender(<Scene statuses={{ browser: 'done' }} currentStep="monomind" finished />)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
 })

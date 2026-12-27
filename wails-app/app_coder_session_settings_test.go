@@ -270,21 +270,30 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 				}
 				return cs[0]
 			}
+			firstGate := func() token.Pos {
+				best := token.NoPos
+				for _, name := range []string{"Refusal", "RefusalFor"} {
+					if p := first(name); p != token.NoPos && (best == token.NoPos || p < best) {
+						best = p
+					}
+				}
+				return best
+			}
 			run := first("jsonResult")
 			switch inventory[fd.Name.Name] {
 			case "filtered":
 				if c := first("checkSettingsPatch"); c == token.NoPos || run == token.NoPos || c > run {
 					t.Errorf("%s must check the patch before it runs the CLI", fd.Name.Name)
 				}
-				if g, c := first("Refusal"), first("authorityConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
+				if g, c := firstGate(), first("authorityConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
 					t.Errorf("%s must pass the operator gate and the native dialog (for the widening keys) before the CLI", fd.Name.Name)
 				}
 			case "gated":
-				if g, c := first("Refusal"), first("authorityConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
+				if g, c := firstGate(), first("authorityConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
 					t.Errorf("%s must pass the operator gate and the native dialog before the CLI", fd.Name.Name)
 				}
 			case "person":
-				if g, c := first("Refusal"), first("personConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
+				if g, c := firstGate(), first("personConfirm"); g == token.NoPos || c == token.NoPos || !(g < c && c < run) {
 					t.Errorf("%s must pass the operator gate and the person's native dialog before the CLI", fd.Name.Name)
 				}
 				fallthrough

@@ -136,13 +136,12 @@ func expandHome(path string) string {
 // off the shared legacy key onto the profile's own key, before any vault
 // use. Idempotent and cheap once fully migrated; non-fatal per profile.
 func migrateProfilesToPerProfileKeys(ctx context.Context, db *sql.DB) {
-	var legacy int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vault_keys_legacy'`).Scan(&legacy); err != nil {
+	hasLegacy, err := secrets.HasLegacyVaultKeys(ctx, db)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "httpapi: warning: vault key migration: %v\n", err)
 		return
 	}
-	if legacy == 0 {
+	if !hasLegacy {
 		return
 	}
 

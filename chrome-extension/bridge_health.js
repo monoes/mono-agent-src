@@ -49,6 +49,115 @@
 
   const HOST = "127.0.0.1";
 
+  const PROOF_VERSION = "v1";
+  const NONCE_PARAM = "nonce";
+  const NONCE_BYTES = 16;
+
+  function toHex(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) {
+      out += bytes[i].toString(16).padStart(2, "0");
+    }
+    return out;
+  }
+
+  function getCrypto() {
+    if (typeof crypto !== "undefined" && crypto) return crypto;
+    return root && root.crypto ? root.crypto : null;
+  }
+
+  /** generateNonce returns a fresh 32-char lowercase hex nonce (16 random bytes). */
+  function generateNonce() {
+    const c = getCrypto();
+    const buf = new Uint8Array(NONCE_BYTES);
+    c.getRandomValues(buf);
+    return toHex(buf);
+  }
+
+  /** constantTimeEqual compares two strings without short-circuiting on content. */
+  function constantTimeEqual(a, b) {
+    if (typeof a !== "string" || typeof b !== "string" || a.length === 0 || a.length !== b.length) {
+      return false;
+    }
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+      diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  /**
+   * computeProof computes HMAC-SHA256(key, "v1\n<nonce>\n<path>\n<host>\n<port>")
+   * matching internal/extension/proof.go's proofFor.
+   */
+  async function computeProof(key, nonce, path, host, port) {
+    const c = getCrypto();
+    const subtle = c && c.subtle;
+    if (!subtle || !key || !nonce) return "";
+    const enc = new TextEncoder();
+    const cryptoKey = await subtle.importKey(
+      "raw",
+      enc.encode(String(key)),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const msg = `${PROOF_VERSION}\n${nonce}\n${path}\n${String(host).toLowerCase()}\n${port}`;
+    const sig = await subtle.sign("HMAC", cryptoKey, enc.encode(msg));
+    return toHex(new Uint8Array(sig));
+  }
+
+  async function sha256Hex(value) {
+    const c = getCrypto();
+    const subtle = c && c.subtle;
+    if (!subtle) return "";
+    const digest = await subtle.digest("SHA-256", new TextEncoder().encode(String(value)));
+    return toHex(new Uint8Array(digest));
+  }
+
+  function parseHealthTarget(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      const port = u.port || (u.protocol === "https:" ? "443" : "80");
+      const wsScheme = u.protocol === "https:" ? "wss:" : "ws:";
+      return { path: u.pathname, host, port, wsUrl: `${wsScheme}//${u.host}/monoagent` };
+    } catch {
+      return null;
+    }
+  }
+
+  function sameHostPort(urlStr, target) {
+    if (!urlStr || !target) return false;
+    try {
+      const u = new URL(urlStr);
+      const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      const port = u.port || (u.protocol === "wss:" || u.protocol === "https:" ? "443" : "80");
+      return host === target.host && port === target.port;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * verifyProof checks that doc.proof proves the listener on healthUrlStr holds
+   * the pairing token (or its SHA-256 hash for per-browser tokens).
+   */
+  async function verifyProof(doc, token, nonce, healthUrlStr) {
+    if (!doc || typeof doc.proof !== "string" || !doc.proof || !token || !nonce) return false;
+    const target = parseHealthTarget(healthUrlStr);
+    if (!target) return false;
+    const got = doc.proof.toLowerCase();
+    const expected = await computeProof(token, nonce, target.path, target.host, target.port);
+    if (expected && constantTimeEqual(got, expected)) return true;
+    const hashedKey = await sha256Hex(token);
+    if (hashedKey) {
+      const expectedHashed = await computeProof(hashedKey, nonce, target.path, target.host, target.port);
+      if (expectedHashed && constantTimeEqual(got, expectedHashed)) return true;
+    }
+    return false;
+  }
+
   /**
    * healthUrl turns a WebSocket URL into the health URL on the same origin.
    * Returns "" for anything it cannot parse, so a junk stored value skips a
@@ -161,8 +270,9 @@
     const urls = opts.urls || candidates(opts.known);
     if (!urls.length) return null;
     const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : PROBE_TIMEOUT_MS;
+    const auth = opts.token ? { token: String(opts.token), nonce: opts.nonce ? String(opts.nonce) : "" } : null;
 
-    const results = await Promise.all(urls.map((url) => ask(fetchImpl, url, timeoutMs)));
+    const results = await Promise.all(urls.map((url) => ask(fetchImpl, url, timeoutMs, auth)));
     // Ranked, not raced: whichever answered first, the configured port is
     // still the one the user meant.
     for (const result of results) {
@@ -180,7 +290,7 @@
    * reading "Checking…" for as long as it stayed open, and the whole point
    * of probing is that the answer arrives promptly or not at all.
    */
-  function ask(fetchImpl, url, timeoutMs) {
+  function ask(fetchImpl, url, timeoutMs, auth) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     let timer = null;
     const deadline = new Promise((resolve) => {
@@ -192,14 +302,33 @@
 
     const attempt = (async () => {
       try {
-        const response = await fetchImpl(url, {
+        let reqUrl = url;
+        let nonce = "";
+        if (auth && auth.token) {
+          nonce = auth.nonce || generateNonce();
+          const sep = url.includes("?") ? "&" : "?";
+          reqUrl = `${url}${sep}${NONCE_PARAM}=${encodeURIComponent(nonce)}`;
+        }
+        const response = await fetchImpl(reqUrl, {
           method: "GET",
           signal: controller ? controller.signal : undefined,
           // Never reuse a cached answer for a liveness check.
           cache: "no-store",
         });
         if (!response || !response.ok) return null;
-        return read(await response.json());
+        const doc = await response.json();
+        const health = read(doc);
+        if (!health) return null;
+        if (auth && auth.token) {
+          const ok = await verifyProof(doc, auth.token, nonce, url);
+          if (!ok) return null;
+          const target = parseHealthTarget(url);
+          if (target && !sameHostPort(health.wsUrl, target)) {
+            health.wsUrl = target.wsUrl;
+          }
+          health.proven = true;
+        }
+        return health;
       } catch {
         // Refused, aborted, unparseable, or not JSON at all. A probe has no
         // errors worth reporting — either the bridge said hello or it did not.
@@ -217,8 +346,13 @@
     isBridge,
     read,
     toStatus,
+    verifyProof,
+    computeProof,
+    generateNonce,
     SERVICE,
     PORTS,
     PROBE_TIMEOUT_MS,
+    PROOF_VERSION,
+    NONCE_PARAM,
   };
 })(globalThis);

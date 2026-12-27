@@ -35,6 +35,7 @@ type Member struct {
 	ID        string `json:"id"`
 	Platform  string `json:"platform"`
 	Username  string `json:"platform_username"`
+	FullName  string `json:"full_name,omitempty"`
 	Category  string `json:"category,omitempty"`
 	Score     int    `json:"score"`    // how many data fields the row fills
 	Messages  int    `json:"messages"` // person_messages rows
@@ -164,6 +165,7 @@ func loadRows(ctx context.Context, q queryer, profileID string, ids []string) ([
 		for i, f := range numFields {
 			r.num[f] = ns[i]
 		}
+		r.FullName = strings.TrimSpace(r.text["full_name"])
 		r.Score = r.score()
 		out = append(out, r)
 	}
@@ -267,7 +269,7 @@ func Find(ctx context.Context, db *sql.DB, profileID string) ([]Group, error) {
 		g.Winner = rs[0].ID
 		if approved && rejected {
 			g.Conflict = "one row is approved and another rejected: decide by hand"
-		} else if c := identityConflict(rs); c != "" {
+		} else if c := identityConflict(rs, contacts, g.Reason); c != "" {
 			g.Conflict = c
 		}
 		losers := g.Losers()

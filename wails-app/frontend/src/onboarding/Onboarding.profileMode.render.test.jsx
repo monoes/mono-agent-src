@@ -100,4 +100,12 @@ describe('the short setup for a later profile', () => {
     expect(button('Continue')).toBeInTheDocument()
     expect(button('Done')).toBeNull()
   })
+
+  it('Skip setup exits profile mode via onFinish without calling complete()', () => {
+    show()
+    fireEvent.click(button('Skip setup'))
+    expect(actions.onFinish).toHaveBeenCalledTimes(1)
+    expect(actions.onFinish).toHaveBeenCalledWith(undefined)
+    expect(actions.complete).not.toHaveBeenCalled()
+  })
 })

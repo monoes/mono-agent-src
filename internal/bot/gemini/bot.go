@@ -158,7 +158,26 @@ func extractPage(args []interface{}, methodName string) (browser.PageInterface, 
 	return nil, fmt.Errorf("%s: first arg must be browser.PageInterface, got %T", methodName, args[0])
 }
 
-func (b *GeminiBot) methodFindPromptInput(_ context.Context, args ...interface{}) (interface{}, error) {
+// sleepCtx pauses for d or returns early with ctx.Err() if ctx is cancelled.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if ctx == nil {
+		time.Sleep(d)
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (b *GeminiBot) methodFindPromptInput(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "find_prompt_input")
 	if err != nil {
 		return nil, err
@@ -172,20 +191,28 @@ func (b *GeminiBot) methodFindPromptInput(_ context.Context, args ...interface{}
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		for _, sel := range selectors {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			el, err := page.Element(sel, 2*time.Second)
 			if err == nil && el != nil {
 				return map[string]interface{}{"success": true, "selector": sel}, nil
 			}
 		}
-		time.Sleep(2 * time.Second)
+		if err := sleepCtx(ctx, 2*time.Second); err != nil {
+			return nil, err
+		}
 	}
 	return nil, fmt.Errorf("find_prompt_input: could not find prompt input after 20s")
 }
 
 // methodNavigateToSession navigates to an existing Gemini session by session ID.
 // If session_id is empty or missing, it is a no-op (caller already navigated to /app).
-func (b *GeminiBot) methodNavigateToSession(_ context.Context, args ...interface{}) (interface{}, error) {
+func (b *GeminiBot) methodNavigateToSession(ctx context.Context, args ...interface{}) (interface{}, error) {
 	page, err := extractPage(args, "navigate_to_session")
 	if err != nil {
 		return nil, err
@@ -202,7 +229,9 @@ func (b *GeminiBot) methodNavigateToSession(_ context.Context, args ...interface
 	if err := page.Navigate(targetURL); err != nil {
 		return nil, fmt.Errorf("navigate_to_session: %w", err)
 	}
-	time.Sleep(4 * time.Second)
+	if err := sleepCtx(ctx, 4*time.Second); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{"success": true, "url": targetURL}, nil
 }
 

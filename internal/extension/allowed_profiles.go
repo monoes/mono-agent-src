@@ -159,6 +159,14 @@ func (c *extConn) closeUnauthorized(reason string) {
 	_ = c.ws.Close()
 }
 
+// closeProfileForbidden closes c's socket with the 4403 code and a reason
+// so the extension keeps its valid token and shows the profile restriction.
+func (c *extConn) closeProfileForbidden(reason string) {
+	_ = c.ws.WriteControl(websocket.CloseMessage,
+		websocket.FormatCloseMessage(profileForbiddenCloseCode, reason), time.Now().Add(time.Second))
+	_ = c.ws.Close()
+}
+
 // policySet is the allowed-set records of the paired browsers behind a list
 // of sockets, read once so one routing decision sees one state.
 type policySet struct {
@@ -314,7 +322,7 @@ func (c *extConn) checkedWrite(ok func() bool, data []byte) (sent bool, err erro
 		afterWrite()
 	}
 	if !ok() {
-		c.closeUnauthorized("this browser is no longer allowed to run that profile")
+		c.closeProfileForbidden(profileForbiddenReason(c.tokenID, c.outsideAllowed(c.boundProfiles())))
 		return false, nil
 	}
 	return true, nil

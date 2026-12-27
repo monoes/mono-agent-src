@@ -5,61 +5,150 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/ai/chatevents"
+	"github.com/monoes/mono-agent/internal/daemonhb"
 	"github.com/monoes/mono-agent/internal/dbconn"
+	"github.com/monoes/mono-agent/internal/procchain"
 )
 
-// CreateTurn registers a turn, idempotent by ID: "Duplicate Start with the
-// same ID returns existing admission/status, never starts a second
-// process." A caller must still check the returned Turn's Status/whether it
-// pre-existed via the second return value if it needs to distinguish
-// "just created" from "already existed" — the row itself is identical
-// either way.
+const turnHolderReasonPrefix = "proc:"
+
+// encodeTurnHolder encodes a turn's owning process pid and boot-scoped start
+// stamp into the reason column while the turn is active (overwritten on
+// FinalizeTurn). Returns "" when pid <= 0.
+func encodeTurnHolder(pid int, stamp string) string {
+	if pid <= 0 {
+		return ""
+	}
+	return turnHolderReasonPrefix + strconv.Itoa(pid) + ":" + stamp
+}
+
+// decodeTurnHolder extracts HolderPID/HolderStamp from an active turn's reason
+// column and clears Reason so callers never see the internal tag.
+func decodeTurnHolder(t *Turn) {
+	if t.Status != turnStatusActive || !strings.HasPrefix(t.Reason, turnHolderReasonPrefix) {
+		return
+	}
+	rest := strings.TrimPrefix(t.Reason, turnHolderReasonPrefix)
+	pidStr, stamp, _ := strings.Cut(rest, ":")
+	if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+		t.HolderPID = pid
+		t.HolderStamp = stamp
+	}
+	t.Reason = ""
+}
+
+// isTurnProcessAlive checks whether a recorded turn holder process is still
+// alive with the same start stamp; injectable for unit tests.
+var isTurnProcessAlive = func(pid int, stamp string) bool {
+	if pid <= 0 {
+		return false
+	}
+	if !daemonhb.ProcessAlive(pid) {
+		return false
+	}
+	if stamp != "" && procchain.Supported {
+		cur := procchain.BootStamp(pid)
+		return cur != "" && procchain.SameStamp(stamp, cur)
+	}
+	return true
+}
+
+// TurnProcessAlive reports whether t has a recorded holder process that is
+// still running. Legacy turns with no recorded holder return false.
+func TurnProcessAlive(t Turn) bool {
+	if t.HolderPID <= 0 {
+		return false
+	}
+	return isTurnProcessAlive(t.HolderPID, t.HolderStamp)
+}
+
+// CreateTurn registers a turn, idempotent by ID.
 func (s *AIStore) CreateTurn(conversationID, profileID, turnID, ownerInstanceID, prompt string) (turn Turn, alreadyExisted bool, err error) {
+	return s.CreateTurnWithHolder(conversationID, profileID, turnID, ownerInstanceID, prompt, 0, "")
+}
+
+// CreateTurnWithHolder registers a turn atomically inside BEGIN IMMEDIATE,
+// recording holderPID and holderStamp for liveness checks. Any existing active
+// turn in the conversation refuses the new turn regardless of owner, unless
+// its recorded holder process is dead (in which case it is finalized as
+// interrupted and replaced).
+func (s *AIStore) CreateTurnWithHolder(conversationID, profileID, turnID, ownerInstanceID, prompt string, holderPID int, holderStamp string) (turn Turn, alreadyExisted bool, err error) {
 	if profileID == "" {
 		return Turn{}, false, ErrProfileRequired
 	}
-	if existing, getErr := s.GetTurn(turnID, profileID); getErr == nil {
-		return existing, true, nil
-	} else if !errors.Is(getErr, ErrTurnNotFound) {
-		return Turn{}, false, getErr
+	for attempt := 0; attempt < 2; attempt++ {
+		var deadActive *Turn
+		turn, alreadyExisted, deadActive, err = s.createTurnOnce(conversationID, profileID, turnID, ownerInstanceID, prompt, holderPID, holderStamp)
+		if deadActive != nil {
+			// Clear the dead turn outside the insert transaction so FinalizeTurn
+			// writes the turn.finished event with its sequence number cleanly.
+			_, _, _ = s.FinalizeTurn(deadActive.ProfileID, deadActive.ConversationID, deadActive.ID, chatevents.StatusInterrupted, ReconciledReason, nil, true)
+			continue
+		}
+		return turn, alreadyExisted, err
+	}
+	return Turn{}, false, ErrTurnOwnedByOtherInstance
+}
+
+func (s *AIStore) createTurnOnce(conversationID, profileID, turnID, ownerInstanceID, prompt string, holderPID int, holderStamp string) (turn Turn, alreadyExisted bool, deadActive *Turn, err error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return Turn{}, false, nil, fmt.Errorf("create turn: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		dbconn.AbandonBegin(conn)
+		return Turn{}, false, nil, fmt.Errorf("create turn: begin: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	var existing Turn
+	err = conn.QueryRowContext(ctx,
+		`SELECT id, conversation_id, profile_id, owner_instance_id, prompt, status, reason, last_committed_seq, created_at, updated_at
+		 FROM ai_chat_turns WHERE id = ? AND profile_id = ?`, turnID, profileID).Scan(
+		&existing.ID, &existing.ConversationID, &existing.ProfileID, &existing.OwnerInstanceID, &existing.Prompt,
+		&existing.Status, &existing.Reason, &existing.LastCommittedSeq, &existing.CreatedAt, &existing.UpdatedAt,
+	)
+	if err == nil {
+		decodeTurnHolder(&existing)
+		return existing, true, nil, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Turn{}, false, nil, fmt.Errorf("get turn: %w", err)
 	}
 
-	// Refuse a NEW turn when the conversation already has an active turn
-	// owned by a different, identified live instance (see
-	// ErrTurnOwnedByOtherInstance) — two live app instances sharing this
-	// database must not both admit a turn on the same conversation. An
-	// empty stored OwnerInstanceID (e.g. a row from before this check
-	// existed) or a match against this same requesting instance is not
-	// treated as foreign.
-	//
-	// This is a plain read-then-decide check, not wrapped in the same
-	// transaction as the INSERT below: like AppendEvent's documented
-	// sequence-allocation race (this same file, above), two near-
-	// simultaneous CreateTurn calls from two different instances could both
-	// pass this check before either inserts, admitting two active turns for
-	// one conversation. That residual window is accepted here for the same
-	// reason it already is there and in DeleteConversation's own,
-	// similarly non-atomic active-turn check: a real fix needs a DB-level
-	// constraint (e.g. a partial unique index on active turns per
-	// conversation), which was deliberately NOT added — retrofitting one
-	// against an already-installed database that (pre-fix) may already
-	// have two active rows for one conversation would fail migration
-	// outright rather than degrade gracefully. Two truly simultaneous live
-	// instances racing this exact window is a narrower trigger still than
-	// the already-accepted risk this closes (two live instances existing
-	// at all).
-	if active, getErr := s.activeTurnForConversation(conversationID, profileID); getErr == nil {
-		if active.OwnerInstanceID != "" && active.OwnerInstanceID != ownerInstanceID {
-			return Turn{}, false, ErrTurnOwnedByOtherInstance
+	var active Turn
+	err = conn.QueryRowContext(ctx,
+		`SELECT id, conversation_id, profile_id, owner_instance_id, prompt, status, reason, last_committed_seq, created_at, updated_at
+		 FROM ai_chat_turns WHERE conversation_id = ? AND profile_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+		conversationID, profileID, turnStatusActive).Scan(
+		&active.ID, &active.ConversationID, &active.ProfileID, &active.OwnerInstanceID, &active.Prompt,
+		&active.Status, &active.Reason, &active.LastCommittedSeq, &active.CreatedAt, &active.UpdatedAt,
+	)
+	if err == nil {
+		decodeTurnHolder(&active)
+		if active.HolderPID > 0 && !TurnProcessAlive(active) {
+			return Turn{}, false, &active, nil
 		}
-	} else if !errors.Is(getErr, ErrTurnNotFound) {
-		return Turn{}, false, getErr
+		return Turn{}, false, nil, ErrTurnOwnedByOtherInstance
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Turn{}, false, nil, fmt.Errorf("get active turn for conversation: %w", err)
 	}
 
 	now := nowRFC3339()
+	storedReason := encodeTurnHolder(holderPID, holderStamp)
 	t := Turn{
 		ID:              turnID,
 		ConversationID:  conversationID,
@@ -69,19 +158,19 @@ func (s *AIStore) CreateTurn(conversationID, profileID, turnID, ownerInstanceID,
 		Status:          turnStatusActive,
 		CreatedAt:       now,
 		UpdatedAt:       now,
+		HolderPID:       holderPID,
+		HolderStamp:     holderStamp,
 	}
 	const q = `INSERT INTO ai_chat_turns (id, conversation_id, profile_id, owner_instance_id, prompt, status, reason, last_committed_seq, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)`
-	if _, err := s.db.Exec(q, t.ID, t.ConversationID, t.ProfileID, t.OwnerInstanceID, t.Prompt, t.Status, t.CreatedAt, t.UpdatedAt); err != nil {
-		// A racing duplicate insert (two near-simultaneous Start calls with
-		// the same client-generated ID) loses the INSERT but should still
-		// resolve to "already existed", not an error.
-		if existing, getErr := s.GetTurn(turnID, profileID); getErr == nil {
-			return existing, true, nil
-		}
-		return Turn{}, false, fmt.Errorf("create turn: %w", err)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+	if _, err := conn.ExecContext(ctx, q, t.ID, t.ConversationID, t.ProfileID, t.OwnerInstanceID, t.Prompt, t.Status, storedReason, t.CreatedAt, t.UpdatedAt); err != nil {
+		return Turn{}, false, nil, fmt.Errorf("create turn: %w", err)
 	}
-	return t, false, nil
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return Turn{}, false, nil, fmt.Errorf("create turn: commit: %w", err)
+	}
+	committed = true
+	return t, false, nil, nil
 }
 
 // GetTurn returns a turn scoped to profileID.
@@ -101,6 +190,7 @@ func (s *AIStore) GetTurn(turnID, profileID string) (Turn, error) {
 	if err != nil {
 		return Turn{}, fmt.Errorf("get turn: %w", err)
 	}
+	decodeTurnHolder(&t)
 	return t, nil
 }
 
@@ -135,6 +225,7 @@ func (s *AIStore) activeTurnForConversation(conversationID, profileID string) (T
 	if err != nil {
 		return Turn{}, fmt.Errorf("get active turn for conversation: %w", err)
 	}
+	decodeTurnHolder(&t)
 	return t, nil
 }
 
@@ -158,6 +249,7 @@ func (s *AIStore) QueryActiveTurns() ([]Turn, error) {
 		if err := rows.Scan(&t.ID, &t.ConversationID, &t.ProfileID, &t.OwnerInstanceID, &t.Prompt, &t.Status, &t.Reason, &t.LastCommittedSeq, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan active turn: %w", err)
 		}
+		decodeTurnHolder(&t)
 		turns = append(turns, t)
 	}
 	return turns, rows.Err()
@@ -206,6 +298,7 @@ func (s *AIStore) listTurns(conversationID, profileID, cursor string, limit int,
 		if err := rows.Scan(&t.ID, &t.ConversationID, &t.ProfileID, &t.OwnerInstanceID, &t.Prompt, &t.Status, &t.Reason, &t.LastCommittedSeq, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, "", fmt.Errorf("scan turn: %w", err)
 		}
+		decodeTurnHolder(&t)
 		out = append(out, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -417,6 +510,9 @@ func (s *AIStore) ReconcileActiveTurnsSkipping(exceptOwner string, skip func(Tur
 	reconciled = []Turn{}
 	for _, row := range rows {
 		if exceptOwner != "" && row.OwnerInstanceID == exceptOwner {
+			continue
+		}
+		if TurnProcessAlive(row) {
 			continue
 		}
 		if skip != nil && skip(row) {

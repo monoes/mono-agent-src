@@ -348,7 +348,7 @@ func (ae *ActionExecutor) stepDownload(ctx context.Context, step StepDef) (*Step
 			name = filepath.Base(u.Path)
 		}
 	}
-	path, err := writeDownload(dir, name, data)
+	path, err := writeDownload(ctx, dir, name, data)
 	if err != nil {
 		return extFail(step, "%w", err)
 	}
@@ -373,7 +373,12 @@ func (ae *ActionExecutor) downloadDir(ctx context.Context) (string, error) {
 		if root == "" {
 			return "", fmt.Errorf("run is confined to an invalid workdir; refusing to download")
 		}
-		return filepath.Join(root, "downloads", sub), nil
+		dir := filepath.Join(root, "downloads", sub)
+		safeDir, err := fsconfine.WritePath(ctx, dir)
+		if err != nil {
+			return "", fmt.Errorf("download dir: %w", err)
+		}
+		return safeDir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -413,8 +418,12 @@ func safeFileName(name string) string {
 
 // writeDownload writes data to dir/name, never overwriting: a taken name
 // gets a " (n)" suffix.
-func writeDownload(dir, name string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func writeDownload(ctx context.Context, dir, name string, data []byte) (string, error) {
+	safeDir, err := fsconfine.WritePath(ctx, dir)
+	if err != nil {
+		return "", fmt.Errorf("download dir: %w", err)
+	}
+	if err := os.MkdirAll(safeDir, 0o700); err != nil {
 		return "", fmt.Errorf("create download dir: %w", err)
 	}
 	name = safeFileName(name)
@@ -425,7 +434,10 @@ func writeDownload(dir, name string, data []byte) (string, error) {
 		if i > 0 {
 			cand = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
-		p := filepath.Join(dir, cand)
+		p, err := fsconfine.WritePath(ctx, filepath.Join(safeDir, cand))
+		if err != nil {
+			return "", fmt.Errorf("download path: %w", err)
+		}
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if os.IsExist(err) {
 			continue

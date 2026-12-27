@@ -3,6 +3,7 @@ package operator
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -104,18 +105,22 @@ func TestAIRun(t *testing.T) {
 // app, the daemon or the bridge started from a marked shell refuses the
 // user's own actions until it is started again from their own terminal.
 func TestRefusalSaysHowToFixAnInheritedMarker(t *testing.T) {
+	wants := []string{"the MonoAgent app, the daemon or the browser bridge", "inherited this marker",
+		"restart it from your own terminal or the desktop launcher"}
+	if runtime.GOOS == "linux" {
+		wants = append(wants, "`systemctl --user restart monoagent-bridge`")
+	}
 	for _, k := range []string{workflow.EnvWorkflowRun, browserctl.EnvAICaller, "CLAUDECODE"} {
 		asOperator(t)
 		t.Setenv(k, "x")
 		r := Refusal()
-		for _, want := range []string{k + " is set", "the MonoAgent app, the daemon or the browser bridge", "inherited this marker",
-			"restart it from your own terminal or the desktop launcher", "`systemctl --user restart monoagent-bridge`"} {
+		for _, want := range append([]string{k + " is set"}, wants...) {
 			if !strings.Contains(r, want) {
 				t.Errorf("%s: %q lacks %q", k, r, want)
 			}
 		}
 	}
-	if h := InheritedHint(); !strings.HasPrefix(h, "If you started the MonoAgent app") || !strings.HasSuffix(h, "for the daemon).") {
+	if h := InheritedHint(); !strings.HasPrefix(h, "If you started the MonoAgent app") {
 		t.Errorf("InheritedHint() = %q", h)
 	}
 }

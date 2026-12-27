@@ -165,7 +165,7 @@ func executionDetail(ctx context.Context, db *sql.DB, profileID, executionID str
 	// chat's runs and a workflow's process, as its links are below
 	// (workflow.ReplyRedactor).
 	var rr *workflow.ReplyRedactor
-	redact := opgate.Refusal() != ""
+	redact := opgate.RefusalFor("workflows") != ""
 	if redact {
 		rr = workflow.NewReplyRedactor(ctx, db, executionID)
 	}
@@ -288,7 +288,7 @@ func (d Deps) newCancelCmd() *cobra.Command {
 // caller (opgate.Refusal) is held to what MCP's workflow_cancel holds an agent to, and rejects no
 // review only the user decides.
 func cancelByCaller(ctx context.Context, db *sql.DB, profileID, executionID string) (cancelResultJSON, error) {
-	if opgate.Refusal() == "" {
+	if opgate.RefusalFor("workflows") == "" {
 		return cancelExecution(ctx, db, profileID, executionID)
 	}
 	if ctx == nil {

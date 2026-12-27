@@ -95,7 +95,7 @@ func newBrowserPermissionsCmd(cfg *globalConfig) *cobra.Command {
 		Example: "  monoagentcli browser permissions set chat dev\n  monoagentcli browser permissions set all full",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("browser"); why != "" {
 				return operatorOnlyError("%s: an agent may not change browser permissions: ask the user to run `monoagentcli browser permissions set %s %s` or use Settings → Agent browser permissions", why, args[0], args[1])
 			}
 			kinds := []string{args[0]}
@@ -125,7 +125,7 @@ func newBrowserPermissionsCmd(cfg *globalConfig) *cobra.Command {
 		Example: "  monoagentcli browser permissions preset ask",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("browser"); why != "" {
 				return operatorOnlyError("%s: an agent may not change browser permissions: ask the user to run `monoagentcli browser permissions preset %s` or use Settings → Agent browser permissions", why, args[0])
 			}
 			if _, err := browserctl.PresetLevels(args[0]); err != nil {
@@ -149,7 +149,7 @@ func newBrowserPermissionsCmd(cfg *globalConfig) *cobra.Command {
 		Example: "  monoagentcli browser permissions site https://github.com allow\n  monoagentcli browser permissions site bank.example block",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if why := opgate.Refusal(); why != "" {
+			if why := opgate.RefusalFor("browser"); why != "" {
 				return operatorOnlyError("%s: an agent may not change browser permissions: ask the user to run `monoagentcli browser permissions site %s %s` or use Settings → Agent browser permissions", why, args[0], args[1])
 			}
 			return withPermissions(cfg, func(p *browserctl.Permissions) error {

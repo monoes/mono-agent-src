@@ -228,3 +228,38 @@ func TestPaginationNextURLOnAnotherHostGoesWithoutAuth(t *testing.T) {
 		}
 	}
 }
+
+func TestPaginationOffsetStartPageRepeatedAndTruncated(t *testing.T) {
+	// 1-based API: treats page<=1 as page 1.
+	rec := pagedAPI(t)
+	m := mustOK(t, &RequestNode{}, map[string]interface{}{
+		"url": rec.URL, "pagination_type": "offset", "start_page": 1, "page_size": 2,
+	})
+	if got := ids(m); got != "11,12,21,22,31,32" {
+		t.Fatalf("start_page=1 ids = %s, want 11,12,21,22,31,32", got)
+	}
+
+	// Server ignores page parameter and always returns a full page: stop after 2 requests.
+	same := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{"id":1},{"id":2}]`)
+	})
+	m = mustOK(t, &RequestNode{}, map[string]interface{}{
+		"url": same.URL, "pagination_type": "offset", "start_page": 1, "page_size": 2,
+	})
+	if len(m) != 2 || len(same.all()) != 2 {
+		t.Fatalf("repeated offset page: items=%d requests=%d, want 2 and 2", len(m), len(same.all()))
+	}
+
+	// max_pages cuts result short: last item carries _pagination_truncated: true.
+	rec2 := pagedAPI(t)
+	m = mustOK(t, &RequestNode{}, map[string]interface{}{
+		"url": rec2.URL, "pagination_type": "offset", "start_page": 1, "page_size": 2, "max_pages": 2,
+	})
+	if len(m) != 4 {
+		t.Fatalf("max_pages=2 items=%d, want 4", len(m))
+	}
+	if trunc, _ := m[len(m)-1].JSON["_pagination_truncated"].(bool); !trunc {
+		t.Fatalf("expected _pagination_truncated=true on last item, got %v", m[len(m)-1].JSON)
+	}
+}

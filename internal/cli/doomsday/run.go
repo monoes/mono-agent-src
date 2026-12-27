@@ -27,6 +27,7 @@ type RunSpec struct {
 	BudgetUSD float64 // the run's ceiling; with NoCeiling, none
 	NoCeiling bool
 	Criteria  []string // rubric criteria
+	Checks    []string // command criteria ("CMD" or "CMD=>EXPECTED")
 	Boss      Pin
 	Verifier  Pin
 	Lift      []Line // lines to lift; empty lifts every line but the platform caps
@@ -120,10 +121,51 @@ func BuildRunCharter(s RunSpec) (Charter, error) {
 			c.Criteria = append(c.Criteria, Criterion{Kind: "rubric", Text: t})
 		}
 	}
+	for _, raw := range s.Checks {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		spec, expected, _ := strings.Cut(raw, "=>")
+		spec = strings.TrimSpace(spec)
+		expected = strings.TrimSpace(expected)
+		if spec == "" {
+			return Charter{}, clicore.InvalidInput("--check needs a command (CMD or CMD=>EXPECTED)")
+		}
+		if expected == "" {
+			expected = "exit:0"
+		}
+		c.Criteria = append(c.Criteria, Criterion{Kind: "command", Command: spec, Expected: expected})
+	}
 	if len(s.Lift) > 0 {
 		c.Tick(s.Lift...)
 	} else {
 		c.Tick(EverythingLines()...)
+	}
+	// Enable boss autonomous plan approvals within the charter's bounds (access up to workspace,
+	// never full; spend capped to BudgetMicro when a fixed budget is set, and undeclared for
+	// --no-ceiling runs where no spend limit applies) so child plans do not stall waiting for
+	// human approval.
+	var runSpend, askSpend int64
+	if !c.Limits.NoCeiling {
+		runSpend = 100_000_000 // $100
+		askSpend = 10_000_000  // $10
+		if c.Limits.BudgetMicro > 0 {
+			if runSpend > c.Limits.BudgetMicro {
+				runSpend = c.Limits.BudgetMicro
+			}
+			if askSpend > runSpend {
+				askSpend = runSpend
+			}
+		}
+	}
+	c.PerAsk = PerAsk{
+		SpendMicro:    askSpend,
+		Tasks:         100,
+		Access:        "workspace",
+		Depth:         4,
+		RunSpendMicro: runSpend,
+		RunTasks:      500,
 	}
 	c.applyDefaults()
 	if err := c.Validate(); err != nil {
@@ -137,11 +179,11 @@ func BuildRunCharter(s RunSpec) (Charter, error) {
 
 func (d Deps) newRun() *cobra.Command {
 	var (
-		budget         string
-		noCeiling      bool
-		criteria, lift []string
-		boss, verifier string
-		cwd            string
+		budget                 string
+		noCeiling              bool
+		criteria, checks, lift []string
+		boss, verifier         string
+		cwd                    string
 	)
 	c := &cobra.Command{
 		Use:   "run GOAL",
@@ -156,7 +198,7 @@ func (d Deps) newRun() *cobra.Command {
 			if err := d.operatorGate("start an open-ended run"); err != nil {
 				return err
 			}
-			spec := RunSpec{Goal: args[0], NoCeiling: noCeiling, Criteria: criteria}
+			spec := RunSpec{Goal: args[0], NoCeiling: noCeiling, Criteria: criteria, Checks: checks}
 			if budget != "" {
 				v, err := ParseBudgetUSD(budget)
 				if err != nil {
@@ -225,6 +267,7 @@ func (d Deps) newRun() *cobra.Command {
 	c.Flags().StringVar(&budget, "budget", "", "The run's budget ceiling in USD")
 	c.Flags().BoolVar(&noCeiling, "no-ceiling", false, "No budget ceiling at all: the run is bounded only by its limits and by Stop")
 	c.Flags().StringArrayVar(&criteria, "criterion", nil, "A success criterion (rubric text); repeat for more. A run with none never finishes on its own")
+	c.Flags().StringArrayVar(&checks, "check", nil, "A machine command criterion (CMD or CMD=>EXPECTED); repeat for more")
 	c.Flags().StringSliceVar(&lift, "lift", nil, "Lift only these lines (default: every line but platform_caps)")
 	c.Flags().StringVar(&boss, "boss", "", "The boss model, provider/model[@version] (default: the best validated model)")
 	c.Flags().StringVar(&verifier, "verifier", "", "The finishing verifier model, a different one (default: the next validated model)")

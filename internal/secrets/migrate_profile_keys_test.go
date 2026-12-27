@@ -541,3 +541,72 @@ func TestMigrateProfileVaultKeys_ConcurrentRunsSerialize(t *testing.T) {
 		t.Fatalf("expected %d rows, found %d", rows, count)
 	}
 }
+
+func TestMigrateProfileVaultKeys_FreshInstallSkipsKeychainAndWriteLock(t *testing.T) {
+	db := newSecretsTestDB(t)
+	ctx := context.Background()
+
+	// Fresh install has an empty vault_keys_legacy table.
+	hasLegacy, err := HasLegacyVaultKeys(ctx, db.DB)
+	if err != nil {
+		t.Fatalf("HasLegacyVaultKeys: %v", err)
+	}
+	if hasLegacy {
+		t.Fatal("expected HasLegacyVaultKeys=false on fresh install")
+	}
+
+	// Hold a write lock on a separate connection; MigrateProfileVaultKeys must
+	// still return immediately without blocking or failing with SQLITE_BUSY.
+	lockConn, err := db.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.Close()
+	if _, err := lockConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.ExecContext(ctx, "ROLLBACK")
+
+	start := time.Now()
+	migrated, errs := MigrateProfileVaultKeys(ctx, db.DB, "fresh-profile")
+	if len(errs) != 0 || migrated != 0 {
+		t.Fatalf("MigrateProfileVaultKeys = (%d, %v), want (0, nil)", migrated, errs)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("MigrateProfileVaultKeys took %v on fresh install; should not wait for write lock", time.Since(start))
+	}
+}
+
+func TestMigrateProfileVaultKeys_DoneMarkerSkipsWriteLockOnSubsequentRuns(t *testing.T) {
+	db := newSecretsTestDB(t)
+	ctx := context.Background()
+
+	seedLegacySecret(t, db, "profile-a", "sec-951", "svc-a", map[string]string{"secret": "val"}, "")
+
+	migrated, errs := MigrateProfileVaultKeys(ctx, db.DB, "profile-a")
+	if len(errs) != 0 || migrated != 1 {
+		t.Fatalf("first migration = (%d, %v), want (1, nil)", migrated, errs)
+	}
+
+	// Hold a write lock on a separate connection; the second call must observe
+	// the per-profile marker with plain reads and return immediately without
+	// blocking on BEGIN IMMEDIATE.
+	lockConn, err := db.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.Close()
+	if _, err := lockConn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.ExecContext(ctx, "ROLLBACK")
+
+	start := time.Now()
+	migrated, errs = MigrateProfileVaultKeys(ctx, db.DB, "profile-a")
+	if len(errs) != 0 || migrated != 0 {
+		t.Fatalf("second migration = (%d, %v), want (0, nil)", migrated, errs)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("second MigrateProfileVaultKeys took %v; should skip write lock via marker", time.Since(start))
+	}
+}

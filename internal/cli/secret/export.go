@@ -160,38 +160,124 @@ func (d Deps) newSecretImportCmd() *cobra.Command {
 	return cmd
 }
 
+// isConnectionSecretField reports whether key is a credential-bearing field
+// for platform/method (mirroring connections.splitSecretFields) so
+// rematerializeConnection never copies an old row's secrets over a newly
+// imported vault entry.
+func isConnectionSecretField(platform string, method connections.AuthMethod, key string) bool {
+	if method == connections.MethodOAuth {
+		return key == "access_token" || key == "refresh_token"
+	}
+	def, ok := connections.Get(platform)
+	if !ok {
+		return false
+	}
+	for _, f := range def.Fields[method] {
+		if f.Secret && f.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// matchExistingConnection finds a pre-existing, unclaimed connection row for
+// the imported entry. Rows created or already updated during this import batch
+// (secrets.IsImportClaimed) are never matched, so two imported connections
+// sharing a generic label (e.g. two MySQL DSNs) stay distinct.
+func matchExistingConnection(ctx context.Context, existing []connections.Connection, accountID, label string) *connections.Connection {
+	if accountID != "" {
+		var acctOnly *connections.Connection
+		for i := range existing {
+			e := &existing[i]
+			if secrets.IsImportClaimed(ctx, e.ID) {
+				continue
+			}
+			if e.AccountID == accountID {
+				if e.Label == label {
+					return e
+				}
+				if acctOnly == nil {
+					acctOnly = e
+				}
+			}
+		}
+		if acctOnly != nil {
+			return acctOnly
+		}
+	}
+	if label != "" {
+		for i := range existing {
+			e := &existing[i]
+			if secrets.IsImportClaimed(ctx, e.ID) {
+				continue
+			}
+			if e.Label == label && (accountID == "" || e.AccountID == "") {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
 // rematerializeConnection reconnects an imported vault entry to a
-// connections row on this machine, matched by platform+label against what's
-// already present.
+// connections row on this machine, matching only pre-existing unclaimed rows
+// by platform+account_id/label and preserving non-secret settings without
+// overwriting the newly imported vault secrets.
 func rematerializeConnection(ctx context.Context, db *sql.DB, profileID, vaultID, name string, meta map[string]string) error {
+	if meta["platform"] == "" {
+		return nil
+	}
 	store := connections.NewStore(db)
 	existing, err := store.ListByPlatform(ctx, meta["platform"], profileID)
 	if err != nil {
 		return fmt.Errorf("checking for an existing connection: %w", err)
 	}
+	method := connections.AuthMethod(meta["method"])
 	conn := &connections.Connection{
 		Platform:  meta["platform"],
-		Method:    connections.AuthMethod(meta["method"]),
+		Method:    method,
 		Label:     meta["label"],
 		AccountID: meta["account_id"],
 		ProfileID: profileID,
 		VaultRef:  vaultID,
 		Data:      map[string]interface{}{},
 	}
-	for _, e := range existing {
-		if e.Label == meta["label"] {
-			conn.ID = e.ID
-			existingConn, getErr := store.Get(ctx, e.ID)
-			if getErr != nil {
-				return fmt.Errorf("loading the existing connection to preserve its data: %w", getErr)
+	if matched := matchExistingConnection(ctx, existing, meta["account_id"], meta["label"]); matched != nil {
+		conn.ID = matched.ID
+		existingConn, getErr := store.Get(ctx, matched.ID)
+		if getErr != nil {
+			return fmt.Errorf("loading the existing connection to preserve its data: %w", getErr)
+		}
+		if existingConn != nil {
+			for k, v := range existingConn.Data {
+				if !isConnectionSecretField(conn.Platform, conn.Method, k) {
+					conn.Data[k] = v
+				}
 			}
-			if existingConn != nil {
-				conn.Data = existingConn.Data
-			}
-			break
 		}
 	}
-	return store.Save(ctx, conn)
+	if rawData := meta["data_json"]; rawData != "" {
+		var exportedData map[string]interface{}
+		if err := json.Unmarshal([]byte(rawData), &exportedData); err == nil {
+			for k, v := range exportedData {
+				if !isConnectionSecretField(conn.Platform, conn.Method, k) {
+					conn.Data[k] = v
+				}
+			}
+		}
+	}
+	if err := store.Save(ctx, conn); err != nil {
+		return err
+	}
+	secrets.MarkImportClaimed(ctx, conn.ID)
+	if meta["oauth_client_id"] != "" {
+		if existingID, _ := store.GetOAuthClient(ctx, conn.Platform, profileID); existingID == "" {
+			if err := store.SaveOAuthClient(ctx, conn.Platform, profileID, meta["oauth_client_id"], meta["oauth_client_secret"]); err != nil {
+				return fmt.Errorf("saving oauth client credentials: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // rematerializeSession reconnects an imported vault entry (which already

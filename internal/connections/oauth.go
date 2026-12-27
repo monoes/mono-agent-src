@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,6 +42,9 @@ func copyTokenFields(data map[string]interface{}, fields []string, extra map[str
 		}
 	}
 }
+
+// oauthBrowser opens the authorization page (tests may replace it).
+var oauthBrowser = openBrowser
 
 // RunOAuthFlow opens the browser to the provider's auth URL, starts a local
 // callback server, waits for the redirect, exchanges the code for a token.
@@ -103,9 +107,8 @@ func RunOAuthFlow(ctx context.Context, cfg OAuthConfig, timeout time.Duration, p
 		q := r.URL.Query()
 
 		if gotState := q.Get("state"); subtle.ConstantTimeCompare([]byte(gotState), []byte(state)) != 1 {
-			sendErr(fmt.Errorf("state mismatch"))
 			http.Error(w, "state mismatch", http.StatusBadRequest)
-			return
+			return // keep waiting for the real redirect
 		}
 
 		if providerErr := q.Get("error"); providerErr != "" {
@@ -131,18 +134,21 @@ func RunOAuthFlow(ctx context.Context, cfg OAuthConfig, timeout time.Duration, p
 		sendCode(code)
 	})
 
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return nil, fmt.Errorf("oauth callback listener: %w", err)
+	}
 	srv := &http.Server{
-		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
 		Handler: mux,
 	}
 
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			sendErr(fmt.Errorf("http server: %w", err))
 		}
 	}()
 
-	authorize(authURL, openBrowser, progress)
+	authorize(authURL, oauthBrowser, progress)
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

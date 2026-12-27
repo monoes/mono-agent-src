@@ -48,7 +48,13 @@ func (d *Database) ReconcileSchema(ctx context.Context) error {
 	if err := d.reconcileExecutionProfiles(ctx); err != nil {
 		return err
 	}
-	return d.reconcileLegacyOwners(ctx)
+	if err := d.reconcileLegacyOwners(ctx); err != nil {
+		return err
+	}
+	if err := d.reconcileFKIndexes(ctx); err != nil {
+		return err
+	}
+	return d.reconcileTasksBoardIndex(ctx)
 }
 
 // reconcileVaultKeys moves an old singleton-shape vault_keys (no profile_id
@@ -342,6 +348,73 @@ func (d *Database) reconcileExecutionProfiles(ctx context.Context) error {
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("storage: reconcile: backfilled profile_id on %d workflow execution(s)", n)
+	}
+	return nil
+}
+
+// reconcileFKIndexes ensures foreign-key child columns have indexes so ON
+// DELETE CASCADE (e.g. deleting a chat conversation or profile) does not full-
+// scan large tables inside a write transaction. Plain reads check sqlite_master
+// first so already-indexed databases take no write lock.
+func (d *Database) reconcileFKIndexes(ctx context.Context) error {
+	specs := []struct {
+		name  string
+		table string
+		ddl   string
+	}{
+		{"idx_ai_chat_events_turn_id", "ai_chat_events", "CREATE INDEX IF NOT EXISTS idx_ai_chat_events_turn_id ON ai_chat_events(turn_id)"},
+		{"idx_ai_chat_events_conversation_id", "ai_chat_events", "CREATE INDEX IF NOT EXISTS idx_ai_chat_events_conversation_id ON ai_chat_events(conversation_id)"},
+		{"idx_posts_person_id", "posts", "CREATE INDEX IF NOT EXISTS idx_posts_person_id ON posts(person_id)"},
+		{"idx_person_links_person_a", "person_links", "CREATE INDEX IF NOT EXISTS idx_person_links_person_a ON person_links(person_a)"},
+		{"idx_people_tags_tag_id", "people_tags", "CREATE INDEX IF NOT EXISTS idx_people_tags_tag_id ON people_tags(tag_id)"},
+	}
+	for _, s := range specs {
+		var exists int
+		if err := d.DB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, s.name).Scan(&exists); err != nil {
+			return fmt.Errorf("storage: reconcile: checking index %s: %w", s.name, err)
+		}
+		if exists > 0 {
+			continue
+		}
+		hasTable, err := d.tableExists(ctx, s.table)
+		if err != nil {
+			return fmt.Errorf("storage: reconcile: checking table %s for index %s: %w", s.table, s.name, err)
+		}
+		if !hasTable {
+			continue
+		}
+		if _, err := d.DB.ExecContext(ctx, s.ddl); err != nil {
+			return fmt.Errorf("storage: reconcile: creating index %s: %w", s.name, err)
+		}
+	}
+	return nil
+}
+
+// reconcileTasksBoardIndex ensures a partial index covering personal board
+// queries (session_id IS NULL) so Counts, Board, and Add do not scan archived
+// or completed session tasks sharing idx_tasks_board. Checks sqlite_master
+// first so already-indexed databases take no write lock.
+func (d *Database) reconcileTasksBoardIndex(ctx context.Context) error {
+	const name = "idx_tasks_personal_board"
+	var exists int
+	if err := d.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&exists); err != nil {
+		return fmt.Errorf("storage: reconcile: checking index %s: %w", name, err)
+	}
+	if exists > 0 {
+		return nil
+	}
+	hasCol, err := d.columnExists(ctx, "tasks", "session_id")
+	if err != nil {
+		return fmt.Errorf("storage: reconcile: checking tasks.session_id for index %s: %w", name, err)
+	}
+	if !hasCol {
+		return nil
+	}
+	if _, err := d.DB.ExecContext(ctx,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_personal_board ON tasks(profile_id, status, position) WHERE session_id IS NULL`); err != nil {
+		return fmt.Errorf("storage: reconcile: creating index %s: %w", name, err)
 	}
 	return nil
 }

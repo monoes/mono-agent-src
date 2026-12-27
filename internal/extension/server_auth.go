@@ -3,7 +3,9 @@ package extension
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -17,6 +19,28 @@ const authTimeout = 5 * time.Second
 // so the extension (which knows this code) can distinguish "wrong/missing
 // token, needs pairing" from a generic disconnect.
 const unauthorizedCloseCode = 4401
+
+// profileForbiddenCloseCode is sent when a browser's token is valid, but it
+// claims or runs a profile outside its allowed set. Using a distinct code
+// lets the extension keep its valid token and surface the profile restriction
+// instead of discarding the token and looping re-pairing.
+const profileForbiddenCloseCode = 4403
+
+// profileForbiddenReason formats a concise close reason (within WebSocket's
+// 123-byte limit) naming the disallowed profiles and the exact CLI command.
+func profileForbiddenReason(browserID string, disallowed []string) string {
+	var msg string
+	if browserID != "" && len(disallowed) > 0 {
+		msg = fmt.Sprintf("profile not allowed: %s — run: monoagentcli extension browsers allow %s %s",
+			strings.Join(disallowed, ", "), browserID, strings.Join(disallowed, " "))
+	} else {
+		msg = "this browser is not allowed to run one of its profiles"
+	}
+	if len(msg) > 120 {
+		msg = msg[:120]
+	}
+	return msg
+}
 
 // authFrame is the first message an extension socket must send after
 // upgrade. Anything else — wrong type, wrong/missing token, or no message
@@ -74,7 +98,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.dropDeletedBinding(c)
 	installed := false
 	if !c.whileAllowed(c.boundProfiles(), func() { installed = s.installConn(c) }) {
-		c.closeUnauthorized("this browser is not allowed to run a profile it asked for")
+		c.closeProfileForbidden(profileForbiddenReason(c.tokenID, c.outsideAllowed(c.boundProfiles())))
 		return
 	}
 	if !installed {
@@ -119,8 +143,8 @@ func (s *Server) authenticate(conn *websocket.Conn) (authFrame, bool) {
 			if reason := instanceMismatch(b, auth.Instance); reason != "" {
 				return s.refuseAuth(conn, reason)
 			}
-			if len(b.Outside(profilesFromWire(auth.Profiles, auth.Profile))) > 0 {
-				return s.refuseAuth(conn, "this browser is not allowed to run a profile it asked for")
+			if disallowed := b.Outside(profilesFromWire(auth.Profiles, auth.Profile)); len(disallowed) > 0 {
+				return s.refuseAuthCode(conn, profileForbiddenCloseCode, profileForbiddenReason(b.ID, disallowed))
 			}
 		} else {
 			ok = false
@@ -150,12 +174,17 @@ func instanceMismatch(b PairedBrowser, instance string) string {
 	return ""
 }
 
-// refuseAuth counts a failed handshake and closes the socket with reason.
+// refuseAuth counts a failed handshake and closes the socket with 4401 and reason.
 func (s *Server) refuseAuth(conn *websocket.Conn, reason string) (authFrame, bool) {
+	return s.refuseAuthCode(conn, unauthorizedCloseCode, reason)
+}
+
+// refuseAuthCode counts a failed handshake and closes the socket with code and reason.
+func (s *Server) refuseAuthCode(conn *websocket.Conn, code int, reason string) (authFrame, bool) {
 	s.noteAuthFailure()
-	s.logger.Warn().Str("reason", reason).Msg("rejected extension connection")
+	s.logger.Warn().Int("code", code).Str("reason", reason).Msg("rejected extension connection")
 	_ = conn.WriteControl(websocket.CloseMessage,
-		websocket.FormatCloseMessage(unauthorizedCloseCode, reason),
+		websocket.FormatCloseMessage(code, reason),
 		time.Now().Add(time.Second))
 	return authFrame{}, false
 }
@@ -182,9 +211,9 @@ func (s *Server) pingLoop(c *extConn, done <-chan struct{}) {
 				return
 			}
 			// The owner may have narrowed the allowed set since this socket opened.
-			if len(c.outsideAllowed(c.boundProfiles())) > 0 {
+			if disallowed := c.outsideAllowed(c.boundProfiles()); len(disallowed) > 0 {
 				s.logger.Warn().Str("browser", c.tokenID).Msg("closing a socket that runs a profile outside its allowed set")
-				c.closeUnauthorized("this browser is not allowed to run one of its profiles")
+				c.closeProfileForbidden(profileForbiddenReason(c.tokenID, disallowed))
 				return
 			}
 		case <-ticker.C:

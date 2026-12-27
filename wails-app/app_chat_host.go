@@ -218,7 +218,7 @@ func (sup *chatSupervisor) followJournal(ctx context.Context, h *chatTurnHandle,
 	fctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start := time.Now()
-	proc, err := sup.launcher(fctx, bin, args)
+	proc, err := sup.launcher(fctx, bin, args, nil)
 	if err != nil {
 		return end
 	}

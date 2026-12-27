@@ -353,7 +353,7 @@ func (d Deps) revealAndPrint(cmd *cobra.Command, name string) error {
 	}
 	// The agent path is for whatever opgate refuses: a marked agent, the chat, a token holder, and a
 	// process inside a coder turn that cleared its markers (or that cannot be placed).
-	if agentWhy := opgate.Refusal(); agentWhy != "" {
+	if agentWhy := opgate.RefusalFor("vault"); agentWhy != "" {
 		allowed, err := secrets.CanAgentReveal(cmd.Context(), db.DB, profileID, name)
 		if err != nil {
 			return err

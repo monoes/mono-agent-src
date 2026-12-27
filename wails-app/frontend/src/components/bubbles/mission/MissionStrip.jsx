@@ -61,13 +61,13 @@ export default function MissionStrip({ conversationId, enabled = true, bump = 0,
           const Icon = ICONS[a]
           return <button key={a} type="button" className="btn btn-ghost btn-sm" data-testid={`mission-${a}`} disabled={busy} onClick={() => run(a)}><Icon size={11} aria-hidden="true" /> {t(`tasks.session.action.${a}`)}</button>
         })}
-        {(session.state === 'running' || session.state === 'paused') && (
+        {!session.boss && (session.state === 'running' || session.state === 'paused') && (
           <button type="button" className="btn btn-ghost btn-sm" data-testid="mission-pursuit" aria-expanded={pursuit} onClick={() => setPursuit(v => !v)}>
             <Flag size={11} aria-hidden="true" /> {t('pursuitStart.open')}
           </button>
         )}
       </div>
-      {(session.state === 'running' || session.state === 'paused') && <PursuitPanel key={`panel-${session.id}`} sessionId={session.id} conversationId={conversationId} pulse={session.rev} startedAt={startedAt} />}
+      {!session.boss && (session.state === 'running' || session.state === 'paused') && <PursuitPanel key={`panel-${session.id}`} sessionId={session.id} conversationId={conversationId} pulse={session.rev} startedAt={startedAt} />}
       {pursuit && <PursuitStartForm key={session.id} sessionId={session.id} onStarted={() => setStartedAt(Date.now())} />}
       {working.length > 0 && (
         <ul className="ms-working" data-testid="mission-working">

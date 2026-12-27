@@ -133,7 +133,7 @@ func newOrgTeardownProfileCmd(env *orgEnv) *cobra.Command {
 			// The gate is first: a refused caller learns nothing about the profile and
 			// changes nothing. An ordinary strict gate, not a recovery one (see the test).
 			if !dryRun {
-				if why := opgate.Refusal(); why != "" {
+				if why := opgate.RefusalFor("org"); why != "" {
 					return clicore.OperatorOnly("teardown-profile revokes the profile's API keys, org grants and endpoints, which cuts off whatever uses them and only the user decides: %s; "+
 						"run it yourself in your terminal or the app (--dry-run shows what it would do)", why)
 				}

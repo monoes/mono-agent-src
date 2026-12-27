@@ -160,9 +160,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Pushes the release tag; the only build-stage job that writes.
     permissions:
-      contents: write
+      contents: read
     outputs:
       tag:  ${{ steps.semver.outputs.tag }}
       prev: ${{ steps.semver.outputs.prev }}
@@ -173,31 +172,42 @@ jobs:
 
       - name: Compute next semver
         id: semver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          LAST=$(git tag --sort=-v:refname | head -1)
+          set -euo pipefail
+          # Base PREV and the version bump on the latest published release in
+          # RELEASES_REPO, not on git tags in this repo, so a failed build never
+          # leaves an orphan tag that drops changes from the next release's notes.
+          list=$(gh release list --repo "${RELEASES_REPO}" --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName -q '.[].tagName')
+          LAST=$(printf '%s\n' "${list}" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
           if [ -z "$LAST" ]; then
             NEXT="v0.1.0"; PREV=""
           else
             MAJOR=$(echo "$LAST" | sed 's/v//' | cut -d. -f1)
             MINOR=$(echo "$LAST" | sed 's/v//' | cut -d. -f2)
             PATCH=$(echo "$LAST" | sed 's/v//' | cut -d. -f3)
-            if git log --oneline "${LAST}..HEAD" | grep -qE '^[0-9a-f]+ feat(\(.+\))?:'; then
-              MINOR=$((MINOR + 1)); PATCH=0
+            if git rev-parse -q --verify "refs/tags/${LAST}" >/dev/null 2>&1; then
+              if git log --oneline "${LAST}..HEAD" | grep -qE '^[0-9a-f]+ feat(\(.+\))?:'; then
+                MINOR=$((MINOR + 1)); PATCH=0
+              else
+                PATCH=$((PATCH + 1))
+              fi
             else
+              echo "::warning::Latest published release ${LAST} has no local git tag; bumping patch"
               PATCH=$((PATCH + 1))
             fi
-            NEXT="v${MAJOR}.${MINOR}.${PATCH}"; PREV="$LAST"
+            NEXT="v${MAJOR}.${MINOR}.${PATCH}"
+            # Skip any pre-existing orphan git tag left over from an earlier failed run.
+            while git rev-parse -q --verify "refs/tags/${NEXT}" >/dev/null 2>&1; do
+              PATCH=$((PATCH + 1))
+              NEXT="v${MAJOR}.${MINOR}.${PATCH}"
+            done
+            PREV="$LAST"
           fi
           echo "tag=$NEXT"  >> "$GITHUB_OUTPUT"
           echo "prev=$PREV" >> "$GITHUB_OUTPUT"
-          echo "Bumping ${PREV} → ${NEXT}"
-
-      - name: Create tag
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "${{ steps.semver.outputs.tag }}" -m "Release ${{ steps.semver.outputs.tag }}"
-          git push origin "${{ steps.semver.outputs.tag }}"
+          echo "Bumping ${PREV:-<none>} → ${NEXT}"
 
   # ─── 2a. Build CLI (cross-compile, CGO_ENABLED=0) ─────────────────────────
   build-cli:
@@ -216,7 +226,7 @@ jobs:
 
       - name: Build CLI for linux and windows
         run: |
-          LD="-X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist
           GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "$LD" -o dist/monoagentcli-linux-amd64    ./cmd/monoagentcli
           GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "$LD" -o dist/monoagentcli-linux-arm64    ./cmd/monoagentcli
@@ -254,7 +264,7 @@ jobs:
 
       - name: Build CLI for macOS (native)
         run: |
-          LD="-X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "$LD" -o dist/monoagentcli-darwin-amd64 ./cmd/monoagentcli
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "$LD" -o dist/monoagentcli-darwin-arm64 ./cmd/monoagentcli
@@ -327,7 +337,7 @@ jobs:
 
       - name: Build CLI (bundled, arm64)
         run: |
-          LD="-X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           CGO_ENABLED=0 go build -ldflags "$LD" -o wails-app/monoagentcli ./cmd/monoagentcli
 
       - name: Build Wails app (arm64)
@@ -448,8 +458,11 @@ jobs:
 
       - name: Build CLI (bundled, windows)
         run: |
-          LD="-X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           CGO_ENABLED=0 go build -ldflags "$LD" -o wails-app/monoagentcli.exe ./cmd/monoagentcli
+
+      - name: Smoke-test built Windows CLI
+        run: ./wails-app/monoagentcli.exe version
 
       - name: Build Wails app (windows)
         working-directory: wails-app
@@ -519,7 +532,7 @@ jobs:
 
       - name: Build CLI (bundled, linux)
         run: |
-          LD="-X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X main.version=${TAG} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           CGO_ENABLED=0 go build -ldflags "$LD" -o wails-app/monoagentcli-linux ./cmd/monoagentcli
 
       - name: Build Wails app (linux)
@@ -771,7 +784,7 @@ jobs:
         run: |
           PREV="${PREV}"
           TAG="${TAG}"
-          if [ -z "$PREV" ]; then
+          if [ -z "$PREV" ] || ! git rev-parse -q --verify "refs/tags/${PREV}" >/dev/null 2>&1; then
             COMMITS=$(git log --oneline --no-decorate)
           else
             COMMITS=$(git log --oneline --no-decorate "${PREV}..HEAD")
@@ -790,6 +803,16 @@ jobs:
             found && /^## \[/ { exit }
             found { print }
           ' CHANGELOG.md 2>/dev/null)
+          if [ -x scripts/fold-changelog.sh ] || [ -f scripts/fold-changelog.sh ]; then
+            FRAGMENTS=$(bash scripts/fold-changelog.sh --extract changelog.d 2>/dev/null || true)
+            if [ -n "$FRAGMENTS" ]; then
+              if [ -n "$CHANGELOG_SECTION" ]; then
+                CHANGELOG_SECTION="${CHANGELOG_SECTION}"$'\n'"${FRAGMENTS}"
+              else
+                CHANGELOG_SECTION="$FRAGMENTS"
+              fi
+            fi
+          fi
 
           # A random delimiter: a commit subject or CHANGELOG line equal to a fixed one would end the value early.
           DELIM="RELEASE_EOF_$(openssl rand -hex 8)"
@@ -886,6 +909,25 @@ jobs:
           files: release-files/*
           # A comparison, so a missing output means "false", never the API default (latest).
           make_latest: ${{ steps.holds.outputs.holds == 'true' }}
+
+      # Push the source-repo tag only after all builds have passed and the release
+      # has been created, so a failed runner never leaves an orphan tag behind.
+      - name: Tag released commit in source repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::notice::Tag ${TAG} already exists in ${GITHUB_REPOSITORY}; skipping tag push."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" push origin "refs/tags/${TAG}"
 
       # Without RELEASES_REPO_TOKEN (possible only while this repository is the releases
       # repository) nothing is signed, so there is nothing to wait for. Last step of the job.

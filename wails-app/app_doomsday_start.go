@@ -149,7 +149,7 @@ func (a *App) DoomsdayOpenEntry() string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("doomsday"); why != "" {
 		return taskRefusal("only the user can open the open-ended start form: " + why + " (operator_only)")
 	}
 	pid, err := a.profileID()
@@ -173,13 +173,72 @@ func (a *App) DoomsdayOpenEntry() string {
 	})
 }
 
+// applyCharterBossPin overrides a new chat's runtime and model with the charter's
+// pins.boss.provider and pins.boss.model so the created boss conversation, the
+// confirmation dialog, and the render/start grant key all reflect the boss model
+// chosen in Advanced options rather than the chat pane's default setup.
+func applyCharterBossPin(charterJSON string, chat startChat) startChat {
+	if chat.spec == nil {
+		return chat
+	}
+	var charter struct {
+		Pins struct {
+			Boss struct {
+				Provider string `json:"provider"`
+				Model    string `json:"model"`
+			} `json:"boss"`
+		} `json:"pins"`
+	}
+	if json.Unmarshal([]byte(charterJSON), &charter) != nil {
+		return chat
+	}
+	provider := strings.TrimSpace(charter.Pins.Boss.Provider)
+	model := strings.TrimSpace(charter.Pins.Boss.Model)
+
+	sp := *chat.spec
+	oldRuntime := sp.Runtime
+	changed := false
+
+	if provider != "" && chatNameRe.MatchString(provider) && provider != oldRuntime {
+		sp.Runtime = provider
+		sp.Model = ""
+		sp.Effort = ""
+		changed = true
+	}
+	if model != "" && chatModelRe.MatchString(model) && model != sp.Model {
+		sp.Model = model
+		changed = true
+	}
+	if !changed {
+		return chat
+	}
+
+	norm, _ := json.Marshal(sp)
+	folder := sp.Cwd
+	if folder == "" {
+		folder = "the profile's folder"
+	}
+	shownModel, shownEffort := sp.Model, sp.Effort
+	if shownModel == "" {
+		shownModel = "default"
+	}
+	if shownEffort == "" {
+		shownEffort = "default"
+	}
+	return startChat{
+		key:  "new:" + string(norm),
+		spec: &sp,
+		text: "a NEW chat on " + sp.Runtime + " (model " + shownModel + ", effort " + shownEffort + ", access " + sp.Access + ", folder " + folder + ")",
+	}
+}
+
 // DoomsdayRender is `doomsday render --charter -`: the preview the person reads before approving (the full
 // hash, every lifted line, the plain limits of the mode). It writes nothing. The document does not carry the phrase.
 func (a *App) DoomsdayRender(charterJSON, chatID, chatSpec string) string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("doomsday"); why != "" {
 		return taskRefusal("only the user can preview an open-ended start: " + why + " (operator_only)")
 	}
 	if err := checkCharterJSON(charterJSON); err != nil {
@@ -189,6 +248,7 @@ func (a *App) DoomsdayRender(charterJSON, chatID, chatSpec string) string {
 	if err != nil {
 		return taskRefusal(err.Error())
 	}
+	chat = applyCharterBossPin(charterJSON, chat)
 	pid, err := a.profileID()
 	if err != nil {
 		return aiError(err)
@@ -239,7 +299,7 @@ func (a *App) DoomsdayStart(charterJSON, token, chatID, chatSpec string) string 
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	if why := opgate.Refusal(); why != "" {
+	if why := opgate.RefusalFor("doomsday"); why != "" {
 		return startDoc("not_started", "", why, "operator_only")
 	}
 	if err := checkCharterJSON(charterJSON); err != nil {
@@ -249,6 +309,7 @@ func (a *App) DoomsdayStart(charterJSON, token, chatID, chatSpec string) string 
 	if err != nil {
 		return startDoc("not_started", "", err.Error(), "invalid_input")
 	}
+	chat = applyCharterBossPin(charterJSON, chat)
 	if dialogOpen.Load() {
 		return startDoc("not_started", "", "a confirmation dialog is still open: answer or close it first", "busy")
 	}

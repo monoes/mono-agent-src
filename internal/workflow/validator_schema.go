@@ -174,6 +174,60 @@ func schemaIssues(w *Workflow, opts ValidateOptions) []ValidationIssue {
 					out = append(out, expressionIssues(n.ID, path, s, refNames)...)
 				}
 				out = append(out, g.upstreamFieldIssues(n, path, s)...)
+				if is, ok := placeholderIssue(n.ID, path, s); ok {
+					out = append(out, is)
+				}
+			})
+		}
+	}
+	return out
+}
+
+// isPlaceholderValue reports whether s looks like an unedited template
+// placeholder: a REPLACE_WITH_* token, an @example.com address, or a
+// *.example.com host (leaving bare example.com URLs like https://example.com
+// untouched, since starter templates fetch it as a real sample page).
+func isPlaceholderValue(s string) bool {
+	if strings.Contains(s, "REPLACE_WITH_") {
+		return true
+	}
+	low := strings.ToLower(s)
+	return strings.Contains(low, "@example.com") || strings.Contains(low, ".example.com")
+}
+
+func placeholderIssue(nodeID, path, s string) (ValidationIssue, bool) {
+	if !isPlaceholderValue(s) {
+		return ValidationIssue{}, false
+	}
+	return ValidationIssue{
+		NodeID:   nodeID,
+		Field:    path,
+		Code:     IssueNeedsSetup,
+		Severity: "warning",
+		Message:  fmt.Sprintf("needs setup: %q still contains a placeholder value (%q)", path, s),
+		Hint:     fmt.Sprintf("replace the placeholder in config.%s before running", path),
+	}, true
+}
+
+// TemplatePlaceholderIssues returns a needs_setup warning for every config
+// value in tmpl that still holds a placeholder (REPLACE_WITH_*, @example.com,
+// or *.example.com).
+func TemplatePlaceholderIssues(tmpl WorkflowFile) []ValidationIssue {
+	var out []ValidationIssue
+	for _, n := range tmpl.Nodes {
+		if n.Disabled {
+			continue
+		}
+		keys := make([]string, 0, len(n.Config))
+		for k := range n.Config {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			walkStrings(n.Config[k], k, func(path, s string) {
+				if is, ok := placeholderIssue(n.ID, path, s); ok {
+					out = append(out, is)
+				}
 			})
 		}
 	}
@@ -284,7 +338,7 @@ func fieldIssues(n WorkflowNode, s *NodeSchema, subKinds map[string]bool) []Vali
 					is.Code = IssueNeedsSetup
 					is.Severity = "warning"
 					is.Message = fmt.Sprintf("needs setup: no account chosen for %q", f.Key)
-					is.Hint = fmt.Sprintf("pick a connected account for config.%s before running (`monoagentcli connect for-node %s`)", f.Key, n.Type)
+					is.Hint = fmt.Sprintf("pick a connected account for config.%s before running (`monoagentcli --profile <name> connect for-node %s`)", f.Key, n.Type)
 				}
 				out = append(out, is)
 			}

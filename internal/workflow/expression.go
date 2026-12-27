@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -99,10 +101,16 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 
 		// Type conversions
 		"toString": func(v interface{}) string {
-			if v == nil {
+			switch t := v.(type) {
+			case nil:
 				return ""
+			case float64:
+				return formatFloat(t, 64)
+			case float32:
+				return formatFloat(float64(t), 32)
+			default:
+				return fmt.Sprintf("%v", v)
 			}
-			return fmt.Sprintf("%v", v)
 		},
 		"toInt": func(v interface{}) (int64, error) {
 			switch t := v.(type) {
@@ -190,6 +198,16 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 			}
 			return a / b, nil
 		}),
+
+		// Comparisons: override Go's text/template builtins so numeric
+		// operands of different Go types (e.g. JSON float64 vs integer
+		// literal 200) compare instead of failing with a type mismatch.
+		"eq": cmpEq,
+		"ne": cmpNe,
+		"lt": cmpLt,
+		"le": cmpLe,
+		"gt": cmpGt,
+		"ge": cmpGe,
 
 		// Collection helpers
 		"len": func(v interface{}) (int, error) {
@@ -295,16 +313,39 @@ func (e *ExpressionEngine) parse(src string) (*parsedTemplate, error) {
 // pipeline. The leading underscore keeps it out of the documented set.
 const noValueFunc = "_blankNoValue"
 
-// blankNoValue turns a missing value into the empty string. text/template
-// prints a nil interface — a key missing from a map, even with
+// formatFloat renders finite floating-point numbers in plain decimal form
+// unless their magnitude is extreme (abs >= 1e21 or non-zero abs < 1e-6,
+// matching JavaScript's Number.prototype.toString). This prevents whole
+// numbers decoded from JSON (IDs like 12345678, amounts like 1000000) from
+// rendering in scientific notation (1.2345678e+07, 1e+06).
+func formatFloat(v float64, bitSize int) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'g', -1, bitSize)
+	}
+	abs := math.Abs(v)
+	if abs != 0 && (abs >= 1e21 || abs < 1e-6) {
+		return strconv.FormatFloat(v, 'g', -1, bitSize)
+	}
+	return strconv.FormatFloat(v, 'f', -1, bitSize)
+}
+
+// blankNoValue turns a missing value into the empty string and formats
+// floating-point values without scientific notation for ordinary magnitudes.
+// text/template prints a nil interface — a key missing from a map, even with
 // missingkey=zero, or a JSON null — as the literal "<no value>", which then
 // passed required-input checks as if it were real data: a search node ran
 // with the keyword "<no value>" and reported success.
 func blankNoValue(v interface{}) interface{} {
-	if v == nil {
+	switch t := v.(type) {
+	case nil:
 		return ""
+	case float64:
+		return formatFloat(t, 64)
+	case float32:
+		return formatFloat(float64(t), 32)
+	default:
+		return v
 	}
-	return v
 }
 
 // blankMissingValues appends noValueFunc to the pipeline of every action
@@ -510,3 +551,178 @@ func arith(op func(a, b float64) (float64, error)) func(a, b interface{}) (float
 		return op(x, y)
 	}
 }
+
+type cmpKind int
+
+const (
+	cmpInvalid cmpKind = iota
+	cmpBool
+	cmpInt
+	cmpUint
+	cmpFloat
+	cmpString
+	cmpOther
+)
+
+func classifyCmp(v interface{}) (reflect.Value, cmpKind) {
+	if v == nil {
+		return reflect.Value{}, cmpInvalid
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Bool:
+		return rv, cmpBool
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv, cmpInt
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return rv, cmpUint
+	case reflect.Float32, reflect.Float64:
+		return rv, cmpFloat
+	case reflect.String:
+		return rv, cmpString
+	default:
+		return rv, cmpOther
+	}
+}
+
+func isNumericKind(k cmpKind) bool {
+	return k == cmpInt || k == cmpUint || k == cmpFloat
+}
+
+func numericFloat(rv reflect.Value, k cmpKind) float64 {
+	switch k {
+	case cmpInt:
+		return float64(rv.Int())
+	case cmpUint:
+		return float64(rv.Uint())
+	default:
+		return rv.Float()
+	}
+}
+
+func cmpEqPair(a, b interface{}) (bool, error) {
+	ra, ka := classifyCmp(a)
+	rb, kb := classifyCmp(b)
+	if ka == cmpInvalid || kb == cmpInvalid {
+		return ka == kb, nil
+	}
+	if isNumericKind(ka) && isNumericKind(kb) {
+		if ka == cmpInt && kb == cmpInt {
+			return ra.Int() == rb.Int(), nil
+		}
+		if ka == cmpUint && kb == cmpUint {
+			return ra.Uint() == rb.Uint(), nil
+		}
+		return numericFloat(ra, ka) == numericFloat(rb, kb), nil
+	}
+	if ka != kb {
+		return false, fmt.Errorf("incompatible types for comparison: %T and %T", a, b)
+	}
+	switch ka {
+	case cmpBool:
+		return ra.Bool() == rb.Bool(), nil
+	case cmpString:
+		return ra.String() == rb.String(), nil
+	default:
+		if ra.Type().Comparable() && rb.Type().Comparable() && ra.Type() == rb.Type() {
+			return ra.Interface() == rb.Interface(), nil
+		}
+		return false, fmt.Errorf("incompatible types for comparison: %T and %T", a, b)
+	}
+}
+
+func cmpEq(arg1 interface{}, arg2 ...interface{}) (bool, error) {
+	if len(arg2) == 0 {
+		return false, fmt.Errorf("missing argument for comparison")
+	}
+	for _, arg := range arg2 {
+		eq, err := cmpEqPair(arg1, arg)
+		if err != nil {
+			return false, err
+		}
+		if eq {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func cmpNe(a, b interface{}) (bool, error) {
+	eq, err := cmpEqPair(a, b)
+	if err != nil {
+		return false, err
+	}
+	return !eq, nil
+}
+
+type orderOp int
+
+const (
+	opLt orderOp = iota
+	opLe
+	opGt
+	opGe
+)
+
+func cmpOrder(a, b interface{}, op orderOp) (bool, error) {
+	ra, ka := classifyCmp(a)
+	rb, kb := classifyCmp(b)
+	if isNumericKind(ka) && isNumericKind(kb) {
+		if ka == cmpInt && kb == cmpInt {
+			x, y := ra.Int(), rb.Int()
+			switch op {
+			case opLt:
+				return x < y, nil
+			case opLe:
+				return x <= y, nil
+			case opGt:
+				return x > y, nil
+			case opGe:
+				return x >= y, nil
+			}
+		}
+		if ka == cmpUint && kb == cmpUint {
+			x, y := ra.Uint(), rb.Uint()
+			switch op {
+			case opLt:
+				return x < y, nil
+			case opLe:
+				return x <= y, nil
+			case opGt:
+				return x > y, nil
+			case opGe:
+				return x >= y, nil
+			}
+		}
+		x, y := numericFloat(ra, ka), numericFloat(rb, kb)
+		switch op {
+		case opLt:
+			return x < y, nil
+		case opLe:
+			return x <= y, nil
+		case opGt:
+			return x > y, nil
+		case opGe:
+			return x >= y, nil
+		}
+	}
+	if ka == cmpString && kb == cmpString {
+		x, y := ra.String(), rb.String()
+		switch op {
+		case opLt:
+			return x < y, nil
+		case opLe:
+			return x <= y, nil
+		case opGt:
+			return x > y, nil
+		case opGe:
+			return x >= y, nil
+		}
+	}
+	return false, fmt.Errorf("incompatible types for comparison: %T and %T", a, b)
+}
+
+func cmpLt(a, b interface{}) (bool, error) { return cmpOrder(a, b, opLt) }
+func cmpLe(a, b interface{}) (bool, error) { return cmpOrder(a, b, opLe) }
+func cmpGt(a, b interface{}) (bool, error) { return cmpOrder(a, b, opGt) }
+func cmpGe(a, b interface{}) (bool, error) { return cmpOrder(a, b, opGe) }

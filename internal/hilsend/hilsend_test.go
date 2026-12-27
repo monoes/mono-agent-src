@@ -31,8 +31,8 @@ func testDB(t *testing.T) *sql.DB {
 			t.Fatal(err)
 		}
 		if name == "011_profiles.sql" {
-			// Only the hil_pending part of the profile migration matters here.
-			raw = []byte("ALTER TABLE hil_pending ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default';")
+			// Only the hil_pending and people profile_id columns matter here.
+			raw = []byte("ALTER TABLE hil_pending ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'; ALTER TABLE people ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default';")
 		}
 		if _, err := db.Exec(string(raw)); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -318,7 +318,7 @@ func TestOnlySendingOperationsAreGated(t *testing.T) {
 func TestSocialBatchBecomesOneItemPerRecipient(t *testing.T) {
 	asAgent(t)
 	db := testDB(t)
-	if _, err := db.Exec(`INSERT INTO people (id, platform_username, platform, full_name) VALUES ('p9', 'ada', 'INSTAGRAM', 'Ada Lovelace')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO people (id, profile_id, platform_username, platform, full_name) VALUES ('p9', 'p1', 'ada', 'INSTAGRAM', 'Ada Lovelace')`); err != nil {
 		t.Fatal(err)
 	}
 	cfg := map[string]interface{}{

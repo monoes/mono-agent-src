@@ -45,7 +45,7 @@ func TestOnlyDoomsdayStopRunsSignedOut(t *testing.T) {
 	}
 	// The start form (OpenEntry, Render, Start) is gated like the reads: starting a run needs the sign-in, only Stop
 	// does not. The list is exact, so a further binding that skips the gate cannot hide in a count.
-	if strings.Join(gated, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayRubricDecide,DoomsdayRubrics,DoomsdayStart,DoomsdayStatus" {
+	if strings.Join(gated, ",") != "DoomsdayFeed,DoomsdayOpenEntry,DoomsdayOverview,DoomsdayProbe,DoomsdayRender,DoomsdayRubricDecide,DoomsdayRubrics,DoomsdayStart,DoomsdayStatus,DoomsdaySuggestCriteria" {
 		t.Fatalf("gated doomsday bindings: %v", gated)
 	}
 }
@@ -53,6 +53,7 @@ func TestOnlyDoomsdayStopRunsSignedOut(t *testing.T) {
 // Signed out, with no network and no session, Stop reaches the CLI with exactly `doomsday stop` and never asks the
 // account gate.
 func TestDoomsdayStopWorksSignedOut(t *testing.T) {
+	opgate.SetForTest(t, func(bool) string { return "" })
 	log, _ := taskCLIFake(t, "stopped\n", 0)
 	a := newTaskTestApp(t)
 	accounttest.Install(t, accounttest.LockedNoLogin)

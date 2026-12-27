@@ -27,6 +27,13 @@ type BrowserRow struct {
 	Conflict     bool     `json:"conflict"`
 	Version      string   `json:"version"`
 	ConnectedAt  string   `json:"connected_at"`
+	// PairedID is the browser's own pairing record (app_browsers_access.go),
+	// or "" when it has none, and then the three fields below say nothing.
+	PairedID        string   `json:"paired_id"`
+	Restricted      bool     `json:"restricted"`
+	AllowedProfiles []string `json:"allowed_profiles"`
+	// Any: the browser may run every profile (not Restricted).
+	Any bool `json:"any"`
 }
 
 // AssignReport mirrors `extension assign --json`.
@@ -36,14 +43,20 @@ type AssignReport struct {
 	Changed   []BrowserRow `json:"changed"`
 }
 
-// BrowsersReport mirrors `extension browsers --json`.
+// BrowsersReport mirrors `extension browsers --json`, plus the pairings of
+// `extension browsers list --json`.
 type BrowsersReport struct {
 	Running  bool         `json:"running"`
 	Hint     string       `json:"hint"`
 	Browsers []BrowserRow `json:"browsers"`
+	// Paired is every paired browser, connected or not. PairedError says why
+	// it could not be read; the connected browsers are listed all the same.
+	Paired      []PairedBrowserRow `json:"paired"`
+	PairedError string             `json:"paired_error"`
 }
 
-// GetBrowsers lists the browsers attached to the bridge.
+// GetBrowsers lists the browsers attached to the bridge, each with what its
+// pairing lets it run, and every paired browser.
 func (a *App) GetBrowsers() (*BrowsersReport, error) {
 	if err := a.signedOut(); err != nil {
 		return nil, err
@@ -54,6 +67,14 @@ func (a *App) GetBrowsers() (*BrowsersReport, error) {
 	}
 	if r.Browsers == nil {
 		r.Browsers = []BrowserRow{}
+	}
+	var paired pairedReport
+	if err := a.cliJSON(profileCLITimeout, &paired, "extension", "browsers", "list"); err != nil {
+		r.PairedError = err.Error()
+	}
+	r.Paired = pairedRows(paired.Paired)
+	for i := range r.Browsers {
+		r.Browsers[i].setAccess(r.Paired)
 	}
 	return &r, nil
 }
@@ -66,8 +87,10 @@ var assignCLITimeout = 60 * time.Second
 
 // AssignBrowser makes instance the only browser profileID runs in; an empty
 // instance removes the profile from every browser (the default browser
-// runs it again). Other profiles in that browser are left alone. The logic
-// lives in `extension assign`, which is stopped after assignCLITimeout.
+// runs it again). Other profiles in that browser are left alone. The person
+// choosing the browser here is the operator, so a paired browser that may not
+// run profileID yet is allowed to first (allowForAssign). The logic lives in
+// `extension assign`; everything together is stopped after assignCLITimeout.
 func (a *App) AssignBrowser(profileID, instance string) (*AssignReport, error) {
 	if err := a.signedOut(); err != nil {
 		return nil, err
@@ -95,7 +118,13 @@ func (a *App) AssignBrowser(profileID, instance string) (*AssignReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, assignCLITimeout)
 	defer cancel()
 	var r AssignReport
-	if err := a.runCLIArgsCtx(ctx, "", &r, fullArgs); err != nil {
+	if instance != "" {
+		err = a.allowForAssign(ctx, profileID, instance)
+	}
+	if err == nil {
+		err = a.runCLIArgsCtx(ctx, "", &r, fullArgs)
+	}
+	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("assigning the browser did not finish within %s and was stopped: check that the browser is open with the MonoAgent Bridge extension and that the bridge is running, then look at Settings → Browsers before trying again (a browser may already have changed)", assignCLITimeout)
 		}

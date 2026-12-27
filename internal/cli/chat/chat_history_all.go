@@ -215,6 +215,9 @@ func queryHistoryRows(db historyQuerier, profileID string, f historyFilter, limi
 	if f.id != "" {
 		inner += ` AND c.id = ?`
 		args = append(args, f.id)
+	} else {
+		// Hide spawned child sessions from the top-level history list: they orbit their parent bubble.
+		inner += ` AND NOT EXISTS (SELECT 1 FROM coder_sessions cs WHERE cs.profile_id = c.profile_id AND cs.conversation_id = c.id AND COALESCE(cs.parent_conversation_id, '') <> '')`
 	}
 	if f.application == histApplicationAny {
 		outer += ` AND application_id <> ''`

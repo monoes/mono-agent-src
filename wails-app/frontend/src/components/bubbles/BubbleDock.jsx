@@ -79,14 +79,15 @@ function useWindowHeight() {
 // the window: one bubble per open coder chat, a "+" for a new one, and a
 // grip that moves the dock to the other side. Bubbles past the sixth go
 // into a "+N" bubble that fans out.
-export function BubbleDock({ store, onOpen, onClose, registerEl, canCreate = true, titleOf, orbitOf = null, onOpenAgent }) {
+export function BubbleDock({ store, onOpen, onClose, registerEl, canCreate = true, titleOf, orbitOf = null, onOpenAgent, hideBubble = null }) {
   const { t } = useTranslation()
   const [dragKey, setDragKey] = useState('')
   const [fanOpen, setFanOpen] = useState(false)
   const gripStart = useRef(null)
   const { expandedKey, side } = store
   // An agent opened from an orbit has no bubble of its own: it is reached from its parent's orbit.
-  const bubbles = store.bubbles.filter(b => !b.lite)
+  // A front-desk bubble whose boss bubble is also open merges into the boss bubble.
+  const bubbles = store.bubbles.filter(b => !b.lite && !(hideBubble && hideBubble(b)))
   const laid = layoutBubbles(bubbles, expandedKey)
   // The window's height decides how many bubbles (and circles) fit: circles go first, then bubbles into "+N".
   const height = useWindowHeight()
@@ -113,6 +114,9 @@ export function BubbleDock({ store, onOpen, onClose, registerEl, canCreate = tru
 
   return (
     <div className={`bubble-dock ${side}`} data-testid="bubble-dock" role="toolbar" aria-label={t('bubbles.dockLabel')}>
+      {canCreate && <button type="button" className="bubble-new" onClick={() => store.openDraft()} title={t('bubbles.newCoderChat')} aria-label={t('bubbles.newCoderChat')}>
+        <Plus size={15} />
+      </button>}
       {visible.map(b => <ChatBubble key={b.slot || b.key} {...bubbleProps(b)} />)}
       {overflow.length > 0 && (
         <div className="bubble-wrap">
@@ -128,9 +132,6 @@ export function BubbleDock({ store, onOpen, onClose, registerEl, canCreate = tru
           )}
         </div>
       )}
-      {canCreate && <button type="button" className="bubble-new" onClick={() => store.openDraft()} title={t('bubbles.newCoderChat')} aria-label={t('bubbles.newCoderChat')}>
-        <Plus size={15} />
-      </button>}
       {bubbles.length > 0 && (
         <div className="bubble-grip" role="button" tabIndex={0} title={t('bubbles.moveDock')} aria-label={t('bubbles.moveDock')}
           onPointerDown={e => { gripStart.current = e.clientX; e.currentTarget.setPointerCapture?.(e.pointerId) }}

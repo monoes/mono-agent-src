@@ -39,7 +39,7 @@ func newDBCmd(cfg *globalConfig) *cobra.Command {
 type dbMigrateResult = dbcli.Result
 
 func newReleaseCmd() *cobra.Command {
-	return releasecli.NewCommand(releasecli.Deps{Refusal: opgate.Refusal})
+	return releasecli.NewCommand(releasecli.Deps{Refusal: opgate.RefusalFunc("release")})
 }
 
 // reportCrash is called from a deferred recover() in main(): crashreport.Report for this build.

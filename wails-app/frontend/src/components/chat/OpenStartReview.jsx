@@ -2,14 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { openStartApi } from '../../lib/openStartApi.js'
 import { CONTROL_ROOM_CHANGED } from '../../lib/useControlRoomProbe.js'
+import './OpenStartForm.css'
 
 // The last step of the open-ended start: the preview the CLI rendered (the full hash, every lifted line, the plain
 // limits) and one Approve button. There is nothing to type: the app derives the phrase itself and the CLI derives it
 // again from the charter and compares. The barrier is the operating system's own dialog, which the app raises on Approve
 // and which shows the lifted lines, the hash prefix and the budget; nothing starts without a Yes there.
-
-const mono = 'var(--font-mono)'
-const small = { fontFamily: mono, fontSize: 11, color: 'var(--text-muted)' }
 
 // runWords is the started run in words, from the CLI's document: the run's id. The raw document is not shown.
 function runWords(output, t) {
@@ -58,22 +56,33 @@ export function OpenStartReview({ charter, preview, getChat, onChat, onStarted, 
   }
 
   return (
-    <section data-testid="open-review" ref={ref} tabIndex={-1} aria-label={t('openStart.reviewTitle')} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <span style={small}>{t('openStart.hash')}</span>
-      <code style={{ fontFamily: mono, fontSize: 11, wordBreak: 'break-all' }}>{preview.hash}</code>
-      <span style={small}>{t('openStart.liftedLines', { count: preview.lift_count })}</span>
-      <ul style={{ margin: 0, paddingLeft: 16, ...small }}>{(preview.lines || []).map(l => <li key={l}>{l}</li>)}</ul>
-      <pre style={{ ...small, whiteSpace: 'pre-wrap', margin: 0, maxHeight: 240, overflow: 'auto' }}>{preview.text}</pre>
-      <p id="open-approve-intro" style={small}>{t('openStart.approveIntro')}</p>
-      {!getChat && <p data-testid="open-no-boss" style={small}>{t('openStart.noBoss')}</p>}
-      <button type="button" className="btn btn-sm" disabled={!canStart} aria-busy={busy} aria-describedby="open-approve-intro" onClick={start}>{t('openStart.approve')}</button>
-      {busy && <p role="status" data-testid="open-waiting" style={small}>{t('openStart.waitingDialog')}</p>}
-      {stale && <p data-testid="open-stale" style={small}>{t('openStart.previewStale')}</p>}
-      {error && <p role="alert" style={{ ...small, color: 'var(--red)' }}>{error}</p>}
-      {unknown && <p role="alert" data-testid="open-unknown" style={{ ...small, color: 'var(--red)' }}>{unknown}</p>}
-      {started && <p data-testid="open-started" style={small}>{t('openStart.started')} {runWords(started.output, t)}</p>}
-      {started && firstTurnFailed(started.output) && <p role="alert" data-testid="open-no-first-turn" style={{ ...small, color: 'var(--red)' }}>{t('openStart.noFirstTurn')}</p>}
-      {started?.boss_tools_missing === true && <p role="alert" data-testid="open-boss-tools" style={{ ...small, color: 'var(--red)' }}>{t('openStart.bossNoTools')}</p>}
+    <section data-testid="open-review" ref={ref} tabIndex={-1} aria-label={t('openStart.reviewTitle')} className="osf-card osf-review-card">
+      <div className="osf-review-block">
+        <span className="osf-section-title">{t('openStart.hash')}</span>
+        <code className="osf-hash-code">{preview.hash}</code>
+      </div>
+
+      <div className="osf-review-block">
+        <span className="osf-section-title">{t('openStart.liftedLines', { count: preview.lift_count })}</span>
+        <ul className="osf-line-chips">{(preview.lines || []).map(l => <li key={l}>{l}</li>)}</ul>
+      </div>
+
+      <pre className="osf-pre osf-preview-pre">{preview.text}</pre>
+
+      <p id="open-approve-intro" className="osf-approve-intro">{t('openStart.approveIntro')}</p>
+      {!getChat && <p data-testid="open-no-boss" className="osf-status-muted">{t('openStart.noBoss')}</p>}
+
+      <div className="osf-review-actions">
+        <button type="button" className="btn btn-primary" disabled={!canStart} aria-busy={busy} aria-describedby="open-approve-intro" onClick={start}>{t('openStart.approve')}</button>
+      </div>
+
+      {busy && <p role="status" data-testid="open-waiting" className="osf-status-info">{t('openStart.waitingDialog')}</p>}
+      {stale && <p data-testid="open-stale" className="osf-status-muted">{t('openStart.previewStale')}</p>}
+      {error && <p role="alert" className="osf-error">{error}</p>}
+      {unknown && <p role="alert" data-testid="open-unknown" className="osf-banner-danger">{unknown}</p>}
+      {started && <p data-testid="open-started" className="osf-status-success">{t('openStart.started')} {runWords(started.output, t)}</p>}
+      {started && firstTurnFailed(started.output) && <p role="alert" data-testid="open-no-first-turn" className="osf-banner-danger">{t('openStart.noFirstTurn')}</p>}
+      {started?.boss_tools_missing === true && <p role="alert" data-testid="open-boss-tools" className="osf-banner-danger">{t('openStart.bossNoTools')}</p>}
     </section>
   )
 }

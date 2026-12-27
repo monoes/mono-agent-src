@@ -413,7 +413,7 @@ func (s *Server) dispatch(c *extConn, resp *Response) {
 	case isCdpEvent(resp):
 		s.fanoutCdpEvent(c, resp)
 	case isCaptureResponse(resp):
-		s.acceptUnsolicitedCapture(resp)
+		s.acceptUnsolicitedCapture(c, resp)
 	default:
 		s.logger.Warn().Str("id", resp.ID).Msg("no pending request for response")
 	}
