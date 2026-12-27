@@ -22,11 +22,11 @@ func TestHTTPRequestErrorScrubsQueryAPIKey(t *testing.T) {
 	secret := "sk-query-secret+val/123"
 	node := &RequestNode{}
 	outs, err := node.Execute(context.Background(), workflow.NodeInput{}, map[string]interface{}{
-		"url":               "http://" + addr + "/v1/items",
-		"method":            "GET",
-		"auth_type":         "api_key",
-		"auth_api_key_in":   "query",
-		"auth_api_key_name": "api_key",
+		"url":                "http://" + addr + "/v1/items",
+		"method":             "GET",
+		"auth_type":          "api_key",
+		"auth_api_key_in":    "query",
+		"auth_api_key_name":  "api_key",
 		"auth_api_key_value": secret,
 	})
 	if err != nil {

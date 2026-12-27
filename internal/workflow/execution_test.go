@@ -102,9 +102,11 @@ func (s *stubStore) UpdateExecutionStatus(context.Context, string, string, strin
 func (s *stubStore) SetExecutionStarted(context.Context, string) error                   { return nil }
 func (s *stubStore) SetExecutionFinished(context.Context, string, string, string) error  { return nil }
 func (s *stubStore) UpdateExecutionNode(context.Context, *WorkflowExecutionNode) error   { return nil }
-func (s *stubStore) RecoverStaleExecutions(context.Context) ([]string, error)                        { return nil, nil }
-func (s *stubStore) ReapStaleRunningExecutions(context.Context, time.Time, ...string) ([]string, error) { return nil, nil }
-func (s *stubStore) CancelQueuedExecution(context.Context, string) (bool, error)         { return false, nil }
+func (s *stubStore) RecoverStaleExecutions(context.Context) ([]string, error)            { return nil, nil }
+func (s *stubStore) ReapStaleRunningExecutions(context.Context, time.Time, ...string) ([]string, error) {
+	return nil, nil
+}
+func (s *stubStore) CancelQueuedExecution(context.Context, string) (bool, error) { return false, nil }
 func (s *stubStore) SetExecutionWaiting(_ context.Context, _ string, state string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

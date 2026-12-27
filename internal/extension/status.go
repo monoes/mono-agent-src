@@ -114,11 +114,11 @@ func (s *Server) Status() Status {
 
 	addr, bound := s.Addr()
 	st := Status{
-		Service:   ServiceName,
-		Status:    StatusWaiting,
-		Connected: s.IsConnected(),
-		PID:       os.Getpid(),
-		Version:   version,
+		Service:    ServiceName,
+		Status:     StatusWaiting,
+		Connected:  s.IsConnected(),
+		PID:        os.Getpid(),
+		Version:    version,
 		InFlight:   s.inFlightCommands(),
 		Browsers:   len(s.connList()),
 		CaptureAck: true,

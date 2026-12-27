@@ -84,8 +84,8 @@ func DefaultDeps(db *sql.DB, version string) Deps {
 // Gateway serves the /v1 endpoints. Mount it on a mux once per listener,
 // each time with that listener's Policy.
 type Gateway struct {
-	deps    Deps
-	cfg     Config
+	deps      Deps
+	cfg       Config
 	catalog   *Catalog
 	limiter   *limiter
 	decodeSem chan struct{}

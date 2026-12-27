@@ -39,22 +39,22 @@ type fileField struct {
 // from config, with its path keys. Keep in step with the nodes that call
 // fsconfine.Path (internal/nodes/...).
 var fileNodeTypes = map[string][]fileField{
-	"data.write_binary_file": {{"file_path", AccessWrite}},
-	"data.spreadsheet":       {{"file_path", ""}},
-	"data.read_write_file":   {{"file_selector", ""}, {"file_name", ""}},
-	"vector.load_document":   {{"file_path", AccessRead}},
-	"comm.email_send":        {{"attachments", AccessRead}},
-	"comm.outlook_send":      {{"attachments", AccessRead}},
-	"service.outlook_mail":   {{"attachments", AccessRead}},
-	"comm.slack":             {{"file_path", AccessRead}},
-	"comm.telegram":          {{"photo_url", AccessRead}},
-	"http.ftp":               {{"local_path", ""}},
-	"service.youtube":        {{"video_file_path", AccessRead}},
-	"service.google_drive":   {{"file_path", AccessRead}},
-	"gemini.generate_image":  {{"downloadDir", AccessWrite}, {"referenceImage", AccessRead}, {"imagePath", AccessRead}},
-	"gemini.chat_session":    {{"downloadDir", AccessWrite}, {"referenceImage", AccessRead}, {"imagePath", AccessRead}},
+	"data.write_binary_file":   {{"file_path", AccessWrite}},
+	"data.spreadsheet":         {{"file_path", ""}},
+	"data.read_write_file":     {{"file_selector", ""}, {"file_name", ""}},
+	"vector.load_document":     {{"file_path", AccessRead}},
+	"comm.email_send":          {{"attachments", AccessRead}},
+	"comm.outlook_send":        {{"attachments", AccessRead}},
+	"service.outlook_mail":     {{"attachments", AccessRead}},
+	"comm.slack":               {{"file_path", AccessRead}},
+	"comm.telegram":            {{"photo_url", AccessRead}},
+	"http.ftp":                 {{"local_path", ""}},
+	"service.youtube":          {{"video_file_path", AccessRead}},
+	"service.google_drive":     {{"file_path", AccessRead}},
+	"gemini.generate_image":    {{"downloadDir", AccessWrite}, {"referenceImage", AccessRead}, {"imagePath", AccessRead}},
+	"gemini.chat_session":      {{"downloadDir", AccessWrite}, {"referenceImage", AccessRead}, {"imagePath", AccessRead}},
 	"gemini.chat_session_many": {{"downloadDir", AccessWrite}, {"referenceImage", AccessRead}, {"imagePath", AccessRead}},
-	"system.execute_command": {{"command", AccessExec}, {"args", AccessExec}, {"working_dir", AccessExec}},
+	"system.execute_command":   {{"command", AccessExec}, {"args", AccessExec}, {"working_dir", AccessExec}},
 }
 
 // imageNodeTypes read the image path from the incoming item (config

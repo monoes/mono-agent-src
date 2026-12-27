@@ -30,12 +30,12 @@ const (
 // once untrusted content has entered the session.
 var chatInjectionGatedTools = map[string]bool{
 	// CanvasTools (workflow builder) writing tools:
-	"create_workflow":  true,
-	"create_nodes":     true,
+	"create_workflow":    true,
+	"create_nodes":       true,
 	"update_node_config": true,
-	"delete_nodes":     true,
-	"connect_nodes":    true,
-	"disconnect_nodes": true,
+	"delete_nodes":       true,
+	"connect_nodes":      true,
+	"disconnect_nodes":   true,
 	// MonoagentTools workflow, run, document, secret, org, people & publication writes:
 	"run_workflow":           true,
 	"add_workflow_node":      true,

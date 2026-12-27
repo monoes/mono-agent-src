@@ -73,8 +73,10 @@ func (fakeStore) CreateExecutionNode(context.Context, *workflow.WorkflowExecutio
 func (fakeStore) SetExecutionNodeFinished(context.Context, string, string, []workflow.Item, string) error {
 	return nil
 }
-func (fakeStore) RecoverStaleExecutions(context.Context) ([]string, error)                 { return nil, nil }
-func (fakeStore) ReapStaleRunningExecutions(context.Context, time.Time, ...string) ([]string, error) { return nil, nil }
+func (fakeStore) RecoverStaleExecutions(context.Context) ([]string, error) { return nil, nil }
+func (fakeStore) ReapStaleRunningExecutions(context.Context, time.Time, ...string) ([]string, error) {
+	return nil, nil
+}
 func (fakeStore) CancelQueuedExecution(context.Context, string) (bool, error)  { return false, nil }
 func (fakeStore) SetExecutionWaiting(context.Context, string, string) error    { return nil }
 func (fakeStore) ListResumableExecutions(context.Context) ([]string, error)    { return nil, nil }
