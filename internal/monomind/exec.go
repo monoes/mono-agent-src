@@ -385,10 +385,14 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 
 	// Event loop: fan out to the caller, bridge tool calls, capture state.
 	var toolWg sync.WaitGroup
+	var hasBackgroundPids bool
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
 		for ev := range events {
+			if ev.Type == EventDone && len(ev.BackgroundPids) > 0 {
+				hasBackgroundPids = true
+			}
 			if resumedClaude && !costWhole && ev.Type == EventResult {
 				costWhole = sessionTotalsVersion(ctx, bin) != totalsVersion
 			}
@@ -470,11 +474,6 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		<-readerDone
 		stopDoneTimer()
 		err := cmd.Wait()
-		// Always kill the child's process group once cmd.Wait returns, whatever
-		// the exit reason (timeout, cancel, error, or normal exit), so no
-		// descendant (e.g. an agy process that ignored SIGTERM) survives as an
-		// orphan after monomind exits.
-		killProcessGroup(cmd, pgid)
 		waitCh <- err
 	}()
 
@@ -508,6 +507,7 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		<-loopDone
 		<-waitCh
 		toolWg.Wait()
+		killProcessGroup(cmd, pgid)
 		if res.ExitCode == 0 && res.Err == nil {
 			res.Err = &ProtocolError{Code: ErrCancelled, Message: "cancelled by caller", ExitCode: 130}
 			res.ExitCode = 130
@@ -520,6 +520,13 @@ func Exec(ctx context.Context, opts ExecOptions, onEvent func(Event)) (*TurnResu
 		<-loopDone
 		toolWg.Wait()
 		closeStdin()
+		// Kill any surviving descendants in the child's process group (e.g. an
+		// agy process that ignored SIGTERM), unless the turn exited cleanly
+		// while explicitly reporting intentional background_pids for the caller
+		// to manage (e.g. `coder stop-background`).
+		if !hasBackgroundPids || err != nil || res.ExitCode != 0 {
+			killProcessGroup(cmd, pgid)
+		}
 		scanErrMu.Lock()
 		se := scanErr
 		scanErrMu.Unlock()
