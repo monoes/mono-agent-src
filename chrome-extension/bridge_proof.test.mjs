@@ -128,6 +128,6 @@ test("account_state refuses frames marked verified=false", () => {
 
 test("background.js passes pairingSecret to MonoBridgeHealth.probe and requires health.proven", () => {
   const src = readFileSync(join(HERE, "background.js"), "utf8");
-  assert.match(src, /MonoBridgeHealth\.probe\(\{\s*known,\s*token:\s*pairingSecret\s*\}\)/);
+  assert.match(src, /MonoBridgeHealth\.probe\(\{\s*known,\s*token:\s*pairingSecret/);
   assert.match(src, /if\s*\(\s*!health\s*\|\|\s*!health\.proven\s*\)/);
 });

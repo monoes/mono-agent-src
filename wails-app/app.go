@@ -144,7 +144,7 @@ var confirmCloseDialog = func(ctx context.Context, message string) bool {
 	if err != nil {
 		return true
 	}
-	return res == "Quit"
+	return dialogConfirmed(res, runtime.QuestionDialog, "Quit", "Cancel")
 }
 
 // activeWorkCount returns the number of distinct in-flight workflow, node,

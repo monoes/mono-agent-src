@@ -270,7 +270,7 @@
     const urls = opts.urls || candidates(opts.known);
     if (!urls.length) return null;
     const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : PROBE_TIMEOUT_MS;
-    const auth = opts.token ? { token: String(opts.token), nonce: opts.nonce ? String(opts.nonce) : "" } : null;
+    const auth = opts.token ? { token: String(opts.token), nonce: opts.nonce ? String(opts.nonce) : "", instance: opts.instance ? String(opts.instance) : "" } : null;
 
     const results = await Promise.all(urls.map((url) => ask(fetchImpl, url, timeoutMs, auth)));
     // Ranked, not raced: whichever answered first, the configured port is
@@ -308,6 +308,9 @@
           nonce = auth.nonce || generateNonce();
           const sep = url.includes("?") ? "&" : "?";
           reqUrl = `${url}${sep}${NONCE_PARAM}=${encodeURIComponent(nonce)}`;
+          if (auth.instance) {
+            reqUrl += `&instance=${encodeURIComponent(auth.instance)}`;
+          }
         }
         const response = await fetchImpl(reqUrl, {
           method: "GET",

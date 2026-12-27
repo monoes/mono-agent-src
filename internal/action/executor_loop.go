@@ -227,20 +227,6 @@ func (ae *ActionExecutor) resolveLoopCapFor(loopID, template string, sideEffect 
 	return n, nil
 }
 
-// resolveLoopCap resolves a loop's maxItems template (e.g.
-// "{{maxMessagesPerSession or 30}}") to an integer cap. Empty, missing, or
-// non-numeric values resolve to 0, meaning unlimited.
-func (ae *ActionExecutor) resolveLoopCap(template string) int {
-	if strings.TrimSpace(template) == "" {
-		return 0
-	}
-	n, ok := parseCapInt(ae.resolver.ResolveValue(template))
-	if !ok || n < 0 {
-		return 0
-	}
-	return n
-}
-
 // toInt coerces common numeric types (including numeric strings from CLI
 // params) to an int, returning 0 for anything unrecognised.
 func toInt(v interface{}) int {

@@ -577,7 +577,7 @@ async function doConnect() {
   } catch {
     // storage unavailable — probe the default candidates
   }
-  const health = await MonoBridgeHealth.probe({ known, token: pairingSecret });
+  const health = await MonoBridgeHealth.probe({ known, token: pairingSecret, instance: binding && binding.instance });
   if (!health || !health.proven) {
     setStatus("disconnected", "no_bridge");
     return;
