@@ -399,7 +399,7 @@ func checkProfileBrowser(ctx context.Context, env *Env) Result {
 	if label == "" {
 		label = "browser"
 	}
-	mode := "default"
+	mode := "fallback"
 	if info.Bound {
 		mode = "bound"
 	}

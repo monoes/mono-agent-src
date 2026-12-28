@@ -160,7 +160,7 @@ func (d Deps) newProfileGetCmd() *cobra.Command {
 				if label == "" {
 					label = strings.TrimSpace(p.Browser.Instance)
 				}
-				mode := "default"
+				mode := "fallback"
 				if p.Browser.Bound {
 					mode = "bound"
 				}

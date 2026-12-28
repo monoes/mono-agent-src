@@ -67,7 +67,7 @@ func TestCheckProfileBrowser(t *testing.T) {
 			},
 		}
 		res := checkProfileBrowser(ctx, env)
-		if res.Status != StatusOK || res.Summary != "Chrome (default, 1 tab)" || !strings.Contains(res.Detail, "Docs") {
+		if res.Status != StatusOK || res.Summary != "Chrome (fallback, 1 tab)" || !strings.Contains(res.Detail, "Docs") {
 			t.Fatalf("res = %+v", res)
 		}
 	})
