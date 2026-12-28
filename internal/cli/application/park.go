@@ -426,6 +426,9 @@ func (d Deps) fillQueue(ctx context.Context, cmd *cobra.Command, args []string, 
 		return err
 	}
 	if runErr != nil && ctx.Err() == nil {
+		if d.JSONOutput() {
+			return clicore.Reported{Err: runErr}
+		}
 		return runErr
 	}
 	return nil

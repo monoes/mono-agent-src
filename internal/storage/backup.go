@@ -72,8 +72,18 @@ func (d *Database) Backup(ctx context.Context, destPath string) (string, error) 
 	defer conn.Close()
 
 	if destPath == "" {
-		name := fmt.Sprintf("backup-%s.db", migrateNow().UTC().Format("20060102T150405"))
-		return d.writeSnapshotAs(ctx, conn, name)
+		stamp := migrateNow().UTC().Format("20060102T150405")
+		for n := 0; n < 1000; n++ {
+			name := fmt.Sprintf("backup-%s.db", stamp)
+			if n > 0 {
+				name = fmt.Sprintf("backup-%s-%03d.db", stamp, n)
+			}
+			path, err := d.writeSnapshotAs(ctx, conn, name)
+			if err == nil || !errors.Is(err, os.ErrExist) {
+				return path, err
+			}
+		}
+		return "", fmt.Errorf("storage.Backup: could not allocate unique backup filename for %s", stamp)
 	}
 
 	absDest, err := filepath.Abs(destPath)
@@ -96,7 +106,8 @@ func (d *Database) Backup(ctx context.Context, destPath string) (string, error) 
 }
 
 // VerifyBackup runs PRAGMA quick_check on backupPath read-only and returns an
-// error if the file is missing, unreadable, or not an intact SQLite database.
+// error if the file is missing, unreadable, empty, lacks a SQLite header, or is
+// not an intact SQLite database.
 func VerifyBackup(ctx context.Context, backupPath string) error {
 	absPath, err := filepath.Abs(backupPath)
 	if err != nil {
@@ -108,6 +119,19 @@ func VerifyBackup(ctx context.Context, backupPath string) error {
 	}
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("storage.VerifyBackup: %s is not a regular file", absPath)
+	}
+	if fi.Size() < 16 {
+		return fmt.Errorf("storage.VerifyBackup: %s is empty or truncated (%d bytes)", absPath, fi.Size())
+	}
+	hdrFile, err := os.Open(absPath)
+	if err != nil {
+		return fmt.Errorf("storage.VerifyBackup: open header: %w", err)
+	}
+	var hdr [16]byte
+	_, herr := io.ReadFull(hdrFile, hdr[:])
+	_ = hdrFile.Close()
+	if herr != nil || string(hdr[:]) != "SQLite format 3\x00" {
+		return fmt.Errorf("storage.VerifyBackup: %s is not a SQLite database file", absPath)
 	}
 	dsn := fmt.Sprintf("file:%s?mode=ro", (&url.URL{Path: absPath}).EscapedPath())
 	db, err := sql.Open("sqlite", dsn)
@@ -128,10 +152,11 @@ func VerifyBackup(ctx context.Context, backupPath string) error {
 
 // RestoreDatabase replaces dbPath with a verified copy of backupPath.
 // Callers must ensure no daemon or other process holds dbPath open.
-// The existing dbPath (if any) is moved aside to <dbPath>.damaged-<ts>, stale
-// -wal/-shm/-journal side files are removed, and the backup is copied atomically
-// via a temp file + fsync + rename. Returns the path where the old file was
-// kept aside (or "" if dbPath did not exist).
+// The existing dbPath (if any) and its -wal/-shm/-journal side files are moved
+// aside to <dbPath>.damaged-<ts> (with a unique suffix if needed) so nothing is
+// destroyed before the replacement rename succeeds, and the backup is copied
+// atomically via a temp file + fsync + rename. Returns the path where the old
+// file was kept aside (or "" if dbPath did not exist).
 func RestoreDatabase(ctx context.Context, dbPath, backupPath string) (string, error) {
 	if err := VerifyBackup(ctx, backupPath); err != nil {
 		return "", fmt.Errorf("storage.RestoreDatabase: %w", err)
@@ -152,22 +177,56 @@ func RestoreDatabase(ctx context.Context, dbPath, backupPath string) (string, er
 	}
 
 	var damagedCopy string
+	type movedSide struct{ orig, aside string }
+	var movedSides []movedSide
 	if _, err := os.Stat(absDB); err == nil {
-		damagedCopy = fmt.Sprintf("%s.damaged-%s", absDB, migrateNow().UTC().Format("20060102T150405"))
+		stamp := migrateNow().UTC().Format("20060102T150405")
+		damagedCopy = fmt.Sprintf("%s.damaged-%s", absDB, stamp)
+		if _, serr := os.Stat(damagedCopy); serr == nil {
+			for n := 1; n < 1000; n++ {
+				cand := fmt.Sprintf("%s.damaged-%s-%03d", absDB, stamp, n)
+				if _, serr := os.Stat(cand); os.IsNotExist(serr) {
+					damagedCopy = cand
+					break
+				}
+			}
+		}
 		if err := os.Rename(absDB, damagedCopy); err != nil {
 			_ = os.Remove(tmpPath)
 			return "", fmt.Errorf("storage.RestoreDatabase: move damaged db aside: %w", err)
 		}
 	}
+	// Move any WAL/SHM/journal side files aside rather than deleting them
+	// before the rename succeeds: this preserves uncheckpointed WAL frames
+	// alongside damagedCopy and allows full rollback if os.Rename fails.
 	for _, side := range []string{"-wal", "-shm", "-journal"} {
-		_ = os.Remove(absDB + side)
+		orig := absDB + side
+		if _, err := os.Stat(orig); err != nil {
+			continue
+		}
+		aside := fmt.Sprintf("%s.restore-side-%d%s", absDB, time.Now().UnixNano(), side)
+		if damagedCopy != "" {
+			aside = damagedCopy + side
+		}
+		if err := os.Rename(orig, aside); err == nil {
+			movedSides = append(movedSides, movedSide{orig: orig, aside: aside})
+		}
 	}
 	if err := os.Rename(tmpPath, absDB); err != nil {
 		_ = os.Remove(tmpPath)
+		for _, s := range movedSides {
+			_ = os.Rename(s.aside, s.orig)
+		}
 		if damagedCopy != "" {
 			_ = os.Rename(damagedCopy, absDB)
 		}
 		return "", fmt.Errorf("storage.RestoreDatabase: install restored db: %w", err)
+	}
+	if damagedCopy == "" {
+		// No live DB existed; clean up any orphaned side files we moved aside.
+		for _, s := range movedSides {
+			_ = os.Remove(s.aside)
+		}
 	}
 	return damagedCopy, nil
 }

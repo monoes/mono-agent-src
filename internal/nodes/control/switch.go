@@ -71,12 +71,13 @@ func (n *SwitchNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	fallthroughMode, _ := config["fallthrough"].(bool)
 
 	engine := workflow.NewExpressionEngine()
+	baseCtx := input.ItemContext(nil).Prepared()
 
 	// Collect results per handle: handle -> []Item
 	handleItems := make(map[string][]workflow.Item)
 
 	for _, item := range input.Items {
-		exprCtx := input.ItemContext(item.JSON)
+		exprCtx := baseCtx.WithJSON(item.JSON)
 
 		val, err := engine.EvaluateString(expression, exprCtx)
 		if err != nil {

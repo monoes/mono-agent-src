@@ -103,7 +103,11 @@ func (d Deps) newPeopleDedupeCmd() *cobra.Command {
 			}
 			for _, r := range rep.Results {
 				if r.Err != "" {
-					return fmt.Errorf("a group could not be merged and was rolled back; see the report (undo file: %s)", rep.Backup)
+					err := fmt.Errorf("a group could not be merged and was rolled back; see the report (undo file: %s)", rep.Backup)
+					if d.JSONOutput() {
+						return clicore.Reported{Err: err}
+					}
+					return err
 				}
 			}
 			return nil

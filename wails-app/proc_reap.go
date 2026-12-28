@@ -17,6 +17,12 @@ func trackChatGroup(cmd *exec.Cmd) {
 	chatGroupReaped.Store(cmd, make(chan struct{}))
 }
 
+// untrackChatGroup removes a cmd registered by setChatProcessGroup when
+// cmd.Start (or pipe setup before it) fails and waitChatProcess will never run.
+func untrackChatGroup(cmd *exec.Cmd) {
+	chatGroupReaped.Delete(cmd)
+}
+
 // reapedChan returns the channel closed once cmd is reaped, or nil when
 // cmd isn't tracked (already reaped and forgotten, or never tracked).
 func reapedChan(cmd *exec.Cmd) chan struct{} {

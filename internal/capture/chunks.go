@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -97,6 +98,12 @@ func (a *Assembler) acceptChunk(id string, data map[string]any) error {
 
 	set := st.chunks[name]
 	if set == nil {
+		lower := strings.ToLower(name)
+		for existing := range st.chunks {
+			if strings.ToLower(existing) == lower {
+				return fmt.Errorf("chunk message for %s: collides with artifact %q", name, existing)
+			}
+		}
 		set = &chunkSet{total: total, parts: make(map[int]chunkPart)}
 		st.chunks[name] = set
 	}
@@ -104,26 +111,39 @@ func (a *Assembler) acceptChunk(id string, data map[string]any) error {
 		return fmt.Errorf("chunk message for %s: total changed from %d to %d mid-stream", name, set.total, total)
 	}
 
-	// Budget the decoded size before decoding, so an oversize capture is
-	// refused without ever materializing the bytes.
-	if err := a.budget(st, int64(base64.StdEncoding.DecodedLen(len(encoded)))); err != nil {
-		return fmt.Errorf("artifact %s: %w", name, err)
+	if prev, dup := set.parts[index]; dup {
+		// Guard against an attacker sending a massive payload under an
+		// already-received chunk index before decoding.
+		if int64(base64.RawStdEncoding.DecodedLen(len(encoded))) > prev.size+4 {
+			return fmt.Errorf("chunk %d of %s arrived twice with different bytes", index, name)
+		}
+		decoded, err := decodeBase64(encoded)
+		if err != nil {
+			return fmt.Errorf("chunk %d of %s: %w", index, name, err)
+		}
+		// A retransmitted chunk is harmless; a *different* chunk under the
+		// same index means the two halves disagree about the payload, and
+		// concatenating either one would produce a corrupt artifact.
+		if sha256.Sum256(decoded) != prev.sum {
+			return fmt.Errorf("chunk %d of %s arrived twice with different bytes", index, name)
+		}
+		return nil
+	}
+
+	// Quick pre-decode upper bound so a gigantic single frame is refused
+	// without materializing it (allow +4 bytes slack for base64 padding,
+	// then check the exact decoded length below).
+	if est := int64(base64.StdEncoding.DecodedLen(len(encoded))); est > a.opts.maxBytes()+4 {
+		return fmt.Errorf("artifact %s: capture exceeds the %d byte limit", name, a.opts.maxBytes())
 	}
 	decoded, err := decodeBase64(encoded)
 	if err != nil {
 		return fmt.Errorf("chunk %d of %s: %w", index, name, err)
 	}
-	sum := sha256.Sum256(decoded)
-
-	if prev, dup := set.parts[index]; dup {
-		// A retransmitted chunk is harmless; a *different* chunk under the
-		// same index means the two halves disagree about the payload, and
-		// concatenating either one would produce a corrupt artifact.
-		if prev.sum != sum {
-			return fmt.Errorf("chunk %d of %s arrived twice with different bytes", index, name)
-		}
-		return nil
+	if err := a.budget(st, int64(len(decoded))); err != nil {
+		return fmt.Errorf("artifact %s: %w", name, err)
 	}
+	sum := sha256.Sum256(decoded)
 
 	dir, err := a.spoolDir(st)
 	if err != nil {

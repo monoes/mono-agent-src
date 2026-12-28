@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/coderhost"
 )
 
@@ -28,5 +29,5 @@ func checkCoderSpawnIntents(_ context.Context, env *Env) Result {
 		return Result{Status: StatusOK, Summary: "none"}
 	}
 	return Result{Status: StatusWarn, Summary: fmt.Sprintf("%d coder spawn(s) held for you", n),
-		Detail: "the lead of each cannot spawn again; see them with: monoagentcli --profile P coder sessions spawn-intents list"}
+		Detail: fmt.Sprintf("the lead of each cannot spawn again; see them with: monoagentcli %s coder sessions spawn-intents list", browserctl.ProfileFlag(env.ProfileID))}
 }

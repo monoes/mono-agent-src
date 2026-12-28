@@ -81,3 +81,14 @@ func TestTriggerNodeTypesHaveSchemas(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeListFilterCaseInsensitive(t *testing.T) {
+	out := runNodeList(t, "--filter", "HTTP")
+	if !strings.Contains(out, "http.request") {
+		t.Fatalf("expected case-insensitive filter to find http.request, got:\n%s", out)
+	}
+	empty := runNodeList(t, "--filter", "definitely_no_such_node_xyz")
+	if !strings.Contains(empty, "No node types matching") {
+		t.Fatalf("expected empty-filter hint, got:\n%s", empty)
+	}
+}

@@ -55,17 +55,22 @@ export function useDashboardData({ active = true, scope = 'profile' } = {}) {
   globalRef.current = scope === 'global'
   const visible = { get current() { return windowVisible.current && activeRef.current } }
   const haveFull = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => () => { mounted.current = false }, [])
 
   // Replies can overlap (events plus polls, 20 s CLI timeout): each loader
   // keeps only the reply to its latest request.
-  const seq = useRef({ summary: 0, lists: 0, orgs: 0 })
+  const seq = useRef({ summary: 0, lists: 0, orgs: 0, refresh: 0 })
   const loadSummary = useCallback(async () => {
     const n = ++seq.current.summary
     const g = globalRef.current
     // The bridge's pairing is not in `summary` (it only probes the port),
     // so ask `extension status` alongside it.
-    const [s, ext] = await Promise.all([g ? api.getGlobalSummary() : api.getSummary(), api.getExtensionStatus()])
-    if (n !== seq.current.summary || g !== globalRef.current) return
+    const [s, ext] = await Promise.all([
+      Promise.resolve(g ? api.getGlobalSummary() : api.getSummary()).catch(() => null),
+      Promise.resolve(api.getExtensionStatus()).catch(() => null),
+    ])
+    if (!mounted.current || n !== seq.current.summary || g !== globalRef.current) return
     setNoProfile(!!s?.no_profile)
     if (s?.no_profile) { setSummary(null); setSummaryFailed(false); setExtension(ext); return }
     if (s) setSummary(s)
@@ -75,8 +80,8 @@ export function useDashboardData({ active = true, scope = 'profile' } = {}) {
   const loadOrgs = useCallback(async (fast = true) => {
     const n = ++seq.current.orgs
     const g = globalRef.current
-    const o = await (g ? api.getGlobalOrgSummary(fast) : api.getOrgSummary(fast))
-    if (g !== globalRef.current) return
+    const o = await Promise.resolve(g ? api.getGlobalOrgSummary(fast) : api.getOrgSummary(fast)).catch(() => null)
+    if (!mounted.current || g !== globalRef.current) return
     // A full reply is never discarded (it is the only source of needs_you);
     // a fast one is, when a newer request is in flight.
     if (!o || (fast && n !== seq.current.orgs)) return
@@ -87,15 +92,19 @@ export function useDashboardData({ active = true, scope = 'profile' } = {}) {
     const n = ++seq.current.lists
     const g = globalRef.current
     const [w, e] = await Promise.all(g
-      ? [api.listAllWorkflows(), api.getAllRecentExecutions(30)]
-      : [api.listWorkflows(), api.getRecentExecutions(30)])
-    if (n !== seq.current.lists || g !== globalRef.current) return
-    setWorkflows(w || [])
-    setExecutions(e || [])
+      ? [Promise.resolve(api.listAllWorkflows()).catch(() => null), Promise.resolve(api.getAllRecentExecutions(30)).catch(() => null)]
+      : [Promise.resolve(api.listWorkflows()).catch(() => null), Promise.resolve(api.getRecentExecutions(30)).catch(() => null)])
+    if (!mounted.current || n !== seq.current.lists || g !== globalRef.current) return
+    if (w !== null) setWorkflows(w || [])
+    if (e !== null) setExecutions(e || [])
   }, [])
   const refresh = useCallback(async () => {
-    await Promise.all([loadSummary(), loadLists(), loadOrgs(true)])
-    setLoading(false)
+    const r = ++seq.current.refresh
+    try {
+      await Promise.all([loadSummary(), loadLists(), loadOrgs(true)])
+    } finally {
+      if (mounted.current && r === seq.current.refresh) setLoading(false)
+    }
   }, [loadSummary, loadLists, loadOrgs])
 
   useEffect(() => { refresh(); loadOrgs(false) }, [refresh, loadOrgs])
@@ -113,9 +122,10 @@ export function useDashboardData({ active = true, scope = 'profile' } = {}) {
     if (firstScope.current) { firstScope.current = false; return }
     haveFull.current = false
     setSummary(null)
+    setSummaryFailed(false)
     setOrgs(null)
     setLoading(true)
-    refresh().then(() => loadOrgs(false))
+    refresh().then(() => { if (mounted.current) loadOrgs(false) })
   }, [scope, refresh, loadOrgs])
 
   useEffect(() => {

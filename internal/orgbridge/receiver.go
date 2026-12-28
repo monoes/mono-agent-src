@@ -228,7 +228,11 @@ func (r *Receiver) ensureSubscribedLocked(profileID, org string) {
 	if _, ok := r.subs[k]; ok {
 		return
 	}
-	r.subs[k] = r.Mux.Subscribe(root, org, func(ev Event) { r.onEvent(org, ev) })
+	r.subs[k] = r.Mux.Subscribe(root, org, func(ev Event) {
+		if p := r.recordEvent(org, ev); p != nil {
+			go r.dispatchWithRetry(context.Background(), p.row, p.d)
+		}
+	})
 }
 
 // subscribeLiveEndpoints starts a tail for every org that has a live
@@ -263,15 +267,23 @@ func (r *Receiver) subscribeLiveEndpoints(ctx context.Context) {
 }
 
 // onEvent marks bus-confirmed messages and dispatches deliveries waiting
-// for them.
+// for them synchronously (used by direct callers/tests).
 func (r *Receiver) onEvent(org string, ev Event) {
+	if p := r.recordEvent(org, ev); p != nil {
+		r.dispatchWithRetry(context.Background(), p.row, p.d)
+	}
+}
+
+// recordEvent records a bus event under r.mu and returns any matching pending
+// delivery ready to dispatch, without running slow I/O on the Mux goroutine.
+func (r *Receiver) recordEvent(org string, ev Event) *pendingDelivery {
 	if (ev.Type != "message" && ev.Type != "xorg") || ev.MessageID() == "" || ev.To == "" {
-		return
+		return nil
 	}
 	role := ev.To
 	if i := strings.IndexByte(role, ':'); i >= 0 {
 		if role[:i] != org {
-			return
+			return nil
 		}
 		role = role[i+1:]
 	}
@@ -290,14 +302,16 @@ func (r *Receiver) onEvent(org string, ev Event) {
 		p = nil
 	}
 	r.mu.Unlock()
-	if p != nil {
-		r.dispatchWithRetry(context.Background(), p.row, p.d)
-	}
+	return p
 }
 
 // Sweep refuses deliveries whose bus event never appeared, prunes old
-// bookkeeping, and sends replies for finished automation runs.
+// bookkeeping, keeps subscriptions current for newly created endpoints,
+// and sends replies for finished automation runs.
 func (r *Receiver) Sweep(ctx context.Context) {
+	if r.Mux != nil && r.RootOf != nil {
+		r.subscribeLiveEndpoints(ctx)
+	}
 	r.mu.Lock()
 	r.init()
 	now := time.Now()
@@ -398,10 +412,9 @@ func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d End
 	}
 	if ref != "" {
 		asks := NewAskStore(r.DB)
-		if a, err := asks.Get(ctx, ref); err == nil && a != nil && a.OrgName == row.OrgName && a.EndpointRoleID == row.RoleID && askedRoleReplied(a.RoleID, d.From) {
-			reply := map[string]interface{}{"from": d.From, "subject": d.Subject, "body": StripTrace(d.Body)}
+		if a, err := asks.Get(ctx, ref); err == nil && a != nil && a.OrgName == row.OrgName && a.EndpointRoleID == row.RoleID && askedRoleReplied(a.OrgName, a.RoleID, d.From) {
+			reply := buildAskReply(d.From, d.Subject, d.Body, linked)
 			if linked != nil {
-				reply["_jev"] = linked.jevReplyMeta()
 				logJevLink(r.Logf, row.OrgName, row.RoleID, d.MessageID, d.From, *linked)
 			}
 			if ok, _ := asks.MarkReplied(ctx, a.ID, reply); ok && r.Resume != nil {
@@ -469,13 +482,30 @@ func (r *Receiver) dispatch(ctx context.Context, row orggrant.EndpointRow, d End
 	return nil
 }
 
-// askedRoleReplied reports whether sender is the role an ask was sent to
-// ("org:role" and "role" forms both count). Asks recorded without a role
-// accept any sender, as before.
-func askedRoleReplied(asked, from string) bool {
+// buildAskReply builds the reply payload stored on a replied org.ask, keeping
+// loop-control trace continuity consistent across Receiver and Waker.
+func buildAskReply(from, subject, body string, linked *AskMatch) map[string]interface{} {
+	reply := map[string]interface{}{"from": from, "subject": subject, "body": StripTrace(body)}
+	if tr, ok := ParseTrace(body); ok {
+		reply["trace"] = map[string]interface{}{"chain_id": tr.ChainID, "hop": tr.Hop}
+	}
+	if linked != nil {
+		reply["_jev"] = linked.jevReplyMeta()
+	}
+	return reply
+}
+
+// askedRoleReplied reports whether sender is the role an ask was sent to.
+// When asked carries an explicit "org:role" prefix, from must match it exactly.
+// When asked is a bare "role", from must be either "role" or "<orgName>:role"
+// so a role of the same name in a different org cannot spoof a reply.
+// Asks recorded without a role accept any sender, as before.
+func askedRoleReplied(orgName, asked, from string) bool {
 	if asked == "" {
 		return true
 	}
-	bare := func(s string) string { return s[strings.LastIndexByte(s, ':')+1:] }
-	return bare(asked) == bare(from)
+	if strings.ContainsRune(asked, ':') {
+		return from == asked
+	}
+	return from == asked || (orgName != "" && from == orgName+":"+asked)
 }

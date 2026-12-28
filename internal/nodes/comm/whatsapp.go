@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/monoes/mono-agent/internal/apipkg"
@@ -147,23 +146,26 @@ func whatsappPost(ctx context.Context, endpoint, accessToken string, payload map
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readCommBodyCapped(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	if resp.StatusCode >= 400 {
+		var errBody map[string]interface{}
+		if json.Unmarshal(respBytes, &errBody) == nil {
+			if errObj, ok := errBody["error"].(map[string]interface{}); ok {
+				msg, _ := errObj["message"].(string)
+				code, _ := errObj["code"].(float64)
+				return nil, fmt.Errorf("HTTP %d (code %d): %s", resp.StatusCode, int(code), msg)
+			}
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, commErrorBodyEcho(respBytes))
 	}
 
 	var result map[string]interface{}
 	if err := json.Unmarshal(respBytes, &result); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		if errObj, ok := result["error"].(map[string]interface{}); ok {
-			msg, _ := errObj["message"].(string)
-			code, _ := errObj["code"].(float64)
-			return nil, fmt.Errorf("HTTP %d (code %d): %s", resp.StatusCode, int(code), msg)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBytes))
 	}
 	return result, nil
 }

@@ -116,14 +116,38 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 			switch t := v.(type) {
 			case int:
 				return int64(t), nil
+			case int8:
+				return int64(t), nil
+			case int16:
+				return int64(t), nil
 			case int32:
 				return int64(t), nil
 			case int64:
 				return t, nil
+			case uint:
+				return int64(t), nil
+			case uint8:
+				return int64(t), nil
+			case uint16:
+				return int64(t), nil
+			case uint32:
+				return int64(t), nil
 			case float32:
 				return int64(t), nil
 			case float64:
+				if math.IsNaN(t) || math.IsInf(t, 0) {
+					return 0, fmt.Errorf("toInt: cannot convert non-finite float %v", t)
+				}
 				return int64(t), nil
+			case json.Number:
+				if i, err := t.Int64(); err == nil {
+					return i, nil
+				}
+				f, err := t.Float64()
+				if err != nil {
+					return 0, err
+				}
+				return int64(f), nil
 			case string:
 				return strconv.ParseInt(strings.TrimSpace(t), 10, 64)
 			case bool:
@@ -142,10 +166,20 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 				return t, nil
 			case int:
 				return t != 0, nil
+			case int32:
+				return t != 0, nil
 			case int64:
+				return t != 0, nil
+			case float32:
 				return t != 0, nil
 			case float64:
 				return t != 0, nil
+			case json.Number:
+				f, err := t.Float64()
+				if err != nil {
+					return false, err
+				}
+				return f != 0, nil
 			case string:
 				return strconv.ParseBool(strings.TrimSpace(t))
 			default:
@@ -160,8 +194,23 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 		"trimLeft":  func(cutset, s string) string { return strings.TrimLeft(s, cutset) },
 		"trimRight": func(cutset, s string) string { return strings.TrimRight(s, cutset) },
 		"split":     func(sep, s string) []string { return strings.Split(s, sep) },
-		"join":      func(sep string, parts []string) string { return strings.Join(parts, sep) },
-		"replace":   func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
+		"join": func(sep string, parts interface{}) (string, error) {
+			switch p := parts.(type) {
+			case nil:
+				return "", nil
+			case []string:
+				return strings.Join(p, sep), nil
+			case []interface{}:
+				ss := make([]string, len(p))
+				for i, el := range p {
+					ss[i] = exprStr(el)
+				}
+				return strings.Join(ss, sep), nil
+			default:
+				return "", fmt.Errorf("join: expected slice, got %T", parts)
+			}
+		},
+		"replace": func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
 
 		// Map helpers
 		"hasKey": func(m map[string]interface{}, key string) bool {
@@ -211,21 +260,47 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 
 		// Collection helpers
 		"len": func(v interface{}) (int, error) {
+			if v == nil {
+				return 0, nil
+			}
 			switch t := v.(type) {
 			case string:
 				return len(t), nil
 			case []interface{}:
 				return len(t), nil
+			case []string:
+				return len(t), nil
+			case []map[string]interface{}:
+				return len(t), nil
 			case map[string]interface{}:
 				return len(t), nil
+			case map[string]string:
+				return len(t), nil
 			default:
+				rv := reflect.ValueOf(v)
+				switch rv.Kind() {
+				case reflect.Slice, reflect.Array, reflect.Map, reflect.String:
+					return rv.Len(), nil
+				}
 				return 0, fmt.Errorf("len: unsupported type %T", v)
 			}
 		},
 		// index provides explicit slice/map indexing (supplements the built-in).
 		"index": func(collection interface{}, key interface{}) (interface{}, error) {
+			if collection == nil {
+				return nil, nil
+			}
 			switch c := collection.(type) {
 			case []interface{}:
+				idx, err := toIndexInt(key)
+				if err != nil {
+					return nil, err
+				}
+				if idx < 0 || idx >= len(c) {
+					return nil, nil
+				}
+				return c[idx], nil
+			case []string:
 				idx, err := toIndexInt(key)
 				if err != nil {
 					return nil, err
@@ -249,6 +324,12 @@ func (e *ExpressionEngine) buildFuncMap() template.FuncMap {
 					return nil, fmt.Errorf("index: map key must be string, got %T", key)
 				}
 				return c[k], nil
+			case map[string]string:
+				k, ok := key.(string)
+				if !ok {
+					return nil, fmt.Errorf("index: map key must be string, got %T", key)
+				}
+				return c[k], nil
 			default:
 				return nil, fmt.Errorf("index: unsupported collection type %T", collection)
 			}
@@ -261,12 +342,20 @@ func toIndexInt(key interface{}) (int, error) {
 	switch k := key.(type) {
 	case int:
 		return k, nil
+	case int32:
+		return int(k), nil
 	case int64:
 		return int(k), nil
 	case float64:
 		return int(k), nil
+	case json.Number:
+		n, err := k.Int64()
+		if err != nil {
+			return 0, fmt.Errorf("index: invalid index %q", k.String())
+		}
+		return int(n), nil
 	case string:
-		n, err := strconv.Atoi(k)
+		n, err := strconv.Atoi(strings.TrimSpace(k))
 		if err != nil {
 			return 0, fmt.Errorf("index: invalid index %q", k)
 		}
@@ -517,14 +606,30 @@ func toFloat(v interface{}) (float64, error) {
 	switch t := v.(type) {
 	case int:
 		return float64(t), nil
+	case int8:
+		return float64(t), nil
+	case int16:
+		return float64(t), nil
 	case int32:
 		return float64(t), nil
 	case int64:
+		return float64(t), nil
+	case uint:
+		return float64(t), nil
+	case uint8:
+		return float64(t), nil
+	case uint16:
+		return float64(t), nil
+	case uint32:
+		return float64(t), nil
+	case uint64:
 		return float64(t), nil
 	case float32:
 		return float64(t), nil
 	case float64:
 		return t, nil
+	case json.Number:
+		return t.Float64()
 	case string:
 		return strconv.ParseFloat(strings.TrimSpace(t), 64)
 	case bool:

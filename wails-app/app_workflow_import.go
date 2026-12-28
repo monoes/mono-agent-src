@@ -175,11 +175,7 @@ func (a *App) ImportWorkflowFull(input, optsJSON string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, workflowImportTimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), workflowImportTimeout)
 	defer cancel()
 	pid, err := a.profileID()
 	if err != nil {
@@ -190,8 +186,7 @@ func (a *App) ImportWorkflowFull(input, optsJSON string) string {
 		return aiError(err)
 	}
 	a.emitLog("WORKFLOW", "INFO", fmt.Sprintf("$ %s %s", cliBin, strings.Join(args, " ")))
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -208,7 +203,7 @@ func (a *App) ImportWorkflowFull(input, optsJSON string) string {
 		res = withReviewLines(res, bundleReviewLines(stderr.Bytes()))
 		a.emitLog("WORKFLOW", "INFO", "workflow import finished")
 		if opts.RemoveCopy != "" {
-			res = a.removeImportCopy(ctx, cliBin, res, opts.RemoveCopy)
+			res = a.removeImportCopy(ctx, pid, cliBin, res, opts.RemoveCopy)
 		}
 	} else {
 		a.emitLog("WORKFLOW", "ERROR", "workflow import failed: "+res)
@@ -218,21 +213,16 @@ func (a *App) ImportWorkflowFull(input, optsJSON string) string {
 
 // removeImportCopy deletes the copy an earlier import made, after the
 // replace went through, and records the outcome on the result.
-func (a *App) removeImportCopy(ctx context.Context, cliBin, res, copyID string) string {
-	pid, err := a.profileID()
-	if err != nil {
-		return withField(res, "removeCopyError", err.Error())
-	}
+func (a *App) removeImportCopy(ctx context.Context, pid, cliBin, res, copyID string) string {
 	args, err := workflowDeleteArgs(pid, copyID)
 	if err != nil {
 		return withField(res, "removeCopyError", err.Error())
 	}
 	a.emitLog("WORKFLOW", "INFO", fmt.Sprintf("$ %s %s", cliBin, strings.Join(args, " ")))
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
+		msg := cliStderr(out)
 		if msg == "" {
 			msg = err.Error()
 		}

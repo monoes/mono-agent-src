@@ -6,6 +6,7 @@ package action
 // not only through an unwrapped *rod.Page.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -134,11 +135,18 @@ const (
 // findFirst waits up to timeout for any of selectors to match and returns the
 // winning index and element. Earlier selectors win when several match at the
 // same time.
-//
-// All-CSS lists use page.Race (one driver-side wait). Lists containing an
-// XPath are polled: each round probes every selector in order with a short
-// timeout until one matches or the deadline passes.
 func findFirst(page browser.PageInterface, selectors []string, timeout time.Duration) (int, browser.ElementHandle, error) {
+	return findFirstCtx(context.Background(), page, selectors, timeout)
+}
+
+// findFirstCtx is findFirst with context cancellation support and actionable
+// timeout diagnostics naming the selectors tried.
+func findFirstCtx(ctx context.Context, page browser.PageInterface, selectors []string, timeout time.Duration) (int, browser.ElementHandle, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return -1, nil, err
+		}
+	}
 	if len(selectors) == 0 {
 		return -1, nil, errors.New("no selectors")
 	}
@@ -160,10 +168,12 @@ func findFirst(page browser.PageInterface, selectors []string, timeout time.Dura
 	if allCSS {
 		idx, el, err := page.Race(selectors, timeout)
 		if err != nil {
-			return -1, nil, err
+			return -1, nil, fmt.Errorf("none of %d selectors [%s] matched within %v: %w",
+				len(selectors), formatSelectorSummary(selectors), timeout, err)
 		}
-		if el == nil {
-			return -1, nil, fmt.Errorf("none of %d selectors matched within %v", len(selectors), timeout)
+		if el == nil || idx < 0 || idx >= len(selectors) {
+			return -1, nil, fmt.Errorf("none of %d selectors [%s] matched within %v",
+				len(selectors), formatSelectorSummary(selectors), timeout)
 		}
 		return idx, el, nil
 	}
@@ -171,7 +181,17 @@ func findFirst(page browser.PageInterface, selectors []string, timeout time.Dura
 	deadline := time.Now().Add(timeout)
 	var firstErr error
 	for {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return -1, nil, err
+			}
+		}
 		for i, sel := range selectors {
+			if ctx != nil {
+				if err := ctx.Err(); err != nil {
+					return -1, nil, err
+				}
+			}
 			probe := raceProbeTimeout
 			if rem := time.Until(deadline); rem < probe {
 				probe = rem
@@ -190,12 +210,31 @@ func findFirst(page browser.PageInterface, selectors []string, timeout time.Dura
 		if time.Until(deadline) <= 0 {
 			break
 		}
-		time.Sleep(minDuration(racePollInterval, time.Until(deadline)))
+		if err := sleepCtx(ctx, minDuration(racePollInterval, time.Until(deadline))); err != nil {
+			return -1, nil, err
+		}
 		if time.Until(deadline) <= 0 {
 			break
 		}
 	}
-	return -1, nil, fmt.Errorf("none of %d selectors matched within %v: %w", len(selectors), timeout, firstErr)
+	return -1, nil, fmt.Errorf("none of %d selectors [%s] matched within %v: %w",
+		len(selectors), formatSelectorSummary(selectors), timeout, firstErr)
+}
+
+func formatSelectorSummary(selectors []string) string {
+	const maxShow = 4
+	limit := len(selectors)
+	if limit > maxShow {
+		limit = maxShow
+	}
+	parts := make([]string, 0, limit+1)
+	for _, s := range selectors[:limit] {
+		parts = append(parts, fmt.Sprintf("%q", truncateStr(s, 60)))
+	}
+	if len(selectors) > maxShow {
+		parts = append(parts, fmt.Sprintf("...+%d more", len(selectors)-maxShow))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func minDuration(a, b time.Duration) time.Duration {
@@ -212,6 +251,15 @@ func minDuration(a, b time.Duration) time.Duration {
 // page driver. Rod keeps bot.FindElementWithAlternatives' sequential probing;
 // other drivers race the whole list (primary first).
 func findWithAlternatives(page browser.PageInterface, primary string, alternatives []string, timeout time.Duration) (browser.ElementHandle, error) {
+	return findWithAlternativesCtx(context.Background(), page, primary, alternatives, timeout)
+}
+
+func findWithAlternativesCtx(ctx context.Context, page browser.PageInterface, primary string, alternatives []string, timeout time.Duration) (browser.ElementHandle, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	var alts []string
 	for _, a := range alternatives {
 		if strings.TrimSpace(a) != "" {
@@ -229,7 +277,7 @@ func findWithAlternatives(page browser.PageInterface, primary string, alternativ
 		}
 		return browser.NewRodElement(el), nil
 	}
-	_, el, err := findFirst(page, append([]string{primary}, alts...), timeout)
+	_, el, err := findFirstCtx(ctx, page, append([]string{primary}, alts...), timeout)
 	if err != nil && len(alts) > 0 {
 		return nil, fmt.Errorf("no element found for primary %q or %d alternatives within %v: %w", primary, len(alts), timeout, err)
 	}
@@ -240,6 +288,10 @@ func findWithAlternatives(page browser.PageInterface, primary string, alternativ
 // and returns the winning label. Rod uses bot.WaitForOutcome; other drivers
 // race the selectors (ordered by label for a deterministic tie-break).
 func waitForOutcomes(page browser.PageInterface, outcomes map[string]string, timeout time.Duration) (string, error) {
+	return waitForOutcomesCtx(context.Background(), page, outcomes, timeout)
+}
+
+func waitForOutcomesCtx(ctx context.Context, page browser.PageInterface, outcomes map[string]string, timeout time.Duration) (string, error) {
 	if len(outcomes) == 0 {
 		return "", errors.New("no outcomes provided")
 	}
@@ -256,9 +308,12 @@ func waitForOutcomes(page browser.PageInterface, outcomes map[string]string, tim
 	for i, l := range labels {
 		sels[i] = outcomes[l]
 	}
-	idx, _, err := findFirst(page, sels, timeout)
+	idx, _, err := findFirstCtx(ctx, page, sels, timeout)
 	if err != nil {
 		return "", err
+	}
+	if idx < 0 || idx >= len(labels) {
+		return "", fmt.Errorf("outcome index %d out of range", idx)
 	}
 	return labels[idx], nil
 }

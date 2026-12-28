@@ -61,8 +61,9 @@ func (n *IfNode) Execute(ctx context.Context, input workflow.NodeInput, config m
 		}
 	} else {
 		// per_item: evaluate condition for each item independently.
+		baseCtx := input.ItemContext(nil).Prepared()
 		for _, item := range input.Items {
-			exprCtx := input.ItemContext(item.JSON)
+			exprCtx := baseCtx.WithJSON(item.JSON)
 
 			result, err := engine.EvaluateBool(condition, exprCtx)
 			if err != nil {

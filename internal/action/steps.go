@@ -58,6 +58,15 @@ func toFloat64Ok(v interface{}) (float64, bool) {
 // When no element is found, the returned error carries the underlying lookup
 // cause (if any) so callers can surface why resolution failed.
 func (ae *ActionExecutor) resolveElement(step StepDef) (browser.ElementHandle, error) {
+	return ae.resolveElementCtx(context.Background(), step)
+}
+
+func (ae *ActionExecutor) resolveElementCtx(ctx context.Context, step StepDef) (browser.ElementHandle, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	timeout := stepTimeout(step, 10)
 
 	// 1. ElementRef from context.
@@ -76,9 +85,12 @@ func (ae *ActionExecutor) resolveElement(step StepDef) (browser.ElementHandle, e
 
 	// 2. Selector, falling back to the step's alternatives (on any driver).
 	if step.Selector != "" {
-		el, err := findWithAlternatives(ae.page, step.Selector, step.Alternatives, timeout)
+		el, err := findWithAlternativesCtx(ctx, ae.page, step.Selector, step.Alternatives, timeout)
 		if err == nil {
 			return el, nil
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		return ae.jevResolve(step, err)
 	}
@@ -87,6 +99,9 @@ func (ae *ActionExecutor) resolveElement(step StepDef) (browser.ElementHandle, e
 	if step.XPath != "" {
 		el, err := ae.page.ElementX(step.XPath, timeout)
 		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return ae.jevResolve(step, err)
 		}
 		return el, nil
@@ -96,7 +111,7 @@ func (ae *ActionExecutor) resolveElement(step StepDef) (browser.ElementHandle, e
 	// config manager for a selector.
 	if step.ConfigKey != "" {
 		if entry, ok := ae.pkgSelectorEntry(step.ConfigKey); ok {
-			return ae.resolvePkgElement(step, entry, timeout)
+			return ae.resolvePkgElement(ctx, step, entry, timeout)
 		}
 		configSelector := ae.resolveConfigSelector(step.ConfigKey)
 		if configSelector != "" {
@@ -116,6 +131,40 @@ func (ae *ActionExecutor) resolveElement(step StepDef) (browser.ElementHandle, e
 	}
 
 	return nil, nil
+}
+
+// sleepCtx sleeps for d or returns early if ctx is cancelled.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		if ctx != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+	if ctx == nil {
+		time.Sleep(d)
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// currentURLHint returns a redacted URL string for actionable error diagnostics.
+func (ae *ActionExecutor) currentURLHint() string {
+	if ae == nil || ae.execCtx == nil {
+		return ""
+	}
+	u := ae.execCtx.GetCurrentURL()
+	if u == "" {
+		return ""
+	}
+	return ae.redact(u)
 }
 
 // unwrapRodPage extracts the underlying *rod.Page from a browser.PageInterface,
@@ -157,8 +206,8 @@ func (ae *ActionExecutor) stepNavigate(ctx context.Context, step StepDef) (*Step
 
 	// Resolve relative URLs against the current page URL.
 	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
-		if ae.execCtx.CurrentURL != "" {
-			base, err := url.Parse(ae.execCtx.CurrentURL)
+		if curURL := ae.execCtx.GetCurrentURL(); curURL != "" {
+			base, err := url.Parse(curURL)
 			if err == nil {
 				ref, err := url.Parse(targetURL)
 				if err == nil {
@@ -201,7 +250,7 @@ func (ae *ActionExecutor) stepNavigate(ctx context.Context, step StepDef) (*Step
 	case "network_idle":
 		waitErr = ae.page.WaitIdle(timeout)
 	default: // "page_load" or empty
-		waitErr = ae.page.WaitLoad()
+		waitErr = timedPage.WaitLoad()
 	}
 	if waitErr != nil {
 		ae.logger.Warn().Err(waitErr).Str("stepID", step.ID).Str("waitFor", step.WaitFor).Msg("post-navigate wait failed")
@@ -233,7 +282,7 @@ func (ae *ActionExecutor) stepWait(ctx context.Context, step StepDef) (*StepResu
 	// the wait below returns at once; no match fails the step.
 	selector := step.Selector
 	if _, ok := ae.pkgSelectorEntry(step.ConfigKey); ok {
-		sel, err := ae.selectorWithFallbacks(step, timeout, step.Selector)
+		sel, err := ae.selectorWithFallbacks(ctx, step, timeout, step.Selector)
 		if err != nil {
 			return &StepResult{Success: false, StepID: step.ID, Error: fmt.Errorf("wait step %s: %w", step.ID, err)}, nil
 		}
@@ -257,7 +306,7 @@ func (ae *ActionExecutor) stepWait(ctx context.Context, step StepDef) (*StepResu
 		var findErr error
 
 		if len(step.Alternatives) > 0 {
-			elem, findErr = findWithAlternatives(ae.page, selector, step.Alternatives, timeout)
+			elem, findErr = findWithAlternativesCtx(ctx, ae.page, selector, step.Alternatives, timeout)
 		} else if isXPath(selector) {
 			elem, findErr = ae.page.ElementX(selector, timeout)
 		} else {
@@ -290,7 +339,7 @@ func (ae *ActionExecutor) stepWait(ctx context.Context, step StepDef) (*StepResu
 		var elem browser.ElementHandle
 		var findErr error
 		if len(step.Alternatives) > 0 {
-			elem, findErr = findWithAlternatives(ae.page, step.XPath, step.Alternatives, timeout)
+			elem, findErr = findWithAlternativesCtx(ctx, ae.page, step.XPath, step.Alternatives, timeout)
 		} else {
 			elem, findErr = ae.page.ElementX(step.XPath, timeout)
 		}
@@ -326,10 +375,8 @@ func (ae *ActionExecutor) stepWait(ctx context.Context, step StepDef) (*StepResu
 		Dur("duration", duration).
 		Msg("waiting (time)")
 
-	select {
-	case <-ctx.Done():
-		return &StepResult{Success: false, StepID: step.ID, Error: ctx.Err()}, nil
-	case <-time.After(duration):
+	if err := sleepCtx(ctx, duration); err != nil {
+		return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
 	}
 
 	return &StepResult{Success: true, StepID: step.ID}, nil
@@ -344,14 +391,15 @@ func (ae *ActionExecutor) stepRefresh(ctx context.Context, step StepDef) (*StepR
 
 	ae.logger.Debug().Str("stepID", step.ID).Msg("refreshing page")
 
-	if err := ae.page.Timeout(timeout).Reload(); err != nil {
+	timedPage := ae.page.Timeout(timeout)
+	if err := timedPage.Reload(); err != nil {
 		return &StepResult{
 			Success: false,
 			StepID:  step.ID,
 			Error:   fmt.Errorf("refresh: %w", err),
 		}, nil
 	}
-	_ = ae.page.WaitLoad()
+	_ = timedPage.WaitLoad()
 
 	return &StepResult{Success: true, StepID: step.ID}, nil
 }
@@ -366,8 +414,11 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 
 	// A primary selector falls back to its alternatives on any page driver.
 	if step.Selector != "" {
-		elem, err := findWithAlternatives(ae.page, step.Selector, step.Alternatives, timeout)
+		elem, err := findWithAlternativesCtx(ctx, ae.page, step.Selector, step.Alternatives, timeout)
 		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return &StepResult{Success: false, StepID: step.ID, Error: ctx.Err()}, nil
+			}
 			elem, err = ae.jevResolve(step, fmt.Errorf("find_element %s: %w", step.ID, err))
 			if err != nil {
 				return &StepResult{
@@ -378,14 +429,7 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 			}
 		}
 
-		// Store the element for later reference.
-		ae.execCtx.SetElement(step.ID, elem)
-		if step.Variable != "" {
-			ae.execCtx.SetElement(step.Variable, elem)
-		}
-		if step.VariableName != "" {
-			ae.execCtx.SetElement(step.VariableName, elem)
-		}
+		ae.storeFoundElement(step, elem)
 
 		ae.logger.Debug().Str("stepID", step.ID).Msg("element found via selector")
 		return &StepResult{Success: true, Element: elem, StepID: step.ID}, nil
@@ -395,7 +439,7 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 	// own candidate order and fallbacks.
 	if step.XPath == "" {
 		if entry, ok := ae.pkgSelectorEntry(step.ConfigKey); ok {
-			elem, err := ae.resolvePkgElement(step, entry, timeout)
+			elem, err := ae.resolvePkgElement(ctx, step, entry, timeout)
 			if err != nil {
 				return &StepResult{Success: false, StepID: step.ID, Error: fmt.Errorf("find_element %s: %w", step.ID, err)}, nil
 			}
@@ -416,14 +460,25 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 
 	var elem browser.ElementHandle
 	var lastErr error
+	deadline := time.Now().Add(timeout)
 
-	for _, sel := range selectors {
+	for i, sel := range selectors {
+		if ctx != nil && ctx.Err() != nil {
+			return &StepResult{Success: false, StepID: step.ID, Error: ctx.Err()}, nil
+		}
+		perSel := time.Until(deadline)
+		if rem := len(selectors) - i; rem > 1 && perSel > 0 {
+			perSel = perSel / time.Duration(rem)
+		}
+		if perSel < raceProbeTimeout {
+			perSel = raceProbeTimeout
+		}
 		var el browser.ElementHandle
 		var err error
 		if isXPath(sel) {
-			el, err = ae.page.ElementX(sel, timeout)
+			el, err = ae.page.ElementX(sel, perSel)
 		} else {
-			el, err = ae.page.Element(sel, timeout)
+			el, err = ae.page.Element(sel, perSel)
 		}
 		if err == nil && el != nil {
 			elem = el
@@ -437,8 +492,17 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 
 	if elem == nil {
 		// One Jev pick after the whole list failed (not one per alternative).
+		var cause error
+		urlHint := ae.currentURLHint()
+		if urlHint != "" {
+			cause = fmt.Errorf("find_element %s: no matching element found (tried %d selectors) [%s] on %s within %v: %w",
+				step.ID, len(selectors), formatSelectorSummary(selectors), urlHint, timeout, lastErr)
+		} else {
+			cause = fmt.Errorf("find_element %s: no matching element found (tried %d selectors) [%s] within %v: %w",
+				step.ID, len(selectors), formatSelectorSummary(selectors), timeout, lastErr)
+		}
 		var err error
-		elem, err = ae.jevResolve(step, fmt.Errorf("find_element %s: no matching element found (tried %d selectors): %v", step.ID, len(selectors), lastErr))
+		elem, err = ae.jevResolve(step, cause)
 		if err != nil {
 			return &StepResult{
 				Success: false,
@@ -448,16 +512,7 @@ func (ae *ActionExecutor) stepFindElement(ctx context.Context, step StepDef) (*S
 		}
 	}
 
-	// Store the element for later reference.
-	ae.execCtx.SetElement(step.ID, elem)
-	if step.Variable != "" {
-		ae.execCtx.SetElement(step.Variable, elem)
-	}
-	if step.VariableName != "" {
-		ae.execCtx.SetElement(step.VariableName, elem)
-		// Also set a variable so {{variable_name}} resolves to "true" in templates.
-		ae.execCtx.SetVariable(step.VariableName, true)
-	}
+	ae.storeFoundElement(step, elem)
 
 	ae.logger.Debug().Str("stepID", step.ID).Msg("element found")
 	return &StepResult{Success: true, Element: elem, StepID: step.ID}, nil

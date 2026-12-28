@@ -146,11 +146,17 @@ function PostsSection({ personId, onOpenPost, onOpenURL }) {
   const { t } = useTranslation()
 
   useEffect(() => {
+    let alive = true
+    setLoading(true)
+    setLoadError('')
     api.getPersonPosts(personId).then(data => {
+      if (!alive) return
       const rows = data || []
       setPosts(rows)
       if (rows.length > 0) setOpen(true)
-    }).catch(e => setLoadError(e?.message || String(e))).finally(() => setLoading(false))
+    }).catch(e => { if (alive) setLoadError(e?.message || String(e)) })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
   }, [personId])
 
   return (
@@ -619,9 +625,13 @@ function StatusSection({ personId, platformColor }) {
   const reload = () => api.getLatestPersonStatus(personId).then(setLatest)
 
   useEffect(() => {
+    let alive = true
     setLoading(true)
-    reload().catch(() => {}).finally(() => setLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    api.getLatestPersonStatus(personId)
+      .then(v => { if (alive) setLatest(v) })
+      .catch(() => {})
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
   }, [personId])
 
   const post = async () => {

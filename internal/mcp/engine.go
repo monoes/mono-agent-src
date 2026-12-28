@@ -60,6 +60,10 @@ type runtime struct {
 	catalogOnce sync.Once
 	catalog     *openaiapi.Catalog
 
+	// globalsOnce ensures process-wide node credential/config stores are wired
+	// once per runtime rather than overwritten when a second profile starts.
+	globalsOnce sync.Once
+
 	// mu guards the lazy engine/registry/scheduler/chat bootstrap: requests
 	// are dispatched concurrently, so several tools/call invocations may
 	// race to start any of these on first use.
@@ -330,10 +334,12 @@ func (rt *runtime) ensureEngine(ctx context.Context, profileID string) (*workflo
 	logger := logging.Zerolog() // the process's level (default warn) and format, on stderr
 
 	registry := noderegistry.Build(rt.db.DB)
-	nodes.SetGlobalCredentialStore(connections.NewStore(rt.db.DB))
-	cfgStore := cfgpkg.ConfigStore(&cfgpkg.DBConfigStore{DB: rt.db})
-	nodes.SetGlobalConfigMgr(&cfgpkg.ConfigManagerAdapter{
-		Mgr: cfgpkg.NewConfigManager(expandHome("~/.monoagent/configs"), cfgStore, logger),
+	rt.globalsOnce.Do(func() {
+		nodes.SetGlobalCredentialStore(connections.NewStore(rt.db.DB))
+		cfgStore := cfgpkg.ConfigStore(&cfgpkg.DBConfigStore{DB: rt.db})
+		nodes.SetGlobalConfigMgr(&cfgpkg.ConfigManagerAdapter{
+			Mgr: cfgpkg.NewConfigManager(expandHome("~/.monoagent/configs"), cfgStore, logger),
+		})
 	})
 
 	sched := scheduler.NewScheduler(logger)

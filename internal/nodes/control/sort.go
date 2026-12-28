@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,7 +69,7 @@ func (n *SortNode) Execute(ctx context.Context, input workflow.NodeInput, config
 		case "number":
 			fi, erri := toFloat(vi)
 			fj, errj := toFloat(vj)
-			if erri != nil || errj != nil {
+			if erri != nil || errj != nil || math.IsNaN(fi) || math.IsNaN(fj) {
 				// fall back to string compare
 				less = fmt.Sprintf("%v", vi) < fmt.Sprintf("%v", vj)
 			} else {
@@ -80,7 +81,7 @@ func (n *SortNode) Execute(ctx context.Context, input workflow.NodeInput, config
 			if erri != nil || errj != nil {
 				less = fmt.Sprintf("%v", vi) < fmt.Sprintf("%v", vj)
 			} else {
-				less = ti.Unix() < tj.Unix()
+				less = ti.Before(tj)
 			}
 		default: // "string"
 			less = fmt.Sprintf("%v", vi) < fmt.Sprintf("%v", vj)

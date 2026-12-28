@@ -40,7 +40,11 @@ export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOp
   const [newProfileOpen, setNewProfileOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [health, setHealth] = useState(getHealth())
-  useEffect(() => { GetVersion().then(setVer).catch(() => {}) }, [])
+  useEffect(() => {
+    let alive = true
+    GetVersion().then(v => { if (alive) setVer(v) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
   useEffect(() => subscribeHealth(setHealth), [])
   const items = useMemo(
     () => attentionItems(summary, orgs, health?.report ? summarize(health.report) : null),
@@ -56,8 +60,11 @@ export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOp
   }
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([onRefresh?.(), refresh()])
-    later(() => setRefreshing(false), 400)
+    try {
+      await Promise.all([onRefresh?.(), refresh()])
+    } finally {
+      later(() => setRefreshing(false), 400)
+    }
   }
   // Optimistic status flips so the row reacts at once; the next poll corrects it.
   const handleRun = async (id) => {
@@ -132,7 +139,7 @@ export default function Dashboard({ isActive = true, onRefresh, onNavigate, onOp
           </div>
         ) : (<>
         <AttentionStrip items={items} loading={loading} failed={summaryFailed} unread={unreadSections(summary)}
-          onNavigate={onNavigate} onOpenHil={onOpenHil} />
+          onNavigate={onNavigate} onOpenHil={onOpenHil} onRetry={handleRefresh} />
         <StatRow summary={summary} orgs={orgs} loading={loading} onNavigate={onNavigate} />
         <div className="dashboard-grid">
           <div className="dash-col">

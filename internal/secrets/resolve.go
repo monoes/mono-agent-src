@@ -87,20 +87,16 @@ func Resolve(ctx context.Context, db *sql.DB, profileID, ref string) (string, er
 }
 
 func resolveEntry(ctx context.Context, db *sql.DB, profileID, ref, name string) (string, error) {
-
-	entries, err := List(ctx, db, profileID)
+	var id string
+	err := db.QueryRowContext(ctx,
+		`SELECT id FROM vault_secrets WHERE profile_id = ? AND name = ? LIMIT 1`,
+		profileID, name,
+	).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ref, fmt.Errorf("secrets.Resolve: entry %q not found", name)
+	}
 	if err != nil {
 		return ref, fmt.Errorf("secrets.Resolve: %w", err)
-	}
-	var id string
-	for _, e := range entries {
-		if e.Name == name {
-			id = e.ID
-			break
-		}
-	}
-	if id == "" {
-		return ref, fmt.Errorf("secrets.Resolve: entry %q not found", name)
 	}
 
 	fields, _, err := DecryptFields(ctx, db, profileID, id)

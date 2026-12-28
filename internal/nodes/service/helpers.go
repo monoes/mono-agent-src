@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -148,6 +149,7 @@ func googleResumableUpload(ctx context.Context, initURL, accessToken string, met
 		putReq.Header.Set("Content-Type", mimeType)
 		putReq.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, totalSize-1, totalSize))
 
+		var retryDelay time.Duration
 		resp, err := transferHTTPClient.Do(putReq)
 		if err == nil {
 			respBody, readErr := readBodyCapped(resp.Body)
@@ -172,10 +174,11 @@ func googleResumableUpload(ctx context.Context, initURL, accessToken string, met
 				resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
 				return nil, fmt.Errorf("uploading file: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBody))
 			} else {
-				lastErr = fmt.Errorf("uploading file: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBody))
+				retryDelay = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+				lastErr = &httpStatusError{code: resp.StatusCode, body: errorBodyEcho(respBody), retryAfter: retryDelay, prefix: "uploading file: "}
 			}
 		} else {
-			lastErr = fmt.Errorf("uploading file: %w", err)
+			lastErr = fmt.Errorf("uploading file: %w", sanitizeURLInErr(err))
 		}
 
 		if ctx.Err() != nil {
@@ -183,6 +186,12 @@ func googleResumableUpload(ctx context.Context, initURL, accessToken string, met
 		}
 		if attempt == maxResumableUploadAttempts-1 {
 			break
+		}
+		if retryDelay == 0 {
+			retryDelay = time.Duration(100*(1<<attempt)) * time.Millisecond
+		}
+		if err := serviceRetrySleep(ctx, retryDelay); err != nil {
+			return nil, err
 		}
 
 		// Query upload status to resume from the last committed byte.
@@ -260,6 +269,141 @@ func flagTruncated(items []workflow.Item) {
 	}
 }
 
+const (
+	maxServiceRetries = 2
+	maxRetryAfterWait = 30 * time.Second
+)
+
+// serviceRetrySleep sleeps d or until ctx is done. Swapped in tests to keep them fast.
+var serviceRetrySleep = func(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+type httpStatusError struct {
+	prefix     string
+	code       int
+	body       string
+	retryAfter time.Duration
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("%sHTTP %d: %s", e.prefix, e.code, e.body)
+}
+func (e *httpStatusError) RetryAfter() time.Duration { return e.retryAfter }
+
+func parseRetryAfter(hdr string, now time.Time) time.Duration {
+	hdr = strings.TrimSpace(hdr)
+	if hdr == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseFloat(hdr, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		d := time.Duration(secs * float64(time.Second))
+		if d > maxRetryAfterWait {
+			return maxRetryAfterWait
+		}
+		return d
+	}
+	if t, err := http.ParseTime(hdr); err == nil {
+		d := t.Sub(now)
+		if d <= 0 {
+			return 0
+		}
+		if d > maxRetryAfterWait {
+			return maxRetryAfterWait
+		}
+		return d
+	}
+	return 0
+}
+
+func stripURLQueryAndUser(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[redacted-url]"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
+}
+
+func sanitizeURLInErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &url.Error{
+			Op:  urlErr.Op,
+			URL: stripURLQueryAndUser(urlErr.URL),
+			Err: urlErr.Err,
+		}
+	}
+	return err
+}
+
+func isIdempotentHTTP(method string) bool {
+	switch strings.ToUpper(method) {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// doServiceJSON executes a JSON service request with automatic 429 Retry-After
+// retries (and transient 502/503/504 retries on idempotent methods), capped
+// body reads, and sanitized URLs in transport errors.
+func doServiceJSON(ctx context.Context, method, rawURL, token string, body interface{}) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		req, err := buildRequest(ctx, method, rawURL, token, body)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			if ctx.Err() == nil && attempt < maxServiceRetries && isIdempotentHTTP(method) {
+				backoff := time.Duration(250*(1<<attempt)) * time.Millisecond
+				if sleepErr := serviceRetrySleep(ctx, backoff); sleepErr == nil {
+					continue
+				}
+			}
+			return nil, fmt.Errorf("HTTP %s %s: %w", method, stripURLQueryAndUser(rawURL), sanitizeURLInErr(err))
+		}
+		respBytes, readErr := readBodyCapped(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("reading response body: %w", readErr)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			ra := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+			retryable := resp.StatusCode == http.StatusTooManyRequests ||
+				(isIdempotentHTTP(method) && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout))
+			if retryable && attempt < maxServiceRetries {
+				delay := ra
+				if delay == 0 {
+					delay = time.Duration(250*(1<<attempt)) * time.Millisecond
+				}
+				if sleepErr := serviceRetrySleep(ctx, delay); sleepErr == nil {
+					continue
+				}
+				return nil, fmt.Errorf("HTTP %s %s: %w", method, stripURLQueryAndUser(rawURL), ctx.Err())
+			}
+			return nil, &httpStatusError{code: resp.StatusCode, body: errorBodyEcho(respBytes), retryAfter: ra}
+		}
+		return respBytes, nil
+	}
+}
+
 // apiRequest makes an authenticated HTTP request and returns a parsed JSON object response.
 // method: GET/POST/PUT/PATCH/DELETE
 // url: full URL
@@ -268,24 +412,9 @@ func flagTruncated(items []workflow.Item) {
 // Returns parsed response body as map[string]interface{}.
 // For non-2xx responses, returns error with status code and body.
 func apiRequest(ctx context.Context, method, url, token string, body interface{}) (map[string]interface{}, error) {
-	req, err := buildRequest(ctx, method, url, token, body)
+	respBytes, err := doServiceJSON(ctx, method, url, token, body)
 	if err != nil {
 		return nil, err
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("HTTP %s %s: %w", method, url, err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := readBodyCapped(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 
 	if len(respBytes) == 0 {
@@ -301,24 +430,9 @@ func apiRequest(ctx context.Context, method, url, token string, body interface{}
 
 // apiRequestList is like apiRequest but returns []interface{} for array responses.
 func apiRequestList(ctx context.Context, method, url, token string, body interface{}) ([]interface{}, error) {
-	req, err := buildRequest(ctx, method, url, token, body)
+	respBytes, err := doServiceJSON(ctx, method, url, token, body)
 	if err != nil {
 		return nil, err
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("HTTP %s %s: %w", method, url, err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := readBodyCapped(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 
 	if len(respBytes) == 0 {
@@ -327,7 +441,7 @@ func apiRequestList(ctx context.Context, method, url, token string, body interfa
 
 	var result []interface{}
 	if err := json.Unmarshal(respBytes, &result); err != nil {
-		return nil, fmt.Errorf("parsing JSON array response: %w (body: %s)", err, string(respBytes))
+		return nil, fmt.Errorf("parsing JSON array response: %w (body: %s)", err, errorBodyEcho(respBytes))
 	}
 	return result, nil
 }

@@ -48,7 +48,7 @@ func executeWithRetry(
 			// Waiting out the back-off is not work: yield the concurrency
 			// slot so other executions run meanwhile.
 			if YieldSlotWhile(ctx, func() error { return retrySleep(ctx, delay) }) != nil || ctx.Err() != nil {
-				return nil, ErrExecutionCancelled
+				return nil, cancelError(ctx)
 			}
 		}
 
@@ -78,7 +78,7 @@ func executeWithRetry(
 		// Do not retry if the context is done.
 		select {
 		case <-ctx.Done():
-			return nil, ErrExecutionCancelled
+			return nil, cancelError(ctx)
 		default:
 		}
 
@@ -115,6 +115,11 @@ func executeWithRetry(
 			break
 		}
 		override = delay
+		if override == 0 {
+			if ra := errorRetryAfter(err); ra > 0 {
+				override = min(ra, maxClassifierDelay)
+			}
+		}
 	}
 	if items.partial {
 		return items.result()
@@ -292,11 +297,26 @@ func (r *itemRetry) finishRouted() ([]NodeOutput, error) {
 	return r.result()
 }
 
+// errorRetryAfter returns a server-supplied Retry-After delay if err (or any
+// wrapped error) implements RetryAfter() time.Duration.
+func errorRetryAfter(err error) time.Duration {
+	var ra interface{ RetryAfter() time.Duration }
+	if errors.As(err, &ra) {
+		if d := ra.RetryAfter(); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 // failAll applies an attempt-wide error to every item that attempt ran.
 func (r *itemRetry) failAll(err error) {
 	pending := map[int]error{}
 	for _, i := range r.remaining {
 		if isNonRetryable(err) {
+			if r.failed == nil {
+				r.failed = map[int]error{}
+			}
 			r.failed[i] = err
 		} else {
 			pending[i] = err

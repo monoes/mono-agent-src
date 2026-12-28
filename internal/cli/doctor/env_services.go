@@ -65,7 +65,13 @@ func addServiceHooks(env *health.Env, d EnvDeps) {
 
 	env.Daemon = func(context.Context) health.DaemonInfo {
 		hb, live := daemonhb.Read()
-		return health.DaemonInfo{Running: live, PID: hb.PID, APIAddr: hb.APIAddr, BridgeAddr: hb.BridgeAddr, Version: hb.Version, AgeMS: time.Since(hb.TS).Milliseconds()}
+		var schedAgeMS int64
+		if !hb.SchedulerTick.IsZero() {
+			if age := time.Since(hb.SchedulerTick).Milliseconds(); age > 0 {
+				schedAgeMS = age
+			}
+		}
+		return health.DaemonInfo{Running: live, PID: hb.PID, APIAddr: hb.APIAddr, BridgeAddr: hb.BridgeAddr, Version: hb.Version, AgeMS: time.Since(hb.TS).Milliseconds(), SchedulerAgeMS: schedAgeMS}
 	}
 	env.APIHealth = func(ctx context.Context, addr string) error {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

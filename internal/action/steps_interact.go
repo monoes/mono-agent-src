@@ -3,13 +3,21 @@ package action
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/bot"
 	"github.com/monoes/mono-agent/internal/fsconfine"
-	"github.com/monoes/mono-agent/internal/util"
 )
+
+func sleepRandomCtx(ctx context.Context, minD, maxD time.Duration) error {
+	d := minD
+	if maxD > minD {
+		d += time.Duration(rand.Int64N(int64(maxD - minD)))
+	}
+	return sleepCtx(ctx, d)
+}
 
 // ---------------------------------------------------------------------------
 // 5. stepClick — Click on an element
@@ -17,7 +25,7 @@ import (
 
 func (ae *ActionExecutor) stepClick(ctx context.Context, step StepDef) (*StepResult, error) {
 	defer ae.releaseJevMarker()
-	elem, resolveErr := ae.resolveElement(step)
+	elem, resolveErr := ae.resolveElementCtx(ctx, step)
 	if elem == nil {
 		return &StepResult{
 			Success: false,
@@ -53,7 +61,7 @@ func (ae *ActionExecutor) stepClick(ctx context.Context, step StepDef) (*StepRes
 					Error:   fmt.Errorf("click %s: %w", step.ID, err),
 				}, nil
 			}
-			_ = ae.page.WaitLoad()
+			_ = ae.page.Timeout(stepTimeout(step, 30)).WaitLoad()
 		}
 		return &StepResult{Success: true, Element: elem, StepID: step.ID}, nil
 	}
@@ -72,18 +80,24 @@ func (ae *ActionExecutor) stepClick(ctx context.Context, step StepDef) (*StepRes
 	if step.WaitAfter == "" && step.WaitFor != "" {
 		waitStep.WaitAfter = step.WaitFor
 	}
-	ae.waitAfterClick(waitStep)
+	if err := ae.waitAfterClickCtx(ctx, waitStep); err != nil {
+		return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+	}
 
 	return &StepResult{Success: true, Element: elem, StepID: step.ID}, nil
 }
 
 // waitAfterClick handles different wait strategies after a click action.
 func (ae *ActionExecutor) waitAfterClick(step StepDef) {
+	_ = ae.waitAfterClickCtx(context.Background(), step)
+}
+
+func (ae *ActionExecutor) waitAfterClickCtx(ctx context.Context, step StepDef) error {
 	waitStrategy := step.WaitAfter
 
 	switch waitStrategy {
 	case "navigation", "page_load":
-		if err := ae.page.WaitLoad(); err != nil {
+		if err := ae.page.Timeout(stepTimeout(step, 30)).WaitLoad(); err != nil {
 			ae.logger.Warn().Err(err).Str("stepID", step.ID).Str("waitAfter", waitStrategy).Msg("post-click wait failed")
 		}
 
@@ -96,13 +110,16 @@ func (ae *ActionExecutor) waitAfterClick(step StepDef) {
 		// Wait for any of the race selectors to appear.
 		if len(step.RaceSelectors) > 0 {
 			timeout := stepTimeout(step, 5)
-			label, err := waitForOutcomes(ae.page, step.RaceSelectors, timeout)
+			label, err := waitForOutcomesCtx(ctx, ae.page, step.RaceSelectors, timeout)
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
 			ae.logger.Debug().Str("stepID", step.ID).Str("outcome", label).Err(err).Msg("race wait after click")
 		}
 
 	case "":
 		// Default: short wait for UI to settle.
-		util.SleepRandom(300*time.Millisecond, 700*time.Millisecond)
+		return sleepRandomCtx(ctx, 300*time.Millisecond, 700*time.Millisecond)
 
 	default:
 		// Treat as a CSS selector to wait for.
@@ -111,6 +128,7 @@ func (ae *ActionExecutor) waitAfterClick(step StepDef) {
 			_ = el.WaitStable(500 * time.Millisecond)
 		}
 	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +137,7 @@ func (ae *ActionExecutor) waitAfterClick(step StepDef) {
 
 func (ae *ActionExecutor) stepType(ctx context.Context, step StepDef) (*StepResult, error) {
 	defer ae.releaseJevMarker()
-	elem, resolveErr := ae.resolveElement(step)
+	elem, resolveErr := ae.resolveElementCtx(ctx, step)
 	if elem == nil {
 		return &StepResult{
 			Success: false,
@@ -153,7 +171,7 @@ func (ae *ActionExecutor) stepType(ctx context.Context, step StepDef) (*StepResu
 		rodPage := unwrapRodPage(ae.page)
 		rodElem := unwrapRodElement(elem)
 		if rodPage != nil && rodElem != nil {
-			if err := bot.WriteHumanLike(rodPage, rodElem, text); err != nil {
+			if err := bot.WriteHumanLikeCtx(ctx, rodPage, rodElem, text); err != nil {
 				return &StepResult{
 					Success: false,
 					StepID:  step.ID,
@@ -173,14 +191,18 @@ func (ae *ActionExecutor) stepType(ctx context.Context, step StepDef) (*StepResu
 					}
 				} else {
 					_ = elem.Click()
-					time.Sleep(500 * time.Millisecond)
+					if err := sleepCtx(ctx, 500*time.Millisecond); err != nil {
+						return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+					}
 					if err := ep.TypeCDP(text); err != nil {
 						_ = ae.page.InsertText(text)
 					}
 				}
 			} else {
 				_ = elem.Click()
-				time.Sleep(200 * time.Millisecond)
+				if err := sleepCtx(ctx, 200*time.Millisecond); err != nil {
+					return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+				}
 				if err := ae.page.InsertText(text); err != nil {
 					_ = elem.Input(text)
 				}
@@ -195,14 +217,18 @@ func (ae *ActionExecutor) stepType(ctx context.Context, step StepDef) (*StepResu
 				}
 			} else {
 				_ = elem.Click()
-				time.Sleep(200 * time.Millisecond)
+				if err := sleepCtx(ctx, 200*time.Millisecond); err != nil {
+					return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+				}
 				if err := ep.TypeCDP(text); err != nil {
 					_ = ae.page.InsertText(text)
 				}
 			}
 		} else {
 			_ = elem.Click()
-			time.Sleep(200 * time.Millisecond)
+			if err := sleepCtx(ctx, 200*time.Millisecond); err != nil {
+				return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+			}
 			if err := ae.page.InsertText(text); err != nil {
 				_ = elem.Input(text)
 			}
@@ -234,7 +260,7 @@ func (ae *ActionExecutor) stepUpload(ctx context.Context, step StepDef) (*StepRe
 		return &StepResult{Success: false, StepID: step.ID, Error: fmt.Errorf("upload step %s: %w", step.ID, err)}, nil
 	}
 
-	elem, resolveErr := ae.resolveElement(step)
+	elem, resolveErr := ae.resolveElementCtx(ctx, step)
 	if elem == nil {
 		return &StepResult{
 			Success: false,
@@ -298,7 +324,9 @@ func (ae *ActionExecutor) stepScroll(ctx context.Context, step StepDef) (*StepRe
 			if d, ok := toFloat64Ok(step.Duration); ok && d > 0 {
 				waitDuration = time.Duration(d * float64(time.Second))
 			}
-			util.SleepRandom(waitDuration, waitDuration+500*time.Millisecond)
+			if err := sleepRandomCtx(ctx, waitDuration, waitDuration+500*time.Millisecond); err != nil {
+				return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+			}
 
 			return &StepResult{Success: true, StepID: step.ID}, nil
 		}
@@ -341,7 +369,9 @@ func (ae *ActionExecutor) stepScroll(ctx context.Context, step StepDef) (*StepRe
 			}, nil
 		}
 
-		util.SleepRandom(200*time.Millisecond, 400*time.Millisecond)
+		if err := sleepRandomCtx(ctx, 200*time.Millisecond, 400*time.Millisecond); err != nil {
+			return &StepResult{Success: false, StepID: step.ID, Error: err}, nil
+		}
 	}
 
 	return &StepResult{Success: true, StepID: step.ID}, nil
@@ -353,7 +383,7 @@ func (ae *ActionExecutor) stepScroll(ctx context.Context, step StepDef) (*StepRe
 
 func (ae *ActionExecutor) stepHover(ctx context.Context, step StepDef) (*StepResult, error) {
 	defer ae.releaseJevMarker()
-	elem, resolveErr := ae.resolveElement(step)
+	elem, resolveErr := ae.resolveElementCtx(ctx, step)
 	if elem == nil {
 		return &StepResult{
 			Success: false,

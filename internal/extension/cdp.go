@@ -121,15 +121,33 @@ type cdpClient struct {
 	// tabs this client attached, so they can be detached if it vanishes.
 	// closed is set under tabsMu when the client disconnects so an in-flight
 	// cdp_attach that completes after cleanup is detached immediately.
-	tabsMu sync.Mutex
-	tabs   map[int]struct{}
-	closed bool
+	tabsMu      sync.Mutex
+	tabs        map[int]struct{}
+	closed      bool
+	lifecycleMu sync.Mutex // serializes cdp_attach / cdp_detach per client
 	// target is the one browser this client drives. It is resolved once, at
-	// connect, so every command and every event stays in one browser even
-	// though tab ids repeat across browsers. The zero Target (nothing was
-	// connected yet) resolves per command, and events from any browser
-	// reach it, which is the pre-routing behaviour.
-	target Target
+	// connect (or on first command when no browser was connected yet), so every
+	// command and every event stays in one browser even though tab ids repeat
+	// across browsers.
+	targetMu sync.RWMutex
+	target   Target
+}
+
+func (c *cdpClient) getTarget() Target {
+	c.targetMu.RLock()
+	defer c.targetMu.RUnlock()
+	return c.target
+}
+
+func (c *cdpClient) pinInstance(inst string) {
+	if inst == "" {
+		return
+	}
+	c.targetMu.Lock()
+	if c.target.Instance == "" {
+		c.target.Instance = inst
+	}
+	c.targetMu.Unlock()
 }
 
 func newCdpClient(conn *websocket.Conn) *cdpClient {
@@ -301,7 +319,8 @@ func (s *Server) otherCdpClientHoldsTab(exclude *cdpClient, instance string, tab
 		if c == exclude {
 			continue
 		}
-		if instance != "" && c.target.Instance != "" && c.target.Instance != instance {
+		ct := c.getTarget()
+		if instance != "" && ct.Instance != "" && ct.Instance != instance {
 			continue
 		}
 		if c.hasTab(tabID) {
@@ -324,7 +343,8 @@ func (s *Server) notifyTabDetached(exclude *cdpClient, instance string, tabID in
 		if c == exclude {
 			continue
 		}
-		if instance != "" && c.target.Instance != "" && c.target.Instance != instance {
+		ct := c.getTarget()
+		if instance != "" && ct.Instance != "" && ct.Instance != instance {
 			continue
 		}
 		if c.hasTab(tabID) {
@@ -364,12 +384,25 @@ func isCdpEvent(resp *Response) bool {
 // arrive unasked-for, and an instrument that only saw command replies would
 // see nothing at all.
 func (s *Server) fanoutCdpEvent(origin *extConn, resp *Response) {
+	// If Chrome detached the debugger (user clicked Cancel, tab closed, etc.),
+	// drop the tab from matching clients so stale tab entries do not block
+	// later detaches or trigger spurious detach commands on disconnect.
+	detachedTabID := 0
+	if data, ok := resp.Data.(map[string]any); ok {
+		if m, _ := data["method"].(string); m == "Inspector.detached" {
+			if raw, ok := data["tabId"].(float64); ok && raw > 0 {
+				detachedTabID = int(raw)
+			}
+		}
+	}
+
 	s.cdpMu.Lock()
 	clients := make([]*cdpClient, 0, len(s.cdpClients))
 	for c := range s.cdpClients {
 		// A client pinned to another browser must not see this one's
 		// events: tab 5 here is not its tab 5.
-		if origin != nil && c.target.Instance != "" && c.target.Instance != origin.id {
+		ct := c.getTarget()
+		if origin != nil && ct.Instance != "" && ct.Instance != origin.id {
 			continue
 		}
 		clients = append(clients, c)
@@ -378,6 +411,11 @@ func (s *Server) fanoutCdpEvent(origin *extConn, resp *Response) {
 
 	if len(clients) == 0 {
 		return
+	}
+	if detachedTabID != 0 {
+		for _, c := range clients {
+			c.forgetTab(detachedTabID)
+		}
 	}
 	// Marshalled once, queued per client, and never written from here: this
 	// runs on the extension read loop, and dispatch's invariant is that
@@ -456,14 +494,15 @@ func (s *Server) handleCdpSocket(w http.ResponseWriter, r *http.Request) {
 		// notices 30 seconds later. closeAndDrainTabs marks client closed
 		// under tabsMu so any in-flight cdp_attach that lands after this
 		// detaches itself immediately.
+		target := client.getTarget()
 		for _, tabID := range client.closeAndDrainTabs() {
 			// Keep the debugger attached if another CDP relay client is still
 			// listening on this tab.
-			if s.otherCdpClientHoldsTab(client, client.target.Instance, tabID) {
+			if s.otherCdpClientHoldsTab(client, target.Instance, tabID) {
 				continue
 			}
 			go func(id int) {
-				_, err := s.SendCommandTo(client.target, &Command{Type: CmdCdpDetach, TabID: id}, cdpCommandTimeout)
+				_, err := s.SendCommandTo(target, &Command{Type: CmdCdpDetach, TabID: id}, cdpCommandTimeout)
 				if err != nil {
 					s.logger.Debug().Err(err).Int("tabId", id).Msg("cdp detach on disconnect failed")
 				}
@@ -519,29 +558,49 @@ func isCdpCommand(t string) bool {
 // back to the client that asked, keeping the client's id so the bridge
 // transport can match it.
 func (s *Server) relayCdpCommand(client *cdpClient, cmd *Command) {
+	if cmd.Type == CmdCdpAttach || cmd.Type == CmdCdpDetach {
+		client.lifecycleMu.Lock()
+		defer client.lifecycleMu.Unlock()
+	}
 	clientID := cmd.ID
 	// The extension's own ids must be unique across this process, and a
 	// client's are only unique to itself. SendCommand mints one when empty.
 	cmd.ID = ""
 
-	if cmd.Type == CmdCdpDetach && cmd.TabID != 0 {
-		client.forgetTab(cmd.TabID)
-		if s.otherCdpClientHoldsTab(client, client.target.Instance, cmd.TabID) {
-			// Another CDP relay client still holds this tab; keep Chrome's
-			// debugger attached and acknowledge the leaving client.
-			if err := client.write(&Response{
-				ID:      clientID,
-				Type:    cmd.Type,
-				Success: true,
-				Data:    map[string]any{"tabId": cmd.TabID},
-			}); err != nil {
-				s.logger.Debug().Err(err).Msg("cdp reply write failed")
-			}
-			return
+	target := client.getTarget()
+	if target.Instance == "" {
+		if resolved, err := s.resolve(target); err == nil && resolved.id != "" {
+			client.pinInstance(resolved.id)
+			target = client.getTarget()
 		}
 	}
 
-	resp, err := s.SendCommandTo(client.target, cmd, cdpCommandTimeout)
+	if cmd.Type == CmdCdpDetach {
+		detachTabID := cmd.TabID
+		if detachTabID == 0 {
+			if held := client.attachedTabs(); len(held) == 1 {
+				detachTabID = held[0]
+			}
+		}
+		if detachTabID != 0 {
+			client.forgetTab(detachTabID)
+			if s.otherCdpClientHoldsTab(client, target.Instance, detachTabID) {
+				// Another CDP relay client still holds this tab; keep Chrome's
+				// debugger attached and acknowledge the leaving client.
+				if err := client.write(&Response{
+					ID:      clientID,
+					Type:    cmd.Type,
+					Success: true,
+					Data:    map[string]any{"tabId": detachTabID},
+				}); err != nil {
+					s.logger.Debug().Err(err).Msg("cdp reply write failed")
+				}
+				return
+			}
+		}
+	}
+
+	resp, err := s.SendCommandTo(target, cmd, cdpCommandTimeout)
 	if resp == nil {
 		resp = &Response{}
 	}
@@ -559,9 +618,9 @@ func (s *Server) relayCdpCommand(client *cdpClient, cmd *Command) {
 		// immediately so Chrome's debugging banner is not left pinned (unless
 		// another relay client still holds the tab).
 		tabID := attachedTabID(cmd, resp)
-		if !client.rememberTab(tabID) && !s.otherCdpClientHoldsTab(client, client.target.Instance, tabID) {
+		if !client.rememberTab(tabID) && !s.otherCdpClientHoldsTab(client, target.Instance, tabID) {
 			go func(id int) {
-				_, err := s.SendCommandTo(client.target, &Command{Type: CmdCdpDetach, TabID: id}, cdpCommandTimeout)
+				_, err := s.SendCommandTo(target, &Command{Type: CmdCdpDetach, TabID: id}, cdpCommandTimeout)
 				if err != nil {
 					s.logger.Debug().Err(err).Int("tabId", id).Msg("cdp detach after late attach failed")
 				}
@@ -575,7 +634,7 @@ func (s *Server) relayCdpCommand(client *cdpClient, cmd *Command) {
 			// If a detach with no explicit tabId resolved to a tab still held
 			// by another client, inform those clients so their stream doesn't
 			// silently stall.
-			s.notifyTabDetached(client, client.target.Instance, tabID, "detached_by_other_client")
+			s.notifyTabDetached(client, target.Instance, tabID, "detached_by_other_client")
 		}
 	}
 

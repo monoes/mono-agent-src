@@ -99,14 +99,18 @@ export default function FileViewerModal({ doc, onClose }) {
   useEscapeClose(onClose, !!doc)
 
   useEffect(() => {
-    if (!doc || !kind) return
+    if (!doc || !kind) return undefined
+    let alive = true
     setContent(null)
     setError(null)
     setAllowRemoteImages(false)
     const load = kind === 'image' || kind === 'pdf'
       ? WailsApp.GetProfileDocumentData(doc.id)
       : WailsApp.GetProfileDocumentText(doc.id)
-    load.then(setContent).catch(e => setError(String(e)))
+    load
+      .then(v => { if (alive) setContent(v) })
+      .catch(e => { if (alive) setError(String(e)) })
+    return () => { alive = false }
   }, [doc?.id, kind])
 
   const handleOpenWithOS = () => {
@@ -151,7 +155,7 @@ export default function FileViewerModal({ doc, onClose }) {
             >
               <ExternalLink size={12} /> {t('ui6PagesViewers.open_externally')}
             </button>
-            <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2 }}>
+            <button type="button" onClick={onClose} aria-label={t('ui6PagesViewers.close')} title={t('ui6PagesViewers.close')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2 }}>
               <X size={16} />
             </button>
           </div>

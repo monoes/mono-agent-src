@@ -102,6 +102,11 @@ func (sup *chatSupervisor) startTurn(h *chatTurnHandle, message string, tools, a
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
+	if h.stopRequested {
+		h.mu.Unlock()
+		cancel()
+		return "", errors.New("turn cancelled before start")
+	}
 	h.cancel = cancel
 	h.mu.Unlock()
 	args := chatTurnArgs(h.profileID, h.conversationID, h.turnID, sup.instanceID, tools, allowRuns, attachments...)
@@ -195,10 +200,15 @@ func (e *codedError) Error() string { return e.msg }
 // monoagentcli that predates --conversation is called out, since it would
 // otherwise read like any other failure.
 func admissionError(waitErr error, stderr string, refusal chatRefusal) error {
+	cleaned := cliStderr([]byte(stderr))
 	if strings.Contains(stderr, "unknown flag") {
-		return fmt.Errorf("the installed monoagentcli does not recognize a flag this app requires (%s); update monoagentcli to match this app's version", lastLine(stderr))
+		detail := lastLine(cleaned)
+		if detail == "" {
+			detail = lastLine(stderr)
+		}
+		return fmt.Errorf("the installed monoagentcli does not recognize a flag this app requires (%s); update monoagentcli to match this app's version", detail)
 	}
-	msg := lastLine(stderr)
+	msg := lastLine(cleaned)
 	if msg == "" {
 		msg = refusal.Error // the process was killed before its stderr
 	}
@@ -258,7 +268,7 @@ func (sup *chatSupervisor) finishOrphanedTurn(h *chatTurnHandle, waitErr error, 
 	if !h.isStopRequested() {
 		if waitErr != nil {
 			status, reason = chatevents.StatusFailed, "monoagentcli exited: "+waitErr.Error()
-			if msg := lastLine(stderr); msg != "" {
+			if msg := lastLine(cliStderr([]byte(stderr))); msg != "" {
 				reason += ": " + msg
 			}
 		} else {

@@ -164,12 +164,11 @@ func (w *Waker) handle(ctx context.Context, n watched, ev Event) {
 		if ev.To != a.EndpointRoleID && ev.To != a.OrgName+":"+a.EndpointRoleID {
 			return
 		}
-		reply := map[string]interface{}{"from": ev.From, "subject": ev.Subject, "body": StripTrace(ev.Msg)}
-		if tr, ok := ParseTrace(ev.Msg); ok {
-			reply["trace"] = map[string]interface{}{"chain_id": tr.ChainID, "hop": tr.Hop}
+		if !askedRoleReplied(a.OrgName, a.RoleID, ev.From) {
+			return
 		}
+		reply := buildAskReply(ev.From, ev.Subject, ev.Msg, linked)
 		if linked != nil {
-			reply["_jev"] = linked.jevReplyMeta()
 			logJevLink(w.Logf, n.org, a.EndpointRoleID, ev.MessageID(), ev.From, *linked)
 		}
 		if ok, _ := asks.MarkReplied(ctx, a.ID, reply); ok {

@@ -207,3 +207,76 @@ func TestOwnWorkflowsSkipsOwnerless(t *testing.T) {
 		}
 	}
 }
+
+type countingWorkflows struct {
+	wfs    []workflow.Workflow
+	lists  int
+	getErr error
+}
+
+func (c *countingWorkflows) ListWorkflows(context.Context, string) ([]workflow.Workflow, error) {
+	c.lists++
+	return c.wfs, nil
+}
+
+func (c *countingWorkflows) GetWorkflow(_ context.Context, id string) (*workflow.Workflow, error) {
+	if c.getErr != nil {
+		return nil, c.getErr
+	}
+	for i := range c.wfs {
+		if c.wfs[i].ID == id {
+			return &c.wfs[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func TestBuildListsWorkflowsOnceForWorkflowsAndSchedules(t *testing.T) {
+	src := &countingWorkflows{wfs: []workflow.Workflow{
+		{ID: "w1", Name: "A", IsActive: true, ProfileID: "default", Nodes: []workflow.WorkflowNode{
+			{ID: "n1", Type: "trigger.schedule", Config: map[string]interface{}{"cron": "@every 5m"}},
+		}},
+	}}
+	s := Build(context.Background(), Options{
+		ProfileID: "default", Now: now, Workflows: src,
+		Sections: map[string]bool{"workflows": true, "schedules": true},
+	})
+	if src.lists != 1 {
+		t.Fatalf("ListWorkflows called %d times, want 1", src.lists)
+	}
+	if s.Workflows.Total != 1 || len(s.Schedules.Upcoming) != 1 {
+		t.Fatalf("workflows=%+v schedules=%+v", s.Workflows, s.Schedules)
+	}
+}
+
+func TestSchedulesReportsGetWorkflowErrorInInvalid(t *testing.T) {
+	src := &countingWorkflows{
+		wfs:    []workflow.Workflow{{ID: "broken", Name: "Broken", IsActive: true, ProfileID: "default"}},
+		getErr: context.DeadlineExceeded,
+	}
+	s := Build(context.Background(), Options{
+		ProfileID: "default", Now: now, Workflows: src,
+		Sections: map[string]bool{"schedules": true},
+	})
+	if len(s.Schedules.Invalid) != 1 || s.Schedules.Invalid[0].WorkflowID != "broken" {
+		t.Fatalf("invalid = %+v, want 1 issue for broken", s.Schedules.Invalid)
+	}
+}
+
+func TestExecutionsRecentNotNullOnError(t *testing.T) {
+	db := testDB(t)
+	db.Close() // force DB error on executions query
+	s := Build(context.Background(), Options{
+		DB: db.DB, ProfileID: "default", Now: now,
+		Sections: map[string]bool{"executions": true},
+	})
+	if s.Executions.Error == "" {
+		t.Fatal("expected section error on closed DB")
+	}
+	if s.Executions.Recent == nil {
+		t.Fatal("Recent must be non-nil empty slice so JSON encodes [] instead of null")
+	}
+	if got := SortRecent(nil, 15); got == nil {
+		t.Fatal("SortRecent(nil, 15) must return non-nil empty slice")
+	}
+}

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -131,6 +132,17 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeType := args[0]
 
+			// The global --json asks for machine-readable output, as on
+			// every other command; an explicit --output still wins.
+			if d.JSONOutput != nil && d.JSONOutput() && !cmd.Flags().Changed("output") {
+				outputFmt = "json"
+			}
+			switch outputFmt {
+			case "pretty", "json", "jsonl":
+			default:
+				return d.InvalidInput("invalid --output format %q (expected pretty, json, or jsonl)", outputFmt)
+			}
+
 			// --stdin reads {"config":{...},"input":[...]} from stdin so secrets in
 			// config (DB passwords, API keys) never appear in argv, which is
 			// world-readable via ps / /proc/<pid>/cmdline.
@@ -139,6 +151,9 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 				raw, err := io.ReadAll(os.Stdin)
 				if err != nil {
 					return fmt.Errorf("reading --stdin payload: %w", err)
+				}
+				if len(bytes.TrimSpace(raw)) == 0 {
+					return d.InvalidInput(`empty --stdin payload — expected JSON object like {"config":{...},"input":[...]}`)
 				}
 				var payload struct {
 					Config json.RawMessage `json:"config"`
@@ -166,16 +181,12 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 			registry := d.BuildRegistry(rawDB)
 			factory, ok := registry.Get(nodeType)
 			if !ok {
-				// Show close matches
-				all := registry.Types()
-				sort.Strings(all)
-				var matches []string
-				for _, t := range all {
-					if strings.Contains(t, nodeType) || strings.Contains(nodeType, t) {
-						matches = append(matches, t)
+				if strings.HasPrefix(nodeType, "trigger.") {
+					if _, isTrigger := workflow.ReadEmbeddedSchema(nodeType); isTrigger {
+						return d.InvalidInput("trigger node %q cannot be run standalone — triggers are workflow entry points; create a workflow and run it with `monoagentcli workflow run <id>`", nodeType)
 					}
 				}
-				if len(matches) > 0 {
+				if matches := closeTypeMatches(nodeType, registry.Types()); len(matches) > 0 {
 					return d.NotFound("unknown node type %q. Did you mean one of: %s", nodeType, strings.Join(matches, ", "))
 				}
 				return d.NotFound("unknown node type %q. Run `monoagentcli node list` to see all types", nodeType)
@@ -485,11 +496,6 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 				}
 			}
 
-			// The global --json asks for machine-readable output, as on
-			// every other command; an explicit --output still wins.
-			if d.JSONOutput != nil && d.JSONOutput() && !cmd.Flags().Changed("output") {
-				outputFmt = "json"
-			}
 			return renderNodeOutputs(outputFmt, workflow.MergeOutputs(outputs, ran))
 		},
 	}
@@ -502,13 +508,40 @@ platform name to override. Token refresh is handled automatically for OAuth conn
 	return cmd
 }
 
+// closeTypeMatches returns up to 8 sorted case-insensitive substring matches
+// for query in candidates.
+func closeTypeMatches(query string, candidates []string) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	sorted := make([]string, len(candidates))
+	copy(sorted, candidates)
+	sort.Strings(sorted)
+	var matches []string
+	for _, t := range sorted {
+		lt := strings.ToLower(t)
+		if strings.Contains(lt, q) || strings.Contains(q, lt) {
+			matches = append(matches, t)
+			if len(matches) == 8 {
+				break
+			}
+		}
+	}
+	return matches
+}
+
 // renderNodeOutputs prints a node run's outputs in the --output format.
 func renderNodeOutputs(outputFmt string, outputs []workflow.NodeOutput) error {
 	switch outputFmt {
 	case "json":
 		result := map[string]interface{}{}
 		for _, o := range outputs {
-			result[o.Handle] = o.Items
+			items := o.Items
+			if items == nil {
+				items = []workflow.Item{}
+			}
+			result[o.Handle] = items
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")

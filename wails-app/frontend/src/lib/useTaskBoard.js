@@ -34,14 +34,18 @@ export function useTaskBoard(active = true, sessionId = null) {
 
   const load = useCallback(async () => {
     const mine = ++seq.current
-    const doc = sessionId ? await sessionsApi.board(sessionId) : await tasksApi.board()
-    if (mine !== seq.current) return // a newer read answers for this one
-    // A failed read keeps every op laid over the last board: the card stays where
-    // the person put it until a read succeeds.
-    if (doc?.error) { setError(doc.error); return }
-    setError('')
-    setBase(normalizeBoard(doc))
-    release(mine)
+    try {
+      const doc = sessionId ? await sessionsApi.board(sessionId) : await tasksApi.board()
+      if (mine !== seq.current) return // a newer read answers for this one
+      // A failed read keeps every op laid over the last board: the card stays where
+      // the person put it until a read succeeds.
+      if (doc?.error) { setError(doc.error); return }
+      setError('')
+      setBase(normalizeBoard(doc))
+      release(mine)
+    } catch (e) {
+      if (mine === seq.current) setError(e?.message || String(e))
+    }
   }, [release, sessionId])
 
   // A hidden window does not read; the first change it missed is read when it is shown again.
@@ -92,7 +96,12 @@ export function useTaskBoard(active = true, sessionId = null) {
   const mutate = useCallback(async (op, call) => {
     const key = ++opId.current
     if (op) setOps(list => [...list, { ...op, key }])
-    const res = await call()
+    let res
+    try {
+      res = await call()
+    } catch (e) {
+      res = { error: e?.message || String(e) }
+    }
     if (res?.error) {
       setNotice({ id: op?.id ?? null, error: res.error, code: res.code })
       if (op) setOps(list => list.filter(o => o.key !== key))

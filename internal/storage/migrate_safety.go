@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -287,16 +288,17 @@ func (d *Database) SnapshotBeforeProfileDelete(ctx context.Context) (string, err
 	defer conn.Close()
 	stamp := migrateNow().UTC().Format("20060102T150405")
 	// The counter is always there and zero-padded so that names sort in the
-	// order they were made (T-02.db would sort before T.db). Two deletes in
-	// the same second must not share a snapshot.
-	var name string
+	// order they were made (T-02.db would sort before T.db). Retry atomically
+	// on O_EXCL collision so concurrent profile deletes in the same second do
+	// not race on Stat-then-create.
 	for n := 1; n < 1000; n++ {
-		name = fmt.Sprintf("pre-delete-profile-%s-%03d.db", stamp, n)
-		if _, err := os.Stat(filepath.Join(d.backupsDir(), name)); os.IsNotExist(err) {
-			break
+		name := fmt.Sprintf("pre-delete-profile-%s-%03d.db", stamp, n)
+		path, err := d.writeSnapshotAs(ctx, conn, name)
+		if err == nil || !errors.Is(err, os.ErrExist) {
+			return path, err
 		}
 	}
-	return d.writeSnapshotAs(ctx, conn, name)
+	return "", fmt.Errorf("storage: could not allocate unique profile-delete snapshot for %s", stamp)
 }
 
 // ProfileDeleteBackups lists the pre-delete-profile-*.db snapshots, oldest first.

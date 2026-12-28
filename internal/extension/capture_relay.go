@@ -83,6 +83,31 @@ func (s *Server) markCaptureAcked(id string) {
 	s.ackedCaptures[id] = now
 }
 
+func (s *Server) claimInflightCapture(id string) bool {
+	if id == "" {
+		return true
+	}
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	if s.inflightCaptures == nil {
+		s.inflightCaptures = make(map[string]struct{})
+	}
+	if _, busy := s.inflightCaptures[id]; busy {
+		return false
+	}
+	s.inflightCaptures[id] = struct{}{}
+	return true
+}
+
+func (s *Server) releaseInflightCapture(id string) {
+	if id == "" {
+		return
+	}
+	s.pendMu.Lock()
+	delete(s.inflightCaptures, id)
+	s.pendMu.Unlock()
+}
+
 func (s *Server) ackCapture(c *extConn, id string, ok bool, errMsg string) {
 	if c == nil || id == "" {
 		return
@@ -130,7 +155,13 @@ func (s *Server) acceptUnsolicitedCapture(c *extConn, resp *Response) {
 	if env == nil {
 		return // more chunks to come
 	}
+	if !s.claimInflightCapture(resp.ID) {
+		env.Cleanup()
+		s.logger.Debug().Str("id", resp.ID).Msg("dropping duplicate unsolicited capture already being written")
+		return
+	}
 	go func() {
+		defer s.releaseInflightCapture(resp.ID)
 		s.fileUnderLiveProfile(env)
 		res, err := writer.Write(env)
 		if err != nil {

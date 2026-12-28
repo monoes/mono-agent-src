@@ -94,6 +94,7 @@
 
   async function flushOnce(storage, send, prepare, opts) {
     const awaitAck = !!(opts && opts.awaitAck);
+    const skipIds = opts && opts.skipIds;
     const queued = (await storage.get(QUEUE_KEY))[QUEUE_KEY] || [];
     if (!queued.length) return { flushed: 0 };
 
@@ -106,13 +107,26 @@
     let reason = null;
     const sent = new Set();
     for (const entry of queued) {
+      const key = entryKey(entry);
+      if (awaitAck && skipIds && key && skipIds.has(key)) {
+        continue;
+      }
       try {
         const envelope = prepare ? await prepare(entry.envelope) : entry.envelope;
         if (!envelope) {
           held++;
           continue;
         }
-        send(envelope);
+        // Legacy queued items without an envelope.id can never be matched by
+        // capture_ack; reuse the entryKey so the bridge can ack and remove it.
+        const toSend = envelope.id ? envelope : Object.assign({}, envelope, { id: key || `ext-${Date.now()}` });
+        if (awaitAck && skipIds && toSend.id) skipIds.add(toSend.id);
+        try {
+          send(toSend);
+        } catch (sendErr) {
+          if (awaitAck && skipIds && toSend.id) skipIds.delete(toSend.id);
+          throw sendErr;
+        }
         flushed++;
         sent.add(entry);
       } catch (err) {
@@ -169,4 +183,5 @@
   root.MonoCapture.queueCapture = queueCapture;
   root.MonoCapture.flushQueue = flushQueue;
   root.MonoCapture.ackCapture = ackCapture;
+  root.MonoCapture.locked = locked;
 })(globalThis);

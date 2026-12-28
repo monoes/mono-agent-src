@@ -261,6 +261,7 @@ func (s *Server) workflowTools() []tool {
 			schema:      workflowInputSchema(workflow.TriggerInputs(wf.Nodes, wf.Connections, workflow.LoadDefaultSchema)),
 			annotations: map[string]bool{"readOnlyHint": false},
 			mutating:    true,
+			cancellable: true,
 			handler: func(ctx context.Context, s *Server, args json.RawMessage) (interface{}, error) {
 				return runWorkflowTool(ctx, s, id, args)
 			},

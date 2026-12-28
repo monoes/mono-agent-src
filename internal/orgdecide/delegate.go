@@ -141,7 +141,7 @@ func (s *Store) GetDelegation(ctx context.Context, id string) (*Delegation, erro
 // reports false when it was no longer pending (another resolver won).
 func (s *Store) CloseDelegation(ctx context.Context, id, status string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = ? WHERE id = ? AND status = 'pending'`,
-		status, s.now().UTC().Format(time.RFC3339Nano), id)
+		status, s.now().UTC().Format(fixedTimestampFormat), id)
 	if err != nil {
 		return false, err
 	}
@@ -154,7 +154,7 @@ func (s *Store) CloseDelegation(ctx context.Context, id, status string) (bool, e
 // sweep can recover it if the process stops mid-decision.
 func (s *Store) ClaimDelegation(ctx context.Context, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = ? WHERE id = ? AND status = 'pending'`,
-		DelegationClaimed, s.now().UTC().Format(time.RFC3339Nano), id)
+		DelegationClaimed, s.now().UTC().Format(fixedTimestampFormat), id)
 	if err != nil {
 		return false, err
 	}
@@ -165,7 +165,7 @@ func (s *Store) ClaimDelegation(ctx context.Context, id string) (bool, error) {
 // FinalizeClaimedDelegation marks a claimed delegation resolved or expired.
 func (s *Store) FinalizeClaimedDelegation(ctx context.Context, id, status string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = ? WHERE id = ? AND status = ?`,
-		status, s.now().UTC().Format(time.RFC3339Nano), id, DelegationClaimed)
+		status, s.now().UTC().Format(fixedTimestampFormat), id, DelegationClaimed)
 	if err != nil {
 		return false, err
 	}
@@ -177,7 +177,7 @@ func (s *Store) FinalizeClaimedDelegation(ctx context.Context, id, status string
 // deadline (for retry backoff after a transient fallback failure).
 func (s *Store) ReopenClaimedDelegation(ctx context.Context, id string, nextDeadline time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE org_delegations SET status = ?, resolved_at = NULL, deadline_at = ? WHERE id = ? AND status = ?`,
-		DelegationPending, nextDeadline.UTC().Format(time.RFC3339Nano), id, DelegationClaimed)
+		DelegationPending, nextDeadline.UTC().Format(fixedTimestampFormat), id, DelegationClaimed)
 	if err != nil {
 		return false, err
 	}
@@ -191,7 +191,7 @@ func (s *Store) RecoverStaleClaimedDelegations(ctx context.Context, profileID st
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE org_delegations SET status = ?, resolved_at = NULL
 		 WHERE profile_id = ? AND status = ? AND resolved_at IS NOT NULL AND resolved_at <= ?`,
-		DelegationPending, profileID, DelegationClaimed, staleBefore.UTC().Format(time.RFC3339Nano))
+		DelegationPending, profileID, DelegationClaimed, staleBefore.UTC().Format(fixedTimestampFormat))
 	if err != nil {
 		return 0, err
 	}

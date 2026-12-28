@@ -179,8 +179,10 @@ func browserSpecs() []browserSpec {
 	var specs []browserSpec
 	if custom := os.Getenv("CHROME_USER_DATA_DIR"); custom != "" {
 		specs = append(specs, browserSpec{
-			name:     "Chrome",
-			userData: custom,
+			name:       "Chrome",
+			userData:   custom,
+			candidates: browserCandidates(),
+			pathNames:  pathNames,
 		})
 	}
 	home, err := os.UserHomeDir()

@@ -63,12 +63,9 @@ func (a *App) historyDeleteWith(id string, extra ...string) deleteAnswer {
 	if err != nil {
 		return deleteAnswer{Err: err}
 	}
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cmd := exec.CommandContext(ctx, bin, full...)
-	suppressConsole(cmd)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
+	defer cancel()
+	cmd := cliCommandContext(ctx, bin, full...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

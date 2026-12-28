@@ -297,15 +297,15 @@ func gmailRequest(ctx context.Context, method, url, accessToken string, body int
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gmail %s %s: %w", method, url, err)
+		return nil, fmt.Errorf("gmail %s %s: %w", method, stripURLQueryAndUser(url), sanitizeURLInErr(err))
 	}
 	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readBodyCapped(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("gmail: reading response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &GmailHTTPError{Status: resp.StatusCode, Body: string(respBytes)}
+		return nil, &GmailHTTPError{Status: resp.StatusCode, Body: errorBodyEcho(respBytes)}
 	}
 	if len(respBytes) == 0 {
 		return map[string]interface{}{}, nil

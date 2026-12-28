@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/capture"
@@ -20,12 +21,25 @@ import (
 // the profile view and by --all-profiles, which builds it once per profile.
 func (d Deps) summaryOptions(db *storage.Database, profileID string, want map[string]bool) summary.Options {
 	root := profiledir.Root(db.DB, profileID)
+	// Read the daemon heartbeat at most once per summary build (shared across
+	// DaemonRunning, DaemonSchedules and Daemon).
+	var (
+		hbOnce sync.Once
+		hbVal  daemonhb.Heartbeat
+		hbLive bool
+	)
+	readHB := func() (daemonhb.Heartbeat, bool) {
+		hbOnce.Do(func() {
+			hbVal, hbLive = daemonhb.Read()
+		})
+		return hbVal, hbLive
+	}
 	opts := summary.Options{
 		DB: db.DB, ProfileID: profileID, Now: time.Now(), Sections: want,
 		Workflows:     readOnlyHybridStore(db),
-		DaemonRunning: func() bool { _, live := daemonhb.Read(); return live },
+		DaemonRunning: func() bool { _, live := readHB(); return live },
 		DaemonSchedules: func() map[string]time.Time {
-			hb, live := daemonhb.Read()
+			hb, live := readHB()
 			if !live {
 				return nil
 			}
@@ -37,7 +51,14 @@ func (d Deps) summaryOptions(db *storage.Database, profileID string, want map[st
 			}
 			return out
 		},
-		Daemon:        summaryDaemon,
+		Daemon: func() *summary.DaemonStatus {
+			hb, live := readHB()
+			if hb.PID <= 0 {
+				return &summary.DaemonStatus{}
+			}
+			return &summary.DaemonStatus{Running: live, PID: hb.PID, APIAddr: hb.APIAddr, BridgeAddr: hb.BridgeAddr,
+				Version: hb.Version, HeartbeatAgeMS: time.Since(hb.TS).Milliseconds()}
+		},
 		Bridge:        d.summaryBridge,
 		BridgeSkipped: bridgeSkipped,
 		OrgServe: func() (bool, []string) {

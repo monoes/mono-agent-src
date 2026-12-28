@@ -234,3 +234,29 @@ func TestDeclinedNoteTellsHowToAccept(t *testing.T) {
 		t.Errorf("nothing declined, note = %q", got)
 	}
 }
+
+func TestSetupRejectsUnknownGroup(t *testing.T) {
+	cfg := testDeps(false)
+	cfg.Refusal = func() string { return "" }
+	cmd := newSetupCmd(cfg)
+	cmd.SetArgs([]string{"--group", "no-such-group"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "unknown check group") {
+		t.Fatalf("setup --group typo: err = %v, want unknown check group", err)
+	}
+}
+
+func TestManualStepsIncludeProfileInSetupHint(t *testing.T) {
+	rep := &health.Report{
+		ProfileID: "work",
+		Results: []health.Result{
+			{ID: "a", Title: "Workflow daemon", Status: health.StatusWarn,
+				Fix: &health.FixInfo{ID: "services.daemon.start", Label: "Start the workflow daemon", Safety: health.SafetyConfirm}},
+		},
+	}
+	var out bytes.Buffer
+	printManualSteps(&out, rep)
+	if !strings.Contains(out.String(), "`monoagentcli --profile work setup`") {
+		t.Errorf("manual steps missing --profile work:\n%s", out.String())
+	}
+}

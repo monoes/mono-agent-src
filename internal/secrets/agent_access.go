@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/monoes/mono-agent/internal/credhttp"
+	"github.com/monoes/mono-agent/internal/dbconn"
 )
 
 // Agent access to a profile's vault. By default a run of a workflow the
@@ -543,20 +544,17 @@ func SetAgentAccessGrant(ctx context.Context, db *sql.DB, profileID string, g Ac
 	if g.AnyHost {
 		anyHost = 1
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM profile_agent_secret_access WHERE profile_id = ?`, profileID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO profile_agent_secret_access (profile_id, enabled_at, secret_names, hosts, any_host, expires_at, level) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		profileID, time.Now().UTC().Format(time.RFC3339Nano), n, h, anyHost, exp, g.Level); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM profile_agent_secret_access WHERE profile_id = ?`, profileID); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO profile_agent_secret_access (profile_id, enabled_at, secret_names, hosts, any_host, expires_at, level) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			profileID, time.Now().UTC().Format(time.RFC3339Nano), n, h, anyHost, exp, g.Level); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // AuditRow is one secret an unapproved run read under agent access.

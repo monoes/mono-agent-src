@@ -23,5 +23,7 @@ export function formatDuration(ms) {
 }
 
 export function copyToClipboard(text) {
-  try { navigator.clipboard?.writeText(text) } catch { /* clipboard unavailable — copy is a convenience, not required */ }
+  try {
+    Promise.resolve(navigator.clipboard?.writeText(text)).catch(() => {})
+  } catch { /* clipboard unavailable — copy is a convenience, not required */ }
 }

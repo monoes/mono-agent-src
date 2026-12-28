@@ -161,7 +161,13 @@ function HilBody({ ask, canAct, busy, outcome, onDecide, onNavigate }) {
         <label key={k} className="ask-field">
           <span>{k}</span>
           <textarea rows={2} value={typeof values[k] === 'string' ? values[k] : JSON.stringify(values[k])} disabled={!pending || !canAct || busy}
-            onChange={e => setValues(v => ({ ...v, [k]: e.target.value }))} />
+            onChange={e => setValues(v => ({ ...v, [k]: e.target.value }))}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent?.isComposing && pending && canAct && !busy) {
+                e.preventDefault()
+                onDecide?.(ask, true, edited ? { data: values } : {})
+              }
+            }} />
         </label>
       ))}
       {pending ? (
@@ -331,6 +337,7 @@ function SendBody({ ask, nameOf, canAct, readOnly, busy, outcome, onDecide, onNa
       {editing && pending && !ask.textReadOnly ? (
         <textarea className="ask-text-edit" data-testid="ask-text-edit" rows={Math.min(12, Math.max(4, text.split('\n').length + 1))}
           value={text} onChange={e => setText(e.target.value)} disabled={readOnly || busy}
+          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false) } }}
           aria-label={t('ask.textLabel')} />
       ) : (
         <pre className="ask-text" data-testid="ask-text" aria-label={t('ask.textLabel')} tabIndex={0}>{text}</pre>

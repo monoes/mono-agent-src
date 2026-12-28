@@ -31,6 +31,7 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
   // Every source seen so far, so narrowing to one keeps the others to pick.
   const [knownSources, setKnownSources] = useState([])
   const firstLoad = useRef(true)
+  const loadSeq = useRef(0)
   // "See in Communications" (HIL page, bubbles) names the row to show.
   const focusRef = navData?.hil_ref || ''
   // "N communications" on a People row narrows the list to that person.
@@ -38,6 +39,7 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
   useEffect(() => { setPersonFilter(navData?.person || '') }, [navData])
 
   const load = useCallback(async (opts) => {
+    const seq = ++loadSeq.current
     if (opts?.silent !== true) setLoading(true)
     try {
       setError(null)
@@ -46,14 +48,18 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
       const data = await api.getAllPersonMessages(FETCH_LIMIT, {
         source: sourceFilter, status: serverStatusOf(statusFilter), unread: unreadOnly,
       })
+      if (seq !== loadSeq.current) return
       setMessages(data || [])
       setKnownSources(prev => [...new Set([...prev, ...(data || []).map(m => m.source).filter(Boolean)])])
     } catch (e) {
+      if (seq !== loadSeq.current) return
       setError(e?.message || i18nOr('ui6PagesMsgs.load_failed'))
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [sourceFilter, statusFilter, unreadOnly])
+
+  useEffect(() => () => { ++loadSeq.current }, [])
 
   // A changed filter reloads without the spinner, so the list stays in place.
   useEffect(() => {
@@ -95,7 +101,7 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
           <div className="page-subtitle">{i18nOr('ui6PagesMsgs.across', { count: filtered.length })}</div>
         </div>
         <div className="page-header-right">
-          <button className="btn btn-ghost btn-sm" onClick={load} style={{ gap: 5 }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => load()} disabled={loading} style={{ gap: 5 }}>
             <RefreshCw size={12} /> {i18nOr('ui6PagesMsgs.refresh')}
           </button>
         </div>
@@ -164,8 +170,9 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
             <div className="spinner" />
           </div>
         ) : error ? (
-          <div style={{ padding: '12px 16px', background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.2)', borderRadius: 'var(--radius)', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--red)' }}>
-            {error}
+          <div role="alert" style={{ padding: '12px 16px', background: 'rgba(239,68,68,.08)', border: '1px solid rgba(239,68,68,.2)', borderRadius: 'var(--radius)', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--red)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span>{error}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => load()}>{i18nOr('ui6PagesMsgs.retry')}</button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="empty-state" style={{ height: '50vh' }}>
@@ -181,7 +188,7 @@ export default function Communications({ onProfile, isActive = true, onOpenHil, 
                 role="button"
                 tabIndex={0}
                 onClick={() => openMsg(msg)}
-                onKeyDown={e => { if (e.key === 'Enter') openMsg(msg) }}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { if (e.key === ' ') e.preventDefault(); openMsg(msg) } }}
                 style={{
                   display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'left',
                   padding: '10px 12px', borderRadius: 6, cursor: 'pointer',

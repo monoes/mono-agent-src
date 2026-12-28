@@ -3,6 +3,7 @@ package coderhost
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -165,5 +166,42 @@ func TestBossGrantBudgetKeepsTheCharterLimitsAndTheHostLimits(t *testing.T) {
 	}
 	if g, _ := f.st.GetBudgetRequest("p", b3.ID); !g.Open || len(l.ids) != before {
 		t.Fatalf("approval spent or request closed: %+v ids %d/%d", g, len(l.ids), before)
+	}
+}
+
+func TestBossGrantBudgetWakesChildSession(t *testing.T) {
+	f := newAskTree(t)
+	ctx := context.Background()
+	if err := f.st.SetBudget("p", f.rc, 50); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetBudget("p", f.cc, 5); err != nil {
+		t.Fatal(err)
+	}
+	// Link f.cc as a coder child of f.rc so SendToChild recognizes descendant ownership.
+	if _, err := f.st.db.Exec(`UPDATE coder_sessions SET role = 'child', parent_conversation_id = ? WHERE profile_id = 'p' AND conversation_id = ?`, f.rc, f.cc); err != nil {
+		t.Fatal(err)
+	}
+	routeFor(f, true)
+	b, err := f.st.RequestBudget(f.lead(f.cc), "p", f.C.ID, TargetLead, 0, 1, "need more")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.st.BossGrantBudget(ctx, f.lead(f.rc), "p", b.ID, 1_000_000)
+	if err != nil || got.Status != BudgetRequestGranted {
+		t.Fatalf("%+v %v", got, err)
+	}
+	cmds, err := f.st.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var woke *Command
+	for i := range cmds {
+		if cmds[i].ConversationID == f.cc && cmds[i].Kind == KindSend {
+			woke = &cmds[i]
+		}
+	}
+	if woke == nil || !HostMade(woke.TurnID) || !strings.HasPrefix(woke.TurnID, MasterTurnPrefix) || woke.Issuer != f.rc || !strings.Contains(woke.Message, "BUDGET GRANTED") {
+		t.Fatalf("expected HostMade master wake command for %s, got %+v", f.cc, cmds)
 	}
 }

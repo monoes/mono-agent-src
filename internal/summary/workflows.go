@@ -130,13 +130,13 @@ func ownWorkflows(ctx context.Context, o Options) ([]workflow.Workflow, error) {
 	return own, nil
 }
 
-func workflowsSection(ctx context.Context, o Options) *WorkflowsSection {
+func workflowsSection(o Options, loadWorkflows func() ([]workflow.Workflow, error)) *WorkflowsSection {
 	s := &WorkflowsSection{}
 	if o.Workflows == nil {
 		s.Error = "workflow store unavailable"
 		return s
 	}
-	wfs, err := ownWorkflows(ctx, o)
+	wfs, err := loadWorkflows()
 	if err != nil {
 		s.Error = err.Error()
 		return s
@@ -169,7 +169,10 @@ func executionsSection(ctx context.Context, o Options) *ExecutionsSection {
 			Scan(&s.Last24h.Total, &s.Last24h.Success, &s.Last24h.Failed, &s.Last24h.Cancelled)
 	}
 	if err == nil {
-		s.Recent, err = RecentExecutions(ctx, o.DB, o.ProfileID, recentLimit)
+		var recent []ExecRow
+		if recent, err = RecentExecutions(ctx, o.DB, o.ProfileID, recentLimit); err == nil {
+			s.Recent = recent
+		}
 	}
 	s.Error = errString(err)
 	return s
@@ -237,7 +240,7 @@ func normaliseTime(s string) string {
 // cron.WithSeconds: seconds required, descriptors like "@every 5m" allowed).
 var cronParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
-func schedulesSection(ctx context.Context, o Options) *SchedulesSection {
+func schedulesSection(ctx context.Context, o Options, loadWorkflows func() ([]workflow.Workflow, error)) *SchedulesSection {
 	s := &SchedulesSection{Upcoming: []ScheduleRow{}, Invalid: []ScheduleIssue{}}
 	if o.DaemonRunning != nil {
 		s.DaemonRunning = o.DaemonRunning()
@@ -246,7 +249,7 @@ func schedulesSection(ctx context.Context, o Options) *SchedulesSection {
 		s.Error = "workflow store unavailable"
 		return s
 	}
-	wfs, err := ownWorkflows(ctx, o)
+	wfs, err := loadWorkflows()
 	if err != nil {
 		s.Error = err.Error()
 		return s
@@ -261,7 +264,12 @@ func schedulesSection(ctx context.Context, o Options) *SchedulesSection {
 		}
 		wf := &wfs[i]
 		if len(wf.Nodes) == 0 { // list rows may omit nodes; load the full workflow
-			if full, err := o.Workflows.GetWorkflow(ctx, wf.ID); err == nil && full != nil {
+			full, err := o.Workflows.GetWorkflow(ctx, wf.ID)
+			if err != nil {
+				s.Invalid = append(s.Invalid, ScheduleIssue{WorkflowID: wf.ID, Error: err.Error()})
+				continue
+			}
+			if full != nil {
 				wf = full
 			}
 		}

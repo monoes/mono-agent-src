@@ -135,7 +135,7 @@ export function ChatComposer({ value, onChange, onSend, onStop, streaming, disab
       outline: dragging ? '1px dashed rgba(0,180,216,0.6)' : 'none', outlineOffset: -3,
     }}>
       {disabled && disabledReason && (
-        <div style={{ padding: '8px 12px', background: 'rgba(251,191,36,.08)', border: '1px solid rgba(251,191,36,.2)', borderRadius: 'var(--radius)', fontFamily: 'var(--font-mono)', fontSize: 10, color: '#fbbf24' }}>
+        <div role="status" style={{ padding: '8px 12px', background: 'rgba(251,191,36,.08)', border: '1px solid rgba(251,191,36,.2)', borderRadius: 'var(--radius)', fontFamily: 'var(--font-mono)', fontSize: 10, color: '#fbbf24' }}>
           {disabledReason}
         </div>
       )}
@@ -175,6 +175,7 @@ export function ChatComposer({ value, onChange, onSend, onStop, streaming, disab
           // accepts text while refusing to send it reads as a broken app
           // rather than an unavailable one.
           disabled={disabled}
+          aria-label={i18nOr('ui7Chat.type_message')}
           placeholder={i18nOr('ui7Chat.type_message')}
           rows={1}
           style={{

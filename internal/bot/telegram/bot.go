@@ -66,7 +66,6 @@ func (b *TelegramBot) IsLoggedIn(page browser.PageInterface) (bool, error) {
 		"div.auth-image",
 		"input[type='tel']",
 		"div.phone-wrapper",
-		"button.btn-primary:has-text('Next')",
 	}
 	for _, sel := range authSelectors {
 		has, err := page.Has(sel)
@@ -75,6 +74,13 @@ func (b *TelegramBot) IsLoggedIn(page browser.PageInterface) (bool, error) {
 		}
 		if has {
 			return false, nil
+		}
+	}
+	if buttons, err := page.Elements("button.btn-primary"); err == nil {
+		for _, btn := range buttons {
+			if txt, tErr := btn.Text(); tErr == nil && strings.Contains(txt, "Next") {
+				return false, nil
+			}
 		}
 	}
 

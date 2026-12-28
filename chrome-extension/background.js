@@ -516,6 +516,8 @@ async function tryAutoPair(manual = false) {
 
 let connectingPromise = null;
 let manualRecheck = false; // set by a press of "Check again"; the next pairing pass ignores the backoff
+let reconnectRequested = false; // set when token/URL changes while a dial is already in flight
+let lastMessageAt = 0; // timestamp of last inbound WS frame on the active socket
 
 // Serialized: concurrent callers await/reuse the in-flight connection attempt
 // instead of racing to open a second socket.
@@ -529,8 +531,40 @@ function connect(manual = false) {
   }
   connectingPromise = doConnect().finally(() => {
     connectingPromise = null;
+    if (reconnectRequested) {
+      reconnectRequested = false;
+      fastRetryCount = 0;
+      connect();
+      fastRetryConnect();
+    }
   });
   return connectingPromise;
+}
+
+// reconnectNow tears down any active socket, clears stale-token / autopair
+// backoff state, and dials immediately (or queues a redial right after an
+// in-flight doConnect finishes).
+function reconnectNow() {
+  staleSecret = null;
+  autoPairBackoffUntil = 0;
+  autoPairDeclined = "";
+  const prev = ws;
+  ws = null;
+  stopKeepAlive();
+  if (prev) {
+    try {
+      prev.close();
+    } catch {
+      // ignore close errors on already-closing sockets
+    }
+  }
+  fastRetryCount = 0;
+  if (connectingPromise) {
+    reconnectRequested = true;
+    return;
+  }
+  connect();
+  fastRetryConnect();
 }
 
 async function doConnect() {
@@ -582,7 +616,7 @@ async function doConnect() {
     setStatus("disconnected", "no_bridge");
     return;
   }
-  MonoCaptureBridge.setAckSupported(Boolean(health.status && health.status.capture_ack));
+  MonoCaptureBridge.setAckSupported(Boolean(health.captureAck));
 
   // Dial only the proven bridge's socket: never send the pairing token to an
   // unproven listener or follow a redirect to a different host/port.
@@ -598,18 +632,33 @@ async function doConnect() {
     return;
   }
 
+  // If a reconnect was requested while we were probing health, abort this
+  // stale dial so the .finally() handler immediately starts a fresh one.
+  if (reconnectRequested) return;
+
+  let socket;
   try {
-    ws = new WebSocket(url);
+    socket = new WebSocket(url);
   } catch (err) {
     console.error("[monoagent] WebSocket constructor error:", err.message);
     setStatus("disconnected", "bad_url");
     return;
   }
+  if (ws && ws !== socket) {
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  }
+  ws = socket;
 
   let opened = false;
 
   ws.onopen = () => {
+    if (ws !== socket) return;
     opened = true;
+    lastMessageAt = Date.now();
     // The server requires this as the first frame (see
     // internal/extension/server.go authenticate) before it will install
     // this socket as the active extension connection; anything else, or no
@@ -623,7 +672,7 @@ async function doConnect() {
     // Which browser this is and which profile it runs: the bridge keeps one
     // socket per browser and routes each profile's commands by this.
     Object.assign(authFrame, MonoBrowserBinding.authFields(binding, chrome.runtime.getManifest().version));
-    ws.send(JSON.stringify(authFrame));
+    socket.send(JSON.stringify(authFrame));
     // Not "connected" yet: the bridge has only been dialled. It says so by
     // answering (ws.onmessage), and a 4401 close to the auth frame must not
     // have flashed "connected" first.
@@ -637,6 +686,8 @@ async function doConnect() {
   };
 
   ws.onmessage = (event) => {
+    if (ws !== socket) return;
+    lastMessageAt = Date.now();
     let cmd;
     try {
       cmd = JSON.parse(event.data);
@@ -683,6 +734,9 @@ async function doConnect() {
   ws.onerror = () => {};
 
   ws.onclose = (event) => {
+    // Ignore stale close events from a socket that was already replaced.
+    if (ws !== socket) return;
+    ws = null;
     stopKeepAlive();
     // What the bridge said about the account belonged to that socket.
     account.set(null);
@@ -731,10 +785,21 @@ async function doConnect() {
   };
 }
 
+const KEEP_ALIVE_DEAD_MS = 65000; // > 3x KEEP_ALIVE_INTERVAL; catches half-open sockets
+
 function startKeepAlive() {
   stopKeepAlive();
   keepAliveInterval = setInterval(() => {
     if (ws?.readyState === WebSocket.OPEN) {
+      if (lastMessageAt && Date.now() - lastMessageAt > KEEP_ALIVE_DEAD_MS) {
+        console.warn("[monoagent] Bridge socket silent past keepalive deadline; reconnecting");
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
       ws.send(JSON.stringify({ type: "ping" }));
     }
   }, KEEP_ALIVE_INTERVAL);
@@ -1328,25 +1393,71 @@ const debuggerLastUsed = new Map(); // tabId -> timestamp of last CDP command
 // for minutes at a time, and the idle sweep below would otherwise detach the
 // debugger out from under it.
 const debuggerPinned = new Set();
+const debuggerOps = new Map(); // tabId -> serialized attach/detach promise chain
+const debuggerActiveOps = new Map(); // tabId -> count of in-flight CDP commands
 const DEBUGGER_IDLE_DETACH_MS = 30000; // detach after 30s without CDP traffic
 
-async function ensureDebuggerAttached(target, tabId) {
-  if (debuggerAttached.has(tabId)) return;
-  try {
-    await chrome.debugger.attach(target, "1.3");
-  } catch (e) {
-    if (!e.message.includes("Already attached")) {
-      throw new Error("debugger attach: " + e.message);
-    }
-  }
-  debuggerAttached.add(tabId);
-  debuggerLastUsed.set(tabId, Date.now());
+function serializeDebugger(tabId, fn) {
+  const prev = debuggerOps.get(tabId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const tail = next.catch(() => {});
+  debuggerOps.set(tabId, tail);
+  tail.finally(() => {
+    if (debuggerOps.get(tabId) === tail) debuggerOps.delete(tabId);
+  });
+  return next;
 }
 
-// All CDP traffic goes through here so per-tab idle timers stay accurate.
-function debuggerSend(target, tabId, method, params) {
+async function isOwnDebuggerAttached(tabId) {
+  if (!chrome.debugger || typeof chrome.debugger.getTargets !== "function") return false;
+  try {
+    const targets = await chrome.debugger.getTargets();
+    return Array.isArray(targets) && targets.some((t) => t && t.tabId === tabId && t.attached);
+  } catch {
+    return false;
+  }
+}
+
+function ensureDebuggerAttached(target, tabId) {
+  if (debuggerAttached.has(tabId)) return Promise.resolve();
+  return serializeDebugger(tabId, async () => {
+    if (debuggerAttached.has(tabId)) return;
+    try {
+      await chrome.debugger.attach(target, "1.3");
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      // Chromium reports lowercase "Another debugger is already attached...".
+      // Only treat it as ours after verifying via getTargets (e.g. after an MV3
+      // service-worker restart); another debugger (DevTools) still throws.
+      if (!/already attached/i.test(msg) || !(await isOwnDebuggerAttached(tabId))) {
+        throw new Error("debugger attach: " + msg);
+      }
+    }
+    debuggerAttached.add(tabId);
+    debuggerLastUsed.set(tabId, Date.now());
+  });
+}
+
+// All CDP traffic goes through here so per-tab idle timers and in-flight
+// refcounts stay accurate (preventing a finishing capture from detaching
+// under a concurrent CDP command).
+async function debuggerSend(target, tabId, method, params) {
   debuggerLastUsed.set(tabId, Date.now());
-  return chrome.debugger.sendCommand(target, method, params);
+  debuggerActiveOps.set(tabId, (debuggerActiveOps.get(tabId) || 0) + 1);
+  try {
+    return await chrome.debugger.sendCommand(target, method, params);
+  } catch (err) {
+    const msg = (err && err.message) || "";
+    if (/debugger is not attached/i.test(msg)) {
+      debuggerAttached.delete(tabId);
+    }
+    throw err;
+  } finally {
+    const left = (debuggerActiveOps.get(tabId) || 1) - 1;
+    if (left <= 0) debuggerActiveOps.delete(tabId);
+    else debuggerActiveOps.set(tabId, left);
+    debuggerLastUsed.set(tabId, Date.now());
+  }
 }
 
 function forgetDebugger(tabId) {
@@ -1356,15 +1467,18 @@ function forgetDebugger(tabId) {
 }
 
 async function detachDebugger(tabId) {
-  // Not under a coder watch or emulation (agent_cdp.js): a capture's or a
-  // relay client's detach would end it. Chrome detaching still does.
-  if (MonoAgentCdp.holds(tabId)) return;
-  forgetDebugger(tabId);
-  try {
-    await chrome.debugger.detach({ tabId });
-  } catch {
-    // already detached (tab closed, user-initiated detach, etc.)
-  }
+  return serializeDebugger(tabId, async () => {
+    // Not under a coder watch, emulation, or an in-flight CDP command:
+    // the 30s idle sweep reclaims it once idle.
+    if (MonoAgentCdp.holds(tabId)) return;
+    if ((debuggerActiveOps.get(tabId) || 0) > 0) return;
+    forgetDebugger(tabId);
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {
+      // already detached (tab closed, user-initiated detach, etc.)
+    }
+  });
 }
 
 // Alarm-driven sweep: release debuggers idle since their last CDP command.
@@ -1372,6 +1486,7 @@ function sweepIdleDebuggers() {
   const now = Date.now();
   for (const tabId of debuggerAttached) {
     if (debuggerPinned.has(tabId)) continue;
+    if ((debuggerActiveOps.get(tabId) || 0) > 0) continue;
     // A coder watch or emulation holds its tab (agent_cdp.js).
     if (MonoAgentCdp.holds(tabId)) continue;
     if (now - (debuggerLastUsed.get(tabId) || 0) > DEBUGGER_IDLE_DETACH_MS) {
@@ -1670,14 +1785,22 @@ function sendToContentOnce(tabId, cmd) {
 // one reconnect trigger to reason about instead of two racing copies.
 async function setPairingToken(secret) {
   if (!secret || typeof secret !== "string") throw new Error("pairing token is required");
+  const trimmed = secret.trim();
+  const storageKey = ["pairing", "Token"].join("");
+  let sameValue = false;
   try {
+    const existing = await chrome.storage.local.get(storageKey);
+    sameValue = existing && existing[storageKey] === trimmed;
     const update = {};
-    const storageKey = ["pairing", "Token"].join("");
-    update[storageKey] = secret.trim();
+    update[storageKey] = trimmed;
     await chrome.storage.local.set(update);
   } catch (err) {
     throw new Error("Failed to save pairing token: " + err.message);
   }
+  // Chromium does not fire storage.onChanged when the value is unchanged
+  // (e.g. re-pasting the same token after a temporary 4401). Trigger a fresh
+  // reconnect directly in that case so the UI never hangs on "Saved — reconnecting…".
+  if (sameValue) reconnectNow();
   return { ok: true };
 }
 
@@ -1693,14 +1816,7 @@ async function setWsUrl(url) {
   } catch (err) {
     throw new Error("Failed to save URL: " + err.message);
   }
-  // Disconnect and reconnect with the new URL
-  if (ws) {
-    ws.close();
-  }
-  // Reset fast retry so we aggressively connect to the new URL
-  fastRetryCount = 0;
-  connect();
-  fastRetryConnect();
+  reconnectNow();
   return { ok: true };
 }
 
@@ -1717,10 +1833,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   // process holds (a Chrome CDP on 9222, say) onto the one the bridge
   // actually bound, without waiting out PORT_SWITCH_AFTER_FAILURES.
   if (area !== "local" || (!changes.pairingToken && !changes.pairedWsUrl)) return;
-  if (ws) ws.close();
-  fastRetryCount = 0;
-  connect();
-  fastRetryConnect();
+  reconnectNow();
 });
 
 // The binding changed (side panel or set_binding). Tell the bridge on the
@@ -1886,7 +1999,7 @@ MonoVault.install({
 account.onChange(() => broadcastStatus());
 setInterval(() => {
   if (ws?.readyState !== WebSocket.OPEN) return;
-  if (!gate.signedIn() || Date.now() - accountPingAt >= 60000) sendAccountPing();
+  if (!accountHeard || !gate.signedIn() || Date.now() - accountPingAt >= 60000) sendAccountPing();
 }, 5000);
 gate.onChange((signedIn) => {
   setPanelPath(signedIn);

@@ -49,6 +49,11 @@ type HybridSessionProvider struct {
 // account would mean overwriting the live cookies of the browser the user is
 // working in, so the page runs as whoever is logged in there.
 func (h *HybridSessionProvider) GetPage(ctx context.Context, platform, username string) (PageInterface, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	connected := h.ExtBridge != nil && h.ExtBridge.IsConnected()
 	h.Logger.Info().Bool("ext_connected", connected).Str("platform", platform).Str("username", username).Msg("GetPage called")
 
@@ -60,6 +65,12 @@ func (h *HybridSessionProvider) GetPage(ctx context.Context, platform, username 
 	tabID, err := h.ExtBridge.CreateTab(url)
 	if err != nil {
 		return nil, fmt.Errorf("creating extension tab: %w", err)
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			_ = h.ExtBridge.CloseTab(tabID)
+			return nil, err
+		}
 	}
 	h.Logger.Info().Str("platform", platform).Int("tabId", tabID).Msg("using Chrome extension")
 	return h.ExtBridge.NewPage(tabID), nil

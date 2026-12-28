@@ -35,13 +35,16 @@ const headingText = { fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 
 function ExportRow() {
   const { t } = useTranslation()
   const [state, setState] = useState(null) // { exporting } | { done, result } | { error }
+  const mounted = useRef(true)
+  useEffect(() => () => { mounted.current = false }, [])
 
   function doExport() {
     setState({ exporting: true })
     api.exportData().then(r => {
+      if (!mounted.current) return
       if (!r || r.cancelled) { setState(null); return }
       setState({ done: true, result: r })
-    }).catch(e => setState({ error: String(e) }))
+    }).catch(e => { if (mounted.current) setState({ error: String(e) }) })
   }
 
   return (
@@ -76,7 +79,7 @@ function ExportRow() {
         </div>
       )}
       {state?.error && (
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--red)', marginTop: 6 }}>
+        <div role="alert" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--red)', marginTop: 6 }}>
           {state.error}
         </div>
       )}
@@ -147,7 +150,10 @@ function QuickAccessCard({ icon: Icon, title, description, stats, onClick }) {
   const [hov, setHov] = useState(false)
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick?.() } }}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       style={{
@@ -214,6 +220,7 @@ function LanguageSection() {
         </div>
       </div>
       <select
+        aria-label={t('settings.language.label')}
         value={i18n.resolvedLanguage || i18n.language}
         onChange={e => i18n.changeLanguage(e.target.value)}
       >
@@ -242,32 +249,45 @@ export default function Settings({ onNavigate, navData, isActive = true }) {
   const [apiStatus, setApiStatus] = useState(null) // the API section's status, shared with the keys block
   const jev = useJevData({ withUsage: true }) // one JevStatus + one JevUsage for both Jev parts
 
+  const loadSeq = useRef(0)
+  const profileSeq = useRef(0)
+
   const load = useCallback(async () => {
-    api.getDBPath().then(p => setDbPath(p || '')).catch(() => {})
-    api.isDBConnected().then(c => setDbConnected(!!c)).catch(() => {})
-    // Count active connections
-    return api.listConnections('').then(conns => {
-      if (Array.isArray(conns)) {
-        const active = conns.filter(c => (c.Status || c.status) === 'active').length
-        setConnCount(t('settingsPage.activeConnections', { count: active }))
-      }
-    }).catch(() => {})
+    const seq = ++loadSeq.current
+    const [p, c, conns] = await Promise.all([
+      Promise.resolve(api.getDBPath()).catch(() => null),
+      Promise.resolve(api.isDBConnected()).catch(() => null),
+      Promise.resolve(api.listConnections('')).catch(() => null),
+    ])
+    if (seq !== loadSeq.current) return
+    if (p !== null) setDbPath(p || '')
+    if (c !== null) setDbConnected(!!c)
+    if (Array.isArray(conns)) {
+      const active = conns.filter(x => (x.Status || x.status) === 'active').length
+      setConnCount(t('settingsPage.activeConnections', { count: active }))
+    }
   }, [t])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { ++loadSeq.current }
+  }, [load])
 
   // The app keeps this page mounted while another is shown, and the profile can be switched there: the profile is
   // read again each time the page comes back, and with it the Jev status and usage, whose profile half (feature
   // toggles, thresholds, 7-day usage) belongs to the profile that was active when they were read.
   const jevLoad = jev.load
   const readProfile = useCallback((reloadJev) => {
+    const seq = ++profileSeq.current
     try {
       GetActiveProfile().then(p => {
+        if (seq !== profileSeq.current) return
         setProfile({ id: p?.id || '', name: p?.name || '', icon: p?.icon || '' })
         if (reloadJev) jevLoad()
       }).catch(() => {})
     } catch { /* no name: the heading says "the active profile" */ }
   }, [jevLoad])
+  useEffect(() => () => { ++profileSeq.current }, [])
   const wasActive = useRef(isActive)
   useEffect(() => {
     const returned = isActive && !wasActive.current

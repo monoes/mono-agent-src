@@ -1,6 +1,7 @@
 package crawlsite
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"math"
@@ -83,6 +84,7 @@ func robotsTarget(u *url.URL) string {
 // "*" group. A robots.txt may list several user-agents before one set of
 // rules; every name in that run selects the same group.
 func parseRobots(body []byte, agent string) robotsRules {
+	body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
 	token := productToken(agent)
 	var (
 		out         robotsRules
@@ -118,7 +120,11 @@ func parseRobots(body []byte, agent string) robotsRules {
 			name := strings.ToLower(value)
 			switch {
 			case name == "*":
-				inGroup, groupIsStar = true, true
+				// Do not downgrade a shared group that already matched our
+				// specific product token to a wildcard group.
+				if !inGroup {
+					inGroup, groupIsStar = true, true
+				}
 			// A prefix match on the product token, not a substring match
 			// anywhere in the User-Agent header: "User-agent: 1" must not
 			// claim "monoagent-crawl/1 (+https://…)".
@@ -261,7 +267,9 @@ func (rc *robotsCache) rulesFor(ctx context.Context, rawURL string) robotsRules 
 		return rules
 	}
 	rules := rc.load(ctx, key+"/robots.txt")
-	rc.byHost[key] = rules
+	if ctx.Err() == nil {
+		rc.byHost[key] = rules
+	}
 	return rules
 }
 

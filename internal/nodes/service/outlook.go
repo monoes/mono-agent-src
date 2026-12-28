@@ -437,15 +437,15 @@ func outlookGraphRequest(ctx context.Context, method, url, accessToken string, b
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("outlook_mail %s %s: %w", method, url, err)
+		return nil, fmt.Errorf("outlook_mail %s %s: %w", method, stripURLQueryAndUser(url), sanitizeURLInErr(err))
 	}
 	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readBodyCapped(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("outlook_mail: reading response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("outlook_mail HTTP %d: %s", resp.StatusCode, string(respBytes))
+		return nil, fmt.Errorf("outlook_mail HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 	if len(respBytes) == 0 {
 		return map[string]interface{}{}, nil

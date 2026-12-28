@@ -59,6 +59,16 @@ func (d Deps) newPeopleMessagesComposeCmd() *cobra.Command {
 			// via Graph's createReply/createReplyAll instead of starting a
 			// fresh conversationId.
 			if replyTo != "" {
+				var personExists int
+				if err := db.DB.QueryRow(
+					`SELECT 1 FROM people WHERE id = ? AND profile_id = ?`,
+					args[0], d.ProfileID(),
+				).Scan(&personExists); err != nil {
+					if err == sql.ErrNoRows {
+						return d.NotFound("person %s not found in profile %s", args[0], d.ProfileID())
+					}
+					return fmt.Errorf("looking up person %s: %w", args[0], err)
+				}
 				orig, err := db.GetPersonMessage(replyTo)
 				if err != nil {
 					return err

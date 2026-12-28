@@ -35,6 +35,10 @@ export function useChatScroll(signal) {
   // new content.
   const isFollowingRef = useRef(true)
   isFollowingRef.current = isFollowing
+  // Tracks programmatic smooth scrollTo so intermediate downward scroll
+  // events before reaching the bottom don't falsely unstick auto-follow.
+  const autoScrollingRef = useRef(false)
+  const lastScrollTopRef = useRef(0)
 
   const checkFollowing = useCallback(() => {
     const el = containerRef.current
@@ -45,7 +49,24 @@ export function useChatScroll(signal) {
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
-    const onScroll = () => setIsFollowing(checkFollowing())
+    lastScrollTopRef.current = el.scrollTop
+    const onScroll = () => {
+      const top = el.scrollTop
+      const movedUp = top < lastScrollTopRef.current
+      lastScrollTopRef.current = top
+      const following = checkFollowing()
+      if (following) {
+        autoScrollingRef.current = false
+        setIsFollowing(true)
+        setUnreadCount(0)
+        return
+      }
+      if (autoScrollingRef.current && !movedUp) {
+        return
+      }
+      autoScrollingRef.current = false
+      setIsFollowing(false)
+    }
     el.addEventListener('scroll', onScroll)
     return () => el.removeEventListener('scroll', onScroll)
   }, [checkFollowing])
@@ -59,6 +80,8 @@ export function useChatScroll(signal) {
     const el = containerRef.current
     if (!el) return
     if (isFollowingRef.current) {
+      lastScrollTopRef.current = el.scrollTop
+      autoScrollingRef.current = true
       el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
       setUnreadCount(0)
     } else {
@@ -72,7 +95,11 @@ export function useChatScroll(signal) {
 
   const jumpToLatest = useCallback(() => {
     const el = containerRef.current
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    if (el) {
+      lastScrollTopRef.current = el.scrollTop
+      autoScrollingRef.current = true
+      el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    }
     setIsFollowing(true)
     setUnreadCount(0)
   }, [])

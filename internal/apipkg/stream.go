@@ -107,7 +107,7 @@ func (r *opRun) sendStream(ctx context.Context, pp pageParams) (*response, error
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, r.errf("stream: no matching event within %s", timeout)
 		}
-		return nil, r.errf("%s %s: %w", b.req.Method, b.req.URL.Redacted(), err)
+		return nil, r.errf("%s %s: %w", b.req.Method, stripURLPathAndQuery(b.req.URL.String()), sanitizeSendError(err, r.scope.Cred))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

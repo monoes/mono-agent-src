@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -251,7 +250,7 @@ func redditParseAPIResponse(respBytes []byte) (map[string]interface{}, error) {
 		} `json:"json"`
 	}
 	if err := json.Unmarshal(respBytes, &envelope); err != nil {
-		return nil, fmt.Errorf("parsing JSON response: %w (body: %s)", err, string(respBytes))
+		return nil, fmt.Errorf("parsing JSON response: %w (body: %s)", err, errorBodyEcho(respBytes))
 	}
 	if len(envelope.JSON.Errors) > 0 {
 		parts := make([]string, 0, len(envelope.JSON.Errors))
@@ -268,17 +267,17 @@ func redditParseAPIResponse(respBytes []byte) (map[string]interface{}, error) {
 func redditDo(req *http.Request, method, endpoint string) ([]byte, error) {
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP %s %s: %w", method, endpoint, err)
+		return nil, fmt.Errorf("HTTP %s %s: %w", method, stripURLQueryAndUser(endpoint), sanitizeURLInErr(err))
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readBodyCapped(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("reading response body: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBytes))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 	return respBytes, nil
 }

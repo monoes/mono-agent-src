@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -320,14 +319,13 @@ func (a *App) GetWorkflowTriggerInputs(id string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), 30*time.Second)
 	defer cancel()
 	inputsArgs, err := a.scopedArgs("workflow", "inputs", id)
 	if err != nil {
 		return aiError(err)
 	}
-	cmd := exec.CommandContext(ctx, cliBin, inputsArgs...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, inputsArgs...)
 	out, runErr := cmd.Output()
 	return cliResultJSON(cliBin, out, runErr)
 }

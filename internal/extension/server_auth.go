@@ -205,10 +205,12 @@ func (s *Server) pingLoop(c *extConn, done <-chan struct{}) {
 	for {
 		select {
 		case <-revoked.C:
-			if c.tokenID != "" && !pairedBrowserIDs()[c.tokenID] {
-				s.logger.Warn().Str("browser", c.tokenID).Msg("closing the socket of a revoked browser")
-				_ = c.ws.Close()
-				return
+			if c.tokenID != "" {
+				if live := pairedBrowserIDs(); live != nil && !live[c.tokenID] {
+					s.logger.Warn().Str("browser", c.tokenID).Msg("closing the socket of a revoked browser")
+					c.closeUnauthorized("browser token revoked")
+					return
+				}
 			}
 			// The owner may have narrowed the allowed set since this socket opened.
 			if disallowed := c.outsideAllowed(c.boundProfiles()); len(disallowed) > 0 {

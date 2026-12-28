@@ -29,11 +29,11 @@ func (a *App) StreamOrgEvents(orgName, streamID string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	projectRoot := a.orgProjectRoot()
 	pid, err := a.profileID()
 	if err != nil {
 		return aiError(err)
 	}
+	projectRoot := a.orgProjectRootFor(pid)
 	eventsArgs, err := orgCLIRunArgs(pid, projectRoot, "events", "--follow", "--", orgName)
 	if err != nil {
 		return aiError(err)
@@ -44,13 +44,16 @@ func (a *App) StreamOrgEvents(orgName, streamID string) string {
 	}
 	a.emitLog("ORG", "INFO", fmt.Sprintf("$ %s %s%s", cliBin, strings.Join(eventsArgs, " "), logSuffix))
 	cmd := exec.Command(cliBin, eventsArgs...)
+	suppressConsole(cmd)
 	setChatProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		untrackChatGroup(cmd)
 		return aiError(err)
 	}
 	cmd.Stderr = a.chatLogWriter()
 	if err := cmd.Start(); err != nil {
+		untrackChatGroup(cmd)
 		a.emitLog("ORG", "ERROR", fmt.Sprintf("org events failed to start: %v", err))
 		return aiError(fmt.Errorf("start org events: %w", err))
 	}
@@ -101,6 +104,9 @@ func (a *App) registerOrgEvents(key, streamID string, cmd *exec.Cmd) bool {
 	}
 	if prev, ok := a.runningCmds[key]; ok {
 		killChatProcessGroup(prev)
+	}
+	if a.runningCmds == nil {
+		a.runningCmds = make(map[string]*exec.Cmd)
 	}
 	a.runningCmds[key] = cmd
 	if a.orgEventIDs == nil {
@@ -192,11 +198,11 @@ func (a *App) RunOrg(orgName, task string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	projectRoot := a.orgProjectRoot()
 	pid, err := a.profileID()
 	if err != nil {
 		return aiError(err)
 	}
+	projectRoot := a.orgProjectRootFor(pid)
 	runArgs, err := orgCLIRunArgs(pid, projectRoot, "run", orgName)
 	if err != nil {
 		return aiError(err)
@@ -210,31 +216,44 @@ func (a *App) RunOrg(orgName, task string) string {
 	}
 	a.emitLog("ORG", "INFO", fmt.Sprintf("$ %s %s%s", cliBin, strings.Join(runArgs, " "), logSuffix))
 	cmd := exec.Command(cliBin, runArgs...)
+	suppressConsole(cmd)
 	setChatProcessGroup(cmd)
 	stderrTail := &tailCapture{}
 	cmd.Stdout = a.chatLogWriter()
 	cmd.Stderr = io.MultiWriter(a.chatLogWriter(), stderrTail)
 	bindRun(cmd)
 	if err := cmd.Start(); err != nil {
+		untrackChatGroup(cmd)
 		a.emitLog("ORG", "ERROR", fmt.Sprintf("org run failed to start: %v", err))
 		return aiError(fmt.Errorf("start org run: %w", err))
 	}
 	started = true
 
-	eventsEmit(a.ctx, "org:runStatus", orgRunStatusEvent(orgName, "running", "", ""))
-	emit := func(ev map[string]interface{}) { eventsEmit(a.ctx, "org:runStatus", ev) }
+	emit := func(ev map[string]interface{}) {
+		if a.ctx != nil {
+			eventsEmit(a.ctx, "org:runStatus", ev)
+		}
+	}
+	emit(orgRunStatusEvent(orgName, "running", "", ""))
+	parent := a.parentCtx()
 	// The run id appears once the org writes its runtime file, a moment after
 	// the start: repeat the running event with it when it does.
 	go func() {
 		for i := 0; i < 6; i++ {
-			time.Sleep(500 * time.Millisecond)
+			t := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-t.C:
+			case <-parent.Done():
+				t.Stop()
+				return
+			}
 			a.runningMu.Lock()
 			still := a.runningCmds[key] == cmd
 			a.runningMu.Unlock()
 			if !still {
 				return
 			}
-			if id := a.orgRunID(orgName); id != "" {
+			if id := a.orgRunIDFor(pid, projectRoot, orgName); id != "" {
 				a.emitOrgRunning(key, cmd, orgName, id, emit)
 				return
 			}
@@ -252,7 +271,7 @@ func (a *App) RunOrg(orgName, task string) string {
 		} else {
 			a.emitLog("ORG", "INFO", fmt.Sprintf("org run %s finished", orgName))
 		}
-		a.finishOrgRun(key, cmd, orgRunStatusEvent(orgName, status, message, a.orgRunID(orgName)), emit)
+		a.finishOrgRun(key, cmd, orgRunStatusEvent(orgName, status, message, a.orgRunIDFor(pid, projectRoot, orgName)), emit)
 	}()
 
 	return `{"ok":true}`
@@ -305,10 +324,10 @@ func orgRunStatusEvent(orgName, status, message, runID string) map[string]interf
 	return ev
 }
 
-// orgRunID reads the org's current (or last) run id from `org status`; ""
-// when the status says nothing about a run.
-func (a *App) orgRunID(orgName string) string {
-	return runIDFromStatus(a.runOrgCLI("status", orgName))
+// orgRunIDFor reads the org's current (or last) run id from `org status`
+// pinned to the profile/project that started the run; "" when unknown.
+func (a *App) orgRunIDFor(pid, projectRoot, orgName string) string {
+	return runIDFromStatus(a.runOrgCLIFor(pid, projectRoot, "status", orgName))
 }
 
 // runIDFromStatus is the "run" of an `org status` answer ("" for an error
@@ -341,11 +360,11 @@ func orgRunFailureMessage(tail string, waitErr error) string {
 			last = i
 		}
 	}
-	if msg := strings.TrimSpace(strings.Join(lines[last+1:], "\n")); msg != "" {
+	if msg := cliStderr([]byte(strings.Join(lines[last+1:], "\n"))); msg != "" {
 		return msg
 	}
-	if tail != "" {
-		return tail
+	if cleaned := cliStderr([]byte(tail)); cleaned != "" {
+		return cleaned
 	}
 	return waitErr.Error()
 }

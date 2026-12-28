@@ -65,12 +65,14 @@ func (ae *ActionExecutor) evalJS(ctx context.Context, expr string, timeout time.
 		}
 		ch <- out{res.Str(), nil}
 	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	var r out
 	select {
 	case r = <-ch:
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-time.After(timeout):
+	case <-timer.C:
 		return nil, fmt.Errorf("page evaluation timed out after %s", timeout)
 	}
 	if r.err != nil {

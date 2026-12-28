@@ -160,11 +160,15 @@ func (a *App) RunNode(req NodeRunRequest) NodeRunResult {
 	runID := strconv.FormatInt(a.nodeRunCounter.Add(1), 10)
 	runKey := "noderun:" + runID
 	a.runningMu.Lock()
+	if a.runningCmds == nil {
+		a.runningCmds = make(map[string]*exec.Cmd)
+	}
 	a.runningCmds[runKey] = cmd
 	a.runningMu.Unlock()
 
 	startErr := cmd.Start()
 	if startErr != nil {
+		untrackChatGroup(cmd)
 		a.runningMu.Lock()
 		delete(a.runningCmds, runKey)
 		a.runningMu.Unlock()
@@ -179,8 +183,10 @@ func (a *App) RunNode(req NodeRunRequest) NodeRunResult {
 
 	if runErr != nil {
 		msg := runErr.Error()
-		if _, ok := runErr.(*exec.ExitError); ok && stderr.Len() > 0 {
-			msg = strings.TrimSpace(stderr.String())
+		if _, ok := runErr.(*exec.ExitError); ok {
+			if cleaned := cliStderr(stderr.Bytes()); cleaned != "" {
+				msg = cleaned
+			}
 		}
 		return NodeRunResult{Error: msg, DurationMs: elapsed, RunID: runID}
 	}

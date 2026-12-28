@@ -82,6 +82,10 @@ type Status struct {
 	// Proof answers a request carrying a `nonce`: HMAC-SHA256 of the
 	// pairing token over it (see proof.go). Absent otherwise.
 	Proof string `json:"proof,omitempty"`
+	// SharedProof carries the shared-token proof alongside a per-browser
+	// Proof so a browser that switched back to shared-token pairing still
+	// verifies the bridge.
+	SharedProof string `json:"sharedProof,omitempty"`
 	// CaptureAck advertises that unsolicited page_capture pushes receive
 	// capture_ack replies once written to disk (or on failure).
 	CaptureAck bool `json:"capture_ack,omitempty"`

@@ -41,11 +41,7 @@ func (a *App) runMonoCLILong(stdin string, result interface{}, args ...string) e
 	if err != nil {
 		return err
 	}
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, longCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), longCLITimeout)
 	defer cancel()
 	return a.runCLIArgsCtx(ctx, stdin, result, fullArgs)
 }
@@ -74,13 +70,9 @@ var defaultCLITimeout = 2 * time.Minute
 
 // runCLIArgs runs monoagentcli with the finished argv fullArgs.
 func (a *App) runCLIArgs(stdin string, result interface{}, fullArgs []string) error {
-	ctx := a.ctx
-	if ctx == nil { // before startup, and in tests (which keep ctx nil so emitLog skips the Wails runtime)
-		ctx = context.Background()
-	}
 	// A hung CLI must not block its binding forever. Long jobs call
 	// runCLIArgsCtx with their own deadline instead.
-	ctx, cancel := context.WithTimeout(ctx, defaultCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
 	defer cancel()
 	return a.runCLIArgsCtx(ctx, stdin, result, fullArgs)
 }
@@ -103,17 +95,11 @@ func (a *App) runCLIArgsCtx(ctx context.Context, stdin string, result interface{
 		}
 		return err
 	}
-	if result == nil {
-		return nil
+	cmdline := strings.Join(fullArgs, " ")
+	if len(cmdline) > 60 {
+		cmdline = cmdline[:60]
 	}
-	if err := json.Unmarshal(out, result); err != nil {
-		cmdline := strings.Join(fullArgs, " ")
-		if len(cmdline) > 60 {
-			cmdline = cmdline[:60]
-		}
-		return fmt.Errorf("monoagentcli %s: unexpected output: %w (%.120s)", cmdline, err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return decodeCLIOutput("monoagentcli "+cmdline, out, result)
 }
 
 // ── Raw CLI shapes (unmarshal targets only, PascalCase, no tags -- these

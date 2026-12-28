@@ -149,3 +149,32 @@ func TestStallWakeRespectsTheRunBudget(t *testing.T) {
 		t.Fatalf("woken for a stall with the run's budget used up: %q", c.Message)
 	}
 }
+
+func TestStoppedChildClearsChildStuckPersonItem(t *testing.T) {
+	r := newBossRig(t, 1, 0)
+	r.wake(t, t0)
+	setChildState(t, r, "k1", StateWaitingUser)
+	at := t0.Add(2 * time.Minute)
+	for i := 1; i <= ChildStallMaxAttempts; i++ {
+		c := r.wake(t, at)
+		if c.ID == 0 {
+			t.Fatalf("mention %d missing", i)
+		}
+		r.run(t, c, "completed", at.Add(time.Minute))
+		at = at.Add(ChildStallInterval + 3*time.Minute)
+	}
+	r.h.checkinPass(at)
+	if n := len(childStuckItems(t, r)); n != 1 {
+		t.Fatalf("expected 1 child_stuck item before stop, got %d", n)
+	}
+	// Stopping the child removes it from active children; the next pass must delete the stale row.
+	setChildState(t, r, "k1", StateStopped)
+	r.h.checkinPass(at.Add(2 * time.Minute))
+	var rows int
+	if err := r.st.db.QueryRow(`SELECT COUNT(*) FROM coder_session_person_items WHERE profile_id = 'p' AND kind = ? AND conversation_id = 'k1'`, ItemChildStuck).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("expected stale child_stuck row to be deleted after child stopped, got %d", rows)
+	}
+}

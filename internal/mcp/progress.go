@@ -102,11 +102,13 @@ func waitWithProgress(ctx context.Context, rt *runtime, executionID, workflowID 
 	for {
 		select {
 		case exec := <-done:
-			finished := float64(finishedNodes(exec))
-			if total > 0 && finished < float64(total) && exec.Status == "SUCCESS" {
-				finished = float64(total) // nodes a branch skipped never get a row
+			if ctx.Err() == nil {
+				finished := float64(finishedNodes(exec))
+				if total > 0 && finished < float64(total) && exec.Status == "SUCCESS" {
+					finished = float64(total) // nodes a branch skipped never get a row
+				}
+				p.report(finished, float64(total), "execution "+strings.ToLower(exec.Status))
 			}
-			p.report(finished, float64(total), "execution "+strings.ToLower(exec.Status))
 			return exec
 		case <-ticker.C:
 			n, status := nodeProgress(ctx, rt, executionID)

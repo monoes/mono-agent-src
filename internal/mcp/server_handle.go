@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/account"
@@ -12,6 +13,14 @@ import (
 func (s *Server) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	var req rpcRequest
 	if err := json.Unmarshal(line, &req); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32600, Message: "invalid request: " + err.Error()},
+			}
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      json.RawMessage("null"),

@@ -3,6 +3,8 @@ package health
 import (
 	"context"
 	"fmt"
+
+	"github.com/monoes/mono-agent/internal/browserctl"
 )
 
 // TypeSafe Jev (optional decision provider): is a key configured, and —
@@ -55,7 +57,8 @@ func checkJevKey(ctx context.Context, env *Env) Result {
 			// The key is TypeSafe's; another provider answers by default.
 			return Result{Status: StatusSkip, Summary: fmt.Sprintf("not needed: the default decision provider is %q, not TypeSafe", p)}
 		}
-		return Result{Status: StatusWarn, Summary: "no key (Jev is optional; its surfaces stay off without one)", FixID: FixJevKey}
+		return Result{Status: StatusWarn, Summary: "no key (Jev is optional; its surfaces stay off without one)",
+			FixID: FixJevKey, FixCommand: fmt.Sprintf("monoagentcli %s jev key set", browserctl.ProfileFlag(env.ProfileID))}
 	}
 	if source == "vault" {
 		// KeySource only lists vault entries; it never decrypts one.

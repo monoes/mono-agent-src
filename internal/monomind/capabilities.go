@@ -137,6 +137,7 @@ var capCache struct {
 	sync.Mutex
 	set *CapabilitySet
 	at  time.Time
+	gen uint64
 }
 
 // Capabilities runs (or reuses a recent) handshake and returns the
@@ -144,12 +145,17 @@ var capCache struct {
 // unusable.
 func Capabilities(ctx context.Context) (*CapabilitySet, error) {
 	capCache.Lock()
-	defer capCache.Unlock()
 	if capCache.set != nil && time.Since(capCache.at) < capabilityTTL {
-		return capCache.set, nil
+		set := capCache.set
+		capCache.Unlock()
+		return set, nil
 	}
-	// Asked anew, not through Ensure: reusing a handshake here and keeping it for
-	// another capabilityTTL would double the age a set can reach.
+	gen := capCache.gen
+	capCache.Unlock()
+	// Asked anew outside the cache lock (not through Ensure, whose reuse would
+	// double the age a set can reach) so a slow handshake never blocks other
+	// callers, refreshes, or cache resets.
+	started := time.Now()
 	bin, err := Find()
 	if err != nil {
 		return nil, err
@@ -159,7 +165,11 @@ func Capabilities(ctx context.Context) (*CapabilitySet, error) {
 		return nil, err
 	}
 	set := NewCapabilitySet(vi.Version, vi.Capabilities...)
-	capCache.set, capCache.at = set, time.Now()
+	capCache.Lock()
+	if capCache.gen == gen && (capCache.set == nil || capCache.at.Before(started)) {
+		capCache.set, capCache.at = set, started
+	}
+	capCache.Unlock()
 	return set, nil
 }
 
@@ -168,6 +178,7 @@ func Capabilities(ctx context.Context) (*CapabilitySet, error) {
 func ResetCapabilityCache() {
 	capCache.Lock()
 	capCache.set = nil
+	capCache.gen++
 	capCache.Unlock()
 	binCaps.Lock()
 	binCaps.m = nil

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/dbconn"
 	"github.com/monoes/mono-agent/internal/monomind"
 )
 
@@ -236,64 +237,59 @@ func (d *Database) BatchUpsertPeople(people []*Person) error {
 		}
 	}
 
-	tx, err := d.DB.Begin()
-	if err != nil {
-		return fmt.Errorf("beginning batch people transaction: %w", err)
-	}
-
-	stmt, err := tx.Prepare(`
-		INSERT INTO people (
-			id, platform_username, platform, full_name, image_url,
-			contact_details, website, content_count, follower_count,
-			following_count, introduction, is_verified, category, job_title,
-			profile_id, created_at, updated_at, ` + personContactInsertCols + `
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,` + personContactInsertVals + `)
-		ON CONFLICT(platform_username, platform, profile_id)
-		DO UPDATE SET` + personContactUpsertSet + `
-			full_name       = COALESCE(excluded.full_name,              people.full_name),
-			image_url       = COALESCE(excluded.image_url,              people.image_url),
-			contact_details = COALESCE(excluded.contact_details,        people.contact_details),
-			website         = COALESCE(excluded.website,                people.website),
-			content_count   = COALESCE(NULLIF(excluded.content_count,   0), people.content_count),
-			follower_count  = COALESCE(excluded.follower_count,         people.follower_count),
-			following_count = COALESCE(NULLIF(excluded.following_count, 0), people.following_count),
-			introduction    = COALESCE(excluded.introduction,           people.introduction),
-			is_verified     = COALESCE(NULLIF(excluded.is_verified,     0), people.is_verified),
-			category        = COALESCE(excluded.category,               people.category),
-			job_title       = COALESCE(excluded.job_title,               people.job_title),
-			updated_at      = excluded.updated_at`)
-	if err != nil {
-		tx.Rollback()
-		return fmt.Errorf("preparing batch people upsert: %w", err)
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	for _, p := range people {
-		if p.ID == "" {
-			p.ID = NewID()
+	ctx := context.Background()
+	if err := dbconn.WithWriteTx(ctx, d.DB, func(conn *sql.Conn) error {
+		stmt, err := conn.PrepareContext(ctx, `
+			INSERT INTO people (
+				id, platform_username, platform, full_name, image_url,
+				contact_details, website, content_count, follower_count,
+				following_count, introduction, is_verified, category, job_title,
+				profile_id, created_at, updated_at, `+personContactInsertCols+`
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,`+personContactInsertVals+`)
+			ON CONFLICT(platform_username, platform, profile_id)
+			DO UPDATE SET`+personContactUpsertSet+`
+				full_name       = COALESCE(excluded.full_name,              people.full_name),
+				image_url       = COALESCE(excluded.image_url,              people.image_url),
+				contact_details = COALESCE(excluded.contact_details,        people.contact_details),
+				website         = COALESCE(excluded.website,                people.website),
+				content_count   = COALESCE(NULLIF(excluded.content_count,   0), people.content_count),
+				follower_count  = COALESCE(excluded.follower_count,         people.follower_count),
+				following_count = COALESCE(NULLIF(excluded.following_count, 0), people.following_count),
+				introduction    = COALESCE(excluded.introduction,           people.introduction),
+				is_verified     = COALESCE(NULLIF(excluded.is_verified,     0), people.is_verified),
+				category        = COALESCE(excluded.category,               people.category),
+				job_title       = COALESCE(excluded.job_title,              people.job_title),
+				updated_at      = excluded.updated_at`)
+		if err != nil {
+			return fmt.Errorf("preparing batch people upsert: %w", err)
 		}
-		if spelling, ok, err := storedPlatform(tx, p.ProfileID, p.Platform, p.PlatformUsername); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("looking up person %s/%s: %w", p.Platform, p.PlatformUsername, err)
-		} else if ok {
-			p.Platform = spelling
-		}
-		if _, err := stmt.Exec(
-			append([]any{p.ID, p.PlatformUsername, p.Platform,
-				nullStr(p.FullName), nullStr(p.ImageURL),
-				nullStr(p.ContactDetails), nullStr(p.Website),
-				p.ContentCount, nullStr(p.FollowerCount), p.FollowingCount,
-				nullStr(p.Introduction), boolToInt(p.IsVerified),
-				nullStr(p.Category), nullStr(p.JobTitle),
-				p.ProfileID, now, now}, personContactArgs(p)...)...,
-		); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("upserting person %s/%s: %w", p.Platform, p.PlatformUsername, err)
-		}
-	}
+		defer stmt.Close()
 
-	if err := tx.Commit(); err != nil {
+		txq := dbconn.ConnTx{Ctx: ctx, Conn: conn}
+		now := time.Now().UTC()
+		for _, p := range people {
+			if p.ID == "" {
+				p.ID = NewID()
+			}
+			if spelling, ok, err := storedPlatform(txq, p.ProfileID, p.Platform, p.PlatformUsername); err != nil {
+				return fmt.Errorf("looking up person %s/%s: %w", p.Platform, p.PlatformUsername, err)
+			} else if ok {
+				p.Platform = spelling
+			}
+			if _, err := stmt.ExecContext(ctx,
+				append([]any{p.ID, p.PlatformUsername, p.Platform,
+					nullStr(p.FullName), nullStr(p.ImageURL),
+					nullStr(p.ContactDetails), nullStr(p.Website),
+					p.ContentCount, nullStr(p.FollowerCount), p.FollowingCount,
+					nullStr(p.Introduction), boolToInt(p.IsVerified),
+					nullStr(p.Category), nullStr(p.JobTitle),
+					p.ProfileID, now, now}, personContactArgs(p)...)...,
+			); err != nil {
+				return fmt.Errorf("upserting person %s/%s: %w", p.Platform, p.PlatformUsername, err)
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 

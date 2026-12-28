@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -116,9 +115,7 @@ func (a *App) InitializeMonomindProfile() string {
 
 // runMonomindInit runs the fix and relays its NDJSON events.
 func (a *App) runMonomindInit(ctx context.Context, cliBin string, args []string) {
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
-	stopGracefully(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		a.emitMonomindInitEvent("error", err.Error())
@@ -138,7 +135,7 @@ func (a *App) runMonomindInit(ctx context.Context, cliBin string, args []string)
 		if waitErr != nil {
 			msg = waitErr.Error()
 		}
-		if s := strings.TrimSpace(stderr.String()); s != "" {
+		if s := cliStderr([]byte(stderr.String())); s != "" {
 			msg += ": " + s
 		}
 		a.emitMonomindInitEvent("error", msg)

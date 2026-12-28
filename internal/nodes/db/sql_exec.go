@@ -182,12 +182,18 @@ func runSQLOps(ctx context.Context, nodeType string, d *sqlDialect, runner sqlRu
 
 	target := runner
 	var tx sqlTx
+	committed := false
 	if !independent {
 		if txr, ok := runner.(sqlTxRunner); ok {
 			var err error
 			if tx, err = txr.begin(ctx); err != nil {
 				return nil, fmt.Errorf("%s: begin transaction: %w", nodeType, err)
 			}
+			defer func() {
+				if !committed {
+					_ = tx.rollback()
+				}
+			}()
 			target = tx
 		}
 	}
@@ -200,9 +206,6 @@ func runSQLOps(ctx context.Context, nodeType string, d *sqlDialect, runner sqlRu
 				errItems = append(errItems, errorItem(item, err))
 				continue
 			}
-			if tx != nil {
-				_ = tx.rollback()
-			}
 			return nil, fmt.Errorf("%s: %s (item %d): %w", nodeType, op, i, err)
 		}
 		mainItems = append(mainItems, out...)
@@ -211,6 +214,7 @@ func runSQLOps(ctx context.Context, nodeType string, d *sqlDialect, runner sqlRu
 		if err := tx.commit(); err != nil {
 			return nil, fmt.Errorf("%s: commit: %w", nodeType, err)
 		}
+		committed = true
 	}
 	return mainOutputs(mainItems, errItems), nil
 }

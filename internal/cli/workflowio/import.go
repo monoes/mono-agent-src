@@ -1,6 +1,7 @@
 package workflowio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -149,6 +150,9 @@ func (d Deps) newImportCmd() *cobra.Command {
 				}
 				return fmt.Errorf("read input: %w", err)
 			}
+			if len(bytes.TrimSpace(raw)) == 0 {
+				return d.InvalidInput("empty workflow input — pass a JSON file with --file <path> or pipe workflow JSON to stdin")
+			}
 
 			// Accepts the documented WorkflowFile shape natively and legacy
 			// exports (marshaled *Workflow JSON) via key conversion; rejects
@@ -183,7 +187,7 @@ func (d Deps) newImportCmd() *cobra.Command {
 			case replaceID != "":
 				t := OwnedWorkflow(ctx, store, db.DB, d.ProfileID(), replaceID)
 				if t == nil {
-					return d.NotFound("--replace: no workflow %q in this profile", replaceID)
+					return d.NotFound("--replace: no workflow %q in profile %q — run `monoagentcli workflow list` to see available workflows", replaceID, d.ProfileID())
 				}
 				match = importMatch{Target: t, MayUpdate: true, By: matchByID}
 			case !asNew:
@@ -398,6 +402,8 @@ func WorkflowFileFromWorkflow(wf *workflow.Workflow) workflow.WorkflowFile {
 		IsActive:    wf.IsActive,
 		ProfileID:   wf.ProfileID,
 		Settings:    wf.Settings,
+		Nodes:       make([]workflow.WorkflowFileNode, 0, len(wf.Nodes)),
+		Connections: make([]workflow.WorkflowFileEdge, 0, len(wf.Connections)),
 		CreatedAt:   wf.CreatedAt,
 		UpdatedAt:   wf.UpdatedAt,
 	}
@@ -449,12 +455,12 @@ func (d Deps) newExportCmd() *cobra.Command {
 			store := d.WorkflowStore(db)
 			ctx := context.Background()
 
-			wf, err := store.GetWorkflow(ctx, args[0])
+			wf, err := CheckOwnedWorkflow(ctx, store, db.DB, d.ProfileID(), args[0])
 			if err != nil {
 				return fmt.Errorf("get workflow: %w", err)
 			}
-			if wf == nil || OwnedWorkflow(ctx, store, db.DB, d.ProfileID(), args[0]) == nil {
-				return d.NotFound("workflow %q not found", args[0])
+			if wf == nil {
+				return d.NotFound("workflow %q not found in profile %q — run `monoagentcli workflow list` to see available workflows", args[0], d.ProfileID())
 			}
 
 			if ew, _ := wf.Settings["error_workflow"].(string); ew != "" {
@@ -506,6 +512,9 @@ func (d Deps) newExportCmd() *cobra.Command {
 		"With --bundle-automations: site domains for a bundled package's exported copy, as <id>=<site,...> (repeatable)")
 	cmd.Flags().BoolVar(&useSuggested, "use-suggested-domains", false,
 		"With --bundle-automations: give legacy packages the domains suggested from their navigate URLs")
+	if d.WithJSONErrors != nil {
+		d.WithJSONErrors(cmd)
+	}
 	return cmd
 }
 

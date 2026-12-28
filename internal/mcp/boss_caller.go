@@ -62,6 +62,11 @@ func CallBossTool(ctx context.Context, opts Options, profile, name string, args 
 	}
 	opts.AllowBossTools = true
 	s := NewServer(opts)
+	// Never let ambient narrow-mode or dynamic workflow-tool env vars strip
+	// session_boss_* tools or scan every workflow across profiles on boss calls.
+	s.opts.APIOnly = false
+	s.opts.TasksOnly = false
+	s.opts.WorkflowTools = ""
 	defer s.closeRuntime()
 	return callTool(ctx, s, name, scoped)
 }

@@ -168,8 +168,29 @@ func (s *Service) SweepDelegations(ctx context.Context, profileID, root string) 
 			}
 			fallback := *a
 			fallback.Decider.Kind = orgdesign.DeciderModel
-			if _, err := s.decide(ctx, profileID, root, org, runID, level, &fallback, doc, it); err != nil {
-				if errors.Is(err, errLevelChanged) {
+			var (
+				dec  *Decision
+				derr error
+			)
+			if latest, _ := s.Store.LatestFor(ctx, profileID, org, it.Kind, it.Ref); latest != nil && latest.Verdict == VerdictApplyFailed && latest.Level == level {
+				// Reuse the already-decided verdict instead of paying for another
+				// model call when only applying it failed transiently.
+				dec, derr = s.handlePendingApply(ctx, profileID, root, org, level, it, latest)
+				if derr == nil && dec == nil {
+					// Backoff window in handlePendingApply has not elapsed yet; wait until it does.
+					next := s.clock().Add(fallbackBaseBackoff)
+					if p := s.getPendingApply(applyRetryKey(profileID, org, it.Kind, it.Ref)); p != nil && p.nextRetry.After(s.clock()) {
+						next = p.nextRetry
+					}
+					_, _ = s.Store.ReopenClaimedDelegation(ctx, d.ID, next)
+					continue
+				}
+			} else {
+				dec, derr = s.decide(ctx, profileID, root, org, runID, level, &fallback, doc, it)
+			}
+			_ = dec
+			if derr != nil {
+				if errors.Is(derr, errLevelChanged) {
 					_, _ = s.Store.FinalizeClaimedDelegation(ctx, d.ID, DelegationExpired)
 					s.clearFallbackAttempts(d.ID)
 					break
@@ -178,11 +199,11 @@ func (s *Service) SweepDelegations(ctx context.Context, profileID, root string) 
 				if attempt < maxFallbackAttempts {
 					backoff := fallbackBaseBackoff << (attempt - 1)
 					_, _ = s.Store.ReopenClaimedDelegation(ctx, d.ID, s.clock().Add(backoff))
-					s.Logf("orgdecide: fallback for %s (attempt %d/%d, retry in %s): %v", d.ID, attempt, maxFallbackAttempts, backoff, err)
+					s.Logf("orgdecide: fallback for %s (attempt %d/%d, retry in %s): %v", d.ID, attempt, maxFallbackAttempts, backoff, derr)
 				} else {
 					_, _ = s.Store.FinalizeClaimedDelegation(ctx, d.ID, DelegationExpired)
 					s.clearFallbackAttempts(d.ID)
-					s.Logf("orgdecide: fallback for %s exhausted %d attempts: %v", d.ID, maxFallbackAttempts, err)
+					s.Logf("orgdecide: fallback for %s exhausted %d attempts: %v", d.ID, maxFallbackAttempts, derr)
 				}
 				continue
 			}

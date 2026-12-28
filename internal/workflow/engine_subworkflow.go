@@ -103,6 +103,11 @@ func (e *WorkflowEngine) StartSubWorkflow(ctx context.Context, req SubWorkflowSt
 		TriggerNodeID: subWorkflowTriggerNode(wf),
 		TriggerData:   data,
 	}); err != nil {
+		// Unlink the unstarted child so a retry of the parent node can start
+		// it again instead of seeing a permanently FAILED child in subworkflow_runs.
+		if db := e.store.RawDB(); db != nil {
+			_, _ = db.ExecContext(dctx, `DELETE FROM subworkflow_runs WHERE child_execution_id = ?`, exec.ID)
+		}
 		e.persistExecutionFinished(e.logger, exec.ID, "FAILED", "queue full")
 		return exec.ID, fmt.Errorf("sub-workflow: %w", ErrQueueFull)
 	}
@@ -358,6 +363,10 @@ func descendantSecretNames(ctx context.Context, db *sql.DB, profile string, ids 
 				}
 				level = append(level, id)
 			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("sub-workflow: what the children called: %w", err)
+			}
 			rows.Close()
 		}
 	}
@@ -375,6 +384,10 @@ func descendantSecretNames(ctx context.Context, db *sql.DB, profile string, ids 
 				return nil, err
 			}
 			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("sub-workflow: what the children read: %w", err)
 		}
 		rows.Close()
 	}

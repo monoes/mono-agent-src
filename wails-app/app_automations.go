@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -41,11 +40,7 @@ func (a *App) runAutomationCLI(timeout time.Duration, sub []string, buildErr err
 	if err != nil {
 		return aiError(err)
 	}
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), timeout)
 	defer cancel()
 	pid, err := a.profileID()
 	if err != nil {
@@ -58,8 +53,7 @@ func (a *App) runAutomationCLI(timeout time.Duration, sub []string, buildErr err
 	label := strings.Join(redactArgs(sub), " ")
 	a.emitLog("AUTOMATION", "INFO", fmt.Sprintf("$ %s %s", cliBin, strings.Join(redactArgs(fullArgs), " ")))
 	startedAt := time.Now()
-	cmd := exec.CommandContext(ctx, cliBin, fullArgs...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, fullArgs...)
 	out, runErr := cmd.Output()
 	elapsed := time.Since(startedAt).Round(time.Millisecond)
 	res := automationResultJSON(cliBin, out, runErr)

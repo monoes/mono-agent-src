@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw, Send, ExternalLink, X } from 'lucide-react'
 import { api } from '../services/api.js'
+import { useEscapeClose } from '../lib/escapeStack.js'
 
 const pageSize = 50
 const emptyFilters = { search: '', platform: '', kind: '', workflow: '', agent: '', since: '', until: '' }
@@ -50,6 +51,7 @@ export default function Publication({ isActive = true, profileId, onNavigate }) 
   }, [isActive, load, profileId])
   useEffect(() => {
     setDetail(null)
+    setDetailLoading(false)
     setDetailError('')
     ++detailRequest.current
     setEntries([])
@@ -79,9 +81,11 @@ export default function Publication({ isActive = true, profileId, onNavigate }) 
       if (seq === detailRequest.current) setDetailLoading(false)
     }
   }
-  const closeDetail = () => { ++detailRequest.current; setDetail(null) }
+  const closeDetail = useCallback(() => { ++detailRequest.current; setDetail(null) }, [])
+  useEscapeClose(closeDetail, !!detail)
   const platforms = Object.keys(stats?.by_platform || {}).sort()
   const kinds = Object.keys(stats?.by_kind || {}).sort()
+  const hasFilters = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean)
 
   return <>
     <div className="page-header">
@@ -101,9 +105,13 @@ export default function Publication({ isActive = true, profileId, onNavigate }) 
           </select> : <input className="form-input" style={{ colorScheme: 'dark' }} type={key === 'since' || key === 'until' ? 'date' : 'text'} value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />}
         </label>)}
         <button className="btn btn-primary btn-sm" type="submit" style={{ alignSelf: 'flex-end' }}>{t('publication.apply')}</button>
+        {hasFilters && <button className="btn btn-ghost btn-sm" type="button" style={{ alignSelf: 'flex-end' }} onClick={() => { setDraft(emptyFilters); setFilters(emptyFilters); setOffset(0) }}>{t('publication.clear')}</button>}
       </form>
       {loading ? <div className="empty-state" role="status"><div className="spinner" />{t('publication.loading')}</div>
-        : error ? <div role="alert" style={{ ...panel, color: 'var(--red)' }}>{error}</div>
+        : error ? <div role="alert" style={{ ...panel, color: 'var(--red)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t('publication.retry')}</button>
+        </div>
         : entries.length === 0 ? <div className="empty-state"><Send size={28} /><div className="empty-state-title">{t('publication.empty')}</div><p>{t('publication.emptyHint')}</p></div>
         : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {entries.map(entry => <button key={entry.id} onClick={() => openDetail(entry)} style={{ ...panel, textAlign: 'left', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }}>
@@ -123,7 +131,7 @@ export default function Publication({ isActive = true, profileId, onNavigate }) 
         <button className="btn btn-ghost btn-sm" disabled={!hasNext} onClick={() => setOffset(offset + pageSize)}>{t('publication.next')}</button>
       </div>}
     </div>
-    {detail && <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('publication.detail')} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 24 }} onKeyDown={e => {
+    {detail && <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('publication.detail')} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 24 }} onClick={e => { if (e.target === e.currentTarget) closeDetail() }} onKeyDown={e => {
       if (e.key === 'Escape') closeDetail()
       if (e.key === 'Tab') {
         const buttons = Array.from(dialogRef.current?.querySelectorAll('button:not([disabled])') || [])
@@ -133,8 +141,8 @@ export default function Publication({ isActive = true, profileId, onNavigate }) 
       }
     }}>
       <div style={{ ...panel, width: 720, maxWidth: '100%', maxHeight: '85vh', overflow: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2>{t('publication.detail')}</h2><button className="btn btn-ghost btn-sm" aria-label={t('publication.close')} onClick={closeDetail}><X size={16} /></button></div>
-        {detailLoading ? <div role="status">{t('publication.loading')}</div> : detailError ? <div role="alert">{detailError}</div> : <>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2>{t('publication.detail')}</h2><button type="button" className="btn btn-ghost btn-sm" aria-label={t('publication.close')} onClick={closeDetail}><X size={16} /></button></div>
+        {detailLoading ? <div role="status">{t('publication.loading')}</div> : detailError ? <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>{detailError}</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => openDetail(detail)}>{t('publication.retry')}</button></div> : <>
           {detail.title && <h3>{detail.title}</h3>}
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBottom: 16 }}>{detail.body}</div>
           <dl style={{ overflowWrap: 'anywhere' }}>{['platform', 'kind', 'account', 'published_at', 'recorded_at', 'remote_id', 'url', 'parent_url', 'workflow_id', 'execution_id', 'node_id', 'agent_id', 'org_id', 'role_id'].filter(key => detail[key]).map(key => <div key={key} style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 12, marginBottom: 8 }}><dt style={{ color: 'var(--text-muted)' }}>{t(`publication.field.${key}`)}</dt><dd style={{ margin: 0 }}>{detail[key]}</dd></div>)}</dl>

@@ -12,7 +12,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os/exec"
 	"strconv"
@@ -146,22 +145,18 @@ func (a *App) runAPICLI(result interface{}, args ...string) error {
 	if err != nil {
 		return err
 	}
-	ctx := a.ctx
-	if ctx == nil { // before startup, and in tests
-		ctx = context.Background()
-	}
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
+	defer cancel()
 	full, err := a.scopedArgs(args...)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, full...)
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
-			msg := strings.TrimSpace(lines[len(lines)-1])
+			msg := lastLine(cliStderr(ee.Stderr))
 			if msg == "" {
 				msg = err.Error()
 			}
@@ -169,7 +164,7 @@ func (a *App) runAPICLI(result interface{}, args ...string) error {
 		}
 		return err
 	}
-	return json.Unmarshal(out, result)
+	return decodeCLIOutput("monoagentcli "+strings.Join(args, " "), out, result)
 }
 
 // apiKeyID refuses an empty id and anything that would parse as a flag.

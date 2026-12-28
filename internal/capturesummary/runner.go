@@ -59,6 +59,9 @@ func ExecRunner(budgetUSD float64) RunFunc {
 // it is not one. A turn that stopped on a limit, or never said it was done,
 // did not produce a summary even when it produced some text.
 func answerOf(res *monomind.TurnResult) (Answer, error) {
+	if res == nil {
+		return Answer{}, fmt.Errorf("the runtime returned no result")
+	}
 	a := Answer{Text: strings.TrimSpace(res.ResultText)}
 	if res.HasCostUSD {
 		a.CostUSD = res.CostUSD
@@ -71,8 +74,11 @@ func answerOf(res *monomind.TurnResult) (Answer, error) {
 	default:
 		return a, fmt.Errorf("the turn stopped early (%s)", res.StopReason)
 	}
-	if !res.SawDone && res.ExitCode != 0 {
-		return a, fmt.Errorf("the runtime exited with code %d", res.ExitCode)
+	if !res.SawDone {
+		if res.ExitCode != 0 {
+			return a, fmt.Errorf("the runtime exited with code %d", res.ExitCode)
+		}
+		return a, fmt.Errorf("the runtime exited without finishing the turn")
 	}
 	return a, nil
 }

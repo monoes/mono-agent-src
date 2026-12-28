@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AppWindow, Archive, Plus, Check, CheckCheck, CircleHelp, Globe, LayoutGrid, NotebookText, Sparkles, Terminal, Undo2 } from 'lucide-react'
+import { AppWindow, Archive, Plus, Check, CheckCheck, CircleHelp, Globe, LayoutGrid, NotebookText, Sparkles, Terminal, Undo2, X } from 'lucide-react'
 import { tasksApi } from '../services/tasks.js'
 import { useTaskBoard } from '../lib/useTaskBoard.js'
 import { COLUMNS, COLUMN_PAGE, capBoard, findTask, filterBoard, placeFor, isNoopDrop, keyMove, focusTarget, isTypingTarget, claimState, sourceChip, shortAge, splitMinutes, actorColor, readFirst } from '../lib/taskModel.js'
@@ -152,7 +152,11 @@ export function TaskBoard({ isActive = true, switcher = null, session = null, se
   // A failed check keeps the board locked (fail closed) and says why.
   const [shellError, setShellError] = useState('')
   useEffect(() => {
-    tasksApi.agentShell().then(v => setShell(v || '')).catch(e => setShellError(e?.message || String(e)))
+    let alive = true
+    tasksApi.agentShell()
+      .then(v => { if (alive) setShell(v || '') })
+      .catch(e => { if (alive) setShellError(e?.message || String(e)) })
+    return () => { alive = false }
   }, [])
   const agentLocked = shell === null || !!shell
   // Only a running session's board takes moves; the others are read until the operator acts in the header.
@@ -287,7 +291,17 @@ export function TaskBoard({ isActive = true, switcher = null, session = null, se
   // header, with whatever a person has typed in them) from the first paint: a board that is slow to load
   // or fails to read never takes them away, and they are not remounted when it arrives.
   if (!b.board && !session) {
-    return <div className="page" style={{ padding: 16 }}>{switcher}{b.error ? <div role="alert">{t('tasks.loadError')}: {b.error}</div> : t('tasks.loading')}</div>
+    return (
+      <div className="page" style={{ padding: 16 }}>
+        {switcher}
+        {b.error ? (
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span>{t('tasks.loadError')}: {b.error}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={b.reload}>{t('tasks.retry')}</button>
+          </div>
+        ) : t('tasks.loading')}
+      </div>
+    )
   }
 
   return (
@@ -299,8 +313,14 @@ export function TaskBoard({ isActive = true, switcher = null, session = null, se
         </div>
         <div className="page-header-right">
           <span className="tb-search">
-            <input ref={searchRef} className="search-input" type="search" aria-label={t('tasks.search')} aria-keyshortcuts="/" placeholder={t('tasks.search')} value={query} onChange={e => setQuery(e.target.value)} />
-            <kbd className="tb-kbd" aria-hidden="true">/</kbd>
+            <input ref={searchRef} className="search-input" type="search" aria-label={t('tasks.search')} aria-keyshortcuts="/" placeholder={t('tasks.search')} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }} />
+            {query ? (
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={t('tasks.clearSearch')} onClick={() => { setQuery(''); searchRef.current?.focus() }} style={{ padding: 2 }}>
+                <X size={12} />
+              </button>
+            ) : (
+              <kbd className="tb-kbd" aria-hidden="true">/</kbd>
+            )}
           </span>
           {!readOnly && !session && <button type="button" className="btn btn-primary btn-sm" aria-keyshortcuts="N" onClick={openQuickAdd}><Plus size={12} /> {t('tasks.newTask')} <kbd className="tb-kbd">N</kbd></button>}
         </div>
@@ -313,7 +333,12 @@ export function TaskBoard({ isActive = true, switcher = null, session = null, se
       {shellError
         ? <div role="alert" data-testid="tb-shell-error">{t('tasksPage.shellCheckFailed', { error: shellError })}</div>
         : agentLocked && <div role="note">{t('tasks.readOnly')}</div>}
-      {b.error && <div role="alert">{t('tasks.loadError')}: {b.error}</div>}
+      {b.error && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span>{t('tasks.loadError')}: {b.error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={b.reload}>{t('tasks.retry')}</button>
+        </div>
+      )}
       {b.notice && (
         <div role="alert" onClick={b.clearNotice}>{t('tasks.refused', { error: b.notice.error })}</div>
       )}

@@ -20,23 +20,25 @@ export default function ImageDetailModal({ image, onClose, onDelete, onRename, o
   const [copied, setCopied] = useState(false)
   const [editing, setEditing] = useState(false)
 
-  useEscapeClose(onClose, !!image)
+  useEscapeClose(onClose, !!image && !renaming && !editing)
 
   useEffect(() => {
-    if (!image) return
+    if (!image) return undefined
+    let alive = true
     setDataUrl(null)
     setImgError(false)
     setConfirmDelete(false)
     setRenaming(false)
     // Only an image has a preview to fetch: audio and video play from the
     // app's asset route, and a PDF or text file has nothing to show.
-    if (!isVaultImage(image)) return
+    if (!isVaultImage(image)) return undefined
     try {
       const p = WailsApp.GetVaultImageData(image.id)
       if (p && typeof p.then === 'function') {
-        p.then(url => setDataUrl(url)).catch(() => setImgError(true))
+        p.then(url => { if (alive) setDataUrl(url) }).catch(() => { if (alive) setImgError(true) })
       }
-    } catch (_) { setImgError(true) }
+    } catch (_) { if (alive) setImgError(true) }
+    return () => { alive = false }
   }, [image?.id])
 
   if (!image) return null
@@ -129,7 +131,7 @@ export default function ImageDetailModal({ image, onClose, onDelete, onRename, o
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: '#00b4d8' }}>
             {image.id}{image.label ? ` · ${image.label}` : ''}
           </span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2 }}>
+          <button type="button" aria-label={i18nOr('ui6PagesImages.close')} onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2 }}>
             <X size={16} />
           </button>
         </div>

@@ -255,7 +255,7 @@ func recordingsSection(o Options) *RecordingsSection {
 		} else if r.Automation == "" {
 			s.Unsaved++
 		}
-		if r.StartedAt > s.LatestStartedAt { // RFC3339 sorts lexically
+		if r.StartedAt != "" && (s.LatestStartedAt == "" || before(s.LatestStartedAt, r.StartedAt)) {
 			s.LatestStartedAt = r.StartedAt
 		}
 	}

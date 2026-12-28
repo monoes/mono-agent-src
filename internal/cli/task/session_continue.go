@@ -74,3 +74,13 @@ func (d Deps) sendStartingHost(queue func() (bool, error)) (bool, error) {
 	}
 	return d.SendStartingHost(queue)
 }
+
+// startHostForQueued wakes the coder host (best-effort) after a person verb has already queued a
+// command to coder_session_commands so the answer is delivered immediately even if the host exited
+// while waiting for the person.
+func (d Deps) startHostForQueued() {
+	if d.SendStartingHost == nil {
+		return
+	}
+	_, _ = d.SendStartingHost(func() (bool, error) { return true, nil })
+}

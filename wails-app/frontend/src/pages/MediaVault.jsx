@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Trash2, Plus, Search, Image as ImageIcon, FileText, Music, Film } from 'lucide-react'
+import { Trash2, Plus, Search, Image as ImageIcon, FileText, Music, Film, X } from 'lucide-react'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { isVaultImage, vaultFileKind, vaultKind } from '../lib/vaultItems.js'
 import ImageDetailModal from '../components/ImageDetailModal'
@@ -114,20 +114,24 @@ export default function MediaVault({ isActive = true }) {
   const [error, setError] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const pageRef = useRef(null)
+  const loadSeq = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
       const [imgs, st] = await Promise.all([
         WailsApp.GetVaultImages(200),
         WailsApp.GetVaultStats(),
       ])
+      if (seq !== loadSeq.current) return
       setImages(imgs || [])
       setStats(st)
       setLoadError(null)
     } catch (e) {
+      if (seq !== loadSeq.current) return
       setLoadError(t('mediaVaultBody.loadFailed', { error: String(e) }))
     } finally {
-      setLoaded(true)
+      if (seq === loadSeq.current) setLoaded(true)
     }
   }, [t])
 
@@ -137,6 +141,7 @@ export default function MediaVault({ isActive = true }) {
       load()
     })
     return () => {
+      ++loadSeq.current
       if (typeof unsub === 'function') unsub()
     }
   }, [load])
@@ -223,13 +228,29 @@ export default function MediaVault({ isActive = true }) {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Escape' && search) { e.stopPropagation(); setSearch('') } }}
+            aria-label={t('mediaVaultBody.searchPlaceholder')}
             placeholder={t('mediaVaultBody.searchPlaceholder')}
             style={{
               background: '#0d1a26', border: '1px solid #1e3a4f', borderRadius: 5,
-              padding: '5px 8px 5px 26px', color: '#e2e8f0',
+              padding: search ? '5px 24px 5px 26px' : '5px 8px 5px 26px', color: '#e2e8f0',
               fontFamily: 'var(--font-mono)', fontSize: 11, width: 160,
             }}
           />
+          {search && (
+            <button
+              type="button"
+              aria-label={t('mediaVaultBody.clearSearch')}
+              onClick={() => setSearch('')}
+              style={{
+                position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
+                background: 'none', border: 'none', cursor: 'pointer', color: '#64748b',
+                padding: 2, display: 'flex', alignItems: 'center',
+              }}
+            >
+              <X size={11} />
+            </button>
+          )}
         </div>
         <RefreshButton onClick={handleRefresh} loading={refreshing} />
         <button
@@ -259,8 +280,13 @@ export default function MediaVault({ isActive = true }) {
 
       {/* Error */}
       {(error || loadError) && (
-        <div role="alert" style={{ margin: '8px 20px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 5, padding: '7px 10px', fontFamily: 'var(--font-mono)', fontSize: 11, color: '#fca5a5' }}>
-          {error || loadError}
+        <div role="alert" style={{ margin: '8px 20px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 5, padding: '7px 10px', fontFamily: 'var(--font-mono)', fontSize: 11, color: '#fca5a5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <span>{error || loadError}</span>
+          {loadError && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleRefresh}>
+              {t('mediaVaultBody.retry')}
+            </button>
+          )}
         </div>
       )}
 
@@ -286,7 +312,7 @@ export default function MediaVault({ isActive = true }) {
         {filtered.length === 0 && !loaded && (
           <div role="status" style={{ padding: 20, fontFamily: 'var(--font-mono)', fontSize: 12, color: '#334155' }}>{t('mediaVaultPage.loading')}</div>
         )}
-        {filtered.length === 0 && loaded && (
+        {filtered.length === 0 && loaded && !loadError && (
           <div style={{
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
             height: 200, gap: 12, color: '#334155',

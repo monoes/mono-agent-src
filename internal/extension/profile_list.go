@@ -53,6 +53,17 @@ type ProfileList struct {
 // replaces, and RequestMethods is what the extension probes, so "there is a
 // source" and "the method is advertised" are the same fact rather than two
 // that can drift.
+// isProfileFreeMetadataMethod reports methods that take no profile parameter
+// (and either return non-profile metadata or filter by the requesting
+// browser's allowed profiles themselves).
+func isProfileFreeMetadataMethod(method string) bool {
+	switch method {
+	case MethodPing, MethodProfileList, "summary.runtimes", "summary.models":
+		return true
+	}
+	return false
+}
+
 func (s *Server) SetProfileSource(src ProfileSource) {
 	s.pendMu.Lock()
 	s.profileSource = src
@@ -64,7 +75,30 @@ func (s *Server) SetProfileSource(src ProfileSource) {
 		return
 	}
 	s.HandleRequest(MethodProfileList, func(ctx context.Context, req *Request, _ ProgressFunc) (any, error) {
-		return listProfiles(ctx, src, req.Origin.Profile)
+		list, err := listProfiles(ctx, src, req.Origin.Profile)
+		if err != nil {
+			return nil, err
+		}
+		if b, ok := PairedBrowserForInstance(req.Origin.Instance); ok && b.Restricted {
+			filtered := make([]profiledir.Profile, 0, len(list.Profiles))
+			for _, p := range list.Profiles {
+				if containsString(b.AllowedProfiles, p.ID) {
+					filtered = append(filtered, p)
+				}
+			}
+			list.Profiles = filtered
+			list.Default = ""
+			for _, p := range list.Profiles {
+				if p.Default {
+					list.Default = p.ID
+					break
+				}
+			}
+			if list.Default == "" && len(list.Profiles) > 0 {
+				list.Default = list.Profiles[0].ID
+			}
+		}
+		return list, nil
 	})
 }
 

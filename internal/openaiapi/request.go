@@ -55,13 +55,13 @@ func (g *Gateway) resultError(ctx context.Context, res *monomind.TurnResult, err
 	if errors.Is(err, errPolicyDenied) {
 		return policyDeniedAtStart(m, eff), false
 	}
+	if ctx.Err() != nil {
+		return nil, true
+	}
 	if e := turnError(res, err); e != nil {
 		return e, false
 	}
 	if res.Err != nil { // the only error turnError lets through: a cancellation
-		if ctx.Err() != nil {
-			return nil, true
-		}
 		return g.cancelledError(), false
 	}
 	return nil, false

@@ -213,6 +213,10 @@ func (a *App) stopWatchers() {
 	a.orgWatchMu.Unlock()
 
 	a.docWatchMu.Lock()
+	if a.docSyncCancel != nil {
+		a.docSyncCancel()
+		a.docSyncCancel = nil
+	}
 	if a.docWatcher != nil {
 		a.docWatcher.Stop()
 		a.docWatcher = nil
@@ -224,6 +228,10 @@ func (a *App) stopWatchers() {
 	a.docWatchMu.Unlock()
 
 	a.imgWatchMu.Lock()
+	if a.imgSyncCancel != nil {
+		a.imgSyncCancel()
+		a.imgSyncCancel = nil
+	}
 	if a.imgWatcher != nil {
 		a.imgWatcher.Stop()
 		a.imgWatcher = nil

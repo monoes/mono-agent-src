@@ -162,9 +162,11 @@ func MigrateProfileVaultKeys(ctx context.Context, db *sql.DB, profileID string) 
 	var toMigrate []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.ciphertext, &r.nonce, &r.notesCiphertext, &r.notesNonce); err == nil {
-			toMigrate = append(toMigrate, r)
+		if err := rows.Scan(&r.id, &r.ciphertext, &r.nonce, &r.notesCiphertext, &r.notesNonce); err != nil {
+			errs = append(errs, fmt.Errorf("secrets.MigrateProfileVaultKeys: scanning row: %w", err))
+			continue
 		}
+		toMigrate = append(toMigrate, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

@@ -39,7 +39,7 @@ func (d Deps) newApplyCmd() *cobra.Command {
 			store := applications.NewStore(db.DB)
 			app, err := store.Get(cmd.Context(), d.ProfileID(), args[0])
 			if err != nil {
-				return fmt.Errorf("getting application: %w", err)
+				return d.mapStoreErr(args[0], err)
 			}
 			if app.Kind != applications.KindJob {
 				return d.InvalidInput("application apply currently supports job-kind applications only, got %q", app.Kind)
@@ -137,7 +137,7 @@ func (d Deps) newSendCmd() *cobra.Command {
 
 			store := applications.NewStore(db.DB)
 			if err := store.SetStatus(cmd.Context(), d.ProfileID(), args[0], applications.StatusApplied, applications.ActorUser, note); err != nil {
-				return fmt.Errorf("recording send: %w", err)
+				return d.mapStoreErr(args[0], err)
 			}
 			// The application is over: free its tab slot now (the tab itself stays open for you).
 			if err := (applypark.Store{DB: db.DB, Profile: d.ProfileID()}).SetState(cmd.Context(), args[0], applypark.StateClosed, ""); err != nil {

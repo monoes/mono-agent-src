@@ -173,7 +173,19 @@ func (s *Store) BossGrantBudget(ctx context.Context, sc CallerScope, profileID s
 	if d.Verdict != ops.Approved {
 		return BudgetRequest{}, fmt.Errorf("%w (%v)", ErrParked, d.Exceeded)
 	}
-	return s.grantBudget(profileID, requestID, fromMicro(amountMicro))
+	b, err = s.grantBudget(profileID, requestID, fromMicro(amountMicro))
+	if err != nil {
+		return BudgetRequest{}, err
+	}
+	// Wake the child or lead whose budget was just raised so it resumes immediately instead of
+	// waiting for the next check-in. SendToChild enforces descendant ownership and tags the turn
+	// HostMade (MasterTurnPrefix) with Issuer = boss conversation. Best-effort: if the target is
+	// stopped or not a coder child session, the grant still stands.
+	if b.TargetConversationID != "" && !s.sessionStopped(profileID, b.TargetConversationID) {
+		msg := fmt.Sprintf("[BUDGET GRANTED #%d] Your budget request was granted (+$%.2f). Continue your work.", b.ID, b.GrantedUSD)
+		_, _ = s.SendToChild(Caller{ProfileID: profileID, ConversationID: sc.ConversationID()}, b.TargetConversationID, msg)
+	}
+	return b, nil
 }
 
 type routeFacts struct{ s *Store }

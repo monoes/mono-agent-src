@@ -109,6 +109,8 @@ const connection = {
   status: "",
   reason: "",
   detail: "",
+  code: "",
+  claimId: "",
   since: Date.now(),
   everConnected: false,
   wsUrl: "",
@@ -149,6 +151,8 @@ function noteStatus(update) {
   connection.status = status;
   connection.reason = reason;
   connection.detail = next.detail || "";
+  connection.code = next.code || "";
+  connection.claimId = next.claimId || "";
   connection.account = next.account || null;
   if (typeof next.since === "number" && next.since > 0) {
     connection.since = next.since;
@@ -167,6 +171,8 @@ function drawStatus() {
     status: connection.status,
     reason: connection.reason,
     detail: connection.detail,
+    code: connection.code,
+    claimId: connection.claimId,
     since: connection.since,
     everConnected: connection.everConnected,
     wsUrl: connection.wsUrl || wsUrlInput.value,
@@ -1109,6 +1115,19 @@ globalThis.MonoPanelPage = {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.captureQueue || changes.captureFailures) refreshQueue();
+  if (changes.wsUrl || changes.pairedWsUrl || changes.workingWsUrl) {
+    chrome.storage.local
+      .get(["wsUrl", "pairedWsUrl", "workingWsUrl"])
+      .then((stored) => {
+        probeHints = stored || {};
+        if (stored && stored.wsUrl) {
+          wsUrlInput.value = stored.wsUrl;
+          connection.wsUrl = stored.wsUrl;
+        }
+        checkHealth();
+      })
+      .catch(() => {});
+  }
   // The binding can change while this panel is open (`extension bind`, the
   // app's Settings → Browsers). Redraw it, or the next Save would write the
   // stale choice back and silently undo that bind.
@@ -1214,8 +1233,10 @@ saveBtn.addEventListener("click", async () => {
     }
     hide(wsErrorMsg);
     connection.wsUrl = url;
+    probeHints = Object.assign({}, probeHints, { wsUrl: url, workingWsUrl: undefined });
     show(wsSavedMsg, "ok", "Saved — reconnecting…");
     noteStatus({ status: "connecting" });
+    checkHealth();
     setTimeout(() => hide(wsSavedMsg), 2000);
   });
 });

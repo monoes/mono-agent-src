@@ -160,6 +160,12 @@ func (c *extConn) closeProfileForbidden(reason string) {
 	_ = c.ws.Close()
 }
 
+func (c *extConn) closeUnauthorized(reason string) {
+	_ = c.ws.WriteControl(websocket.CloseMessage,
+		websocket.FormatCloseMessage(unauthorizedCloseCode, reason), time.Now().Add(time.Second))
+	_ = c.ws.Close()
+}
+
 // policySet is the allowed-set records of the paired browsers behind a list
 // of sockets, read once so one routing decision sees one state.
 type policySet struct {

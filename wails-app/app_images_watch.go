@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -31,31 +32,44 @@ func (a *App) restartImageWatcher() {
 	a.imgWatchMu.Lock()
 	defer a.imgWatchMu.Unlock()
 
+	if a.imgSyncCancel != nil {
+		a.imgSyncCancel()
+		a.imgSyncCancel = nil
+	}
 	if a.imgWatcher != nil {
 		a.imgWatcher.Stop()
 		a.imgWatcher = nil
 	}
 
-	root := a.documentRootForActiveProfile()
 	profileID, err := a.profileID()
-	if root == "" || err != nil {
+	if err != nil {
 		return
 	}
-	a.imgWatcher = a.startImageWatcher(profileID, root, 0, a.emitFolderEvent)
+	root := a.documentRootFor(profileID)
+	if root == "" {
+		return
+	}
+	syncCtx, cancel := context.WithCancel(a.parentCtx())
+	a.imgSyncCancel = cancel
+	a.imgWatcher = a.startImageWatcherCtx(syncCtx, profileID, root, 0, a.emitFolderEvent)
 }
 
 // startImageWatcher starts an imagescan.Watcher on root that syncs
 // profileID's discovered images through the CLI whenever the folder differs
 // from its last walk. interval <= 0 uses imagescan.DefaultPollInterval.
 func (a *App) startImageWatcher(profileID, root string, interval time.Duration, emit folderEventFunc) *imagescan.Watcher {
-	s := newFolderSyncer(func() {
-		if changed := a.syncFolder(profileID, "media discovery", "media", "sync"); changed != nil {
+	return a.startImageWatcherCtx(a.parentCtx(), profileID, root, interval, emit)
+}
+
+func (a *App) startImageWatcherCtx(ctx context.Context, profileID, root string, interval time.Duration, emit folderEventFunc) *imagescan.Watcher {
+	s := newFolderSyncer(ctx, func(syncCtx context.Context) {
+		if changed := a.syncFolderCtx(syncCtx, profileID, "media discovery", "media", "sync"); changed != nil && syncCtx.Err() == nil {
 			emit("images:changed", folderEventData(profileID, changed))
 		}
 	})
 	w := imagescan.NewWatcher(root, interval, func([]imagescan.FileInfo) { s.trigger() })
 	// Audio and video count only while the profile's `media scan` is on.
-	w.IncludeAV = a.scanAVReader(profileID)
+	w.IncludeAV = a.scanAVReaderCtx(ctx, profileID)
 	w.Start()
 	return w
 }
@@ -65,6 +79,10 @@ func (a *App) startImageWatcher(profileID, root string, interval time.Duration, 
 // remembering the answer for scanAVCacheTTL. A CLI that cannot answer means
 // off: audio and video are opt-in.
 func (a *App) scanAVReader(profileID string) func() bool {
+	return a.scanAVReaderCtx(a.parentCtx(), profileID)
+}
+
+func (a *App) scanAVReaderCtx(ctx context.Context, profileID string) func() bool {
 	var (
 		mu   sync.Mutex
 		at   time.Time
@@ -73,13 +91,16 @@ func (a *App) scanAVReader(profileID string) func() bool {
 	return func() bool {
 		mu.Lock()
 		defer mu.Unlock()
+		if ctx != nil && ctx.Err() != nil {
+			return last
+		}
 		if !at.IsZero() && time.Since(at) < scanAVCacheTTL {
 			return last
 		}
 		var out struct {
 			ScanAudioVideo bool `json:"scan_audio_video"`
 		}
-		last = a.runProfileCLI(profileID, scanAVCLITimeout, &out, "media", "scan") == nil && out.ScanAudioVideo
+		last = a.runProfileCLICtx(ctx, profileID, scanAVCLITimeout, &out, "media", "scan") == nil && out.ScanAudioVideo
 		at = time.Now()
 		return last
 	}

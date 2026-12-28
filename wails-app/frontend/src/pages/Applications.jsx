@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Plus, ExternalLink } from 'lucide-react'
+import { Plus, ExternalLink, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { statusWord, AgentSubmittedBadge, hasSubmittedConfirmedTag } from '../components/applications/constants.jsx'
 import * as WailsApp from '../wailsjs/go/main/App'
@@ -103,7 +103,7 @@ function AddApplicationDialog({ addForm, setAddForm, duplicateError, onSubmit, o
             <span>{duplicateError}</span>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button type="button" style={{ ...headerBtnStyle, background: 'rgba(245,158,11,0.2)', border: '1px solid rgba(245,158,11,0.5)', color: '#fbbf24' }} onClick={onAddAnyway}>
-                Add anyway
+                {t('ui6PagesApps.add_anyway')}
               </button>
             </div>
           </div>
@@ -120,6 +120,7 @@ function AddApplicationDialog({ addForm, setAddForm, duplicateError, onSubmit, o
 export default function Applications({ isActive = true, navData = null, onNavigate, onOpenCoderChat }) {
   useTranslation()
   const [applications, setApplications] = useState([])
+  const [loading, setLoading] = useState(true)
   const [statusTab, setStatusTab] = useState('pending')
   const [search, setSearch] = useState('')
   const [error, setError] = useState(null)
@@ -132,12 +133,18 @@ export default function Applications({ isActive = true, navData = null, onNaviga
   // Applications ticked for "Apply selected with coder".
   const [picked, setPicked] = useState(() => new Set())
 
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
+      setError(null)
       const list = await WailsApp.GetApplications('', '', '')
+      if (seq !== loadSeq.current) return
       setApplications(list || [])
     } catch (e) {
-      setError(t('ui6PagesApps.load_failed', { error: String(e) }))
+      if (seq === loadSeq.current) setError(t('ui6PagesApps.load_failed', { error: String(e) }))
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [])
 
@@ -246,10 +253,34 @@ export default function Applications({ isActive = true, navData = null, onNaviga
             }}
           >{statusWord(STATUS_KEYS, tab)}</button>
         ))}
-        <input style={{ ...inputStyle, flex: '1 1 160px', minWidth: 0, marginLeft: 8 }} placeholder={t('ui6PagesApps.search')} value={search} onChange={e => setSearch(e.target.value)} />
+        <div style={{ position: 'relative', flex: '1 1 160px', minWidth: 0, marginLeft: 8, display: 'flex', alignItems: 'center' }}>
+          <input
+            aria-label={t('ui6PagesApps.search')}
+            style={{ ...inputStyle, width: '100%', paddingRight: search ? 26 : 8 }}
+            placeholder={t('ui6PagesApps.search')}
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label={t('ui6PagesApps.clear_search')}
+              title={t('ui6PagesApps.clear_search')}
+              style={{ position: 'absolute', right: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, display: 'flex' }}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
       </div>
 
-      {error && <div style={{ color: '#ff6b6b', fontSize: 12 }}>{error}</div>}
+      {error && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 6, color: '#ff6b6b', fontSize: 12 }}>
+          <span>{error}</span>
+          <button type="button" style={{ ...headerBtnStyle, padding: '3px 10px' }} onClick={load}>{t('ui6PagesApps.retry')}</button>
+        </div>
+      )}
 
       <div style={{ flex: 1, overflow: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
@@ -290,7 +321,9 @@ export default function Applications({ isActive = true, navData = null, onNaviga
               </tr>
             ))}
             {visible.length === 0 && (
-              <tr><td colSpan={7} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>{t('ui6PagesApps.none')}</td></tr>
+              <tr><td colSpan={7} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
+                {loading ? t('ui6PagesApps.loading') : t('ui6PagesApps.none')}
+              </td></tr>
             )}
           </tbody>
         </table>

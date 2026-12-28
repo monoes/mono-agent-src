@@ -13,6 +13,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/capture"
 	"github.com/monoes/mono-agent/internal/recording"
+	"github.com/monoes/mono-agent/internal/workflow"
 )
 
 // SectionNames lists every section in output order; `--section` accepts these.
@@ -76,14 +77,28 @@ func Build(ctx context.Context, o Options) Summary {
 		o.Now = time.Now()
 	}
 	s := Summary{V: 1, GeneratedAt: o.Now.UTC().Format(time.RFC3339), ProfileID: o.ProfileID, Scope: ScopeProfile}
+	// Workflows and schedules both read the profile's workflow list; load it
+	// at most once per Build so a dashboard poll does not scan disk twice.
+	var (
+		wfLoaded bool
+		wfs      []workflow.Workflow
+		wfErr    error
+	)
+	loadWorkflows := func() ([]workflow.Workflow, error) {
+		if !wfLoaded {
+			wfs, wfErr = ownWorkflows(ctx, o)
+			wfLoaded = true
+		}
+		return wfs, wfErr
+	}
 	if o.want("workflows") {
-		s.Workflows = workflowsSection(ctx, o)
+		s.Workflows = workflowsSection(o, loadWorkflows)
 	}
 	if o.want("executions") {
 		s.Executions = executionsSection(ctx, o)
 	}
 	if o.want("schedules") {
-		s.Schedules = schedulesSection(ctx, o)
+		s.Schedules = schedulesSection(ctx, o, loadWorkflows)
 	}
 	if o.want("hil") {
 		s.HIL = hilSection(ctx, o)

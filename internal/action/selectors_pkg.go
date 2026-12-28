@@ -66,11 +66,21 @@ func (ae *ActionExecutor) observeSelector(key string, entry *SelectorEntry, idx 
 // findPkgCandidate polls entry's candidates in order until one matches or
 // timeout passes. It returns the matching index, a CSS/XPath selector that
 // selects the element, and the element.
-func (ae *ActionExecutor) findPkgCandidate(entry *SelectorEntry, timeout time.Duration) (int, string, browser.ElementHandle, error) {
+func (ae *ActionExecutor) findPkgCandidate(ctx context.Context, entry *SelectorEntry, timeout time.Duration) (int, string, browser.ElementHandle, error) {
 	deadline := time.Now().Add(timeout)
 	var firstErr error
 	for {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return -1, "", nil, err
+			}
+		}
 		for i, c := range entry.Candidates {
+			if ctx != nil {
+				if err := ctx.Err(); err != nil {
+					return -1, "", nil, err
+				}
+			}
 			probe := raceProbeTimeout
 			if rem := time.Until(deadline); rem < probe {
 				probe = rem
@@ -93,13 +103,19 @@ func (ae *ActionExecutor) findPkgCandidate(entry *SelectorEntry, timeout time.Du
 		if time.Until(deadline) <= 0 {
 			break
 		}
-		time.Sleep(minDuration(racePollInterval, time.Until(deadline)))
+		if err := sleepCtx(ctx, minDuration(racePollInterval, time.Until(deadline))); err != nil {
+			return -1, "", nil, err
+		}
 		if time.Until(deadline) <= 0 {
 			break
 		}
 	}
 	if firstErr == nil {
 		firstErr = fmt.Errorf("no candidate matched")
+	}
+	urlHint := ae.currentURLHint()
+	if urlHint != "" {
+		return -1, "", nil, fmt.Errorf("none of %d selector candidates matched within %v on %s: %w", len(entry.Candidates), timeout, urlHint, firstErr)
 	}
 	return -1, "", nil, fmt.Errorf("none of %d selector candidates matched within %v: %w", len(entry.Candidates), timeout, firstErr)
 }
@@ -180,27 +196,46 @@ func evalPageBool(page browser.PageInterface, expr string) (bool, error) {
 // resolvePkgElement finds the element for a step whose configKey is a
 // package selector. Order: candidates → legacy ConfigInterface →
 // alternatives → Jev (step intent, else the selector's intent). One
-// observation is reported per lookup.
-func (ae *ActionExecutor) resolvePkgElement(step StepDef, entry *SelectorEntry, timeout time.Duration) (browser.ElementHandle, error) {
+// observation is reported per lookup, sharing a single timeout budget across
+// fallback tiers.
+func (ae *ActionExecutor) resolvePkgElement(ctx context.Context, step StepDef, entry *SelectorEntry, timeout time.Duration) (browser.ElementHandle, error) {
 	key := step.ConfigKey
-	idx, _, el, err := ae.findPkgCandidate(entry, timeout)
+	deadline := time.Now().Add(timeout)
+	idx, _, el, err := ae.findPkgCandidate(ctx, entry, timeout)
 	if el != nil {
 		ae.observeSelector(key, entry, idx, true, idx > 0)
 		return el, nil
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	cause := fmt.Errorf("selector %q: %w", key, err)
 
+	remaining := func() time.Duration {
+		rem := time.Until(deadline)
+		if rem < raceProbeTimeout {
+			return raceProbeTimeout
+		}
+		return rem
+	}
+
 	if sel := ae.legacyConfigSelector(key); sel != "" {
-		if el, lerr := findElement(ae.page, sel, timeout); lerr == nil && el != nil {
+		if el, lerr := findElement(ae.page, sel, remaining()); lerr == nil && el != nil {
 			ae.observeSelector(key, entry, -1, true, true)
 			return el, nil
 		}
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if len(step.Alternatives) > 0 {
-		if _, el, aerr := findFirst(ae.page, step.Alternatives, timeout); aerr == nil && el != nil {
+		if _, el, aerr := findFirstCtx(ctx, ae.page, step.Alternatives, remaining()); aerr == nil && el != nil {
 			ae.observeSelector(key, entry, -1, true, true)
 			return el, nil
 		}
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	jevStep := step
 	if strings.TrimSpace(jevStep.Intent) == "" {
@@ -220,7 +255,7 @@ func (ae *ActionExecutor) resolvePkgElement(step StepDef, entry *SelectorEntry, 
 // candidate's selector, or "" when none matched (the caller then falls back
 // to the legacy lookup).
 func (ae *ActionExecutor) resolvePkgSelectorString(key string, entry *SelectorEntry, timeout time.Duration) string {
-	idx, sel, _, _ := ae.findPkgCandidate(entry, timeout)
+	idx, sel, _, _ := ae.findPkgCandidate(context.Background(), entry, timeout)
 	if sel == "" {
 		ae.observeSelector(key, entry, -1, false, false)
 		return ""
@@ -360,7 +395,7 @@ func (ae *ActionExecutor) SelectorString(ctx context.Context, step StepDef) (css
 	case step.ConfigKey == "":
 		return "", "", fmt.Errorf("step %s: no selector, xpath or configKey", step.ID)
 	}
-	sel, err := ae.selectorWithFallbacks(step, stepTimeout(step, 10))
+	sel, err := ae.selectorWithFallbacks(ctx, step, stepTimeout(step, 10))
 	if err != nil {
 		return "", "", fmt.Errorf("step %s: %w", step.ID, err)
 	}
@@ -375,14 +410,16 @@ func (ae *ActionExecutor) SelectorString(ctx context.Context, step StepDef) (css
 // budget, so nothing waits twice. One selector observation per lookup.
 // Without a package entry and with a single fallback, that fallback is
 // returned unprobed (the legacy behaviour).
-func (ae *ActionExecutor) selectorWithFallbacks(step StepDef, timeout time.Duration, extra ...string) (string, error) {
+func (ae *ActionExecutor) selectorWithFallbacks(ctx context.Context, step StepDef, timeout time.Duration, extra ...string) (string, error) {
 	key := step.ConfigKey
 	start := time.Now()
 	entry, hasPkg := ae.pkgSelectorEntry(key)
 	if hasPkg {
-		if idx, sel, _, _ := ae.findPkgCandidate(entry, timeout); sel != "" {
+		if idx, sel, _, err := ae.findPkgCandidate(ctx, entry, timeout); sel != "" {
 			ae.observeSelector(key, entry, idx, true, idx > 0)
 			return sel, nil
+		} else if ctx != nil && ctx.Err() != nil {
+			return "", err
 		}
 	}
 	var fallbacks []string
@@ -402,11 +439,13 @@ func (ae *ActionExecutor) selectorWithFallbacks(step StepDef, timeout time.Durat
 		if remaining < raceProbeTimeout {
 			remaining = raceProbeTimeout
 		}
-		if i, _, err := findFirst(ae.page, fallbacks, remaining); err == nil {
+		if i, _, err := findFirstCtx(ctx, ae.page, fallbacks, remaining); err == nil && i >= 0 && i < len(fallbacks) {
 			if hasPkg {
 				ae.observeSelector(key, entry, -1, true, true)
 			}
 			return fallbacks[i], nil
+		} else if ctx != nil && ctx.Err() != nil {
+			return "", err
 		}
 	}
 	if hasPkg {

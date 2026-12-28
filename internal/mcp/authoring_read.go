@@ -104,6 +104,9 @@ func toolWorkflowInputs(ctx context.Context, s *Server, args json.RawMessage) (i
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
 	}
+	if a.ID == "" {
+		return nil, fmt.Errorf("id is required")
+	}
 	rt, err := s.runtime()
 	if err != nil {
 		return nil, err
@@ -135,6 +138,9 @@ func toolWorkflowExecutions(ctx context.Context, s *Server, args json.RawMessage
 	}
 	limit := 20
 	if a.Limit != nil {
+		if *a.Limit < 0 {
+			return nil, fmt.Errorf("limit must be non-negative")
+		}
 		limit = *a.Limit
 	}
 	rt, err := s.runtime()

@@ -91,3 +91,12 @@ func TestBuildSaysProfileScope(t *testing.T) {
 		t.Fatalf("scope = %q", s.Scope)
 	}
 }
+
+func TestMergePreservesJevProvider(t *testing.T) {
+	p1 := part("p1", "Work", Summary{Jev: &JevSection{Provider: "typesafe", KeyConfigured: true, KeySource: "env", Calls24h: 3}})
+	p2 := part("p2", "Home", Summary{Jev: &JevSection{Provider: "typesafe", Calls24h: 2}})
+	got := Merge([]ProfilePart{p1, p2}, Summary{GeneratedAt: "g"}, "p1")
+	if got.Jev == nil || got.Jev.Provider != "typesafe" || got.Jev.Calls24h != 5 {
+		t.Fatalf("jev = %+v, want provider=typesafe calls=5", got.Jev)
+	}
+}

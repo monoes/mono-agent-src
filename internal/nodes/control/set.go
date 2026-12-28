@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -62,6 +64,7 @@ func (n *SetNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 	}
 
 	engine := workflow.NewExpressionEngine()
+	baseCtx := input.ItemContext(nil).Prepared()
 	outputItems := make([]workflow.Item, 0, len(input.Items))
 
 	for _, item := range input.Items {
@@ -74,7 +77,7 @@ func (n *SetNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 		}
 
 		// Build the expression context for this item.
-		exprCtx := input.ItemContext(item.JSON)
+		exprCtx := baseCtx.WithJSON(item.JSON)
 
 		for i, rawAssign := range assignments {
 			assign, ok := rawAssign.(map[string]interface{})
@@ -122,7 +125,11 @@ func (n *SetNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 			setNestedKey(base, field, converted)
 		}
 
-		outputItems = append(outputItems, workflow.Item{JSON: base})
+		outItem := workflow.Item{JSON: base}
+		if includeInput && len(item.Binary) > 0 {
+			outItem.Binary = item.Binary
+		}
+		outputItems = append(outputItems, outItem)
 	}
 
 	return []workflow.NodeOutput{
@@ -131,8 +138,8 @@ func (n *SetNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 }
 
 // setNestedKey sets a value in a map using a dot-separated path, creating
-// intermediate maps as needed.  For example, setNestedKey(m, "a.b.c", 42)
-// ensures m["a"]["b"]["c"] == 42.
+// intermediate maps as needed and cloning existing intermediate maps along
+// the path (copy-on-write) so upstream item maps are never mutated in place.
 func setNestedKey(m map[string]interface{}, path string, val interface{}) {
 	parts := strings.Split(path, ".")
 	current := m
@@ -141,7 +148,8 @@ func setNestedKey(m map[string]interface{}, path string, val interface{}) {
 			current[part] = val
 			return
 		}
-		// Descend or create the next level.
+		// Descend or create the next level, cloning existing maps so we never
+		// mutate nested maps shared with the input item or sibling branches.
 		next, exists := current[part]
 		if !exists {
 			child := make(map[string]interface{})
@@ -149,13 +157,20 @@ func setNestedKey(m map[string]interface{}, path string, val interface{}) {
 			current = child
 			continue
 		}
-		child, ok := next.(map[string]interface{})
+		existing, ok := next.(map[string]interface{})
 		if !ok {
 			// Overwrite non-map intermediate with a new map.
-			child = make(map[string]interface{})
+			child := make(map[string]interface{})
 			current[part] = child
+			current = child
+			continue
 		}
-		current = child
+		cloned := make(map[string]interface{}, len(existing)+1)
+		for k, v := range existing {
+			cloned[k] = v
+		}
+		current[part] = cloned
+		current = cloned
 	}
 }
 
@@ -192,8 +207,8 @@ func convertType(val interface{}, typeName string) (interface{}, error) {
 		case int64:
 			return float64(v), nil
 		case string:
-			var f float64
-			if _, err := fmt.Sscanf(v, "%f", &f); err != nil {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 				return nil, fmt.Errorf("cannot convert %q to number", v)
 			}
 			return f, nil

@@ -71,27 +71,34 @@ func (a *App) AddVaultImage(srcPath, label string) (map[string]interface{}, erro
 	if err := a.signedOut(); err != nil {
 		return nil, err
 	}
+	pid, err := a.profileID()
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"media", "add"}
 	if label != "" {
 		args = append(args, "--label", label)
 	}
-	var out map[string]interface{}
-	if err := a.runMonoCLI("", &out, append(args, "--", srcPath)...); err != nil {
+	full, err := scopedCLIArgs(pid, append(args, "--", srcPath)...)
+	if err != nil {
 		return nil, err
 	}
-	a.emitImagesChanged(map[string]interface{}{"added": 1})
+	var out map[string]interface{}
+	if err := a.runCLIArgs("", &out, full); err != nil {
+		return nil, err
+	}
+	a.emitImagesChangedFor(pid, map[string]interface{}{"added": 1})
 	return out, nil
 }
 
-// emitImagesChanged tells open Media Vault pages to re-list after an edit
-// made through the app; the folder watcher emits the same event for
-// changes on disk.
-func (a *App) emitImagesChanged(data map[string]interface{}) {
-	id, err := a.profileID()
-	if err != nil {
-		return // no profile selected: no page to tell
+// emitImagesChangedFor tells open Media Vault pages to re-list after an edit
+// made through the app for profileID; the folder watcher emits the same event
+// for changes on disk.
+func (a *App) emitImagesChangedFor(profileID string, data map[string]interface{}) {
+	if profileID == "" {
+		return
 	}
-	data["profileID"] = id
+	data["profileID"] = profileID
 	emitImageEvent(a, "images:changed", data)
 }
 
@@ -173,14 +180,22 @@ func (a *App) UpdateVaultImageLabel(id, label string) error {
 	if err := a.signedOut(); err != nil {
 		return err
 	}
+	pid, err := a.profileID()
+	if err != nil {
+		return err
+	}
 	args := []string{"media", "label", "--", id}
 	if label != "" {
 		args = append(args, label)
 	}
-	if err := a.runMonoCLI("", nil, args...); err != nil {
+	full, err := scopedCLIArgs(pid, args...)
+	if err != nil {
 		return err
 	}
-	a.emitImagesChanged(map[string]interface{}{"updated": id})
+	if err := a.runCLIArgs("", nil, full); err != nil {
+		return err
+	}
+	a.emitImagesChangedFor(pid, map[string]interface{}{"updated": id})
 	return nil
 }
 
@@ -191,10 +206,18 @@ func (a *App) DeleteVaultImage(id string) error {
 	if err := a.signedOut(); err != nil {
 		return err
 	}
-	if err := a.runMonoCLI("", nil, "media", "delete", "--", id); err != nil {
+	pid, err := a.profileID()
+	if err != nil {
 		return err
 	}
-	a.emitImagesChanged(map[string]interface{}{"deleted": id})
+	full, err := scopedCLIArgs(pid, "media", "delete", "--", id)
+	if err != nil {
+		return err
+	}
+	if err := a.runCLIArgs("", nil, full); err != nil {
+		return err
+	}
+	a.emitImagesChangedFor(pid, map[string]interface{}{"deleted": id})
 	return nil
 }
 

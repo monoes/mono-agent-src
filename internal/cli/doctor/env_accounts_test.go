@@ -88,6 +88,9 @@ func TestAccountChecksOnlyReadAndLeakNothing(t *testing.T) {
 	if err := env.RefreshConnection(ctx, "other"); err == nil || !strings.Contains(err.Error(), "not found in this profile") {
 		t.Errorf("refresh of another profile's connection = %v, want refused", err)
 	}
+	if err := env.RefreshConnection(ctx, "c1"); err == nil || !strings.Contains(err.Error(), "monoagentcli --profile default connect telegram") {
+		t.Errorf("refresh without refresh_token = %v, want --profile default reconnect hint", err)
+	}
 }
 
 func TestScrubSecrets(t *testing.T) {

@@ -19,7 +19,7 @@ func TestJevKeyCheck(t *testing.T) {
 	}
 	env.JevKey = func(context.Context) (string, error) { return "", errors.New("no key") }
 	res := checkJevKey(ctx, env)
-	if res.Status != StatusWarn || res.FixID != FixJevKey {
+	if res.Status != StatusWarn || res.FixID != FixJevKey || res.FixCommand != "monoagentcli --profile p1 jev key set" {
 		t.Fatalf("missing key: %+v", res)
 	}
 	// A hook that answers nothing at all is "missing", not ok.

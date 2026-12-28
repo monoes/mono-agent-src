@@ -88,10 +88,22 @@ func (s *Server) callOrgTool(ctx context.Context, rt *runtime, b *orggrant.Bundl
 	switch name {
 	case orggroup.ToolOrgStatus:
 		raw, err := orgStatusFunc(ctx, root, a.Org)
-		return json.RawMessage(raw), true, err
+		if err != nil {
+			return nil, true, err
+		}
+		if json.Valid(raw) {
+			return json.RawMessage(raw), true, nil
+		}
+		return string(raw), true, nil
 	case orggroup.ToolOrgReport:
 		raw, err := orgReportFunc(ctx, root, a.Org, a.Run)
-		return json.RawMessage(raw), true, err
+		if err != nil {
+			return nil, true, err
+		}
+		if json.Valid(raw) {
+			return json.RawMessage(raw), true, nil
+		}
+		return string(raw), true, nil
 	case orggroup.ToolOrgStop:
 		out, err := orgStopFunc(ctx, root, a.Org)
 		return map[string]interface{}{"org": a.Org, "stopping": err == nil, "output": out}, true, err

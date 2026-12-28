@@ -242,8 +242,10 @@ func checkConnections(ctx context.Context, env *Env) Result {
 			switch {
 			case refreshable && classify(errs[i]) == failRejected:
 				child.FixID = FixConnectionRefresh + ":" + c.ID
+				child.FixCommand = fmt.Sprintf("monoagentcli %s connect refresh %s", browserctl.ProfileFlag(env.ProfileID), c.ID)
 			case refreshable:
 				child.FixID = FixConnectionTryRefresh + ":" + c.ID
+				child.FixCommand = fmt.Sprintf("monoagentcli %s connect refresh %s", browserctl.ProfileFlag(env.ProfileID), c.ID)
 			default:
 				child.FixID = FixReconnect
 				child.FixCommand = fmt.Sprintf("monoagentcli %s connect %s (or Connections in the app)", browserctl.ProfileFlag(env.ProfileID), orDefault(c.Platform, "<platform>"))

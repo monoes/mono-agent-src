@@ -39,6 +39,8 @@ export default function HumanInLoop({ embedded = false, isOpen = true, onClose, 
   const baseTotal = useRef(0)
   const personCount = useRef(0)
   personCount.current = personItems.length
+  const hasLoaded = useRef(false)
+  const lastReportedTotal = useRef(null)
 
   const loadInFlight = useRef(false)
   const load = useCallback(async (background = false) => {
@@ -70,8 +72,13 @@ export default function HumanInLoop({ embedded = false, isOpen = true, onClose, 
       setLeads(newLeads)
       setOrgItems(newOrgItems)
 
+      hasLoaded.current = true
       baseTotal.current = newHil.length + newDrafts.length + newLeads.length + newOrgItems.length
-      onPendingCountChange?.(baseTotal.current + personCount.current)
+      const nextTotal = baseTotal.current + personCount.current
+      if (nextTotal !== lastReportedTotal.current) {
+        lastReportedTotal.current = nextTotal
+        onPendingCountChange?.(nextTotal)
+      }
     } catch (e) {
       setError(e?.message ?? t('ui7Hil.failed_load'))
     } finally {
@@ -81,7 +88,41 @@ export default function HumanInLoop({ embedded = false, isOpen = true, onClose, 
   }, [onPendingCountChange])
 
   useVisibleCatchUp(() => load(true))
-  useEffect(() => { onPendingCountChange?.(baseTotal.current + personItems.length) }, [personItems.length, onPendingCountChange])
+  useEffect(() => {
+    const base = items.length + drafts.length + leads.length + orgItems.length
+    baseTotal.current = base
+    const nextTotal = base + personItems.length
+    if ((hasLoaded.current || personItems.length > 0) && nextTotal !== lastReportedTotal.current) {
+      lastReportedTotal.current = nextTotal
+      onPendingCountChange?.(nextTotal)
+    }
+  }, [items.length, drafts.length, leads.length, orgItems.length, personItems.length, onPendingCountChange])
+
+  // If the currently filtered category empties out (e.g. its last card was
+  // just resolved), drop back to 'all' instead of leaving a blank list while
+  // other categories still have pending items.
+  useEffect(() => {
+    if (
+      (activeFilter === 'leads' && leads.length === 0) ||
+      (activeFilter === 'workflows' && items.length === 0) ||
+      (activeFilter === 'drafts' && drafts.length === 0) ||
+      (activeFilter === 'orgs' && orgItems.length === 0)
+    ) {
+      setActiveFilter('all')
+    }
+  }, [activeFilter, leads.length, items.length, drafts.length, orgItems.length])
+
+  // Escape closes the embedded drawer when no modal or input owns focus.
+  useEffect(() => {
+    if (!embedded || !isOpen || !onClose) return undefined
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.target.closest?.('[role=dialog]') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+      onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [embedded, isOpen, onClose])
 
   useEffect(() => {
     if (embedded && !isOpen) return
@@ -333,8 +374,18 @@ export default function HumanInLoop({ embedded = false, isOpen = true, onClose, 
       )}
 
       {error && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8, marginBottom: 16, color: '#ef4444', fontSize: 13 }}>
-          <AlertTriangle size={14} /> {error}
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8, marginBottom: 16, color: '#ef4444', fontSize: 13 }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            aria-label={t('ui7Hil.dismiss_error')}
+            title={t('ui7Hil.dismiss_error')}
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#ef4444', padding: 2, display: 'flex', flexShrink: 0 }}
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
 

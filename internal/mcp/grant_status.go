@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/monoes/mono-agent/internal/orgbridge"
 	"github.com/monoes/mono-agent/internal/orgdesign"
@@ -118,7 +119,8 @@ func executionView(ctx context.Context, rt *runtime, id string, maxBytes int) (m
 			maxBytes = orggrant.DefaultMaxOutputBytes
 		}
 		if len(text) > maxBytes {
-			view["output"] = text[:maxBytes]
+			cut := trimUTF8Prefix(text, maxBytes)
+			view["output"] = text[:cut]
 			view["truncated"] = true
 			view["output_bytes"] = len(text)
 			view["note"] = "output truncated; read the rest with automation_output"
@@ -170,15 +172,34 @@ func lastOutput(exec *workflow.WorkflowExecution, node string) (string, string) 
 	return pick.NodeName, string(b)
 }
 
+// executionGrantID returns the grant id that started exec for this bundle, or "" if none.
+func executionGrantID(ctx context.Context, rt *runtime, b *orggrant.Bundle, id string) string {
+	var grantID string
+	_ = rt.db.DB.QueryRowContext(ctx,
+		`SELECT c.grant_id FROM org_bridge_calls c JOIN org_grants g ON g.id = c.grant_id
+		 WHERE c.execution_id = ? AND g.profile_id = ? AND g.org_name = ? AND g.role_id = ? LIMIT 1`,
+		id, b.ProfileID, b.OrgName, b.RoleID).Scan(&grantID)
+	return grantID
+}
+
 // ownsExecution reports whether exec was started through one of the
 // bundle's grants — a role reads only runs its own grants started.
 func ownsExecution(ctx context.Context, rt *runtime, b *orggrant.Bundle, id string) bool {
-	var n int
-	_ = rt.db.DB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM org_bridge_calls c JOIN org_grants g ON g.id = c.grant_id
-		 WHERE c.execution_id = ? AND g.profile_id = ? AND g.org_name = ? AND g.role_id = ?`,
-		id, b.ProfileID, b.OrgName, b.RoleID).Scan(&n)
-	return n > 0
+	return executionGrantID(ctx, rt, b, id) != ""
+}
+
+// trimUTF8Prefix returns the largest byte index <= n that does not split a UTF-8 rune.
+func trimUTF8Prefix(s string, n int) int {
+	if n >= len(s) {
+		return len(s)
+	}
+	if n <= 0 {
+		return 0
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 func (s *Server) grantStatus(ctx context.Context, rt *runtime, b *orggrant.Bundle, args json.RawMessage) (interface{}, error) {
@@ -188,13 +209,20 @@ func (s *Server) grantStatus(ctx context.Context, rt *runtime, b *orggrant.Bundl
 	if err := decodeArgs(args, &a); err != nil {
 		return nil, err
 	}
-	if a.ExecutionID == "" || !ownsExecution(ctx, rt, b, a.ExecutionID) {
+	grantID := ""
+	if a.ExecutionID != "" {
+		grantID = executionGrantID(ctx, rt, b, a.ExecutionID)
+	}
+	if grantID == "" {
 		return nil, fmt.Errorf("%s: execution %q was not started by your automations", codeRefusedGrant, a.ExecutionID)
 	}
 	max := orggrant.DefaultMaxOutputBytes
 	for _, g := range b.Grants {
-		if t := g.Automation(); t != nil && t.MaxOutputBytes > 0 {
-			max = t.MaxOutputBytes
+		if g.ID == grantID {
+			if t := g.Automation(); t != nil && t.MaxOutputBytes > 0 {
+				max = t.MaxOutputBytes
+			}
+			break
 		}
 	}
 	view, _, err := executionView(ctx, rt, a.ExecutionID, max)
@@ -213,6 +241,9 @@ func (s *Server) grantOutput(ctx context.Context, rt *runtime, b *orggrant.Bundl
 	if a.ExecutionID == "" || !ownsExecution(ctx, rt, b, a.ExecutionID) {
 		return nil, fmt.Errorf("%s: execution %q was not started by your automations", codeRefusedGrant, a.ExecutionID)
 	}
+	if a.Offset < 0 {
+		return nil, fmt.Errorf("offset must be non-negative")
+	}
 	exec, err := rt.store.GetExecution(ctx, a.ExecutionID)
 	if err != nil || exec == nil {
 		return nil, fmt.Errorf("execution %s not found", a.ExecutionID)
@@ -220,14 +251,25 @@ func (s *Server) grantOutput(ctx context.Context, rt *runtime, b *orggrant.Bundl
 	// Before the output is cut into chunks, so no token straddles two.
 	workflow.NewReplyRedactor(ctx, rt.db.DB, exec.ID).Execution(exec)
 	node, text := lastOutput(exec, a.Node)
-	if a.Offset < 0 || a.Offset > len(text) {
-		a.Offset = len(text)
+	start := a.Offset
+	if start > len(text) {
+		start = len(text)
 	}
-	end := a.Offset + orggrant.DefaultMaxOutputBytes
-	if end > len(text) {
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	end := start + orggrant.DefaultMaxOutputBytes
+	if end >= len(text) {
 		end = len(text)
+	} else {
+		end = trimUTF8Prefix(text, end)
+		if end <= start {
+			// Single rune wider than window (impossible for 4-byte UTF-8 and default cap, but stay safe).
+			_, size := utf8.DecodeRuneInString(text[start:])
+			end = start + max(size, 1)
+		}
 	}
-	out := map[string]interface{}{"execution_id": a.ExecutionID, "node": node, "offset": a.Offset, "total_bytes": len(text), "chunk": text[a.Offset:end]}
+	out := map[string]interface{}{"execution_id": a.ExecutionID, "node": node, "offset": start, "total_bytes": len(text), "chunk": text[start:end]}
 	if end < len(text) {
 		out["next_offset"] = end
 	}

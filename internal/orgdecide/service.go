@@ -519,6 +519,9 @@ func (s *Service) decide(ctx context.Context, profileID, root, org, runID, level
 		if rerr := s.Store.Record(ctx, &d); rerr != nil {
 			return nil, rerr
 		}
+		if newLevel == orgdesign.LevelManual {
+			_, _ = s.toPerson(ctx, profileID, org, it)(&d, nil)
+		}
 		return &d, errLevelChanged
 	}
 	if derr != nil {

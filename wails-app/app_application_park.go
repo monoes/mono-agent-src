@@ -115,7 +115,7 @@ func (a *App) StartApplicationQueue(ids []string, maxParked int) error {
 	if maxParked != 0 {
 		args = append(args, "--max-parked", strconv.Itoa(maxParked))
 	}
-	full, err := a.scopedArgs(args...)
+	full, err := scopedCLIArgs(profile, args...)
 	if err != nil {
 		return err
 	}
@@ -126,6 +126,9 @@ func (a *App) StartApplicationQueue(ids []string, maxParked int) error {
 	key := applicationQueueKey(profile)
 	a.runningMu.Lock()
 	defer a.runningMu.Unlock()
+	if a.runningCmds == nil {
+		a.runningCmds = make(map[string]*exec.Cmd)
+	}
 	if _, busy := a.runningCmds[key]; busy {
 		return errors.New("a fill queue is already running for this profile")
 	}
@@ -137,6 +140,7 @@ func (a *App) StartApplicationQueue(ids []string, maxParked int) error {
 	cmd.Stdout = &out
 	cmd.Stderr = tail
 	if err := cmd.Start(); err != nil {
+		untrackChatGroup(cmd)
 		return fmt.Errorf("start fill queue: %w", err)
 	}
 	a.runningCmds[key] = cmd

@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronRight, X, Settings2, Copy, RefreshCw,
   AlertCircle, CheckCircle, Clock, Loader, Plus,
   Save, FolderOpen, ToggleLeft, ToggleRight, List, LayoutTemplate,
-  Braces, LayoutDashboard, Upload, UploadCloud, Bot, Undo2,
+  Braces, LayoutDashboard, Upload, UploadCloud, Bot, Undo2, Redo2, Maximize2, Check,
 } from 'lucide-react'
 import * as WailsApp from '../wailsjs/go/main/App'
 import { api, notify, reportRunFailure, subscribeEvent } from '../services/api.js'
@@ -485,6 +485,8 @@ export function Inspector({ node, onConfigChange, onClose, onNavigate, liveSchem
   const { t } = useTranslation()
   const schema = resolveSchema(node, liveSchemas)
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef(null)
+  useEffect(() => () => clearTimeout(copyTimerRef.current), [])
   const [connections, setConnections] = useState([])
   const [loadingCreds, setLoadingCreds] = useState(false)
   const [vaultImages, setVaultImages] = useState([])
@@ -533,8 +535,12 @@ export function Inspector({ node, onConfigChange, onClose, onNavigate, liveSchem
   const outputItems = node.runOutputs?.flatMap(o => o.items) ?? []
 
   const copyOutput = () => {
-    navigator.clipboard.writeText(JSON.stringify(node.runOutputs, null, 2))
-    setCopied(true); setTimeout(() => setCopied(false), 1500)
+    try {
+      Promise.resolve(navigator.clipboard?.writeText(JSON.stringify(node.runOutputs, null, 2))).catch(() => {})
+    } catch {}
+    setCopied(true)
+    clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
   }
 
   return (
@@ -1156,6 +1162,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   const [undoStack, setUndoStack]   = useState([])
   const undoStackRef                = useRef(undoStack)
   undoStackRef.current              = undoStack
+  const [redoStack, setRedoStack]   = useState([])
+  const redoStackRef                = useRef(redoStack)
+  redoStackRef.current              = redoStack
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [camera, setCamera]         = useState({ x: 60, y: 60, zoom: 1 })
   const [pendingEdge, setPendingEdge] = useState(null)
@@ -1183,7 +1192,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   // for this run, so a re-run doesn't re-prompt mid-flight.
   const [triggerInput, setTriggerInput] = useState({ asked: false, fields: [], value: '' })
   const modalOpenRef = useRef(false)
-  modalOpenRef.current = !!(showSaveModal || showWfModal || triggerInput.asked)
+  modalOpenRef.current = !!(showSaveModal || showWfModal || showImport || showGenerate || showPublish || triggerInput.asked)
+  const wfIdRef = useRef(wfId)
+  wfIdRef.current = wfId
   const [isDirty, setIsDirtyState] = useState(false)
   const editSeqRef = useRef(0)
   const loadSeqRef = useRef(0)
@@ -1201,6 +1212,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   }, [wfId])
 
   const [jsonView, setJsonView] = useState(false)
+  const [jsonCopied, setJsonCopied] = useState(false)
+  const jsonCopyTimerRef = useRef(null)
+  useEffect(() => () => clearTimeout(jsonCopyTimerRef.current), [])
 
   // ── Execution overlay ───────────────────────────────────────────────────
   const [execOverlay, setExecOverlay] = useState(null) // { id, status, nodes: [], problem }
@@ -1325,6 +1339,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
         setSelectedId(null)
         setSelectedEdgeId(null)
         setUndoStack([])
+        setRedoStack([])
         setIsDirty(false)
         setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
       } catch (e) {
@@ -1368,6 +1383,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
             setSelectedId(null)
             setSelectedEdgeId(null)
             setUndoStack([])
+            setRedoStack([])
             setIsDirty(false)
             setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
           }
@@ -1483,7 +1499,9 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
         setCamera(c => ({ ...c, x: d.camX + (e.clientX - d.startX), y: d.camY + (e.clientY - d.startY) }))
       } else if (d.type === 'node') {
         const cam = cameraRef.current
-        const dx = (e.clientX - d.startX) / cam.zoom, dy = (e.clientY - d.startY) / cam.zoom
+        const rawDx = e.clientX - d.startX, rawDy = e.clientY - d.startY
+        if (!d.moved && (Math.abs(rawDx) > 2 || Math.abs(rawDy) > 2)) d.moved = true
+        const dx = rawDx / cam.zoom, dy = rawDy / cam.zoom
         setNodes(prev => prev.map(n => n.id === d.nodeId ? { ...n, x: d.nx + dx, y: d.ny + dy } : n))
       } else if (d.type === 'edge' || d.type === 'subEdge') {
         const w = toWorld(e.clientX, e.clientY)
@@ -1511,13 +1529,17 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
         }
         return
       }
+      if (dragRef.current?.type === 'node' && dragRef.current.moved) {
+        pushUndoRef.current?.(dragRef.current.snap)
+        setIsDirty(true)
+      }
       if (dragRef.current?.type === 'edge' || dragRef.current?.type === 'subEdge') setPendingEdge(null)
       dragRef.current = null
     }
     document.addEventListener('mousemove', onMove)
     document.addEventListener('mouseup', onUp)
     return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
-  }, [toWorld])
+  }, [toWorld, setIsDirty])
 
   // ── Scroll to zoom ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1536,18 +1558,37 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  const pushUndo = useCallback(() => {
-    const snap = { nodes: [...nodesRef.current], edges: [...edgesRef.current] }
+  const pushUndo = useCallback((explicitSnap) => {
+    const snap = explicitSnap || { nodes: [...nodesRef.current], edges: [...edgesRef.current] }
     setUndoStack(prev => [...prev.slice(-49), snap])
+    setRedoStack([])
   }, [])
+  const pushUndoRef = useRef(pushUndo)
+  pushUndoRef.current = pushUndo
 
   const handleUndo = useCallback(() => {
     const stack = undoStackRef.current
     if (stack.length === 0) return
     const prev = stack[stack.length - 1]
+    const current = { nodes: [...nodesRef.current], edges: [...edgesRef.current] }
     setUndoStack(stack.slice(0, -1))
+    setRedoStack(r => [...r.slice(-49), current])
     setNodes(prev.nodes)
     setEdges(prev.edges)
+    setSelectedId(null)
+    setSelectedEdgeId(null)
+    setIsDirty(true)
+  }, [setIsDirty])
+
+  const handleRedo = useCallback(() => {
+    const stack = redoStackRef.current
+    if (stack.length === 0) return
+    const next = stack[stack.length - 1]
+    const current = { nodes: [...nodesRef.current], edges: [...edgesRef.current] }
+    setRedoStack(stack.slice(0, -1))
+    setUndoStack(u => [...u.slice(-49), current])
+    setNodes(next.nodes)
+    setEdges(next.edges)
     setSelectedId(null)
     setSelectedEdgeId(null)
     setIsDirty(true)
@@ -1560,14 +1601,39 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     setIsDirty(true)
   }, [pushUndo, setIsDirty])
 
-  // ── Keyboard shortcuts: delete selected node/edge & undo ──────────────────
+  // ── Keyboard shortcuts: save, undo/redo, delete selected node/edge, Escape ─
   useEffect(() => {
     const onKey = (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
-      if (e.target.isContentEditable || e.target.closest?.('[role=dialog]') || modalOpenRef.current) return
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (e.target.closest?.('[role=dialog]') || modalOpenRef.current) return
+      const key = e.key.toLowerCase()
+      // Cmd/Ctrl+S saves the workflow even while focused in an inspector input.
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && key === 's') {
         e.preventDefault()
-        handleUndo()
+        if (wfIdRef.current) handleSaveRef.current?.()
+        else setShowSaveModal(true)
+        return
+      }
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return
+      if (e.key === 'Escape') {
+        if (dragRef.current?.type === 'edge' || dragRef.current?.type === 'subEdge') {
+          dragRef.current = null
+          setPendingEdge(null)
+          return
+        }
+        setSelectedId(null)
+        setSelectedEdgeId(null)
+        setInspectorOpen(false)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && key === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) handleRedo()
+        else handleUndo()
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && key === 'y') {
+        e.preventDefault()
+        handleRedo()
         return
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1577,7 +1643,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedId, selectedEdgeId, deleteEdge, handleUndo]) // eslint-disable-line
+  }, [selectedId, selectedEdgeId, deleteEdge, handleUndo, handleRedo]) // eslint-disable-line
 
   // ── Add node ──────────────────────────────────────────────────────────────
   // A palette drag drops the node where it was released. A palette click
@@ -1931,6 +1997,8 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       saveMsgTimerRef.current = setTimeout(() => setSaveMsg(null), 3000)
     }
   }, [saving, wfId, wfName, wfDescription, nodes, edges, setShowSaveModal, t])
+  const handleSaveRef = useRef(handleSave)
+  handleSaveRef.current = handleSave
 
   // ── Load workflow ─────────────────────────────────────────────────────────
   // keepModal: the mount-time restore must not close a Templates dialog the
@@ -1958,6 +2026,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
       setSelectedId(null)
       setSelectedEdgeId(null)
       setUndoStack([])
+      setRedoStack([])
       setGlobalStatus(null)
       setIsDirty(false)
       setCamera(fitView(loadedNodes, wrapperRef.current)); lastAddedRef.current = null
@@ -1992,7 +2061,7 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
   const resetCanvas = useCallback(() => {
     loadSeqRef.current += 1
     setWfId(null); setWfName('Untitled Workflow'); setWfDescription(''); setWfActive(false)
-    setNodes([]); setEdges([]); setSelectedId(null); setSelectedEdgeId(null); setUndoStack([]); setGlobalStatus(null)
+    setNodes([]); setEdges([]); setSelectedId(null); setSelectedEdgeId(null); setUndoStack([]); setRedoStack([]); setGlobalStatus(null)
     setIsDirty(false); setCamera({ x: 60, y: 60, zoom: 1 }); lastAddedRef.current = null
     setExecOverlay(null)
   }, [])
@@ -2265,10 +2334,17 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
           {Math.round(camera.zoom * 100)}%
         </span>
         <button style={tbBtn} onClick={() => setCamera(c => ({ ...c, zoom: Math.min(2.5, c.zoom * 1.2) }))} title={t('nodeRunner.toolbar.zoomIn')}><ZoomIn size={13} /></button>
+        <button
+          style={{ ...tbBtn, opacity: nodes.length ? 1 : 0.4 }}
+          disabled={nodes.length === 0}
+          onClick={() => setCamera(fitView(nodes, wrapperRef.current))}
+          title={t('nodeRunner.toolbar.fitView')}
+          aria-label={t('nodeRunner.toolbar.fitView')}
+        ><Maximize2 size={13} /></button>
         <button style={tbBtn} onClick={() => setCamera({ x: 60, y: 60, zoom: 1 })} title={t('nodeRunner.toolbar.resetView')}><RotateCcw size={13} /></button>
         <button style={tbBtn} onClick={handleAutoLayout} title={t('nodeRunner.toolbar.autoLayout')}><LayoutDashboard size={13} /></button>
 
-        {/* Undo */}
+        {/* Undo / Redo */}
         <button
           style={{ ...tbBtn, opacity: undoStack.length ? 1 : 0.4 }}
           onClick={handleUndo}
@@ -2277,6 +2353,15 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
           aria-label={t('nodeRunner.toolbar.undo')}
         >
           <Undo2 size={13} />
+        </button>
+        <button
+          style={{ ...tbBtn, opacity: redoStack.length ? 1 : 0.4 }}
+          onClick={handleRedo}
+          disabled={redoStack.length === 0}
+          title={t('nodeRunner.toolbar.redo')}
+          aria-label={t('nodeRunner.toolbar.redo')}
+        >
+          <Redo2 size={13} />
         </button>
 
         {/* Clear */}
@@ -2429,7 +2514,35 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
             not an oversight. The JSON view (toolbar toggle, aria-pressed) is the
             keyboard and screen-reader path to the same workflow, so the canvas is
             labelled as mouse-only and points to it. */}
-        {jsonView ? (
+        {jsonView ? (() => {
+          const jsonText = JSON.stringify({
+            id: wfId || null,
+            name: wfName,
+            description: wfDescription,
+            nodes: nodes.map(n => ({
+              id: n.id,
+              node_type: n.subtype,
+              name: n.label,
+              config: normalizeConfigForSave(n.subtype, n.config),
+              position_x: Math.round(n.x),
+              position_y: Math.round(n.y),
+              disabled: !!n.disabled,
+            })),
+            connections: edges.map((e) => ({
+              id: e.id,
+              source_node_id: e.source,
+              source_handle: e.sourcePortId || String(e.sourcePortIdx ?? 0),
+              target_node_id: e.target,
+              target_handle: e.targetPortId || String(e.targetPortIdx ?? 0),
+            })),
+          }, null, 2)
+          const copyJson = () => {
+            try { Promise.resolve(navigator.clipboard?.writeText(jsonText)).catch(() => {}) } catch {}
+            setJsonCopied(true)
+            clearTimeout(jsonCopyTimerRef.current)
+            jsonCopyTimerRef.current = setTimeout(() => setJsonCopied(false), 1500)
+          }
+          return (
           <div style={{
             flex: 1, position: 'relative', overflow: 'auto',
             background: '#04060a',
@@ -2443,6 +2556,15 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
               <Braces size={11} color="#00b4d8" />
               {t('nodeRunner.canvas.jsonTitle')}
               {wfId && <span style={{ opacity: 0.5 }}>· {wfId}</span>}
+              <button
+                type="button"
+                onClick={copyJson}
+                style={{ ...tbBtn, marginLeft: 'auto', fontSize: 10, gap: 4, color: jsonCopied ? '#10b981' : 'var(--text-muted)' }}
+                aria-label={jsonCopied ? t('nodeRunner.canvas.copiedJson') : t('nodeRunner.canvas.copyJson')}
+              >
+                {jsonCopied ? <Check size={11} /> : <Copy size={11} />}
+                {jsonCopied ? t('nodeRunner.canvas.copiedJson') : t('nodeRunner.canvas.copyJson')}
+              </button>
             </div>
             <pre style={{
               margin: 0,
@@ -2455,30 +2577,11 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
               padding: 16,
               minHeight: 200,
             }}>
-              {JSON.stringify({
-                id: wfId || null,
-                name: wfName,
-                description: wfDescription,
-                nodes: nodes.map(n => ({
-                  id: n.id,
-                  node_type: n.subtype,
-                  name: n.label,
-                  config: normalizeConfigForSave(n.subtype, n.config),
-                  position_x: Math.round(n.x),
-                  position_y: Math.round(n.y),
-                  disabled: !!n.disabled,
-                })),
-                connections: edges.map((e, i) => ({
-                  id: e.id,
-                  source_node_id: e.source,
-                  source_handle: e.sourcePortId || String(e.sourcePortIdx ?? 0),
-                  target_node_id: e.target,
-                  target_handle: e.targetPortId || String(e.targetPortIdx ?? 0),
-                })),
-              }, null, 2)}
+              {jsonText}
             </pre>
           </div>
-        ) : (
+          )
+        })() : (
           <div
             ref={wrapperRef}
             role="region"
@@ -2568,7 +2671,11 @@ export default function NodeRunner({ onNavigate, navData, onWorkflowsChanged }) 
                   onDelete={() => deleteNode(node.id)}
                   onConfigure={() => { setSelectedId(node.id); setInspectorOpen(true) }}
                   onHeaderMouseDown={(e) => {
-                    dragRef.current = { type: 'node', nodeId: node.id, startX: e.clientX, startY: e.clientY, nx: node.x, ny: node.y }
+                    dragRef.current = {
+                      type: 'node', nodeId: node.id, startX: e.clientX, startY: e.clientY,
+                      nx: node.x, ny: node.y, moved: false,
+                      snap: { nodes: [...nodesRef.current], edges: [...edgesRef.current] },
+                    }
                   }}
                   onOutputPortMouseDown={(e, portIdx) => startEdge(e, node.id, portIdx)}
                   onInputPortMouseUp={(portIdx) => completeEdge(node.id, portIdx)}

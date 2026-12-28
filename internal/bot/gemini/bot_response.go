@@ -191,7 +191,48 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 
 	deadline := time.Now().Add(time.Duration(maxWait) * time.Second)
 
+	// Snapshot already-rendered response containers and valid images so a
+	// multi-turn session does not immediately return ready on the previous
+	// turn's image before the new turn mounts.
+	const snapshotJS = `(function() {
+		var containers = document.querySelectorAll('model-response, message-content, .response-container');
+		var srcs = [];
+		for (var c = 0; c < containers.length; c++) {
+			var imgs = containers[c].querySelectorAll('img');
+			for (var i = 0; i < imgs.length; i++) {
+				var img = imgs[i];
+				var w = img.width || img.naturalWidth || 0;
+				if (w > 0 && w < 48) continue;
+				var src = img.src || '';
+				if (src.indexOf('blob:') === 0 || src.indexOf('data:image') === 0 || (src.indexOf('https://') === 0 && w >= 100)) {
+					srcs.push(src);
+				}
+			}
+		}
+		return {containers: containers.length, srcs: srcs};
+	})()`
+
+	knownSrcs := make(map[string]bool)
+	for s := range b.downloadedImages {
+		knownSrcs[s] = true
+	}
+	beforeContainers := 0
+
 	if ep, ok := page.(*extension.ExtensionPage); ok {
+		if raw, _ := ep.EvalCDP(snapshotJS); raw != nil {
+			if m, ok := raw.(map[string]interface{}); ok {
+				if c, ok := m["containers"].(float64); ok {
+					beforeContainers = int(c)
+				}
+				if list, ok := m["srcs"].([]interface{}); ok {
+					for _, item := range list {
+						if s, ok := item.(string); ok && s != "" {
+							knownSrcs[s] = true
+						}
+					}
+				}
+			}
+		}
 		// Extension path: use EvalCDP (page main world, bypasses CSP).
 		for time.Now().Before(deadline) {
 			if err := sleepCtx(ctx, 3*time.Second); err != nil {
@@ -199,16 +240,16 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 			}
 			raw, _ := ep.EvalCDP(`(function() {
 				var containers = document.querySelectorAll('model-response, message-content, .response-container');
-				if (!containers.length) return {imgCount: 0, text: ''};
+				if (!containers.length) return {containers: 0, srcs: [], text: ''};
 				var last = containers[containers.length - 1];
 				var imgs = last.querySelectorAll('img');
-				var valid = 0;
+				var srcs = [];
 				for (var i = 0; i < imgs.length; i++) {
 					var img = imgs[i];
 					var w = img.width || img.naturalWidth || 0;
 					if (w > 0 && w < 48) continue;
 					var src = img.src || '';
-					if (src.indexOf('blob:') === 0 || src.indexOf('data:image') === 0 || (src.indexOf('https://') === 0 && w >= 100)) valid++;
+					if (src.indexOf('blob:') === 0 || src.indexOf('data:image') === 0 || (src.indexOf('https://') === 0 && w >= 100)) srcs.push(src);
 				}
 				var text = '';
 				var textSels = ['message-content', 'model-response'];
@@ -225,19 +266,31 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 				if (!text) {
 					text = (document.body.innerText || '').trim();
 				}
-				return {imgCount: valid, text: text.substring(0, 600)};
+				return {containers: containers.length, srcs: srcs, text: text.substring(0, 600)};
 			})()`)
-			var imgCount int
+			var containers int
+			var hasNewImg bool
 			var text string
 			if m, ok := raw.(map[string]interface{}); ok {
-				if c, ok := m["imgCount"].(float64); ok {
-					imgCount = int(c)
+				if c, ok := m["containers"].(float64); ok {
+					containers = int(c)
+				}
+				if list, ok := m["srcs"].([]interface{}); ok {
+					for _, item := range list {
+						if s, ok := item.(string); ok && s != "" && !knownSrcs[s] {
+							hasNewImg = true
+							break
+						}
+					}
+					if !hasNewImg && len(list) > 0 && containers > beforeContainers {
+						hasNewImg = true
+					}
 				}
 				if t, ok := m["text"].(string); ok {
 					text = t
 				}
 			}
-			if imgCount > 0 {
+			if hasNewImg {
 				if err := sleepCtx(ctx, 3*time.Second); err != nil {
 					return nil, err
 				}
@@ -254,6 +307,14 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 	}
 
 	// Rod path: use Eval
+	if snap, err := page.Eval("() => " + snapshotJS); err == nil && snap != nil {
+		beforeContainers = snap.Get("containers").Int()
+		for _, item := range snap.Get("srcs").Arr() {
+			if s := item.Str(); s != "" {
+				knownSrcs[s] = true
+			}
+		}
+	}
 	for time.Now().Before(deadline) {
 		if err := sleepCtx(ctx, 3*time.Second); err != nil {
 			return nil, err
@@ -261,7 +322,7 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 		result, err := page.Eval(`() => {
 			const containers = document.querySelectorAll('model-response, message-content, .response-container');
 			let text = '';
-			let valid = 0;
+			const srcs = [];
 			if (containers.length > 0) {
 				const last = containers[containers.length - 1];
 				const imgs = last.querySelectorAll('img');
@@ -269,7 +330,7 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 					const w = img.width || img.naturalWidth || 0;
 					if (w > 0 && w < 48) continue;
 					const src = img.src || '';
-					if (src.startsWith('blob:') || src.startsWith('data:image') || (src.startsWith('https://') && w >= 100)) valid++;
+					if (src.startsWith('blob:') || src.startsWith('data:image') || (src.startsWith('https://') && w >= 100)) srcs.push(src);
 				}
 				text = (last.textContent || '').trim();
 			}
@@ -280,14 +341,25 @@ func (b *GeminiBot) methodWaitForImageResponse(ctx context.Context, args ...inte
 			if (!text) {
 				text = (document.body.innerText || '').trim();
 			}
-			return {found: valid > 0, text: text.substring(0, 600)};
+			return {containers: containers.length, srcs, text: text.substring(0, 600)};
 		}`)
 		if err != nil {
 			continue
 		}
-		found := result.Get("found").Bool()
+		containers := result.Get("containers").Int()
+		srcs := result.Get("srcs").Arr()
+		hasNewImg := false
+		for _, item := range srcs {
+			if s := item.Str(); s != "" && !knownSrcs[s] {
+				hasNewImg = true
+				break
+			}
+		}
+		if !hasNewImg && len(srcs) > 0 && containers > beforeContainers {
+			hasNewImg = true
+		}
 		text := result.Get("text").Str()
-		if found {
+		if hasNewImg {
 			if err := sleepCtx(ctx, 3*time.Second); err != nil {
 				return nil, err
 			}

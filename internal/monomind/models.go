@@ -291,6 +291,7 @@ func probeCommand(ctx context.Context, binary string, args ...string) (*exec.Cmd
 		}
 	}
 	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = FilteredEnviron()
 	cmd.Dir = neutralDir()
 	return cmd, nil
@@ -448,6 +449,7 @@ func listAgentModels(ctx context.Context, runtimeID string) (models []RuntimeMod
 	cctx, cancel := context.WithTimeout(ctx, agentModelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "agent", "models", "--runtime", runtimeID, "--json")
+	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = PinEnv(FilteredEnviron(), bin)
 	out, runErr := cmd.Output()
 	var res agentModelsResult
@@ -498,9 +500,14 @@ func modelLabel(label, description, id string, isDefault bool) string {
 	return label
 }
 
-// lastJSONDocument returns out from its first '{' on, skipping any banner
-// text a runtime printed before the JSON.
+// lastJSONDocument returns out starting at its JSON document, skipping any
+// banner or warning lines a runtime printed before the JSON (even when a
+// banner line itself contains '{').
 func lastJSONDocument(out []byte) []byte {
+	body := JSONBody(out)
+	if len(body) > 0 && (body[0] == '{' || body[0] == '[') {
+		return body
+	}
 	if i := strings.IndexByte(string(out), '{'); i > 0 {
 		return out[i:]
 	}

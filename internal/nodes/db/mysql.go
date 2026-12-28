@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/workflow"
@@ -146,11 +147,14 @@ func buildMySQLQuery(operation, table string, data map[string]interface{}, exist
 	if err := validateMySQLIdentifier(table); err != nil {
 		return "", nil, fmt.Errorf("invalid table name: %w", err)
 	}
+	keys := make([]string, 0, len(data))
 	for k := range data {
 		if err := validateMySQLIdentifier(k); err != nil {
 			return "", nil, fmt.Errorf("invalid column name: %w", err)
 		}
+		keys = append(keys, k)
 	}
+	sort.Strings(keys)
 
 	whereClause, _ := config["where"].(string)
 	if whereClause != "" {
@@ -167,10 +171,10 @@ func buildMySQLQuery(operation, table string, data map[string]interface{}, exist
 		cols := make([]string, 0, len(data))
 		placeholders := make([]string, 0, len(data))
 		params := make([]interface{}, 0, len(data))
-		for k, v := range data {
+		for _, k := range keys {
 			cols = append(cols, "`"+k+"`")
 			placeholders = append(placeholders, "?")
-			params = append(params, v)
+			params = append(params, data[k])
 		}
 		q := fmt.Sprintf("INSERT INTO `%s` (%s) VALUES (%s)", table, strings.Join(cols, ", "), strings.Join(placeholders, ", "))
 		return q, params, nil
@@ -184,9 +188,9 @@ func buildMySQLQuery(operation, table string, data map[string]interface{}, exist
 		}
 		sets := make([]string, 0, len(data))
 		params := make([]interface{}, 0, len(data)+len(existingParams))
-		for k, v := range data {
+		for _, k := range keys {
 			sets = append(sets, "`"+k+"` = ?")
-			params = append(params, v)
+			params = append(params, data[k])
 		}
 		params = append(params, existingParams...)
 		q := fmt.Sprintf("UPDATE `%s` SET %s", table, strings.Join(sets, ", "))

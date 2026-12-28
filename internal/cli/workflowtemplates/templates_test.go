@@ -117,7 +117,7 @@ func TestInputHelpers(t *testing.T) {
 	if got := ExampleInputJSON(nil); got != "" {
 		t.Errorf("ExampleInputJSON(nil) = %q", got)
 	}
-	if got := ExampleInputJSON([]string{"prompts", "keywords", "url"}); got != `{"prompts":["...","..."],"keywords":"...","url":"..."}` {
+	if got := ExampleInputJSON([]string{"prompts", "keywords", "employees", "url"}); got != `{"prompts":["...","..."],"keywords":"...","employees":"...","url":"..."}` {
 		t.Errorf("ExampleInputJSON = %q", got)
 	}
 }
@@ -151,11 +151,17 @@ func TestTemplatesListShow(t *testing.T) {
 		t.Fatalf("list = %q, %v", out, err)
 	}
 	out, err = run(t, testDeps(cfg), "templates", "show", tmpl.ID)
-	if err != nil || !strings.Contains(out, `"id":"`+tmpl.ID+`"`) || !strings.Contains(out, `"definition":`) {
+	if err != nil || !strings.Contains(out, `"id":"`+tmpl.ID+`"`) || !strings.Contains(out, `"summary":`) || !strings.Contains(out, `"definition":`) {
 		t.Fatalf("show = %q, %v", out, err)
+	}
+	// Templates with empty credential_id report needs_setup in both JSON and text.
+	out, err = run(t, testDeps(cfg), "templates", "show", "gmail_ai_triage")
+	if err != nil || !strings.Contains(out, `"needs_setup":`) || !strings.Contains(out, `"credential_id"`) {
+		t.Fatalf("show gmail_ai_triage (json) should report missing credential_id: %q, %v", out, err)
 	}
 	cfg.JSONOutput = false
 	if out, err = run(t, testDeps(cfg), "templates", "show", tmpl.ID); err != nil ||
+		!strings.Contains(out, "ID") ||
 		!strings.Contains(out, "Run it:\n  monoagentcli --profile default workflow templates run "+tmpl.ID) {
 		t.Fatalf("show (text) = %q, %v", out, err)
 	}
@@ -163,8 +169,11 @@ func TestTemplatesListShow(t *testing.T) {
 		!strings.Contains(out, "Needs setup") || !strings.Contains(out, "REPLACE_WITH_") {
 		t.Fatalf("show morning_briefing should report placeholder warnings: %q, %v", out, err)
 	}
-	if out, err = run(t, testDeps(cfg), "templates", "list"); err != nil || !strings.HasPrefix(out, "ID ") {
+	if out, err = run(t, testDeps(cfg), "templates", "list"); err != nil || !strings.HasPrefix(out, "ID ") || !strings.Contains(out, "Save a copy:") {
 		t.Fatalf("list (text) = %q, %v", out, err)
+	}
+	if _, err = run(t, testDeps(cfg), "templates", "list", "unexpected-arg"); err == nil {
+		t.Errorf("list with extra arg should fail")
 	}
 	for _, sub := range []string{"show", "use"} {
 		if _, err := run(t, testDeps(cfg), "templates", sub, "nope"); err == nil ||
@@ -208,18 +217,35 @@ func TestTemplatesUseAndSearch(t *testing.T) {
 
 	out, err = run(t, testDeps(cfg), "search")
 	var hits []struct {
-		Source, ID, Command string
+		Source, ID, Description, Command string
 	}
 	if err != nil || json.Unmarshal([]byte(out), &hits) != nil {
 		t.Fatalf("search = %q, %v", out, err)
 	}
 	var sawTemplate, sawWorkflow bool
 	for _, h := range hits {
-		sawTemplate = sawTemplate || (h.Source == "template" && h.ID == tmpl.ID && strings.HasPrefix(h.Command, "monoagentcli --profile default workflow templates run "+tmpl.ID))
+		sawTemplate = sawTemplate || (h.Source == "template" && h.ID == tmpl.ID && h.Description != "" && strings.HasPrefix(h.Command, "monoagentcli --profile default workflow templates run "+tmpl.ID))
 		sawWorkflow = sawWorkflow || (h.Source == "workflow" && h.ID == created.ID && h.Command == "monoagentcli --profile default workflow run "+created.ID)
 	}
 	if !sawTemplate || !sawWorkflow {
 		t.Fatalf("search hits = %+v", hits)
+	}
+	// Whitespace-only query behaves like an empty query (returns all hits).
+	out, err = run(t, testDeps(cfg), "search", "   ")
+	var wsHits []struct{ Source, ID string }
+	if err != nil || json.Unmarshal([]byte(out), &wsHits) != nil || len(wsHits) != len(hits) {
+		t.Fatalf("search whitespace = %q (%d vs %d), %v", out, len(wsHits), len(hits), err)
+	}
+	// Multi-word unquoted query matches across terms, and node types match templates too.
+	out, err = run(t, testDeps(cfg), "search", "gmail", "triage")
+	var multiHits []struct{ Source, ID string }
+	if err != nil || json.Unmarshal([]byte(out), &multiHits) != nil || len(multiHits) == 0 || multiHits[0].ID != "gmail_ai_triage" {
+		t.Fatalf("search multi-word = %q, %v", out, err)
+	}
+	out, err = run(t, testDeps(cfg), "search", "comm.slack")
+	var typeHits []struct{ Source, ID string }
+	if err != nil || json.Unmarshal([]byte(out), &typeHits) != nil || len(typeHits) == 0 {
+		t.Fatalf("search by node type = %q, %v", out, err)
 	}
 	if out, err = run(t, testDeps(cfg), "search", "zzz-no-such-thing"); err != nil || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("search with no match = %q, %v", out, err)

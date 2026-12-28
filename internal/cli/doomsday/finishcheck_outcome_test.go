@@ -273,3 +273,31 @@ func TestACheckThatOverrunsItsDeadlineIsAFault(t *testing.T) {
 		t.Fatalf("the run: %+v", run)
 	}
 }
+
+const rubricOnlyCharterJSON = `{"goal":"ship it","limits":{"budget_micro":5000000},
+"criteria":[{"kind":"rubric","text":"the docs read well"}],
+"pins":{"boss":{"provider":"p","model":"m","version":"1"},"verifier":{"provider":"p","model":"v","version":"2"},"judging_policy":"j1"}}`
+
+func TestRubricOnlyCharterRefusesDuplicateFinishRequest(t *testing.T) {
+	r, top := checkRig(t, rubricOnlyCharterJSON)
+	ctx := context.Background()
+	res, err := r.w.BossFinishBegin(ctx, top)
+	if err != nil || !res.Accepted {
+		t.Fatalf("first request: %+v %v", res, err)
+	}
+	line, err := r.fe.DriveFinish(ctx)
+	if err != nil || !strings.Contains(line, "held for person") {
+		t.Fatalf("DriveFinish: %q %v", line, err)
+	}
+	if got := finishDecideItems(t, r); len(got) != 1 {
+		t.Fatalf("expected 1 finish_decide item, got %+v", got)
+	}
+	// A second finish request on the same rubric-only run must be refused instead of looping.
+	res2, err := r.w.BossFinishBegin(ctx, top)
+	if err != nil || res2.Accepted || !strings.Contains(res2.Refused, "no machine criteria") {
+		t.Fatalf("second request: %+v %v", res2, err)
+	}
+	if line2, err := r.fe.DriveFinish(ctx); err != nil || line2 != "" {
+		t.Fatalf("refused second request should leave nothing to drive: %q %v", line2, err)
+	}
+}

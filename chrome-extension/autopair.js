@@ -58,8 +58,12 @@
   function bases(known) {
     const out = [];
     const add = (raw) => {
-      const m = /^(?:wss?|https?):\/\/([^/?#]+)/i.exec(String(raw || "").trim());
-      if (m && out.indexOf(`http://${m[1]}`) === -1) out.push(`http://${m[1]}`);
+      const m = /^(wss?|https?):\/\/([^/?#]+)/i.exec(String(raw || "").trim());
+      if (!m) return;
+      const scheme = m[1].toLowerCase();
+      const proto = scheme === "wss" || scheme === "https" ? "https" : "http";
+      const base = `${proto}://${m[2]}`;
+      if (out.indexOf(base) === -1) out.push(base);
     };
     const k = known || {};
     add(k.wsUrl);
@@ -136,7 +140,9 @@
     }
     const base = list[at];
     const s = found[at];
-    const wsUrl = `ws://${base.slice("http://".length)}/monoagent`;
+    const wsUrl = base.startsWith("https://")
+      ? `wss://${base.slice("https://".length)}/monoagent`
+      : `ws://${base.slice("http://".length)}/monoagent`;
     if (!s.signedIn) return { kind: "signed_out", wsUrl };
     if (s.mode === "off") return { kind: "disabled", wsUrl };
 

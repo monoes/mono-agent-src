@@ -170,6 +170,20 @@ func (ec *ExecutionContext) leaveLoop() {
 	ec.mu.Unlock()
 }
 
+// ExtractedItemsCount returns the number of extracted items recorded so far.
+func (ec *ExecutionContext) ExtractedItemsCount() int {
+	ec.mu.Lock()
+	defer ec.mu.Unlock()
+	return len(ec.ExtractedItems)
+}
+
+// GetCurrentURL returns the current page URL stored in the execution context.
+func (ec *ExecutionContext) GetCurrentURL() string {
+	ec.mu.Lock()
+	defer ec.mu.Unlock()
+	return ec.CurrentURL
+}
+
 // IncrementRecursion increments and returns the recursion counter for a key.
 func (ec *ExecutionContext) IncrementRecursion(key string) int {
 	ec.mu.Lock()

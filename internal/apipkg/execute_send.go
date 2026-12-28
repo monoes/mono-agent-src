@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -183,44 +187,191 @@ type response struct {
 	url    string
 }
 
+// maxSendRetries bounds automatic retries in opRun.send on 429 Too Many
+// Requests and transient 502/503/504/network errors on idempotent requests.
+const (
+	maxSendRetries    = 2
+	maxRetryAfterWait = 30 * time.Second
+)
+
+// sendRetrySleep sleeps d or until ctx is done. Swapped in tests to keep them fast.
+var sendRetrySleep = func(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func isIdempotentMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// parseRetryAfter parses an HTTP Retry-After header (delta-seconds or HTTP-date)
+// and caps it at maxRetryAfterWait. Returns 0 when absent, unparseable, or in the past.
+func parseRetryAfter(hdr string, now time.Time) time.Duration {
+	hdr = strings.TrimSpace(hdr)
+	if hdr == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseFloat(hdr, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		d := time.Duration(secs * float64(time.Second))
+		if d > maxRetryAfterWait {
+			return maxRetryAfterWait
+		}
+		return d
+	}
+	if t, err := http.ParseTime(hdr); err == nil {
+		d := t.Sub(now)
+		if d <= 0 {
+			return 0
+		}
+		if d > maxRetryAfterWait {
+			return maxRetryAfterWait
+		}
+		return d
+	}
+	return 0
+}
+
+// stripURLPathAndQuery returns scheme://host without userinfo, path, or query
+// so failed network calls never leak query-string API keys or path tokens.
+func stripURLPathAndQuery(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[redacted-url]"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// sanitizeSendError scrubs userinfo, path, query parameters, and any string
+// credential values from err so transport errors cannot leak API keys.
+func sanitizeSendError(err error, cred map[string]any) error {
+	if err == nil {
+		return nil
+	}
+	var secretVals []string
+	for _, v := range cred {
+		if s, ok := v.(string); ok && len(s) >= 4 {
+			secretVals = append(secretVals, s)
+		}
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &url.Error{
+			Op:  urlErr.Op,
+			URL: stripURLPathAndQuery(urlErr.URL),
+			Err: scrubCredStrings(urlErr.Err, secretVals),
+		}
+	}
+	return scrubCredStrings(err, secretVals)
+}
+
+func scrubCredStrings(err error, secretVals []string) error {
+	if err == nil || len(secretVals) == 0 {
+		return err
+	}
+	msg := err.Error()
+	scrubbed := msg
+	for _, s := range secretVals {
+		scrubbed = strings.ReplaceAll(scrubbed, s, "[REDACTED]")
+		if qe := url.QueryEscape(s); qe != s {
+			scrubbed = strings.ReplaceAll(scrubbed, qe, "[REDACTED]")
+		}
+		if pe := url.PathEscape(s); pe != s {
+			scrubbed = strings.ReplaceAll(scrubbed, pe, "[REDACTED]")
+		}
+	}
+	if scrubbed == msg {
+		return err
+	}
+	return errors.New(scrubbed)
+}
+
+func isTransientStatus(code int, method string) bool {
+	if code == http.StatusTooManyRequests {
+		return true
+	}
+	if isIdempotentMethod(method) && (code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout) {
+		return true
+	}
+	return false
+}
+
 // send builds and sends one request; non-2xx responses are errors.
+// Automatically retries 429 Too Many Requests (honoring Retry-After) and
+// transient 502/503/504 or network errors on idempotent requests.
 func (r *opRun) send(ctx context.Context, pp pageParams) (*response, error) {
 	if r.op.Stream != nil {
 		return r.sendStream(ctx, pp)
 	}
-	b, err := r.buildRequest(ctx, pp)
-	if err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		b, err := r.buildRequest(ctx, pp)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := r.client().Do(b.req)
+		if err != nil {
+			if ctx.Err() == nil && attempt < maxSendRetries && isIdempotentMethod(b.req.Method) {
+				backoff := time.Duration(250*(1<<attempt)) * time.Millisecond
+				if sleepErr := sendRetrySleep(ctx, backoff); sleepErr == nil {
+					continue
+				}
+			}
+			return nil, r.errf("%s %s: %w", b.req.Method, stripURLPathAndQuery(b.req.URL.String()), sanitizeSendError(err, r.scope.Cred))
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, r.errf("reading response: %w", readErr)
+		}
+		if len(body) > maxResponseBody {
+			return nil, r.errf("response body exceeds %d MiB", maxResponseBody>>20)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			ra := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+			if attempt < maxSendRetries && isTransientStatus(resp.StatusCode, b.req.Method) {
+				delay := ra
+				if delay == 0 {
+					delay = time.Duration(250*(1<<attempt)) * time.Millisecond
+				}
+				if sleepErr := sendRetrySleep(ctx, delay); sleepErr == nil {
+					continue
+				}
+				return nil, r.errf("%s %s: %w", b.req.Method, stripURLPathAndQuery(b.req.URL.String()), ctx.Err())
+			}
+			return nil, r.errf("%w", &statusError{code: resp.StatusCode, body: errorBodyEcho(body), retryAfter: ra})
+		}
+		if err := r.checkErrorWhen(body, resp.Header); err != nil {
+			return nil, err
+		}
+		return &response{status: resp.StatusCode, header: resp.Header, body: body, url: b.req.URL.String()}, nil
 	}
-	resp, err := r.client().Do(b.req)
-	if err != nil {
-		return nil, r.errf("%s %s: %w", b.req.Method, b.req.URL.Redacted(), err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
-	if err != nil {
-		return nil, r.errf("reading response: %w", err)
-	}
-	if len(body) > maxResponseBody {
-		return nil, r.errf("response body exceeds %d MiB", maxResponseBody>>20)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, r.errf("%w", &statusError{code: resp.StatusCode, body: errorBodyEcho(body)})
-	}
-	if err := r.checkErrorWhen(body, resp.Header); err != nil {
-		return nil, err
-	}
-	return &response{status: resp.StatusCode, header: resp.Header, body: body, url: b.req.URL.String()}, nil
 }
 
 // statusError is a non-2xx response; callers that treat a status as an
 // answer (a webhook delete's 404) find it with errors.As.
 type statusError struct {
-	code int
-	body string
+	code       int
+	body       string
+	retryAfter time.Duration
 }
 
-func (e *statusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.body) }
+func (e *statusError) Error() string             { return fmt.Sprintf("HTTP %d: %s", e.code, e.body) }
+func (e *statusError) RetryAfter() time.Duration { return e.retryAfter }
 
 func errorBodyEcho(b []byte) string {
 	if len(b) > maxErrorBodyEcho {

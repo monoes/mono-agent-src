@@ -24,6 +24,7 @@ func RefreshDiscovery(ctx context.Context) (string, error) {
 		if ctx.Err() == nil { // monomind is gone or unusable: drop what said otherwise
 			capCache.Lock()
 			capCache.set = nil
+			capCache.gen++
 			capCache.Unlock()
 			resetSandboxModes()
 		}
@@ -31,6 +32,7 @@ func RefreshDiscovery(ctx context.Context) (string, error) {
 	}
 	capCache.Lock()
 	capCache.set, capCache.at = NewCapabilitySet(vi.Version, vi.Capabilities...), started
+	capCache.gen++
 	capCache.Unlock()
 
 	// The scan is the dear one: only once its answer is half way to expiring.
