@@ -14,10 +14,11 @@ import (
 const GroupBrowser = "browser"
 
 const (
-	CheckBrowser   = "browser.installed"
-	CheckExtension = "browser.extension"
-	CheckBridge    = "browser.bridge"
-	CheckPaired    = "browser.paired"
+	CheckBrowser        = "browser.installed"
+	CheckExtension      = "browser.extension"
+	CheckBridge         = "browser.bridge"
+	CheckPaired         = "browser.paired"
+	CheckProfileBrowser = "browser.profile"
 
 	FixBrowserInstall       = "browser.install"
 	FixExtensionInstall     = "browser.extension.install"
@@ -50,6 +51,8 @@ func browserChecks() []Check {
 		{ID: CheckBridge, Group: GroupBrowser, Title: "Extension bridge", Features: browserFeatures, Run: checkBridge},
 		{ID: CheckPaired, Group: GroupBrowser, Title: "Extension connection", Features: browserFeatures,
 			DependsOn: []string{CheckBridge}, Run: checkPaired},
+		{ID: CheckProfileBrowser, Group: GroupBrowser, Title: "Profile browser", Features: browserFeatures,
+			DependsOn: []string{CheckPaired}, Run: checkProfileBrowser},
 	}
 }
 
@@ -370,6 +373,48 @@ func checkPaired(ctx context.Context, env *Env) Result {
 	default:
 		return Result{Status: StatusInfo, Summary: "extension not connected right now — the browser may be closed or idle"}
 	}
+}
+
+func checkProfileBrowser(ctx context.Context, env *Env) Result {
+	if res, skip := bridgeNotChecked(env); skip {
+		return res
+	}
+	if env.ProfileID == "" {
+		return Result{Status: StatusSkip, Summary: "no profile selected — pass --profile <id> to check"}
+	}
+	if env.ProfileBrowser == nil {
+		return Result{Status: StatusSkip, Summary: "not available"}
+	}
+	info, ok, err := env.ProfileBrowser(ctx, env.ProfileID)
+	if err != nil {
+		return Result{Status: StatusInfo, Summary: "could not inspect profile browser: " + err.Error()}
+	}
+	if !ok {
+		return Result{Status: StatusInfo, Summary: "no browser bound or connected"}
+	}
+	label := strings.TrimSpace(info.Label)
+	if label == "" {
+		label = strings.TrimSpace(info.Instance)
+	}
+	if label == "" {
+		label = "browser"
+	}
+	mode := "default"
+	if info.Bound {
+		mode = "bound"
+	}
+	tabWord := "tabs"
+	if len(info.Tabs) == 1 {
+		tabWord = "tab"
+	}
+	res := Result{
+		Status:  StatusOK,
+		Summary: fmt.Sprintf("%s (%s, %d %s)", label, mode, len(info.Tabs), tabWord),
+	}
+	if len(info.Tabs) > 0 {
+		res.Detail = "tabs: " + strings.Join(info.Tabs, " · ")
+	}
+	return res
 }
 
 // bridgeRestartHelps reports whether restarting the bridge's process would

@@ -235,6 +235,10 @@ type Env struct {
 	// RestartBridge restarts unit, refusing unless the bridge is still pid
 	// and still owned by unit.
 	RestartBridge func(ctx context.Context, unit string, pid int, progress func(string)) error
+	// ProfileBrowser resolves the browser currently serving profileID and its
+	// open tab titles (read-only, best-effort). ok is false when no browser is
+	// bound or connected for the profile.
+	ProfileBrowser func(ctx context.Context, profileID string) (ProfileBrowserInfo, bool, error)
 
 	// Background services.
 	Daemon           func(ctx context.Context) DaemonInfo
@@ -323,6 +327,16 @@ type BridgeInfo struct {
 	// ServiceUnit is set only for a user service verified to own this PID;
 	// see serviceUnit, which resolves it through Env.BridgeService.
 	ServiceUnit string
+}
+
+// ProfileBrowserInfo is a read-only summary of the browser serving a profile:
+// its label/instance, whether it is explicitly bound to that profile (vs default
+// fallback), and capped page titles of its open tabs (no URLs).
+type ProfileBrowserInfo struct {
+	Instance string
+	Label    string
+	Bound    bool
+	Tabs     []string
 }
 
 // DaemonInfo is the workflow daemon's heartbeat.

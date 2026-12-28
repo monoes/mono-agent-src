@@ -34,8 +34,21 @@ type Deps struct {
 	// UnbindBrowsers makes the connected browsers bound to a profile unbound
 	// again, for deleting it, and returns how many it changed. Optional.
 	UnbindBrowsers func(ctx context.Context, profileID string) (int, error)
+	// ProfileBrowser probes the running bridge for the browser resolving to
+	// profileID and its open tab titles (read-only, best-effort). Optional.
+	ProfileBrowser func(ctx context.Context, profileID string) (*ProfileBrowserInfo, error)
 	// Reported marks err as already reported on stdout: the CLI exits 1 without printing it.
 	Reported func(err error) error
+}
+
+// ProfileBrowserInfo is a read-only summary of the browser serving a profile:
+// its label/instance, whether it is explicitly bound (vs default fallback),
+// and capped page titles of its open tabs (no URLs).
+type ProfileBrowserInfo struct {
+	Instance string   `json:"instance"`
+	Label    string   `json:"label"`
+	Bound    bool     `json:"bound"`
+	Tabs     []string `json:"tabs,omitempty"`
 }
 
 // NewCommand returns the `profile` command group.

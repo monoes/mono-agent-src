@@ -60,9 +60,9 @@ func runDoctor(t *testing.T, home string, args ...string) (string, error) {
 	t.Helper()
 	testhome.SetHome(t, home)
 	root := newRootCmd()
-	var out bytes.Buffer
+	var out, errBuf bytes.Buffer
 	root.SetOut(&out)
-	root.SetErr(&out)
+	root.SetErr(&errBuf)
 	// --profile default: doctor acts on a profile, and the profile gate warns on stderr (which this
 	// helper shares with stdout) when none is named.
 	// Ahead of args, so a test that names its own --profile wins.

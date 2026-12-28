@@ -62,6 +62,18 @@ func addServiceHooks(env *health.Env, d EnvDeps) {
 	env.RestartBridge = func(ctx context.Context, unit string, pid int, progress func(string)) error {
 		return RestartBridgeUnit(ctx, unit, pid, progress)
 	}
+	env.ProfileBrowser = func(ctx context.Context, profileID string) (health.ProfileBrowserInfo, bool, error) {
+		info, err := extensioncli.ProbeProfileBrowser(ctx, profileID)
+		if err != nil || info == nil {
+			return health.ProfileBrowserInfo{}, false, err
+		}
+		return health.ProfileBrowserInfo{
+			Instance: info.Instance,
+			Label:    info.Label,
+			Bound:    info.Bound,
+			Tabs:     info.Tabs,
+		}, true, nil
+	}
 
 	env.Daemon = func(context.Context) health.DaemonInfo {
 		hb, live := daemonhb.Read()

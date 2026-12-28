@@ -4,6 +4,44 @@ package mcp
 // command covers. It is deliberately hardcoded here so internal/mcp never
 // imports the cmd package.
 var docsTopics = map[string]string{
+	"browser": `BROWSER AUTOMATION (full text: monoagentcli ref browser)
+
+Drive the user's live browser through the MonoAgent Bridge extension.
+Every browser call is profile-scoped: pass the required "profile" argument
+(id or name) on MCP tools, or --profile <id|name> on CLI commands, to route
+to the browser bound to that profile and scope its approvals and allowlist.
+
+MCP tools (mutating tools require --allow-mutations):
+  browser_browsers     List attached browsers and mark the one bound to profile
+  browser_tabs         List visible tabs in the profile's browser (optional browser)
+  browser_open         Open a URL in a new tab (url; optional browser, group, background)
+  browser_a11y         Read the tab's accessibility tree (optional browser, tab, selector, depth)
+  browser_click        Click by selector or ref (optional browser, tab)
+  browser_type         Type text by selector or ref (text; optional append, browser, tab)
+  browser_screenshot   Capture viewport, full page or element PNG (optional browser, tab, full, element, width, height, media, out)
+
+CLI equivalents (prefix --json for JSON output):
+  monoagentcli --profile <p> browser browsers | tabs | open <url> | a11y | click <sel> | type <sel> <text> | screenshot
+  Additional CLI verbs: navigate, reload, back, forward, close, press, select,
+  hover, scroll, wait, upload, fill, dialog, observe, text, html, attr, count,
+  console, network, styles, tokens, source, diff, sweep, pick, eval, submit.
+
+Permissions & origin allowlist (Settings -> Agent browser permissions):
+  Levels per agent kind (coder, apply, org, chat, other):
+    off                No browser access at all (browser_off)
+    dev                Local/dev pages (localhost, 127.0.0.0/8, ::1, *.local, *.test, RFC 1918)
+                       plus sites with an allow rule
+    ask                Like dev, but a new site asks the user for approval (site_needs_approval)
+    full               Any non-blocked site; submits on real sites wait for approval
+    full-no-approvals  Any non-blocked site; submits go through without approval
+  Block rules win over every level; file: and chrome: pages are never drivable.
+
+Submit & typing HIL approval gates (on non-local pages when gated):
+  Clicking a submit-like control, typing text with a line break, or choosing a
+  submit/send/publish dropdown option does not execute: it creates a pending
+  Human-in-Loop item (visible in hil_list). Only the user can approve it
+  (monoagentcli --profile <p> hil approve <id> or the Human in Loop page); once
+  approved, finish with monoagentcli --profile <p> browser submit|type|select --hil <id>.`,
 	"publication": `PUBLICATION HISTORY
 
 A profile's local history of successful posts, comments, replies,

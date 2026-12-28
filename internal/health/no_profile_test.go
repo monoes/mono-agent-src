@@ -18,17 +18,22 @@ func TestPerProfileChecksAskForAProfile(t *testing.T) {
 		VaultState:  func(context.Context, string) (string, error) { called = true; return "ok", nil },
 		JevKey:      func(context.Context) (string, error) { called = true; return "env", nil },
 		JevModels:   func(context.Context) error { called = true; return nil },
+		ProfileBrowser: func(context.Context, string) (ProfileBrowserInfo, bool, error) {
+			called = true
+			return ProfileBrowserInfo{}, false, nil
+		},
 		MonomindHandshake: func(context.Context) (*monomind.VersionInfo, error) {
 			return &monomind.VersionInfo{V: 1, Version: "1.0.0"}, nil
 		},
 	}
 	results := map[string]Result{
-		"profile":  checkProfile(ctx, env),
-		"vault":    checkVault(ctx, env),
-		"jev key":  checkJevKey(ctx, env),
-		"jev api":  checkJevAPI(ctx, env),
-		"monomind": checkMonomindProfileInit(ctx, env),
-		"mcp pin":  checkMonomindMCPPin(ctx, env),
+		"profile":         checkProfile(ctx, env),
+		"vault":           checkVault(ctx, env),
+		"jev key":         checkJevKey(ctx, env),
+		"jev api":         checkJevAPI(ctx, env),
+		"monomind":        checkMonomindProfileInit(ctx, env),
+		"mcp pin":         checkMonomindMCPPin(ctx, env),
+		"profile browser": checkProfileBrowser(ctx, env),
 	}
 	for name, res := range results {
 		if res.Status != StatusSkip || !strings.Contains(res.Summary, "pass --profile") {
