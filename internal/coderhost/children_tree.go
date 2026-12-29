@@ -2,6 +2,7 @@ package coderhost
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/ai"
 )
@@ -10,17 +11,71 @@ import (
 // model, and the count of live sessions the whole tree holds.
 
 // childRuntime is the child's runtime, provider and model: the spawning lead's own, always. A request may name the
-// lead's own runtime or model (it changes nothing); any other is refused, so a lead cannot start a session on a
-// runtime, model or provider whose sandbox or tool set the operator never chose for this tree. The mission child
-// launcher (SpawnForTask) takes no runtime at all, so the child there is the lead's too.
+// lead's own runtime or model (or a short alias of the lead's model, which inherits the lead's model); any other is
+// refused, so a lead cannot start a session on a runtime, model or provider whose sandbox or tool set the operator
+// never chose for this tree. The mission child launcher (SpawnForTask) takes no runtime at all, so the child there
+// is the lead's too.
 func childRuntime(parent ai.Conversation, req SpawnRequest) (runtimeID, providerID, model string, err error) {
 	if req.Runtime != "" && req.Runtime != parent.RuntimeID {
 		return "", "", "", fmt.Errorf("%w: a child session runs the runtime of the session that starts it (%q), not %q", ErrAccess, parent.RuntimeID, req.Runtime)
 	}
-	if req.Model != "" && req.Model != parent.Model {
+	if req.Model != "" && !modelMatchesParent(parent.Model, req.Model) {
 		return "", "", "", fmt.Errorf("%w: a child session runs the model of the session that starts it, not %q", ErrAccess, req.Model)
 	}
 	return parent.RuntimeID, parent.ProviderID, parent.Model, nil
+}
+
+// modelMatchesParent reports whether reqModel names the same model as parentModel
+// or a short alias of it (e.g. "opus" or "claude-opus" for "claude-opus-5-6").
+// Different families ("sonnet" vs "claude-opus-5-6") and different versions
+// ("claude-opus-4-5" vs "claude-opus-5-6") return false.
+func modelMatchesParent(parentModel, reqModel string) bool {
+	req := strings.ToLower(strings.TrimSpace(reqModel))
+	if req == "" {
+		return true
+	}
+	par := strings.ToLower(strings.TrimSpace(parentModel))
+	if par == "" {
+		return false
+	}
+	if req == par {
+		return true
+	}
+	if _, after, ok := strings.Cut(par, "/"); ok && req == after {
+		return true
+	}
+	if _, after, ok := strings.Cut(req, "/"); ok && after == par {
+		return true
+	}
+	split := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool {
+			return r == '-' || r == '_' || r == '/' || r == ':' || r == '.' || r == ' '
+		})
+	}
+	parTokens := split(par)
+	reqTokens := split(req)
+	if len(reqTokens) == 0 {
+		return false
+	}
+	if len(reqTokens) == 1 {
+		switch reqTokens[0] {
+		case "claude", "anthropic", "openai", "google", "gemini":
+			return false
+		}
+		if len(reqTokens[0]) < 3 {
+			return false
+		}
+	}
+	parSet := make(map[string]bool, len(parTokens))
+	for _, tok := range parTokens {
+		parSet[tok] = true
+	}
+	for _, tok := range reqTokens {
+		if !parSet[tok] {
+			return false
+		}
+	}
+	return true
 }
 
 // childSettings are the settings of a new child at childLevel, its carve policy: the working depth is the parent's

@@ -184,20 +184,28 @@ func (s *Store) SpawnSession(ctx context.Context, sc CallerScope, profile string
 		return SessionSpawned{}, err
 	}
 	hash := scopeHash(req.Kind, title, req.TaskIDs)
-	refused, err := s.advisedBefore(profile, c.ConversationID, hash)
-	if err != nil {
-		return SessionSpawned{}, err
-	}
-	adv, err := AdviseSpawn(facts, req.Reason, refused)
-	if err != nil {
-		return SessionSpawned{}, err
-	}
-	if adv.Decision == AdviceRefuse {
-		if err := s.markAdvised(profile, c.ConversationID, hash); err != nil {
+	var adv Advice
+	if se.Boss {
+		if !slices.Contains(SpawnReasons, req.Reason) {
+			return SessionSpawned{}, fmt.Errorf("%w: reason must be one of %s", ErrInvalid, strings.Join(SpawnReasons, ", "))
+		}
+		adv = Advice{Decision: AdviceAccept, Why: "boss session orchestrates child teams"}
+	} else {
+		refused, err := s.advisedBefore(profile, c.ConversationID, hash)
+		if err != nil {
 			return SessionSpawned{}, err
 		}
-		s.recordSpawn(c, title, req, facts, AdviceRefuse, adv.Why)
-		return SessionSpawned{}, ErrSpawnAdvice
+		adv, err = AdviseSpawn(facts, req.Reason, refused)
+		if err != nil {
+			return SessionSpawned{}, err
+		}
+		if adv.Decision == AdviceRefuse {
+			if err := s.markAdvised(profile, c.ConversationID, hash); err != nil {
+				return SessionSpawned{}, err
+			}
+			s.recordSpawn(c, title, req, facts, AdviceRefuse, adv.Why)
+			return SessionSpawned{}, ErrSpawnAdvice
+		}
 	}
 	// The spawn is not one operation: the conversation, its link and carve, the task session and then the acceptance row
 	// are separate writes. An INTENT row (spawn_intent.go, one per lead) is written first and ends, in one transaction with the

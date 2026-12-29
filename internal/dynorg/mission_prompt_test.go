@@ -345,3 +345,63 @@ func TestMissionPromptTellsTheLeadToProposeGoalCriteriaAndNeverToAcceptThem(t *t
 		t.Error("the usual mission no longer skips research and directions")
 	}
 }
+
+func TestMissionPromptWarnsWhenNoAcceptanceSandbox(t *testing.T) {
+	prev := hostHasAcceptanceSandbox
+	defer func() { hostHasAcceptanceSandbox = prev }()
+
+	m := leadAt(t, "mission", "fresh")
+	tools := LeadToolSpecs(context.Background(), true, m, false)
+	se := tasks.Session{Title: "Add flag", Goal: "ship --json"}
+	ts := []tasks.Task{{ID: 1, Kind: "task", Title: "T", Acceptance: "rubric: ok"}}
+
+	hostHasAcceptanceSandbox = func() bool { return false }
+	pNo := MissionPrompt(m, tools)
+	for _, must := range []string{"SANDBOX LIMITATION", "no project-command sandbox", "do NOT put backticked shell or CLI commands", "rubric:"} {
+		if !strings.Contains(pNo, must) {
+			t.Errorf("unsandboxed prompt lacks %q", must)
+		}
+	}
+	if b := BuildReviewBrief(se, ts); !strings.Contains(b, "no project-command sandbox") {
+		t.Errorf("unsandboxed review brief lacks sandbox warning:\n%s", b)
+	}
+
+	hostHasAcceptanceSandbox = func() bool { return true }
+	pYes := MissionPrompt(m, tools)
+	if strings.Contains(pYes, "SANDBOX LIMITATION") {
+		t.Error("sandboxed prompt should not include SANDBOX LIMITATION")
+	}
+	if b := BuildReviewBrief(se, ts); strings.Contains(b, "no project-command sandbox") {
+		t.Errorf("sandboxed review brief should not include sandbox warning:\n%s", b)
+	}
+}
+
+func TestReviewPromptsInstructInlinePlanForReadOnlyReviewer(t *testing.T) {
+	m := leadAt(t, "mission", "running")
+	tools := LeadToolSpecs(context.Background(), true, m, false)
+	p := MissionPrompt(m, tools)
+	if !strings.Contains(p, "passing review.brief verbatim inline (read-only reviewers cannot call monoagentcli or mission MCP tools") {
+		t.Errorf("mission prompt REVIEW step lacks inline review.brief instruction:\n%s", p)
+	}
+	if !strings.Contains(p, "passing the brief mission_evaluate returns inline") {
+		t.Errorf("mission prompt EVALUATE step lacks inline brief instruction:\n%s", p)
+	}
+
+	se := tasks.Session{Title: "Plan", Goal: "Goal"}
+	b := BuildReviewBrief(se, nil)
+	if !strings.Contains(b, "The complete draft plan is included inline below") || !strings.Contains(b, "without calling monoagentcli or task-board MCP tools") {
+		t.Errorf("review brief lacks inline plan notice:\n%s", b)
+	}
+
+	wp := workerSystemPrompt(Staff{Role: "reviewer", Access: ProfileResearch}, "/tmp", nil, false)
+	if !strings.Contains(wp, "You do not have access to monoagentcli or task-board/mission MCP tools") {
+		t.Errorf("research worker prompt lacks inline-context notice:\n%s", wp)
+	}
+
+	sp := spawnSpec(true, []string{ProfileResearch, ProfileCoding})
+	props := sp.Schema["properties"].(map[string]any)
+	briefDesc := props["brief"].(map[string]any)["description"].(string)
+	if !strings.Contains(briefDesc, "read-only (research/reviewer) workers also cannot run monoagentcli or mission MCP tools") {
+		t.Errorf("org_spawn brief description lacks inline-plan warning: %q", briefDesc)
+	}
+}

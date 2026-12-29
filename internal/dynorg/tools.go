@@ -110,7 +110,7 @@ func orgToolSpecs(profiles []string) []monomind.ToolSpec {
 // worker's doesn't (its sub-workers can't spawn).
 func spawnSpec(lead bool, profiles []string) monomind.ToolSpec {
 	props := map[string]any{
-		"brief":       str("What the worker should do, with everything it needs to know. It can't see this conversation. Optional with task_id: it then adds to the brief built from the task."),
+		"brief":       str("What the worker should do, with everything it needs to know. It can't see this conversation; read-only (research/reviewer) workers also cannot run monoagentcli or mission MCP tools, so always paste any mission plan or review.brief inline rather than telling them to fetch it. Optional with task_id: it then adds to the brief built from the task."),
 		"task_id":     map[string]any{"type": "integer", "description": "A Ready task of the mission's task session: the worker takes it (claimed under its own name), its brief is built from the task (acceptance, earlier results, files), its report is attached to the task, and the task goes to review."},
 		"role":        str("A role: a monomind agent id (e.g. engineering-code-reviewer) or a built-in role (coder, reviewer, tester, researcher, planner, task-manager, doc-writer, people-researcher, vault-keeper, workflow-builder, automation-operator, browser-operator, org-designer, data-analyst, security-reviewer)."),
 		"skills":      strList("Skill names to give the worker."),

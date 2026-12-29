@@ -128,6 +128,15 @@ func (c *Conductor) blockIfUncheckable(ctx context.Context, mc *MissionRun, sid 
 	return c.blockForPerson(ctx, mc, sid, t.ID, why)
 }
 
+// notifyTaskBlocked surfaces a blocked task with an error-level chat notice and invokes
+// MissionRun.OnTaskBlocked when wired so the host can raise a visible person/HIL item immediately.
+func (c *Conductor) notifyTaskBlocked(ctx context.Context, mc *MissionRun, sid, taskID int64, note string) {
+	c.notice("mission.verify", fmt.Sprintf("Task #%d is blocked and waits for you: %s.", taskID, note), chatevents.SeverityError)
+	if mc != nil && mc.OnTaskBlocked != nil {
+		mc.OnTaskBlocked(ctx, sid, taskID, note)
+	}
+}
+
 // blockForPerson blocks the task for the person because its commands cannot be run confined.
 func (c *Conductor) blockForPerson(ctx context.Context, mc *MissionRun, sid, taskID int64, why error) error {
 	note := fmt.Sprintf("the acceptance commands of this task cannot be run in a sandbox here (%s), so the app ran none of them and no verifier judges it: the person checks it",
@@ -135,8 +144,8 @@ func (c *Conductor) blockForPerson(ctx context.Context, mc *MissionRun, sid, tas
 	if _, err := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, taskID, note, missionActor()); err != nil {
 		return err
 	}
-	c.notice("mission.verify", fmt.Sprintf("Task #%d waits for you: %s.", taskID, note), chatevents.SeverityWarning)
-	return fmt.Errorf("task #%d is blocked for the person: %s", taskID, note)
+	c.notifyTaskBlocked(ctx, mc, sid, taskID, note)
+	return fmt.Errorf("task #%d is blocked for the person: %s (propose replacing it with rubric/artifact acceptance via %s, or wait for the operator)", taskID, note, ToolMissionTaskDropPropose)
 }
 
 // verifierChecks runs the acceptance commands of a verifier's task before its first run and

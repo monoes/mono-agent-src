@@ -142,23 +142,27 @@ func (s *Store) AnswerAncestorQuestion(proof PersonProof, profileID string, id i
 	return a, cmd, nil
 }
 
-// openAncestorQuestionItems: the ask is a critical one still open and the asker's chat is not stopped.
+// openAncestorQuestionItems: the ask is a critical one still open and the asker's session/chat has not ended.
 func (s *Store) openAncestorQuestionItems(profileID string) ([]PersonItem, error) {
-	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at FROM coder_session_person_items i
+	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at, a.asker_session FROM coder_session_person_items i
 		JOIN coder_session_asks a ON a.id = i.ref_id AND a.profile_id = i.profile_id
 		WHERE i.profile_id = ? AND i.kind = ? AND a.status = 'open' AND a.importance = 'critical' ORDER BY i.id LIMIT ?`,
 		profileID, ItemAncestorQuestion, listLimitMax)
 	if err != nil {
 		return nil, err
 	}
-	var cand []PersonItem
+	type cand struct {
+		it           PersonItem
+		askerSession int64
+	}
+	var cands []cand
 	for rows.Next() {
-		it := PersonItem{ProfileID: profileID, Kind: ItemAncestorQuestion}
-		if err := rows.Scan(&it.ID, &it.ConversationID, &it.RefID, &it.CreatedAt); err != nil {
+		c := cand{it: PersonItem{ProfileID: profileID, Kind: ItemAncestorQuestion}}
+		if err := rows.Scan(&c.it.ID, &c.it.ConversationID, &c.it.RefID, &c.it.CreatedAt, &c.askerSession); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		cand = append(cand, it)
+		cands = append(cands, c)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -166,10 +170,19 @@ func (s *Store) openAncestorQuestionItems(profileID string) ([]PersonItem, error
 		return nil, err
 	}
 	var out []PersonItem
-	for _, it := range cand {
-		if !s.sessionStopped(profileID, it.ConversationID) {
-			out = append(out, it)
+	for _, c := range cands {
+		if s.sessionEnded(profileID, c.it.ConversationID) {
+			continue
 		}
+		if c.askerSession > 0 {
+			var state, archived string
+			if err := s.db.QueryRow(`SELECT state, archived_at FROM task_sessions WHERE profile_id = ? AND id = ?`, profileID, c.askerSession).Scan(&state, &archived); err == nil {
+				if archived != "" || (state != "draft" && state != "running" && state != "paused") {
+					continue
+				}
+			}
+		}
+		out = append(out, c.it)
 	}
 	return out, nil
 }

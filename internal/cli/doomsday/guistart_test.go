@@ -166,11 +166,13 @@ func TestGUIStartRefusesWhatTheFormBlocks(t *testing.T) {
 	}
 }
 
-// With --json stdout is the one JSON document and nothing else (the app parses it): the human render goes to stderr.
+// With --json stdout is the one JSON document and nothing else (the app and scripts parse it):
+// no plain-text charter dump is emitted, and any boss-tools note goes to stderr only.
 func TestStartJSONPrintsOnlyJSONOnStdout(t *testing.T) {
 	r := newRig()
 	r.terminal = false
 	r.deps.JSONOutput = func() bool { return true }
+	r.deps.BossMCPRegistered = func(string) (bool, bool) { return false, true }
 	file := writeCharter(t, guiCharter)
 	h := fullHashJSON(t, r, file)
 	cmd := NewCommand(r.deps)
@@ -186,8 +188,40 @@ func TestStartJSONPrintsOnlyJSONOnStdout(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &e); err != nil || e.RunID == "" {
 		t.Fatalf("stdout is not exactly one JSON document: %q (%v)", stdout.String(), err)
 	}
-	if !strings.Contains(stderr.String(), "Goal: ship it") {
-		t.Fatalf("the render went missing: %q", stderr.String())
+	if strings.Contains(stdout.String(), "CHARTER ") || strings.Contains(stdout.String(), "note:") {
+		t.Fatalf("stdout leaked non-JSON text: %q", stdout.String())
+	}
+	if strings.Contains(stderr.String(), "CHARTER ") || strings.Contains(stderr.String(), "Goal: ship it") {
+		t.Fatalf("stderr should not dump plain-text charter under --json: %q", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "has no monoagent MCP server") {
+		t.Fatalf("boss tools note missing from stderr: %q", stderr.String())
+	}
+}
+
+// `start --chat --json` also emits pure valid JSON on stdout with no charter dump or note lines.
+func TestStartChatJSONPrintsOnlyJSONOnStdout(t *testing.T) {
+	c := newChatRig(t, guiCharter)
+	c.deps.JSONOutput = func() bool { return true }
+	c.deps.BossMCPRegistered = func(string) (bool, bool) { return false, true }
+	cmd := NewCommand(c.deps)
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"start", "--charter", c.file, "--gui-phrase", Phrase(0, c.hash), "--chat", "front-1"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var res ChatEntry
+	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil || res.RunID == "" || res.BossSession == 0 {
+		t.Fatalf("stdout is not pure ChatEntry JSON: %q (%v)", stdout.String(), err)
+	}
+	if strings.Contains(stderr.String(), "CHARTER ") {
+		t.Fatalf("stderr should not dump plain-text charter under --json: %q", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "has no monoagent MCP server") {
+		t.Fatalf("boss tools note missing from stderr: %q", stderr.String())
 	}
 }
 
@@ -267,18 +301,18 @@ func TestAnAppStartRefusesHiddenCharactersAndTextBeyondTheDisplayCap(t *testing.
 		t.Fatalf("a plain charter was refused: %v", err)
 	}
 	for name, mut := range map[string]func(*Charter){
-		"goal 2001 runes":   func(c *Charter) { c.Goal = strings.Repeat("é", 2001) },
-		"rubric 2001 runes": func(c *Charter) { c.Criteria[0].Text = strings.Repeat("x", 2001) },
-		"zero width":        func(c *Charter) { c.Goal = "a\u200bb" },
-		"bidi override":     func(c *Charter) { c.Goal = "a\u202eb" },
-		"tag character":     func(c *Charter) { c.Criteria[0].Text = "a\U000E0041" },
-		"variation select":  func(c *Charter) { c.Goal = "a\ufe0f" },
-		"line separator":    func(c *Charter) { c.Goal = "a\u2028b" },
-		"nul":               func(c *Charter) { c.Goal = "a\x00b" },
-		"private use":       func(c *Charter) { c.Goal = "a\ue000" },
-		"pin":               func(c *Charter) { c.Pins.Boss.Model = "m\u200b" },
-		"judging":           func(c *Charter) { c.Pins.Judging = "j\U000E0041" },
-		"command":           func(c *Charter) { c.Criteria = []Criterion{{Kind: "command", Command: "ls\u200b", Expected: "x"}} },
+		"goal over cap":    func(c *Charter) { c.Goal = strings.Repeat("é", MaxDisplayRunes+1) },
+		"rubric over cap":  func(c *Charter) { c.Criteria[0].Text = strings.Repeat("x", MaxDisplayRunes+1) },
+		"zero width":       func(c *Charter) { c.Goal = "a\u200bb" },
+		"bidi override":    func(c *Charter) { c.Goal = "a\u202eb" },
+		"tag character":    func(c *Charter) { c.Criteria[0].Text = "a\U000E0041" },
+		"variation select": func(c *Charter) { c.Goal = "a\ufe0f" },
+		"line separator":   func(c *Charter) { c.Goal = "a\u2028b" },
+		"nul":              func(c *Charter) { c.Goal = "a\x00b" },
+		"private use":      func(c *Charter) { c.Goal = "a\ue000" },
+		"pin":              func(c *Charter) { c.Pins.Boss.Model = "m\u200b" },
+		"judging":          func(c *Charter) { c.Pins.Judging = "j\U000E0041" },
+		"command":          func(c *Charter) { c.Criteria = []Criterion{{Kind: "command", Command: "ls\u200b", Expected: "x"}} },
 	} {
 		c := base()
 		mut(&c)
@@ -287,10 +321,56 @@ func TestAnAppStartRefusesHiddenCharactersAndTextBeyondTheDisplayCap(t *testing.
 		}
 	}
 	c := base()
-	c.Goal = strings.Repeat("é", 2000) + "\nsecond line\twith a tab"
-	c.Goal = strings.Repeat("é", 1990) + "\nx\ty"
+	c.Goal = strings.Repeat("é", MaxDisplayRunes-10) + "\nx\ty"
 	if err := ValidateGUIStart(c); err != nil {
-		t.Fatalf("2000 runes with a newline and a tab were refused: %v", err)
+		t.Fatalf("%d runes with a newline and a tab were refused: %v", MaxDisplayRunes-6, err)
+	}
+}
+
+// `render` enforces the exact same charter text cap (MaxDisplayRunes = 8000) as `start --chat`,
+// so a detailed 3,500-char charter renders whole and starts cleanly while an 8,001-char charter
+// is rejected upfront by `render`.
+func TestRenderAndStartAgreeOn8000CharCap(t *testing.T) {
+	if MaxDisplayRunes != 8000 {
+		t.Fatalf("MaxDisplayRunes=%d, want 8000", MaxDisplayRunes)
+	}
+	makeCharter := func(goal string) string {
+		b, err := json.Marshal(map[string]any{
+			"goal":     goal,
+			"criteria": []map[string]any{{"kind": "rubric", "text": "reads well"}},
+			"limits":   map[string]any{"budget_micro": 5000000},
+			"pins": map[string]any{
+				"boss":           map[string]any{"provider": "p", "model": "m", "version": "1"},
+				"verifier":       map[string]any{"provider": "p", "model": "v", "version": "2"},
+				"judging_policy": "j1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	// 3,500-char goal succeeds in both render and start --chat, and is not truncated.
+	midGoal := strings.Repeat("a", 3500)
+	midCharter := makeCharter(midGoal)
+	r := newRig()
+	out, err := run(t, r.deps, midCharter, "render", "--charter", "-")
+	if err != nil {
+		t.Fatalf("render 3500-char goal failed: %v", err)
+	}
+	if !strings.Contains(out, midGoal) || strings.Contains(out, "more characters") {
+		t.Fatalf("render truncated 3500-char goal")
+	}
+	c := newChatRig(t, midCharter)
+	if _, err := c.start(t); err != nil {
+		t.Fatalf("start --chat 3500-char goal failed: %v", err)
+	}
+
+	// 8,001-char goal is rejected by render itself.
+	overCharter := makeCharter(strings.Repeat("b", MaxDisplayRunes+1))
+	if _, err := run(t, r.deps, overCharter, "render", "--charter", "-"); err == nil {
+		t.Fatal("render accepted an 8001-char goal that start --chat would reject")
 	}
 }
 

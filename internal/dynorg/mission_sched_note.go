@@ -45,6 +45,8 @@ func (c *Conductor) stallNote(ctx context.Context, mc *MissionRun, sid int64, re
 		}
 		open++
 		switch {
+		case t.Blocked:
+			parts = append(parts, fmt.Sprintf("task #%d is blocked in %s (operator review or %s needed)", t.ID, t.Status, ToolMissionTaskDropPropose))
 		case t.Status == tasks.StatusReady && !t.Blocked:
 			if on := unsettledDeps(t, byID); on != "" {
 				parts = append(parts, fmt.Sprintf("task #%d waits for %s", t.ID, on))

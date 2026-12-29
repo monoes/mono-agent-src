@@ -114,7 +114,7 @@ func hiddenRune(r rune) bool {
 
 // plain is free text as one safe line of the render: hidden characters (a newline would forge a line of what the
 // person is asked to read) are shown escaped, and a long text is cut. The hash still covers the real bytes.
-func plain(s string) string { return plainN(s, 2000) }
+func plain(s string) string { return plainN(s, MaxDisplayRunes) }
 
 func plainN(s string, maxRunes int) string {
 	var b strings.Builder

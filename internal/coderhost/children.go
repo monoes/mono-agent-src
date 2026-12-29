@@ -176,7 +176,7 @@ func childAccess(parent, asked string) (string, error) {
 	}
 	switch {
 	case asked == ai.AccessFull:
-		return "", fmt.Errorf("%w: a spawned session never gets full access; the operator grants it", ErrAccess)
+		return "", fmt.Errorf("%w: a spawned session never gets full access (use \"workspace\" or \"coding\" instead); the operator grants full access", ErrAccess)
 	case ai.AccessRank(asked) < ai.AccessRank(ai.AccessCoding):
 		return "", fmt.Errorf("%w: a session needs coding or workspace access", ErrAccess)
 	case ai.AccessRank(asked) > ai.AccessRank(parent):

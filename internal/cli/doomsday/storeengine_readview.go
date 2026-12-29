@@ -178,6 +178,7 @@ func (e *StoreEngine) readOnce(ctx context.Context, rv store.ReadViewer, q store
 	}
 	if e.HeadAnchor == nil {
 		v.Chain.Reason = AnchorNoWitness
+		e.enrichRedactedFeed(ctx, &v)
 		return v, nil
 	}
 	anchored, reason := e.HeadAnchor(v.Run.Generation, v.Chain.HeadSeq, v.Chain.HeadMAC)
@@ -190,6 +191,7 @@ func (e *StoreEngine) readOnce(ctx context.Context, rv store.ReadViewer, q store
 	default:
 		v.Chain.Reason = reason
 	}
+	e.enrichRedactedFeed(ctx, &v)
 	return v, nil
 }
 
@@ -260,5 +262,5 @@ func (w Wiring) headAnchor() HeadAnchorFunc {
 // ReadEngine is the engine of the read verbs only: the store and the witness comparison. It builds no sequencer, so a
 // read opens no pinned connection and reads no secret store; every other verb of it refuses.
 func (w Wiring) ReadEngine() *StoreEngine {
-	return &StoreEngine{Store: w.Store, Profile: w.Profile, HeadAnchor: w.headAnchor(), HostChecked: w.hostCheckedFinish}
+	return &StoreEngine{Store: w.Store, DB: w.DB, Profile: w.Profile, HeadAnchor: w.headAnchor(), HostChecked: w.hostCheckedFinish}
 }

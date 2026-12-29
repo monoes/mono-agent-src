@@ -88,6 +88,7 @@ func bossTools() []tool {
 		bossFinishTool(),
 		bossFinishReadyTool(),
 		bossSetModelTool(),
+		bossStopChildTool(),
 	}, bossStrategyTools()...)
 }
 

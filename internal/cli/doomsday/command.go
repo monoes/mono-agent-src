@@ -175,6 +175,9 @@ func (d Deps) newRender() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ValidateCharterTexts(ch); err != nil {
+				return err
+			}
 			warn := ""
 			if w, ok := e.(UnboundWarner); ok {
 				warn = w.UnboundWarning(cmd.Context())
@@ -242,6 +245,9 @@ func (d Deps) newStart() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ValidateCharterTexts(ch); err != nil {
+				return err
+			}
 			if guiPhrase != "" {
 				if err := ValidateGUIStart(ch); err != nil {
 					return err
@@ -260,12 +266,12 @@ func (d Deps) newStart() *cobra.Command {
 				}
 			}
 			out := cmd.OutOrStdout()
-			human := out
-			if d.json() { // stdout is the one JSON document the app parses; the render for a person goes to stderr
-				human = cmd.ErrOrStderr()
+			if !d.json() {
+				fmt.Fprintln(out, Render(ch, canon.Hash))
+				d.warnBossTools(out, ch.Pins.Boss.Provider)
+			} else {
+				d.warnBossTools(cmd.ErrOrStderr(), ch.Pins.Boss.Provider)
 			}
-			fmt.Fprintln(human, Render(ch, canon.Hash))
-			d.warnBossTools(human, ch.Pins.Boss.Provider)
 			ack, err := d.acknowledge(cmd, len(ch.Lines), canon.Hash, yes, hash, guiPhrase)
 			if err != nil {
 				return err

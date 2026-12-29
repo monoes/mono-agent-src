@@ -171,7 +171,7 @@ func (s *Store) openChildStuckItems(profileID string) ([]PersonItem, error) {
 	}
 	var out []PersonItem
 	for _, it := range cands {
-		if !s.sessionStopped(profileID, it.ConversationID) {
+		if !s.sessionEnded(profileID, it.ConversationID) {
 			out = append(out, it)
 		}
 	}

@@ -51,23 +51,44 @@ func (s *Store) PersonItemRaised(ctx context.Context, profileID string, session 
 	return n > 0, err
 }
 
-// openPlanApprovalItems: the session is still a draft and its chat is not stopped.
+// sessionEnded says whether the conversation's coder session is stopped OR all of its
+// task sessions have ended (stopped, done, failed, or archived) with none still open.
+func (s *Store) sessionEnded(profileID, conversationID string) bool {
+	if s.sessionStopped(profileID, conversationID) {
+		return true
+	}
+	if conversationID == "" {
+		return false
+	}
+	var total, open int
+	err := s.db.QueryRow(`SELECT COUNT(*),
+		COALESCE(SUM(CASE WHEN archived_at = '' AND state IN ('draft', 'running', 'paused') THEN 1 ELSE 0 END), 0)
+		FROM task_sessions WHERE profile_id = ? AND conversation_id = ?`,
+		profileID, conversationID).Scan(&total, &open)
+	return err == nil && total > 0 && open == 0
+}
+
+// openPlanApprovalItems: the session is still a draft and neither the item's chat nor the draft session's chat is stopped/ended.
 func (s *Store) openPlanApprovalItems(profileID string) ([]PersonItem, error) {
-	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at FROM coder_session_person_items i
+	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at, COALESCE(t.conversation_id, '') FROM coder_session_person_items i
 		JOIN task_sessions t ON t.id = i.ref_id AND t.profile_id = i.profile_id
 		WHERE i.profile_id = ? AND i.kind = ? AND t.state = 'draft' AND t.archived_at = '' ORDER BY i.id LIMIT ?`,
 		profileID, ItemPlanApproval, listLimitMax)
 	if err != nil {
 		return nil, err
 	}
-	var cand []PersonItem
+	type cand struct {
+		it        PersonItem
+		childConv string
+	}
+	var cands []cand
 	for rows.Next() {
-		it := PersonItem{ProfileID: profileID, Kind: ItemPlanApproval}
-		if err := rows.Scan(&it.ID, &it.ConversationID, &it.RefID, &it.CreatedAt); err != nil {
+		c := cand{it: PersonItem{ProfileID: profileID, Kind: ItemPlanApproval}}
+		if err := rows.Scan(&c.it.ID, &c.it.ConversationID, &c.it.RefID, &c.it.CreatedAt, &c.childConv); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		cand = append(cand, it)
+		cands = append(cands, c)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -75,9 +96,9 @@ func (s *Store) openPlanApprovalItems(profileID string) ([]PersonItem, error) {
 		return nil, err
 	}
 	var out []PersonItem
-	for _, it := range cand {
-		if !s.sessionStopped(profileID, it.ConversationID) {
-			out = append(out, it)
+	for _, c := range cands {
+		if !s.sessionEnded(profileID, c.it.ConversationID) && (c.childConv == "" || !s.sessionEnded(profileID, c.childConv)) {
+			out = append(out, c.it)
 		}
 	}
 	return out, nil
