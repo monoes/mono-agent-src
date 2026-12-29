@@ -247,13 +247,9 @@ func minDuration(a, b time.Duration) time.Duration {
 	return a
 }
 
-// findWithAlternatives resolves primary, falling back to alternatives, on any
+// findWithAlternativesCtx resolves primary, falling back to alternatives, on any
 // page driver. Rod keeps bot.FindElementWithAlternatives' sequential probing;
 // other drivers race the whole list (primary first).
-func findWithAlternatives(page browser.PageInterface, primary string, alternatives []string, timeout time.Duration) (browser.ElementHandle, error) {
-	return findWithAlternativesCtx(context.Background(), page, primary, alternatives, timeout)
-}
-
 func findWithAlternativesCtx(ctx context.Context, page browser.PageInterface, primary string, alternatives []string, timeout time.Duration) (browser.ElementHandle, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
