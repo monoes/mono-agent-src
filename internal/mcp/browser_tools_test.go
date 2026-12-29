@@ -16,11 +16,12 @@ import (
 	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/orgsign"
 	"github.com/monoes/mono-agent/internal/testdb"
+	"github.com/monoes/mono-agent/internal/testhome"
 )
 
 func newBrowserTestServer(t *testing.T, allowMutations bool, sender browserctl.Sender) (*Server, *runtime) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetHome(t, t.TempDir())
 	for _, m := range orgsign.AgentContextMarkers() {
 		t.Setenv(m, "")
 	}
