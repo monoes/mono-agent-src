@@ -51,7 +51,7 @@ TABS
   browser reload [--hard]
   browser back | forward                    one step in the tab's history: {tabId,url}. The page it leads to
                                             follows the same site rules as navigate
-  browser close
+  browser close                             close any tab you opened once you no longer need it (unless leaving it open for the user)
 
 ACTING ON THE PAGE
   browser click <selector>

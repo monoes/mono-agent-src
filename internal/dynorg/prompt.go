@@ -31,7 +31,9 @@ const BrowserRules = "The user's browser: `monoagentcli --profile <your profile 
 	"then run `browser submit --hil <id>`. Never try to get around that. " +
 	"`browser eval` works only on local pages, and console and network reads show only the tab's current site. " +
 	"Exit 3 with code `origin_changed` means the tab moved: " +
-	"check where it is (`browser tabs`) before acting again."
+	"check where it is (`browser tabs`) before acting again. " +
+	"Tab hygiene: always close any browser tab you opened (`browser close --tab <id>`) as soon as you no longer need it, " +
+	"unless you are intentionally leaving that tab open for the user to complete a human-only step (such as a CAPTCHA, verification code, or sign-in)."
 
 // profileRules is what each access profile tells the worker it may do.
 var profileRules = map[string]string{
