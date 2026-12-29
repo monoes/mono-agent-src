@@ -144,16 +144,19 @@
    * the pairing token (or its SHA-256 hash for per-browser tokens).
    */
   async function verifyProof(doc, token, nonce, healthUrlStr) {
-    if (!doc || typeof doc.proof !== "string" || !doc.proof || !token || !nonce) return false;
+    if (!doc || !token || !nonce) return false;
+    const candidates = [];
+    if (typeof doc.proof === "string" && doc.proof) candidates.push(doc.proof.toLowerCase());
+    if (typeof doc.sharedProof === "string" && doc.sharedProof) candidates.push(doc.sharedProof.toLowerCase());
+    if (!candidates.length) return false;
     const target = parseHealthTarget(healthUrlStr);
     if (!target) return false;
-    const got = doc.proof.toLowerCase();
     const expected = await computeProof(token, nonce, target.path, target.host, target.port);
-    if (expected && constantTimeEqual(got, expected)) return true;
+    if (expected && candidates.some((got) => constantTimeEqual(got, expected))) return true;
     const hashedKey = await sha256Hex(token);
     if (hashedKey) {
       const expectedHashed = await computeProof(hashedKey, nonce, target.path, target.host, target.port);
-      if (expectedHashed && constantTimeEqual(got, expectedHashed)) return true;
+      if (expectedHashed && candidates.some((got) => constantTimeEqual(got, expectedHashed))) return true;
     }
     return false;
   }
@@ -216,7 +219,7 @@
    */
   function read(doc) {
     if (!isBridge(doc)) return null;
-    return {
+    const out = {
       status: String(doc.status || ""),
       connected: !!doc.connected,
       wsUrl: String(doc.wsUrl || ""),
@@ -224,6 +227,8 @@
       uptimeSec: Number(doc.uptimeSec) || 0,
       version: String(doc.version || ""),
     };
+    if (doc.capture_ack) out.captureAck = true;
+    return out;
   }
 
   /**

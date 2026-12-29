@@ -55,6 +55,9 @@ func (d Deps) newPeopleMessagesAllCmd() *cobra.Command {
   monoagentcli people messages all --unread
   monoagentcli people messages all --status pending_approval --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 0 {
+				return d.InvalidInput("--limit must be non-negative, got %d", limit)
+			}
 			if err := validateMessageStatus(status); err != nil {
 				return d.InvalidInput("%s", err)
 			}
@@ -367,8 +370,14 @@ func (d Deps) newPeopleMessagesListCmd() *cobra.Command {
   monoagentcli people messages list abc123 --source outlook --json
   monoagentcli people messages list abc123 --intent lead`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 0 {
+				return d.InvalidInput("--limit must be non-negative, got %d", limit)
+			}
 			if intent != "" && !slices.Contains(inboxIntents, intent) {
 				return d.InvalidInput("--intent must be one of %s, got %q", strings.Join(inboxIntents, ", "), intent)
+			}
+			if limit < 0 {
+				return d.InvalidInput("--limit must be non-negative, got %d", limit)
 			}
 			if err := validateMessageStatus(status); err != nil {
 				return d.InvalidInput("%s", err)
@@ -395,7 +404,7 @@ func (d Deps) newPeopleMessagesListCmd() *cobra.Command {
 					}
 				}
 				messages = kept
-				if intent == "" && len(messages) > limit {
+				if intent == "" && limit > 0 && len(messages) > limit {
 					messages = messages[:limit]
 				}
 			}
@@ -511,6 +520,13 @@ func (d Deps) newPeopleMessagesImportCmd() *cobra.Command {
 			}
 			if err := db.UpsertPersonMessages(msgs, d.ProfileID()); err != nil {
 				return fmt.Errorf("importing messages: %w", err)
+			}
+			if d.JSONOutput() {
+				return writeJSONTo(os.Stdout, map[string]any{
+					"person_id": args[0],
+					"source":    source,
+					"imported":  len(msgs),
+				})
 			}
 
 			fmt.Fprintf(os.Stdout, "Imported %d message(s) for person %s from %s.\n", len(msgs), args[0], source)

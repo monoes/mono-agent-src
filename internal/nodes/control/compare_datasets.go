@@ -50,28 +50,36 @@ func (n *CompareDatasetsNode) Execute(ctx context.Context, input workflow.NodeIn
 	datasetA := input.Items[:splitAt]
 	datasetB := input.Items[splitAt:]
 
-	// Index dataset A by key
+	// Index dataset A by key, preserving insertion order for deterministic output.
 	type entry struct {
 		item    workflow.Item
 		jsonStr string
 	}
 	indexA := make(map[string]entry, len(datasetA))
+	orderA := make([]string, 0, len(datasetA))
 	for _, item := range datasetA {
 		k := fmt.Sprintf("%v", dotGet(item.JSON, keyField))
 		b, err := json.Marshal(item.JSON)
 		if err != nil {
 			return nil, fmt.Errorf("compare_datasets: failed to marshal item: %w", err)
 		}
+		if _, exists := indexA[k]; !exists {
+			orderA = append(orderA, k)
+		}
 		indexA[k] = entry{item: item, jsonStr: string(b)}
 	}
 
-	// Index dataset B by key
+	// Index dataset B by key, preserving insertion order for deterministic output.
 	indexB := make(map[string]entry, len(datasetB))
+	orderB := make([]string, 0, len(datasetB))
 	for _, item := range datasetB {
 		k := fmt.Sprintf("%v", dotGet(item.JSON, keyField))
 		b, err := json.Marshal(item.JSON)
 		if err != nil {
 			return nil, fmt.Errorf("compare_datasets: failed to marshal item: %w", err)
+		}
+		if _, exists := indexB[k]; !exists {
+			orderB = append(orderB, k)
 		}
 		indexB[k] = entry{item: item, jsonStr: string(b)}
 	}
@@ -82,7 +90,8 @@ func (n *CompareDatasetsNode) Execute(ctx context.Context, input workflow.NodeIn
 	unchanged := make([]workflow.Item, 0)
 
 	// Items in B: added or changed/unchanged relative to A
-	for k, eb := range indexB {
+	for _, k := range orderB {
+		eb := indexB[k]
 		ea, inA := indexA[k]
 		if !inA {
 			added = append(added, eb.item)
@@ -94,9 +103,9 @@ func (n *CompareDatasetsNode) Execute(ctx context.Context, input workflow.NodeIn
 	}
 
 	// Items in A not in B: removed
-	for k, ea := range indexA {
+	for _, k := range orderA {
 		if _, inB := indexB[k]; !inB {
-			removed = append(removed, ea.item)
+			removed = append(removed, indexA[k].item)
 		}
 	}
 

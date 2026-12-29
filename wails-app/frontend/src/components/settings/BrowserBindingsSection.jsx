@@ -50,25 +50,39 @@ async function readUnpaired() {
 export default function BrowserBindingsSection() {
   const [report, setReport] = useState(null)
   const [profiles, setProfiles] = useState([])
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [unpaired, setUnpaired] = useState(false)
   const { t } = useTranslation()
   const pairing = usePairExtension()
+  const loadSeq = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
       const [r, p] = await Promise.all([GetBrowsers(), GetProfiles()])
+      if (seq !== loadSeq.current) return
+      const isUnpaired = r?.running && !(r.browsers || []).length ? await readUnpaired() : false
+      if (seq !== loadSeq.current) return
       setReport(r)
       setProfiles(p || [])
       setError('')
-      setUnpaired(r?.running && !(r.browsers || []).length ? await readUnpaired() : false)
+      setUnpaired(isUnpaired)
     } catch (e) {
+      if (seq !== loadSeq.current) return
+      const isUnpaired = await readUnpaired()
+      if (seq !== loadSeq.current) return
       setError(errMsg(e))
-      setUnpaired(await readUnpaired())
+      setUnpaired(isUnpaired)
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { ++loadSeq.current }
+  }, [load])
 
   // A binding can change outside this section (the extension's side panel,
   // `monoagentcli extension bind`). Re-read on window focus, and every
@@ -139,7 +153,13 @@ export default function BrowserBindingsSection() {
           )}
         </div>
       )}
-      {error && !unpaired && <div style={errText} role="alert">{error}</div>}
+      {loading && !report && !error && <div role="status" style={hint}>{t('settings.browsers.loading')}</div>}
+      {error && !unpaired && (
+        <div style={{ ...errText, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }} role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t('settings.browsers.retry')}</button>
+        </div>
+      )}
       {report && !report.running && <div style={hint}>{report.hint || i18nOr('ui6SetBrowser.no_bridge')}</div>}
       {report?.running && report.hint && <div style={warnText}>{report.hint}</div>}
       {report?.running && !report.hint && !unpaired && browsers.length === 0 && (

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -72,6 +71,7 @@ type chatProcessLauncher func(ctx context.Context, cliBin string, args []string,
 
 func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []string, stdin io.Reader) (chatProcess, error) {
 	cmd := exec.CommandContext(ctx, cliBin, args...)
+	suppressConsole(cmd)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
@@ -79,7 +79,7 @@ func defaultChatProcessLauncher(ctx context.Context, cliBin string, args []strin
 	started := false
 	defer func() {
 		if !started { // no Wait will come to forget it
-			chatGroupReaped.Delete(cmd)
+			untrackChatGroup(cmd)
 		}
 	}()
 	stdout, err := cmd.StdoutPipe()
@@ -114,11 +114,22 @@ type chatTurnHandle struct {
 
 	cancel context.CancelFunc
 
-	host bool // run by the coder host: the app only relays its journal and sends it commands
-
 	mu            sync.Mutex
+	host          bool // run by the coder host: the app only relays its journal and sends it commands
 	stopRequested bool
 	proc          chatProcess // nil until the subprocess is launched
+}
+
+func (h *chatTurnHandle) isHost() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.host
+}
+
+func (h *chatTurnHandle) setHost(v bool) {
+	h.mu.Lock()
+	h.host = v
+	h.mu.Unlock()
 }
 
 func (h *chatTurnHandle) requestStop() {
@@ -243,7 +254,7 @@ func (sup *chatSupervisor) runCLI(full []string, result any, args []string) erro
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			msg := lastLine(stderr.String())
+			msg := lastLine(cliStderr(stderr.Bytes()))
 			if msg == "" {
 				msg = err.Error()
 			}
@@ -251,13 +262,7 @@ func (sup *chatSupervisor) runCLI(full []string, result any, args []string) erro
 		}
 		return err
 	}
-	if result == nil {
-		return nil
-	}
-	if err := json.Unmarshal(out, result); err != nil {
-		return fmt.Errorf("monoagentcli %s: unexpected output: %w", strings.Join(args, " "), err)
-	}
-	return nil
+	return decodeCLIOutput("monoagentcli "+strings.Join(args, " "), out, result)
 }
 
 // reconcileOrphanedTurns marks every turn left active by a previous
@@ -278,6 +283,10 @@ var errChatBusy = fmt.Errorf("busy")
 // busy/duplicate. Returns the existing handle (idempotent re-admission) when
 // turnID matches the conversation's already-active turn.
 func (sup *chatSupervisor) admit(conversationID, turnID string) (h *chatTurnHandle, alreadyActive bool, err error) {
+	return sup.admitWith(conversationID, turnID, "", false, false)
+}
+
+func (sup *chatSupervisor) admitWith(conversationID, turnID, profileID string, host, mission bool) (h *chatTurnHandle, alreadyActive bool, err error) {
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
 	if sup.stopping {
@@ -290,7 +299,13 @@ func (sup *chatSupervisor) admit(conversationID, turnID string) (h *chatTurnHand
 		return nil, false, errChatBusy
 	}
 	key := chatTurnKey{conversationID: conversationID, turnID: turnID}
-	h = &chatTurnHandle{conversationID: conversationID, turnID: turnID}
+	h = &chatTurnHandle{
+		profileID:      profileID,
+		conversationID: conversationID,
+		turnID:         turnID,
+		mission:        mission,
+		host:           host,
+	}
 	sup.turns[key] = h
 	sup.activeByConversation[conversationID] = key
 	return h, false, nil
@@ -352,7 +367,7 @@ func (sup *chatSupervisor) stopAll() {
 	}
 	sup.mu.Unlock()
 	for _, h := range handles {
-		if h.host {
+		if h.isHost() {
 			h.detach() // the host's turn outlives the app: stop following it, not the turn
 			continue
 		}

@@ -28,7 +28,14 @@ func (a *App) documentRootForActiveProfile() string {
 	if err != nil {
 		return ""
 	}
-	return profiledir.Root(a.db, id)
+	return a.documentRootFor(id)
+}
+
+func (a *App) documentRootFor(profileID string) string {
+	if profileID == "" {
+		return ""
+	}
+	return profiledir.Root(a.db, profileID)
 }
 
 // restartDocumentWatcher stops any existing document watcher and starts a
@@ -46,6 +53,10 @@ func (a *App) restartDocumentWatcher() {
 	a.docWatchMu.Lock()
 	defer a.docWatchMu.Unlock()
 
+	if a.docSyncCancel != nil {
+		a.docSyncCancel()
+		a.docSyncCancel = nil
+	}
 	if a.docWatcher != nil {
 		a.docWatcher.Stop()
 		a.docWatcher = nil
@@ -61,11 +72,13 @@ func (a *App) restartDocumentWatcher() {
 	}
 	a.startCaptureWatcher(profileID)
 
-	root := a.documentRootForActiveProfile()
+	root := a.documentRootFor(profileID)
 	if root == "" {
 		return
 	}
-	a.docWatcher = a.startDocumentWatcher(profileID, root, 0, a.emitFolderEvent)
+	syncCtx, cancel := context.WithCancel(a.parentCtx())
+	a.docSyncCancel = cancel
+	a.docWatcher = a.startDocumentWatcherCtx(syncCtx, profileID, root, 0, a.emitFolderEvent)
 }
 
 // startDocumentWatcher starts a docscan.Watcher on root that syncs
@@ -77,10 +90,17 @@ func (a *App) restartDocumentWatcher() {
 // file's mtime at list time), so that also emits documents:changed after
 // the sync, without a second CLI call.
 func (a *App) startDocumentWatcher(profileID, root string, interval time.Duration, emit folderEventFunc) *docscan.Watcher {
+	return a.startDocumentWatcherCtx(a.parentCtx(), profileID, root, interval, emit)
+}
+
+func (a *App) startDocumentWatcherCtx(ctx context.Context, profileID, root string, interval time.Duration, emit folderEventFunc) *docscan.Watcher {
 	var touched atomic.Bool
-	s := newFolderSyncer(func() {
+	s := newFolderSyncer(ctx, func(syncCtx context.Context) {
 		wasTouched := touched.Swap(false)
-		changed := a.syncFolder(profileID, "document discovery", "profile", "documents", "sync")
+		changed := a.syncFolderCtx(syncCtx, profileID, "document discovery", "profile", "documents", "sync")
+		if syncCtx.Err() != nil {
+			return
+		}
 		if changed != nil || wasTouched {
 			emit("documents:changed", folderEventData(profileID, changed))
 		}
@@ -132,9 +152,15 @@ func (a *App) emitFolderEvent(name string, data map[string]interface{}) {
 // active one: a sync queued just before a profile switch must not
 // reconcile the new profile's folder under the old watcher's name.
 func (a *App) syncFolder(profileID, what string, args ...string) *folderSyncReport {
+	return a.syncFolderCtx(a.parentCtx(), profileID, what, args...)
+}
+
+func (a *App) syncFolderCtx(parent context.Context, profileID, what string, args ...string) *folderSyncReport {
 	var rep folderSyncReport
-	if err := a.runProfileCLI(profileID, folderSyncCLITimeout, &rep, args...); err != nil {
-		a.emitLog("SYSTEM", "WARN", fmt.Sprintf("profile %s: %s: %v", profileID, what, err))
+	if err := a.runProfileCLICtx(parent, profileID, folderSyncCLITimeout, &rep, args...); err != nil {
+		if parent.Err() == nil {
+			a.emitLog("SYSTEM", "WARN", fmt.Sprintf("profile %s: %s: %v", profileID, what, err))
+		}
 		return nil
 	}
 	for _, e := range rep.Errors {
@@ -159,11 +185,14 @@ func folderEventData(profileID string, rep *folderSyncReport) map[string]interfa
 // runProfileCLI is cliJSON pinned to profileID instead of the active
 // profile.
 func (a *App) runProfileCLI(profileID string, timeout time.Duration, result interface{}, args ...string) error {
+	return a.runProfileCLICtx(a.parentCtx(), profileID, timeout, result, args...)
+}
+
+func (a *App) runProfileCLICtx(parent context.Context, profileID string, timeout time.Duration, result interface{}, args ...string) error {
 	cliBin, err := findMonoAgentCLI()
 	if err != nil {
 		return err
 	}
-	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -182,23 +211,32 @@ func (a *App) runProfileCLI(profileID string, timeout time.Duration, result inte
 	if json.Unmarshal([]byte(out), &e) == nil && e.Error != nil {
 		return errors.New(*e.Error)
 	}
-	return json.Unmarshal([]byte(out), result)
+	return decodeCLIOutput("monoagentcli", []byte(out), result)
 }
 
 // folderSyncer runs sync off the watcher's goroutine (the first scan fires
 // inside Start, which must not block startup or a profile switch on a
 // subprocess), one run at a time, and coalesces triggers that arrive while
 // a run is already waiting: that run reads the folder fresh, so it covers
-// them.
+// them. Cancelling ctx stops any in-flight sync and drops queued triggers.
 type folderSyncer struct {
-	sync   func()
+	ctx    context.Context
+	sync   func(context.Context)
 	mu     sync.Mutex // held for the duration of one sync
 	queued atomic.Bool
 }
 
-func newFolderSyncer(fn func()) *folderSyncer { return &folderSyncer{sync: fn} }
+func newFolderSyncer(ctx context.Context, fn func(context.Context)) *folderSyncer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &folderSyncer{ctx: ctx, sync: fn}
+}
 
 func (s *folderSyncer) trigger() {
+	if s.ctx.Err() != nil {
+		return
+	}
 	if !s.queued.CompareAndSwap(false, true) {
 		return
 	}
@@ -206,7 +244,10 @@ func (s *folderSyncer) trigger() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.queued.Store(false)
-		s.sync()
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.sync(s.ctx)
 	}()
 }
 
@@ -221,7 +262,7 @@ func (a *App) startCaptureWatcher(profileID string) {
 		return // no usable profile id, so no inbox to watch
 	}
 	w := capturedocs.NewWatcher(inbox, 0, func() {
-		eventsEmit(a.ctx, "documents:changed", map[string]interface{}{"profileID": profileID, "captures": true})
+		a.emitFolderEvent("documents:changed", map[string]interface{}{"profileID": profileID, "captures": true})
 	})
 	w.Start()
 	a.capWatcher = w

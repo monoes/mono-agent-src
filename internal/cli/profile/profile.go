@@ -54,11 +54,12 @@ func (d Deps) newProfileCmd() *cobra.Command {
 // RootDir is the resolved folder (the default location when no override is
 // set), so callers never need the fallback rule themselves.
 type profileJSON struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"created_at"`
-	RootDir   string `json:"root_dir"`
-	Icon      string `json:"icon"`
+	ID        string              `json:"id"`
+	Name      string              `json:"name"`
+	CreatedAt string              `json:"created_at"`
+	RootDir   string              `json:"root_dir"`
+	Icon      string              `json:"icon"`
+	Browser   *ProfileBrowserInfo `json:"browser,omitempty"`
 }
 
 // lookupProfile resolves nameOrID to a profile row with the rule every other
@@ -145,10 +146,33 @@ func (d Deps) newProfileGetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if d.ProfileBrowser != nil {
+				if b, berr := d.ProfileBrowser(cmd.Context(), p.ID); berr == nil && b != nil {
+					p.Browser = b
+				}
+			}
 			if d.JSONOutput() {
 				return printJSON(p)
 			}
 			fmt.Printf("%s (%s)\nfolder: %s\ncreated: %s\n", p.Name, p.ID, p.RootDir, p.CreatedAt)
+			if p.Browser != nil {
+				label := strings.TrimSpace(p.Browser.Label)
+				if label == "" {
+					label = strings.TrimSpace(p.Browser.Instance)
+				}
+				mode := "fallback"
+				if p.Browser.Bound {
+					mode = "bound"
+				}
+				tabWord := "tabs"
+				if len(p.Browser.Tabs) == 1 {
+					tabWord = "tab"
+				}
+				fmt.Printf("browser: %s (%s, %d %s)\n", label, mode, len(p.Browser.Tabs), tabWord)
+				for _, title := range p.Browser.Tabs {
+					fmt.Printf("  - %s\n", title)
+				}
+			}
 			return nil
 		},
 	}

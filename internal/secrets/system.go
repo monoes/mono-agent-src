@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/monoes/mono-agent/internal/dbconn"
 )
 
 // systemKinds are the vault_secrets kinds created exclusively by other
@@ -88,20 +90,29 @@ func DeleteCascade(ctx context.Context, db *sql.DB, profileID, id string) error 
 	if err := checkReservedWrite(ctx, db, profileID, id); err != nil {
 		return err
 	}
-	var kind string
-	err := db.QueryRowContext(ctx, `SELECT kind FROM vault_secrets WHERE id = ? AND profile_id = ?`, id, profileID).Scan(&kind)
-	if err == sql.ErrNoRows {
-		return fmt.Errorf("secrets.DeleteCascade: entry %q not found", id)
-	}
-	if err != nil {
-		return fmt.Errorf("secrets.DeleteCascade: %w", err)
-	}
-
-	if table, ok := systemTableForKind[kind]; ok {
-		q := fmt.Sprintf(`DELETE FROM %s WHERE vault_ref = ? AND profile_id = ?`, table)
-		if _, err := db.ExecContext(ctx, q, id, profileID); err != nil {
-			return fmt.Errorf("secrets.DeleteCascade: deleting linked %s row: %w", table, err)
+	return dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		var kind, name string
+		err := conn.QueryRowContext(ctx, `SELECT kind, name FROM vault_secrets WHERE id = ? AND profile_id = ?`, id, profileID).Scan(&kind, &name)
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("secrets.DeleteCascade: entry %q not found", id)
 		}
-	}
-	return Delete(ctx, db, profileID, id)
+		if err != nil {
+			return fmt.Errorf("secrets.DeleteCascade: %w", err)
+		}
+		if table, ok := systemTableForKind[kind]; ok {
+			q := fmt.Sprintf(`DELETE FROM %s WHERE vault_ref = ? AND profile_id = ?`, table)
+			if _, err := conn.ExecContext(ctx, q, id, profileID); err != nil {
+				return fmt.Errorf("secrets.DeleteCascade: deleting linked %s row: %w", table, err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM vault_secrets WHERE id = ? AND profile_id = ?`, id, profileID); err != nil {
+			return fmt.Errorf("secrets.DeleteCascade: %w", err)
+		}
+		if name != "" {
+			if err := revokeNamedGrantTx(ctx, conn, profileID, name); err != nil {
+				return fmt.Errorf("secrets.DeleteCascade: %w", err)
+			}
+		}
+		return nil
+	})
 }

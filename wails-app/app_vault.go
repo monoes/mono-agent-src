@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,8 +72,9 @@ func (a *App) runVaultCLI(stdin string, result interface{}, args ...string) erro
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(a.ctx, cliBin, fullArgs...)
-	suppressConsole(cmd)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
+	defer cancel()
+	cmd := cliCommandContext(ctx, cliBin, fullArgs...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -84,13 +86,7 @@ func (a *App) runVaultCLI(stdin string, result interface{}, args ...string) erro
 		}
 		return err
 	}
-	if result == nil {
-		return nil
-	}
-	if err := json.Unmarshal(out, result); err != nil {
-		return fmt.Errorf("unexpected vault command output: %w", err)
-	}
-	return nil
+	return decodeCLIOutput("vault command", out, result)
 }
 
 func (a *App) ListSecrets() ([]VaultEntry, error) {

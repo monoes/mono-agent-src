@@ -3,6 +3,7 @@ package dbnodes
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -10,6 +11,20 @@ import (
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
+
+const mongoCloseTimeout = 5 * time.Second
+
+func closeMongoCursor(cur *mongo.Cursor) {
+	c, cancel := context.WithTimeout(context.Background(), mongoCloseTimeout)
+	defer cancel()
+	_ = cur.Close(c)
+}
+
+func disconnectMongoClient(client *mongo.Client) {
+	c, cancel := context.WithTimeout(context.Background(), mongoCloseTimeout)
+	defer cancel()
+	_ = client.Disconnect(c)
+}
 
 // MongoDBNode executes MongoDB operations.
 // Type: "db.mongodb"
@@ -53,7 +68,7 @@ func (n *MongoDBNode) Execute(ctx context.Context, input workflow.NodeInput, con
 	if err != nil {
 		return nil, fmt.Errorf("db.mongodb: connect failed: %w", err)
 	}
-	defer client.Disconnect(ctx) //nolint:errcheck
+	defer disconnectMongoClient(client)
 
 	coll := client.Database(database).Collection(collection)
 
@@ -79,7 +94,7 @@ func (n *MongoDBNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		if err != nil {
 			return nil, fmt.Errorf("db.mongodb: find failed: %w", err)
 		}
-		defer cursor.Close(ctx)
+		defer closeMongoCursor(cursor)
 
 		var items []workflow.Item
 		for cursor.Next(ctx) {
@@ -203,7 +218,7 @@ func (n *MongoDBNode) Execute(ctx context.Context, input workflow.NodeInput, con
 		if err != nil {
 			return nil, fmt.Errorf("db.mongodb: aggregate failed: %w", err)
 		}
-		defer cursor.Close(ctx)
+		defer closeMongoCursor(cursor)
 
 		var items []workflow.Item
 		for cursor.Next(ctx) {
@@ -236,14 +251,39 @@ func mapToBSON(m map[string]interface{}) bson.D {
 	return d
 }
 
-// normalizeMongoDoc converts bson-specific types (like ObjectID) to strings for JSON serialization.
+// normalizeMongoDoc converts bson-specific types (like ObjectID, bson.D, bson.A)
+// to plain JSON-serializable values.
 func normalizeMongoDoc(doc map[string]interface{}) {
 	for k, v := range doc {
-		switch val := v.(type) {
-		case bson.ObjectID:
-			doc[k] = val.Hex()
-		case map[string]interface{}:
-			normalizeMongoDoc(val)
+		doc[k] = normalizeMongoVal(v)
+	}
+}
+
+func normalizeMongoVal(v interface{}) interface{} {
+	switch val := v.(type) {
+	case bson.ObjectID:
+		return val.Hex()
+	case map[string]interface{}:
+		normalizeMongoDoc(val)
+		return val
+	case bson.D:
+		m := make(map[string]interface{}, len(val))
+		for _, e := range val {
+			m[e.Key] = normalizeMongoVal(e.Value)
 		}
+		return m
+	case bson.A:
+		out := make([]interface{}, len(val))
+		for i, el := range val {
+			out[i] = normalizeMongoVal(el)
+		}
+		return out
+	case []interface{}:
+		for i, el := range val {
+			val[i] = normalizeMongoVal(el)
+		}
+		return val
+	default:
+		return v
 	}
 }

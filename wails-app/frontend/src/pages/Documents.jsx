@@ -145,6 +145,7 @@ function AddTagBox({ doc, knownTags, onAdd }) {
 export default function Documents({ isActive = true }) {
   useTranslation()
   const [docs, setDocs] = useState([])
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState(null)
@@ -215,11 +216,18 @@ export default function Documents({ isActive = true }) {
     }
   }
 
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
-      setDocs((await WailsApp.ListProfileDocuments()) || [])
+      setError(null)
+      const list = (await WailsApp.ListProfileDocuments()) || []
+      if (seq !== loadSeq.current) return
+      setDocs(list)
     } catch (e) {
-      setError(t('ui6PagesDocs.load_failed', { error: String(e) }))
+      if (seq === loadSeq.current) setError(t('ui6PagesDocs.load_failed', { error: String(e) }))
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [])
 
@@ -500,7 +508,26 @@ export default function Documents({ isActive = true }) {
       </div>
 
       <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8 }}>
-        <input style={{ ...inputStyle, flex: 1 }} placeholder={t('ui6PagesDocs.search_placeholder')} value={query} onChange={e => setQuery(e.target.value)} />
+        <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
+          <input
+            aria-label={t('ui6PagesDocs.search_placeholder')}
+            style={{ ...inputStyle, width: '100%', paddingRight: query ? 26 : 8 }}
+            placeholder={t('ui6PagesDocs.search_placeholder')}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => { setQuery(''); setResults(null) }}
+              aria-label={t('ui6PagesDocs.clear_search')}
+              title={t('ui6PagesDocs.clear_search')}
+              style={{ position: 'absolute', right: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, display: 'flex' }}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
         <button type="submit" style={btnStyle} disabled={searching}><Search size={13} /> {t('ui6PagesDocs.search')}</button>
         <select
           aria-label={t('ui6PagesDocs.filter_source')}
@@ -531,7 +558,12 @@ export default function Documents({ isActive = true }) {
         </div>
       )}
 
-      {error && <div style={{ color: '#ff6b6b', fontSize: 12 }}>{error}</div>}
+      {error && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 6, color: '#ff6b6b', fontSize: 12 }}>
+          <span>{error}</span>
+          <button type="button" style={{ ...btnStyle, padding: '3px 10px' }} onClick={load}>{t('ui6PagesDocs.retry')}</button>
+        </div>
+      )}
 
       {notInitialized && (
         <div style={{
@@ -557,7 +589,16 @@ export default function Documents({ isActive = true }) {
       )}
 
       {results && (
-        <div style={{ maxHeight: '30%', overflow: 'auto', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, padding: 8 }}>
+        <div style={{ maxHeight: '30%', overflow: 'auto', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, padding: 8, position: 'relative' }}>
+          <button
+            type="button"
+            onClick={() => setResults(null)}
+            aria-label={t('ui6PagesDocs.close_results')}
+            title={t('ui6PagesDocs.close_results')}
+            style={{ position: 'sticky', top: 0, float: 'right', background: 'rgba(10,16,24,0.85)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4, cursor: 'pointer', color: 'var(--text-muted)', padding: 3, display: 'flex' }}
+          >
+            <X size={12} />
+          </button>
           {results.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t('ui6PagesDocs.no_results')}</div>}
           {results.map((r, i) => (
             <div key={i} style={{ fontSize: 11, padding: '4px 0', borderBottom: i < results.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
@@ -701,7 +742,7 @@ export default function Documents({ isActive = true }) {
             ))}
             {visibleDocs.length === 0 && (
               <tr><td colSpan={9} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
-                {docs.length === 0 ? t('ui6PagesDocs.empty') : t('ui6PagesDocs.empty_filtered')}
+                {loading ? t('ui6PagesDocs.loading') : docs.length === 0 ? t('ui6PagesDocs.empty') : t('ui6PagesDocs.empty_filtered')}
               </td></tr>
             )}
           </tbody>

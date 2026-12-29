@@ -111,22 +111,36 @@ func superviseChildren(before map[string]childStall, prevKids, children []childF
 	return keep, next, events, escalate
 }
 
-// escalateStalled raises the person item of each session and clears it for a session that recovered.
+// escalateStalled raises the person item of each session and clears it for any session of this
+// boss that recovered or stopped (stopped sessions are omitted from children).
 func (h *Host) escalateStalled(profileID string, boss int64, children []childFact, escalate []string) {
 	stalled := map[string]bool{}
 	for _, c := range children {
-		stalled[c.ID] = stallKind(c) != ""
+		if stallKind(c) != "" {
+			stalled[c.ID] = true
+		}
 	}
 	for _, id := range escalate {
 		if err := addPersonItem(h.Store.db, profileID, id, ItemChildStuck, "", boss, h.Store.stamp()); err != nil {
 			h.logf("coder host: boss supervision for %s: %v", id, err)
 		}
 	}
-	for id, is := range stalled {
-		if !is {
-			_, _ = h.Store.db.Exec(`DELETE FROM coder_session_person_items WHERE profile_id = ? AND conversation_id = ? AND kind = ? AND ref_id = ?`,
-				profileID, id, ItemChildStuck, boss)
+	rows, err := h.Store.db.Query(`SELECT conversation_id FROM coder_session_person_items WHERE profile_id = ? AND kind = ? AND ref_id = ?`,
+		profileID, ItemChildStuck, boss)
+	if err != nil {
+		return
+	}
+	var clear []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && !stalled[id] {
+			clear = append(clear, id)
 		}
+	}
+	rows.Close()
+	for _, id := range clear {
+		_, _ = h.Store.db.Exec(`DELETE FROM coder_session_person_items WHERE profile_id = ? AND conversation_id = ? AND kind = ? AND ref_id = ?`,
+			profileID, id, ItemChildStuck, boss)
 	}
 }
 

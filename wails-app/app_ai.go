@@ -48,7 +48,7 @@ func (a *App) ScanAgentRuntimes() string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), 90*time.Second)
 	defer cancel()
 	res, err := monomind.Scan(ctx)
 	if err != nil {
@@ -70,7 +70,7 @@ func (a *App) GetAgentRuntimeModels(runtimeID, binary string) string {
 	if err := a.signedOut(); err != nil {
 		return loginRequiredJSON(err)
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), 30*time.Second)
 	defer cancel()
 	models, err := monomind.ListModels(ctx, runtimeID, binary)
 	if err != nil {

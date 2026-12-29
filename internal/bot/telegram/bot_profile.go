@@ -9,6 +9,21 @@ import (
 	"github.com/monoes/mono-agent/internal/browser"
 )
 
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if ctx == nil {
+		time.Sleep(d)
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // GetProfileData scrapes profile information from the currently open Telegram
 // Web chat or profile view.
 func (b *TelegramBot) GetProfileData(ctx context.Context, page browser.PageInterface) (map[string]interface{}, error) {
@@ -18,7 +33,9 @@ func (b *TelegramBot) GetProfileData(ctx context.Context, page browser.PageInter
 	if err != nil {
 		return data, fmt.Errorf("telegram: page did not finish loading: %w", err)
 	}
-	time.Sleep(2 * time.Second)
+	if err := sleepCtx(ctx, 2*time.Second); err != nil {
+		return data, err
+	}
 
 	pageURL := func() string { u, _ := page.GetURL(); return u }()
 	data["username"] = b.ExtractUsername(pageURL)
@@ -31,13 +48,18 @@ func (b *TelegramBot) GetProfileData(ctx context.Context, page browser.PageInter
 		"div.person",
 	}
 	for _, sel := range headerSelectors {
+		if err := ctx.Err(); err != nil {
+			return data, err
+		}
 		el, findErr := page.Element(sel, 3*time.Second)
 		if findErr == nil && el != nil {
 			_ = el.Click()
 			break
 		}
 	}
-	time.Sleep(2 * time.Second)
+	if err := sleepCtx(ctx, 2*time.Second); err != nil {
+		return data, err
+	}
 
 	// Display name.
 	nameSelectors := []string{
@@ -47,6 +69,9 @@ func (b *TelegramBot) GetProfileData(ctx context.Context, page browser.PageInter
 		"div.profile-content span.peer-title",
 	}
 	for _, sel := range nameSelectors {
+		if err := ctx.Err(); err != nil {
+			return data, err
+		}
 		el, findErr := page.Element(sel, 3*time.Second)
 		if findErr == nil && el != nil {
 			text, tErr := el.Text()
@@ -57,23 +82,39 @@ func (b *TelegramBot) GetProfileData(ctx context.Context, page browser.PageInter
 		}
 	}
 
-	// Username (from the profile panel).
+	// Username (from the profile panel) — use standard CSS selectors (Chromium
+	// does not support Playwright's :has-text pseudo-selector).
 	usernameSelectors := []string{
-		"div.profile-row div.row-title:has-text('@')",
-		"div.sidebar-right span:has-text('@')",
-		"div.profile-content span:has-text('@')",
+		"div.profile-row div.row-title",
+		"div.sidebar-right span",
+		"div.profile-content span",
 	}
 	for _, sel := range usernameSelectors {
-		el, findErr := page.Element(sel, 3*time.Second)
-		if findErr == nil && el != nil {
+		if err := ctx.Err(); err != nil {
+			return data, err
+		}
+		elems, findErr := page.Elements(sel)
+		if findErr != nil {
+			continue
+		}
+		found := false
+		for _, el := range elems {
 			text, tErr := el.Text()
-			if tErr == nil && strings.TrimSpace(text) != "" {
-				clean := strings.TrimPrefix(strings.TrimSpace(text), "@")
+			if tErr != nil {
+				continue
+			}
+			trimmed := strings.TrimSpace(text)
+			if strings.HasPrefix(trimmed, "@") {
+				clean := strings.TrimPrefix(trimmed, "@")
 				if clean != "" {
 					data["telegram_username"] = clean
+					found = true
+					break
 				}
-				break
 			}
+		}
+		if found {
+			break
 		}
 	}
 

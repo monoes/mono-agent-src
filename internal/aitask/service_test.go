@@ -841,3 +841,32 @@ func registerForTest(t *testing.T, k Kind) {
 		kindsMu.Unlock()
 	})
 }
+
+func TestStartRacingWithCancelUnadmitsReservation(t *testing.T) {
+	s, _ := newService(t)
+	task, err := s.Submit(context.Background(), SubmitInput{Kind: "generic", Goal: "race cancel", QueueOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unadmitted []string
+	s.Admit = func(_ context.Context, tk Task) (float64, error) {
+		// Simulate Cancel winning right after Admit reserved budget and before Start's move.
+		if _, err := s.Cancel(tk.ID); err != nil {
+			return 0, err
+		}
+		return tk.BudgetUSD, nil
+	}
+	s.Unadmit = func(_ context.Context, id string) {
+		unadmitted = append(unadmitted, id)
+	}
+	got, err := s.Start(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got.Status != StatusCancelled {
+		t.Fatalf("status = %q, want cancelled", got.Status)
+	}
+	if len(unadmitted) != 1 || unadmitted[0] != task.ID {
+		t.Fatalf("unadmitted = %v, want [%s]", unadmitted, task.ID)
+	}
+}

@@ -47,7 +47,9 @@ func (a *App) StartAgentValidation(runtimes, models []string, staleOnly bool) st
 	}
 	args := append([]string{"--json"}, validateArgs(runtimes, models, staleOnly, false)...)
 	return a.startAgentValidation(cliBin, args, func(name string, data interface{}) {
-		eventsEmit(a.ctx, name, data)
+		if a.ctx != nil {
+			eventsEmit(a.ctx, name, data)
+		}
 	})
 }
 
@@ -58,15 +60,20 @@ func (a *App) startAgentValidation(cliBin string, args []string, emit func(strin
 	suppressConsole(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		untrackChatGroup(cmd)
 		return aiError(err)
 	}
 	stderr := a.chatLogWriter()
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		untrackChatGroup(cmd)
 		return aiError(fmt.Errorf("start agent validate: %w", err))
 	}
 
 	a.runningMu.Lock()
+	if a.runningCmds == nil {
+		a.runningCmds = make(map[string]*exec.Cmd)
+	}
 	if prev, ok := a.runningCmds[agentValidateKey]; ok {
 		killChatProcessGroup(prev)
 	}

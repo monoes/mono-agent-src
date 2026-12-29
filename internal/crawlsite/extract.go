@@ -2,11 +2,13 @@ package crawlsite
 
 import (
 	"bytes"
+	"io"
 	"net/url"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 // extracted is everything one fetched page contributes: the provenance
@@ -34,7 +36,17 @@ const junkSelectors = "script, style, noscript, template, iframe, svg, form, " +
 
 // extractPage parses one HTML document.
 func extractPage(body []byte, pageURL *url.URL) (*extracted, error) {
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	return extractPageWithContentType(body, "", pageURL)
+}
+
+// extractPageWithContentType decodes non-UTF-8 charsets (from the HTTP
+// Content-Type header or HTML meta tags) before parsing into UTF-8.
+func extractPageWithContentType(body []byte, contentType string, pageURL *url.URL) (*extracted, error) {
+	var r io.Reader = bytes.NewReader(body)
+	if decoded, err := charset.NewReader(bytes.NewReader(body), contentType); err == nil {
+		r = decoded
+	}
+	doc, err := goquery.NewDocumentFromReader(r)
 	if err != nil {
 		return nil, err
 	}

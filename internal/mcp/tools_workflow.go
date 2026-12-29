@@ -146,6 +146,22 @@ func toolWorkflowValidate(ctx context.Context, s *Server, args json.RawMessage) 
 		return nil, err
 	}
 
+	provided := 0
+	if a.ID != "" {
+		provided++
+	}
+	if a.File != "" {
+		provided++
+	}
+	if a.Workflow != nil {
+		provided++
+	}
+	if provided == 0 {
+		return nil, fmt.Errorf("provide one of: id, file, or workflow")
+	}
+	if provided > 1 {
+		return nil, fmt.Errorf("provide exactly one of: id, file, or workflow")
+	}
 	var wf workflow.Workflow
 	switch {
 	case a.ID != "":
@@ -184,8 +200,6 @@ func toolWorkflowValidate(ctx context.Context, s *Server, args json.RawMessage) 
 		if wf, err = parseWorkflowBytes(raw); err != nil {
 			return nil, fmt.Errorf("parse workflow JSON: %w", err)
 		}
-	default:
-		return nil, fmt.Errorf("provide one of: id, file, or workflow")
 	}
 
 	// ValidateWorkflow runs ValidateForActivation (structure, DAG,

@@ -84,7 +84,7 @@ func (sup *chatSupervisor) startHostTurn(h *chatTurnHandle, message string, atta
 	if err := sup.cli(h.profileID, &res, args...); err != nil {
 		return "", err
 	}
-	h.host = true
+	h.setHost(true)
 	sup.follow(h, res.CommandID, 0)
 	return fmt.Sprintf(`{"ok":true,"turnId":%q,"status":"active"}`, h.turnID), nil
 }
@@ -95,11 +95,10 @@ func (sup *chatSupervisor) followHostTurn(profileID, conversationID, turnID stri
 	if profileID == "" {
 		return
 	}
-	h, already, err := sup.admit(conversationID, turnID)
+	h, already, err := sup.admitWith(conversationID, turnID, profileID, true, false)
 	if err != nil || already {
 		return // another turn is registered for the chat, or this one is followed
 	}
-	h.profileID, h.host = profileID, true
 	sup.follow(h, 0, afterSeq)
 }
 

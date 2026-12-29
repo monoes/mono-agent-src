@@ -65,10 +65,19 @@
       out.lead = "Ask again with Check again, or pair this browser by hand:";
       out.command = `${PAIR_COMMAND} --open`;
       out.more = [{ note: "See how new browsers pair:", cmd: "monoagentcli extension autopair" }];
-    } else if (unpaired && !s.reason) {
+    } else if (unpaired && s.reason !== "bridge_signed_out" && s.reason !== "pair_waiting") {
       out.lead = "After you sign in, pair this browser from a terminal:";
       out.command = `${PAIR_COMMAND} --open`;
       out.more = [{ note: "Check the bridge:", cmd: "monoagentcli extension status" }, { note: "Sign in:", cmd: LOGIN_COMMAND }];
+    } else if (s.status === "disconnected" && s.reason === "profile_not_allowed") {
+      const detail = String(s.detail || "").trim();
+      const cmdMatch = /monoagentcli extension browsers allow [^\n]+/.exec(detail);
+      out.lead = "This browser is not allowed to run one of its bound profiles:";
+      out.command = cmdMatch ? cmdMatch[0].trim() : "monoagentcli extension browsers allow <id> <profile>";
+      out.more = [{ note: "List paired browsers:", cmd: "monoagentcli extension browsers" }];
+    } else if (s.status === "disconnected" && s.reason === "bad_url") {
+      out.lead = "The configured bridge address was refused (non-loopback).";
+      out.command = "monoagentcli extension status";
     } else if (s.status === "disconnected") {
       out.lead = "MonoAgent isn\u2019t running. Start it with:";
       out.command = "monoagentcli extension serve";
@@ -95,7 +104,11 @@
       // worded above
     } else if (s.status === "connected") out.state = "MonoAgent is running here, and says nobody is signed in.";
     else if (s.status === "connecting") out.state = "Looking for MonoAgent on this computer…";
-    else if (s.status === "disconnected") out.state = "MonoAgent isn\u2019t running. Start the app or run monoagentcli extension serve. This window updates automatically.";
+    else if (s.status === "disconnected" && s.reason === "profile_not_allowed") {
+      out.state = String(s.detail || "").trim() || "This browser is not allowed to run one of its bound profiles.";
+    } else if (s.status === "disconnected" && s.reason === "bad_url") {
+      out.state = String(s.detail || "").trim() || "That bridge address was refused because it is not on this machine.";
+    } else if (s.status === "disconnected") out.state = "MonoAgent isn\u2019t running. Start the app or run monoagentcli extension serve. This window updates automatically.";
     return out;
   }
 

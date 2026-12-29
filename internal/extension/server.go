@@ -85,7 +85,8 @@ type Server struct {
 
 	// ackedCaptures remembers recently written unsolicited capture ids
 	// (protected by pendMu) so a reconnect resend is dropped and re-acked.
-	ackedCaptures map[string]time.Time
+	ackedCaptures    map[string]time.Time
+	inflightCaptures map[string]struct{}
 
 	// pairingNonces backs the one-time, loopback-only auto-pairing flow
 	// (see handlePairPage/handlePairExchange): a short-lived, single-use
@@ -441,14 +442,23 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 		if addr, ok := s.Addr(); ok {
 			_, port, _ := net.SplitHostPort(addr)
+			reqHost := requestHost(r)
 			key := s.token
+			hasBrowserKey := false
 			if inst := r.URL.Query().Get("instance"); inst != "" {
 				if b, found := PairedBrowserForInstance(inst); found && b.TokenHash != "" {
 					key = b.TokenHash
+					hasBrowserKey = true
 				}
 			}
 			if key != "" {
-				st.Proof = proofFor(key, nonce, healthPath, requestHost(r), port)
+				st.Proof = proofFor(key, nonce, healthPath, reqHost, port)
+			}
+			// If this instance has a per-browser record but the user later
+			// re-paired with the shared token (`extension pair --open`), also
+			// supply the shared-token proof so the extension still verifies.
+			if hasBrowserKey && s.token != "" {
+				st.SharedProof = proofFor(s.token, nonce, healthPath, reqHost, port)
 			}
 		}
 	}

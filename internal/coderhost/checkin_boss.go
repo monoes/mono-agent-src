@@ -273,7 +273,25 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	if before.Boss.Idle >= MaxBossIdleWakes && idle == 0 {
 		h.Store.dropBossPaused(m.ProfileID, m.ConversationID) // also while the run waits for its budget below
 	}
+	clearIdle := func() {
+		if before.Boss.Idle == 0 || idle != 0 {
+			return
+		}
+		// Persist the cleared idle count while keeping prev.At and before.Boss.Nodes intact so the
+		// wake timer is not shifted, the next scheduled wake still sees the progress as fresh, and
+		// openBossPausedItems stops surfacing a stale synthetic boss_paused item immediately.
+		cleared := before
+		bossCopy := *before.Boss
+		bossCopy.Idle = 0
+		bossCopy.Pending = ""
+		cleared.Boss = &bossCopy
+		b, _ := json.Marshal(cleared)
+		if err := h.Store.SaveCheckin(m.ProfileID, m.ConversationID, Checkin{At: prev.At, Snapshot: string(b)}); err != nil {
+			h.logf("coder host: boss check-in for %s: %v", m.ConversationID, err)
+		}
+	}
 	if h.Store.bossWakeBlocked(m.ProfileID, boss) != "" {
+		clearIdle()
 		return
 	}
 	keep, next, stallEvents, escalate := superviseChildren(before.Boss.Stalls, before.Children, cur.Children, now)
@@ -290,6 +308,7 @@ func (h *Host) bossCheckin(now time.Time, m Session, children []Session, boss in
 	}
 	due := now.Sub(since) >= BossWakeInterval
 	if len(events) == 0 && !due {
+		clearIdle()
 		return
 	}
 	if idle >= MaxBossIdleWakes {
@@ -493,6 +512,9 @@ func (s *Store) openBossPausedItems(profileID string) ([]PersonItem, error) {
 			var snap snapshot
 			_ = json.Unmarshal([]byte(snapRaw.String), &snap)
 			if snap.Boss == nil || snap.Boss.Session != sid || snap.Boss.Idle < 1 || s.sessionStopped(profileID, conv) {
+				continue
+			}
+			if streak, _, _, err := s.CheckinStreak(profileID, conv); err == nil && streak == 0 {
 				continue
 			}
 			allIdle := true

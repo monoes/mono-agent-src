@@ -189,11 +189,17 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
     [parsed.questions, answers, reply]
   )
 
-  const setAnswer = (id, value) => setAnswers(prev => ({ ...prev, [id]: value }))
-  const toggleMulti = (id, opt) => setAnswers(prev => {
-    const cur = Array.isArray(prev[id]) ? prev[id] : []
-    return { ...prev, [id]: cur.includes(opt) ? cur.filter(x => x !== opt) : [...cur, opt] }
-  })
+  const setAnswer = (id, value) => {
+    setSent(false)
+    setAnswers(prev => ({ ...prev, [id]: value }))
+  }
+  const toggleMulti = (id, opt) => {
+    setSent(false)
+    setAnswers(prev => {
+      const cur = Array.isArray(prev[id]) ? prev[id] : []
+      return { ...prev, [id]: cur.includes(opt) ? cur.filter(x => x !== opt) : [...cur, opt] }
+    })
+  }
 
   const sendText = async (text, { clearDraft = false } = {}) => {
     const trimmed = String(text || '').trim()
@@ -238,8 +244,15 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
   }
 
   const submit = (e) => {
-    e.preventDefault()
+    e?.preventDefault()
     sendText(hasInteractiveQuestions ? compiledFormReply : reply, { clearDraft: true })
+  }
+
+  const onTextareaKeyDown = (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent?.isComposing) {
+      e.preventDefault()
+      submit()
+    }
   }
 
   const heading = item.kind === 'boss_paused'
@@ -317,7 +330,7 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
               {q.type === 'boolean' ? (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                   {[t('personItem.answerYes'), t('personItem.answerNo')].map((opt) => (
-                    <button key={opt} type="button" disabled={busy} style={pillStyle(answers[q.id] === opt)}
+                    <button key={opt} type="button" disabled={busy} aria-pressed={answers[q.id] === opt} style={pillStyle(answers[q.id] === opt)}
                       onClick={() => setAnswer(q.id, answers[q.id] === opt ? '' : opt)}>
                       {opt}
                     </button>
@@ -326,7 +339,7 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
               ) : q.type === 'choice' ? (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                   {q.options.map((opt) => (
-                    <button key={opt} type="button" disabled={busy} style={pillStyle(answers[q.id] === opt)}
+                    <button key={opt} type="button" disabled={busy} aria-pressed={answers[q.id] === opt} style={pillStyle(answers[q.id] === opt)}
                       onClick={() => setAnswer(q.id, answers[q.id] === opt ? '' : opt)}>
                       {opt}
                     </button>
@@ -337,7 +350,7 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
                   {q.options.map((opt) => {
                     const active = Array.isArray(answers[q.id]) && answers[q.id].includes(opt)
                     return (
-                      <button key={opt} type="button" disabled={busy} style={pillStyle(active)}
+                      <button key={opt} type="button" disabled={busy} aria-pressed={active} style={pillStyle(active)}
                         onClick={() => toggleMulti(q.id, opt)}>
                         {active ? '✓ ' : ''}{opt}
                       </button>
@@ -364,7 +377,8 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
             rows={2}
             value={reply}
             disabled={busy}
-            onChange={e => setReply(e.target.value)}
+            onChange={e => { setSent(false); setReply(e.target.value) }}
+            onKeyDown={onTextareaKeyDown}
             placeholder={t('personItem.extraNotePlaceholder')}
             style={{ width: '100%', fontSize: 11.5, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-primary)', resize: 'vertical' }}
           />
@@ -418,7 +432,8 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
                 rows={2}
                 value={reply}
                 disabled={busy}
-                onChange={e => setReply(e.target.value)}
+                onChange={e => { setSent(false); setReply(e.target.value) }}
+                onKeyDown={onTextareaKeyDown}
                 placeholder={t('personItem.replyPlaceholder')}
                 style={{ width: '100%', fontSize: 11.5, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-primary)', resize: 'vertical' }}
               />

@@ -42,8 +42,9 @@ func (ae *ActionExecutor) buildSelectorList(step StepDef) []string {
 	// Alternatives.
 	for _, alt := range step.Alternatives {
 		if alt != "" {
-			// If the alternative is a configKey (no / or [ prefix), resolve it.
-			if !isXPath(alt) && !strings.HasPrefix(alt, ".") && !strings.HasPrefix(alt, "#") {
+			// Only treat an alternative as a configKey when it looks like a
+			// plain key identifier (no XPath or CSS selector syntax).
+			if looksLikeConfigKey(alt) {
 				resolved := ae.resolveConfigSelector(alt)
 				if resolved != "" {
 					selectors = append(selectors, resolved)
@@ -143,7 +144,7 @@ func (ae *ActionExecutor) resolveRelativeURL(rawURL string) string {
 		return rawURL
 	}
 
-	baseURL := ae.execCtx.CurrentURL
+	baseURL := ae.execCtx.GetCurrentURL()
 	if baseURL == "" {
 		u, err := ae.page.GetURL()
 		if err == nil {
@@ -183,6 +184,15 @@ func isXPath(selector string) bool {
 	return strings.HasPrefix(selector, "/") ||
 		strings.HasPrefix(selector, "(") ||
 		strings.HasPrefix(selector, ".//")
+}
+
+// looksLikeConfigKey reports whether s looks like a selector config key (e.g.
+// "send_button" or "feed.post_link") rather than a raw CSS or XPath selector.
+func looksLikeConfigKey(s string) bool {
+	if isXPath(s) || strings.HasPrefix(s, ".") || strings.HasPrefix(s, "#") {
+		return false
+	}
+	return !strings.ContainsAny(s, " \t[]>:+~,*='\"()")
 }
 
 // unquote removes surrounding single or double quotes from a string.

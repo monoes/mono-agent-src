@@ -172,11 +172,20 @@ func (s *Summarizer) Enqueue(dir string, meta capture.Meta, kind string) error {
 		st.Status, st.Error, st.FinishedAt = StateError, "no summary runner is configured", st.RequestedAt
 		return errors.Join(errors.New(st.Error), writeStatus(dir, st))
 	}
+	s.start()
+	if s.ctx.Err() != nil {
+		st.Status, st.FinishedAt = StateError, stamp(s.now())
+		st.Error = "summarizer is shutting down"
+		return errors.Join(errors.New(st.Error), writeStatus(dir, st))
+	}
 	if err := writeStatus(dir, st); err != nil {
 		return err
 	}
-	s.start()
 	select {
+	case <-s.ctx.Done():
+		st.Status, st.FinishedAt = StateError, stamp(s.now())
+		st.Error = "summarizer is shutting down"
+		return errors.Join(errors.New(st.Error), writeStatus(dir, st))
 	case s.queue <- job{dir: dir, meta: meta, kind: kind}:
 		return nil
 	default:
@@ -189,10 +198,16 @@ func (s *Summarizer) Enqueue(dir string, meta capture.Meta, kind string) error {
 func (s *Summarizer) worker() {
 	defer s.wg.Done()
 	for {
+		if s.ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-s.ctx.Done():
 			return
 		case j := <-s.queue:
+			if s.ctx.Err() != nil {
+				return
+			}
 			st := s.Summarize(s.ctx, j.dir, j.meta, j.kind)
 			if st.Status == StateDone {
 				s.logf("summary written for %s (%s, $%.2f)", j.dir, Target{st.Runtime, st.Model}, st.CostUSD)
@@ -228,6 +243,13 @@ func (s *Summarizer) Summarize(ctx context.Context, dir string, meta capture.Met
 
 	if why := refusal(meta); why != "" {
 		return fail(errors.New(why))
+	}
+	if IsDisabled(s.Runtime) {
+		st.Runtime, st.Model = "", ""
+		return fail(errors.New("summaries are turned off on this bridge (MONOAGENT_SUMMARY_RUNTIME / --summary-runtime)"))
+	}
+	if s.Run == nil {
+		return fail(errors.New("no summary runner is configured"))
 	}
 	target, err := s.resolve(ctx, req)
 	if err != nil {

@@ -169,7 +169,10 @@ func (b *GeminiBot) methodTypePrompt(ctx context.Context, args ...interface{}) (
 	return map[string]interface{}{"success": true, "typed": len(prompt), "sent": qr.Get("clicked").Bool()}, nil
 }
 
-func (b *GeminiBot) methodClickSend(_ context.Context, args ...interface{}) (interface{}, error) {
+func (b *GeminiBot) methodClickSend(ctx context.Context, args ...interface{}) (interface{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	page, err := extractPage(args, "click_send")
 	if err != nil {
 		return nil, err
@@ -231,6 +234,9 @@ func (b *GeminiBot) methodClickSend(_ context.Context, args ...interface{}) (int
 		"form button[type='submit']",
 	}
 	for _, sel := range selectors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		el, err := page.Element(sel, 3*time.Second)
 		if err == nil && el != nil {
 			_ = el.Click()
@@ -238,13 +244,20 @@ func (b *GeminiBot) methodClickSend(_ context.Context, args ...interface{}) (int
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Re-focus the input then try keyboard send variants.
 	if el, err2 := page.Element("div.ql-editor[contenteditable='true']", 2*time.Second); err2 == nil && el != nil {
 		_ = el.Click()
-		time.Sleep(200 * time.Millisecond)
+		if err := sleepCtx(ctx, 200*time.Millisecond); err != nil {
+			return nil, err
+		}
 	}
 	_ = page.KeyboardPress(rune(0x0D)) // Enter
-	time.Sleep(300 * time.Millisecond)
+	if err := sleepCtx(ctx, 300*time.Millisecond); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{"success": true, "method": "enter_key"}, nil
 }
 

@@ -251,13 +251,13 @@ func (g *Gateway) streamChat(w http.ResponseWriter, r *http.Request, t turn, id,
 	if errors.Is(err, errPolicyDenied) {
 		return failure(errPolicy(fmt.Sprintf("model %s/%s started with a confinement the server policy (%s) does not allow, so the turn was stopped", t.Runtime, t.Model, t.Policy)))
 	}
+	if r.Context().Err() != nil || sw.isBroken() { // the caller left, or stopped reading
+		return 499, ""
+	}
 	if e := turnError(res, err); e != nil {
 		return failure(e)
 	}
-	switch {
-	case r.Context().Err() != nil || sw.isBroken(): // the caller left, or stopped reading
-		return 499, ""
-	case res.Err != nil: // cancelled by the server itself, which is stopping
+	if res.Err != nil { // cancelled by the server itself, which is stopping
 		return failure(g.cancelledError())
 	}
 	sw.finish(res, includeUsage)

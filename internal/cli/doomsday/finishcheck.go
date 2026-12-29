@@ -38,8 +38,9 @@ const (
 	// checkPassedSQL and checkFailedSQL pick the check rows by their outcome word, the field after "round=N", so a detail
 	// that happens to end in " pass" does not make a failed check read as passed. 'pass, stopping' is written durably
 	// before Stop so a host crash mid-stop still counts as host-checked and can be resumed.
-	checkPassedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) IN ('pass', 'pass, stopping')"
-	checkFailedSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'fail:%'"
+	checkPassedSQL         = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) IN ('pass', 'pass, stopping')"
+	checkFailedSQL         = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'fail:%'"
+	checkAwaitingPersonSQL = "kind = '" + KindFinishChecked + "' AND substr(payload, instr(payload, ' ') + 1) LIKE 'awaiting_person:%'"
 	// MaxFinishChecks is how many failed checks the boss gets before the person decides.
 	MaxFinishChecks = 3
 	// MaxFinishFaults is how many checks in a row the host may fail to run before the boss's next request is refused without
@@ -102,6 +103,13 @@ func openFinishRequest(ctx context.Context, db *sql.DB, profile string, gen int6
 // failedFinishChecks counts the failed checks of generation gen.
 func failedFinishChecks(ctx context.Context, db *sql.DB, profile string, gen int64) (int64, error) {
 	return (AuditCounter{DB: db}).count(ctx, profile, gen, checkFailedSQL)
+}
+
+// finishAwaitingPerson reports whether generation gen already held a finish check for the person
+// because the charter has no machine criteria to verify automatically.
+func finishAwaitingPerson(ctx context.Context, db *sql.DB, profile string, gen int64) (bool, error) {
+	n, err := (AuditCounter{DB: db}).count(ctx, profile, gen, checkAwaitingPersonSQL)
+	return n > 0, err
 }
 
 // finishFaultStreak counts the checks the host could not run since the newest one it ran (passed or failed), up to
@@ -183,6 +191,13 @@ func (e *FinishEngine) BossFinishRequest(ctx context.Context) (BeginReport, erro
 	}
 	if faults >= MaxFinishFaults {
 		return e.denyBegin(ctx, *run, rep, fmt.Sprintf("the host could not run the check the last %d times: it cannot check this run's finish, so the person decides now (the item in their inbox asks them; the run goes on)", faults))
+	}
+	awaiting, err := finishAwaitingPerson(ctx, w.DB, w.Profile, run.Generation)
+	if err != nil {
+		return BeginReport{}, err
+	}
+	if awaiting {
+		return e.denyBegin(ctx, *run, rep, "this charter has no machine criteria and your finish is already awaiting the person's review via their inbox item (the run goes on)")
 	}
 	// The subject is only checked here; it is recorded when a check passes (checkOpenRequest), so a check that did not pass
 	// leaves the person free to name another for their own finish.
@@ -562,7 +577,7 @@ func finishFaultMessage(why string) string {
 		"This message was written by the host, not by the person or by any session.", why, MaxFinishChecks, MaxFinishFaults)
 }
 
-// tellBoss queues a host-made message to the boss's conversation.
+// tellBoss queues a host-made message to the boss's conversation, retrying briefly on transient DB errors.
 func (e *FinishEngine) tellBoss(ctx context.Context, run store.Run, msg string) error {
 	_, conv, _, err := e.bossFolder(ctx, run)
 	if err != nil || conv == "" {
@@ -570,9 +585,26 @@ func (e *FinishEngine) tellBoss(ctx context.Context, run store.Run, msg string) 
 	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	_, err = coderhost.NewStore(e.W.DB).Enqueue(coderhost.Command{ProfileID: e.W.Profile, ConversationID: conv, Kind: coderhost.KindSend,
-		TurnID: coderhost.CheckinTurnPrefix + hex.EncodeToString(b), Message: msg})
-	return err
+	cmd := coderhost.Command{ProfileID: e.W.Profile, ConversationID: conv, Kind: coderhost.KindSend,
+		TurnID: coderhost.CheckinTurnPrefix + hex.EncodeToString(b), Message: msg}
+	st := coderhost.NewStore(e.W.DB)
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		if _, err := st.Enqueue(cmd); err == nil {
+			return nil
+		} else {
+			last = err
+			if errors.Is(err, coderhost.ErrQueueFull) || ctx.Err() != nil {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return last
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	return last
 }
 
 // tellPerson raises the person item of a finish the host's check did not settle (coderhost.ItemFinishDecide): the person

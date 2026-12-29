@@ -33,11 +33,17 @@ export default function TaskDrawer({ task, status, readFirst = false, moveTo = n
     setNotes(cur => (cur === prev.notes ? next.notes : cur))
   }, [task.id, task.title, task.notes])
   useEffect(() => {
+    setEvents([])
+    setLoadError('')
+  }, [task.id])
+  useEffect(() => {
     let live = true
     tasksApi.show(task.id).then(r => {
       if (!live) return
       if (r?.error) setLoadError(r.error)
       else { setLoadError(''); setEvents(r?.events || []); setDetail(r) }
+    }).catch(e => {
+      if (live) setLoadError(e?.message || String(e))
     })
     return () => { live = false }
   }, [task.id, task.updated_at, task.last_event?.at])

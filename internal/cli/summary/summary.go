@@ -12,7 +12,6 @@ import (
 
 	"github.com/monoes/mono-agent/internal/automation"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
-	"github.com/monoes/mono-agent/internal/daemonhb"
 	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/storage"
 	"github.com/monoes/mono-agent/internal/summary"
@@ -108,11 +107,17 @@ func (d Deps) parseSummarySections(csv string) (map[string]bool, error) {
 	}
 	want := map[string]bool{}
 	for _, n := range strings.Split(csv, ",") {
-		n = strings.TrimSpace(n)
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" {
+			continue
+		}
 		if !known[n] {
 			return nil, d.InvalidInput("unknown section %q (known: %s)", n, strings.Join(summary.SectionNames, ", "))
 		}
 		want[n] = true
+	}
+	if len(want) == 0 {
+		return nil, nil
 	}
 	return want, nil
 }
@@ -128,15 +133,6 @@ func (a summaryAutomations) SelectorHealth() ([]automation.SelectorHealth, error
 }
 func (a summaryAutomations) DeclaredKeys(id string) (map[string]bool, bool) {
 	return automation.RegistrySelectorKeys(a.reg)(id)
-}
-
-func summaryDaemon() *summary.DaemonStatus {
-	hb, live := daemonhb.Read()
-	if hb.PID <= 0 {
-		return &summary.DaemonStatus{}
-	}
-	return &summary.DaemonStatus{Running: live, PID: hb.PID, APIAddr: hb.APIAddr, BridgeAddr: hb.BridgeAddr,
-		Version: hb.Version, HeartbeatAgeMS: time.Since(hb.TS).Milliseconds()}
 }
 
 // bridgeSkipped is why summary asks no bridge, "" when it may.
@@ -172,63 +168,74 @@ func (d Deps) summaryBridge() (*summary.BridgeStatus, error) {
 	return nil, fmt.Errorf("no bridge")
 }
 
+func errSuffix(e string) string {
+	if e == "" {
+		return ""
+	}
+	return " (error: " + e + ")"
+}
+
 func printSummaryText(out io.Writer, s summary.Summary) {
 	if w := s.Workflows; w != nil {
-		fmt.Fprintf(out, "workflows     %d (%d active)\n", w.Total, w.Active)
+		fmt.Fprintf(out, "workflows     %d (%d active)%s\n", w.Total, w.Active, errSuffix(w.Error))
 	}
 	if e := s.Executions; e != nil {
-		fmt.Fprintf(out, "runs          %d running, %d queued · last 24h: %d ok, %d failed\n",
-			e.Running, e.Queued, e.Last24h.Success, e.Last24h.Failed)
+		waiting := ""
+		if e.Waiting > 0 {
+			waiting = fmt.Sprintf(", %d waiting", e.Waiting)
+		}
+		fmt.Fprintf(out, "runs          %d running, %d queued%s · last 24h: %d ok, %d failed%s\n",
+			e.Running, e.Queued, waiting, e.Last24h.Success, e.Last24h.Failed, errSuffix(e.Error))
 	}
 	if sc := s.Schedules; sc != nil && len(sc.Upcoming) > 0 {
 		state := ""
 		if !sc.DaemonRunning {
 			state = " (daemon not running — schedules will not fire)"
 		}
-		fmt.Fprintf(out, "next run      %s %s%s\n", sc.Upcoming[0].NextRun, sc.Upcoming[0].WorkflowName, state)
+		fmt.Fprintf(out, "next run      %s %s%s%s\n", sc.Upcoming[0].NextRun, sc.Upcoming[0].WorkflowName, state, errSuffix(sc.Error))
 	}
 	if h := s.HIL; h != nil {
 		coder := 0
 		for _, n := range h.CoderItems {
 			coder += n
 		}
-		fmt.Fprintf(out, "needs you     %d (approvals %d, leads %d, drafts %d, links %d, coder requests %d)\n",
-			h.Total, h.WorkflowPending, h.PeopleReview, h.Drafts, h.LinkSuggestions, coder)
+		fmt.Fprintf(out, "needs you     %d (approvals %d, leads %d, drafts %d, links %d, coder requests %d)%s\n",
+			h.Total, h.WorkflowPending, h.PeopleReview, h.Drafts, h.LinkSuggestions, coder, errSuffix(h.Error))
 	}
 	if p := s.People; p != nil {
-		fmt.Fprintf(out, "people        %d (+%d this week, %d lists)\n", p.Total, p.Added7d, p.Lists)
+		fmt.Fprintf(out, "people        %d (+%d this week, %d lists)%s\n", p.Total, p.Added7d, p.Lists, errSuffix(p.Error))
 	}
 	if a := s.Activity; a != nil {
-		fmt.Fprintf(out, "activity      %d captures, %d messages in, %d out (7 days)\n", a.Captures7d, a.MessagesIn7d, a.MessagesOut7d)
+		fmt.Fprintf(out, "activity      %d captures, %d messages in, %d out (7 days)%s\n", a.Captures7d, a.MessagesIn7d, a.MessagesOut7d, errSuffix(a.Error))
 	}
 	if ap := s.Applications; ap != nil {
-		fmt.Fprintf(out, "applications  %d pending, %d applied\n", ap.ByStatus["pending"], ap.ByStatus["applied"])
+		fmt.Fprintf(out, "applications  %d pending, %d applied%s\n", ap.ByStatus["pending"], ap.ByStatus["applied"], errSuffix(ap.Error))
 	}
 	if a := s.Automations; a != nil {
-		fmt.Fprintf(out, "automations   %d installed · selectors broken %d, decaying %d\n", a.Installed, a.Selectors.Broken, a.Selectors.Decaying)
+		fmt.Fprintf(out, "automations   %d installed · selectors broken %d, decaying %d%s\n", a.Installed, a.Selectors.Broken, a.Selectors.Decaying, errSuffix(a.Error))
 	}
 	if r := s.Recordings; r != nil {
-		fmt.Fprintf(out, "recordings    %d (%d unsaved)\n", r.Total, r.Unsaved)
+		fmt.Fprintf(out, "recordings    %d (%d unsaved)%s\n", r.Total, r.Unsaved, errSuffix(r.Error))
 	}
 	if j := s.Jev; j != nil {
-		fmt.Fprintf(out, "jev           %d calls, $%.2f (24h)\n", j.Calls24h, j.EstimatedUSD24h)
+		fmt.Fprintf(out, "jev           %d calls, $%.2f (24h)%s\n", j.Calls24h, j.EstimatedUSD24h, errSuffix(j.Error))
 	}
 	if ac := s.Accounts; ac != nil {
-		fmt.Fprintf(out, "logins        %d active (%d expiring), %d expired\n", ac.Active, ac.ExpiringSoon, ac.Expired)
+		fmt.Fprintf(out, "logins        %d active (%d expiring), %d expired%s\n", ac.Active, ac.ExpiringSoon, ac.Expired, errSuffix(ac.Error))
 	}
 	if v := s.Vault; v != nil {
-		fmt.Fprintf(out, "vault         %d secrets, %d images\n", v.Secrets, v.Images)
+		fmt.Fprintf(out, "vault         %d secrets, %d images%s\n", v.Secrets, v.Images, errSuffix(v.Error))
 	}
 	if tk := s.Tasks; tk != nil && tk.Inbox+tk.Ready+tk.InProgress+tk.Review > 0 { // a line only when there is open work
 		line := fmt.Sprintf("tasks         %d inbox, %d ready, %d in progress (%d stale), %d to review", tk.Inbox, tk.Ready, tk.InProgress, tk.Stale, tk.Review)
 		if tk.Next != nil {
 			line += fmt.Sprintf(" · next #%d %s", tk.Next.ID, taskCut(tk.Next.Title, 60))
 		}
-		fmt.Fprintln(out, line)
+		fmt.Fprintln(out, line+errSuffix(tk.Error))
 	}
 	if sv := s.Services; sv != nil {
-		fmt.Fprintf(out, "services      daemon %s · bridge %s · org serve %s\n",
-			onOff(sv.Daemon.Running), bridgeState(sv.Bridge, sv.BridgeSkipped), onOff(sv.OrgServe.Running))
+		fmt.Fprintf(out, "services      daemon %s · bridge %s · org serve %s%s\n",
+			onOff(sv.Daemon.Running), bridgeState(sv.Bridge, sv.BridgeSkipped), onOff(sv.OrgServe.Running), errSuffix(sv.Error))
 		if sv.BridgeSkipped != "" {
 			fmt.Fprintf(out, "              bridge not checked: %s\n", sv.BridgeSkipped)
 		}

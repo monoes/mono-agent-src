@@ -9,8 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/dbconn"
 	"github.com/monoes/mono-agent/internal/storage"
 )
+
+type sqlTx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
 
 // backup is the undo file: the rows of every group as they were before.
 type backup struct {
@@ -171,6 +178,10 @@ func simulateRepoint(ctx context.Context, db *sql.DB, g Group, targets []fkTarge
 			k := t.table + "." + t.column
 			sim.left[k] = append(sim.left[k], id)
 		}
+		if err := rs.Err(); err != nil {
+			rs.Close()
+			return sim, err
+		}
 		rs.Close()
 	}
 	return sim, nil
@@ -179,7 +190,7 @@ func simulateRepoint(ctx context.Context, db *sql.DB, g Group, targets []fkTarge
 // repointTables moves, in every referencing table but person_links (see
 // moveLinks), the rows of the losers to the winner. A row that would duplicate
 // one the winner already has is ignored and stays on its loser.
-func repointTables(ctx context.Context, tx *sql.Tx, g Group, targets []fkTarget) (map[string]int, error) {
+func repointTables(ctx context.Context, tx sqlTx, g Group, targets []fkTarget) (map[string]int, error) {
 	losers := g.Losers()
 	moved := map[string]int{}
 	for _, t := range targets {
@@ -271,125 +282,124 @@ func writeBackup(path string, doc backup) error {
 }
 
 func mergeGroup(ctx context.Context, db *sql.DB, profileID string, g Group, targets []fkTarget) (map[string]int, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	losers := g.Losers()
-	cur, err := loadRows(ctx, tx, profileID, append([]string{g.Winner}, losers...))
-	if err != nil {
-		return nil, err
-	}
-	if len(cur) != len(losers)+1 {
-		return nil, fmt.Errorf("the group changed since it was listed; run people dedupe again")
-	}
-	byID := map[string]row{}
-	for _, r := range cur {
-		byID[r.ID] = r
-	}
-	win := byID[g.Winner]
-	var ordered []row
-	for _, m := range g.Members {
-		if m.ID != g.Winner {
-			ordered = append(ordered, byID[m.ID])
+	var moved map[string]int
+	err := dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		tx := conn
+		losers := g.Losers()
+		cur, err := loadRows(ctx, tx, profileID, append([]string{g.Winner}, losers...))
+		if err != nil {
+			return err
 		}
-	}
-
-	// Read before the losers go.
-	contacts, err := loadContacts(ctx, tx, profileID, append([]string{g.Winner}, losers...))
-	if err != nil {
-		return nil, err
-	}
-	var loserContacts []contactRow
-	for _, l := range ordered {
-		loserContacts = append(loserContacts, contacts[l.ID])
-	}
-
-	moved, err := repointTables(ctx, tx, g, targets)
-	if err != nil {
-		return nil, err
-	}
-	if n, err := moveLinks(ctx, tx, profileID, g.Winner, losers); err != nil {
-		return nil, err
-	} else if n > 0 {
-		moved["person_links"] = n
-	}
-
-	// The losers go first: the winner may take over their spelling. A row
-	// that still points at a loser (a duplicate of one the winner has) goes
-	// with it by ON DELETE CASCADE; one without a cascade fails the delete
-	// and so rolls the group back.
-	for _, id := range losers {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM people WHERE id = ? AND profile_id = ?`, id, profileID); err != nil {
-			return nil, fmt.Errorf("removing %s: %w", id, err)
+		if len(cur) != len(losers)+1 {
+			return fmt.Errorf("the group changed since it was listed; run people dedupe again")
 		}
-	}
-
-	var sets []string
-	var args []any
-	for _, f := range textFields {
-		if strings.TrimSpace(win.text[f]) != "" {
-			continue
+		byID := map[string]row{}
+		for _, r := range cur {
+			byID[r.ID] = r
 		}
+		win := byID[g.Winner]
+		var ordered []row
+		for _, m := range g.Members {
+			if m.ID != g.Winner {
+				ordered = append(ordered, byID[m.ID])
+			}
+		}
+
+		// Read before the losers go.
+		contacts, err := loadContacts(ctx, tx, profileID, append([]string{g.Winner}, losers...))
+		if err != nil {
+			return err
+		}
+		var loserContacts []contactRow
 		for _, l := range ordered {
-			if v := l.text[f]; strings.TrimSpace(v) != "" {
-				sets, args = append(sets, f+" = ?"), append(args, v)
+			loserContacts = append(loserContacts, contacts[l.ID])
+		}
+
+		moved, err = repointTables(ctx, tx, g, targets)
+		if err != nil {
+			return err
+		}
+		if n, err := moveLinks(ctx, tx, profileID, g.Winner, losers); err != nil {
+			return err
+		} else if n > 0 {
+			moved["person_links"] = n
+		}
+
+		// The losers go first: the winner may take over their spelling. A row
+		// that still points at a loser (a duplicate of one the winner has) goes
+		// with it by ON DELETE CASCADE; one without a cascade fails the delete
+		// and so rolls the group back.
+		for _, id := range losers {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM people WHERE id = ? AND profile_id = ?`, id, profileID); err != nil {
+				return fmt.Errorf("removing %s: %w", id, err)
+			}
+		}
+
+		var sets []string
+		var args []any
+		for _, f := range textFields {
+			if strings.TrimSpace(win.text[f]) != "" {
+				continue
+			}
+			for _, l := range ordered {
+				if v := l.text[f]; strings.TrimSpace(v) != "" {
+					sets, args = append(sets, f+" = ?"), append(args, v)
+					break
+				}
+			}
+		}
+		for _, f := range numFields {
+			best := win.num[f]
+			for _, l := range ordered {
+				if l.num[f] > best {
+					best = l.num[f]
+				}
+			}
+			if best != win.num[f] {
+				sets, args = append(sets, f+" = ?"), append(args, best)
+			}
+		}
+		// Review state: an approved person is never demoted, and keeps the
+		// introduction that was approved.
+		var approved *row
+		for i := range ordered {
+			if ordered[i].Category == categoryApproved {
+				approved = &ordered[i]
 				break
 			}
 		}
-	}
-	for _, f := range numFields {
-		best := win.num[f]
-		for _, l := range ordered {
-			if l.num[f] > best {
-				best = l.num[f]
+		switch {
+		case win.Category == categoryApproved:
+		case approved != nil:
+			sets, args = append(sets, "category = ?"), append(args, categoryApproved)
+			if v := approved.text["introduction"]; strings.TrimSpace(v) != "" {
+				// replaces any introduction set above from another loser
+				sets, args = dropSet(sets, args, "introduction = ?")
+				sets, args = append(sets, "introduction = ?"), append(args, v)
+			}
+		case win.Category == "":
+			for _, l := range ordered {
+				if l.Category != "" {
+					sets, args = append(sets, "category = ?"), append(args, l.Category)
+					break
+				}
 			}
 		}
-		if best != win.num[f] {
-			sets, args = append(sets, f+" = ?"), append(args, best)
+		cs, ca := contactSets(contacts[g.Winner], loserContacts)
+		sets, args = append(sets, cs...), append(args, ca...)
+		if isEmail(win.Platform) && win.Username != strings.ToLower(win.Username) {
+			sets, args = append(sets, "platform_username = ?"), append(args, strings.ToLower(win.Username))
 		}
-	}
-	// Review state: an approved person is never demoted, and keeps the
-	// introduction that was approved.
-	var approved *row
-	for i := range ordered {
-		if ordered[i].Category == categoryApproved {
-			approved = &ordered[i]
-			break
-		}
-	}
-	switch {
-	case win.Category == categoryApproved:
-	case approved != nil:
-		sets, args = append(sets, "category = ?"), append(args, categoryApproved)
-		if v := approved.text["introduction"]; strings.TrimSpace(v) != "" {
-			// replaces any introduction set above from another loser
-			sets, args = dropSet(sets, args, "introduction = ?")
-			sets, args = append(sets, "introduction = ?"), append(args, v)
-		}
-	case win.Category == "":
-		for _, l := range ordered {
-			if l.Category != "" {
-				sets, args = append(sets, "category = ?"), append(args, l.Category)
-				break
+		if len(sets) > 0 {
+			sets = append(sets, "updated_at = CURRENT_TIMESTAMP")
+			args = append(args, g.Winner, profileID)
+			if _, err := tx.ExecContext(ctx, "UPDATE people SET "+strings.Join(sets, ", ")+" WHERE id = ? AND profile_id = ?", args...); err != nil {
+				return fmt.Errorf("updating the winner: %w", err)
 			}
 		}
-	}
-	cs, ca := contactSets(contacts[g.Winner], loserContacts)
-	sets, args = append(sets, cs...), append(args, ca...)
-	if isEmail(win.Platform) && win.Username != strings.ToLower(win.Username) {
-		sets, args = append(sets, "platform_username = ?"), append(args, strings.ToLower(win.Username))
-	}
-	if len(sets) > 0 {
-		sets = append(sets, "updated_at = CURRENT_TIMESTAMP")
-		args = append(args, g.Winner, profileID)
-		if _, err := tx.ExecContext(ctx, "UPDATE people SET "+strings.Join(sets, ", ")+" WHERE id = ? AND profile_id = ?", args...); err != nil {
-			return nil, fmt.Errorf("updating the winner: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return moved, nil
@@ -409,7 +419,7 @@ func dropSet(sets []string, args []any, set string) ([]string, []any) {
 // person_b) and so cannot be moved with a plain UPDATE. A link between the
 // merged rows themselves disappears; one the winner already has with the
 // same person is kept once.
-func moveLinks(ctx context.Context, tx *sql.Tx, profileID, winner string, losers []string) (int, error) {
+func moveLinks(ctx context.Context, tx sqlTx, profileID, winner string, losers []string) (int, error) {
 	ph := placeholders(len(losers))
 	args := append(append([]any{profileID}, strs(losers)...), strs(losers)...)
 	rs, err := tx.QueryContext(ctx, `SELECT id, person_a, person_b, relation, status, confidence, source, model, created_at, updated_at
@@ -429,6 +439,10 @@ func moveLinks(ctx context.Context, tx *sql.Tx, profileID, winner string, losers
 			return 0, err
 		}
 		links = append(links, l)
+	}
+	if err := rs.Err(); err != nil {
+		rs.Close()
+		return 0, err
 	}
 	rs.Close()
 	isMerged := map[string]bool{winner: true}

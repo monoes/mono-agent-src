@@ -111,17 +111,42 @@ func UnresolveTracked(ctx context.Context, s string, token func(name string) str
 	}
 	a.mu.Unlock()
 	sort.SliceStable(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
+	// Replace non-overlapping occurrences in a single pass against the original
+	// string so a later secret value can never match inside an already-inserted
+	// [[held-secret:...]] token.
+	var present []string
 	for _, v := range vals {
-		if !strings.Contains(s, v) {
+		if v == "" || !strings.Contains(s, v) {
 			continue
 		}
 		f, known := forms[v]
 		if !known || !f.raw || !HeldNameOK(f.name) {
 			return s, false
 		}
-		s = strings.ReplaceAll(s, v, token(f.name))
+		present = append(present, v)
 	}
-	return s, true
+	if len(present) == 0 {
+		return s, true
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		matched := ""
+		for _, v := range present {
+			if strings.HasPrefix(s[i:], v) {
+				matched = v
+				break
+			}
+		}
+		if matched != "" {
+			b.WriteString(token(forms[matched].name))
+			i += len(matched)
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String(), true
 }
 
 // GrantedValues are the values of the secrets agent access covers now (name
@@ -222,9 +247,15 @@ func ResolveHeld(ctx context.Context, db *sql.DB, profileID, s string, o HeldOpt
 	a := &accessState{db: db, profileID: profileID, origin: AccessOrigin{WorkflowID: "hil-approval", ExecutionID: o.Card},
 		seen: map[string]struct{}{}, forms: map[string]trackedForm{}, names: map[string]struct{}{}, nodes: map[string]struct{}{}}
 	ctx = context.WithValue(ctx, accessNodeKey{}, accessNode{id: "approval", name: "approval of " + o.NodeType, typ: o.NodeType})
-	var b strings.Builder
-	last := 0
-	for _, m := range locs {
+	// Pass 1: verify every token (MAC, grant permission, active agent access, and
+	// destination host) before decrypting, auditing, or exposing any secret so
+	// ResolveHeld stays strictly all-or-nothing.
+	names := make([]string, len(locs))
+	g, err := GetAgentAccess(ctx, db, profileID)
+	if err != nil || g == nil {
+		return s, heldRefused("agent access was turned off or has expired")
+	}
+	for i, m := range locs {
 		name, mac := s[m[2]:m[3]], s[m[4]:m[5]]
 		if !o.Verify(name, mac) {
 			return s, heldRefused("the reference to %s was not made for this card", name)
@@ -232,22 +263,31 @@ func ResolveHeld(ctx context.Context, db *sql.DB, profileID, s string, o HeldOpt
 		if err := a.permit(ctx, secretRefPrefix+name, name); err != nil {
 			return s, heldRefused("%s", err.Error())
 		}
-		g, err := GetAgentAccess(ctx, db, profileID)
-		if err != nil || g == nil {
-			return s, heldRefused("agent access was turned off or has expired")
-		}
 		if !g.AnyHost && !g.allowsHost(o.Host) {
 			return s, heldRefused("%s may only go to the hosts agent access names, and this send's host is %q", name, HostOf(o.Host))
 		}
-		val := ""
-		if !o.Dry {
-			if val, err = resolveEntry(ctx, db, profileID, secretRefPrefix+name, name); err != nil {
+		names[i] = name
+	}
+	// Pass 2: decrypt all unique values before auditing or appending to o.Resolved.
+	resolvedVals := make([]string, len(locs))
+	if !o.Dry {
+		for i, name := range names {
+			val, err := resolveEntry(ctx, db, profileID, secretRefPrefix+name, name)
+			if err != nil {
 				return s, heldRefused("%s could not be read: %v", name, err)
 			}
-			if err := a.resolved(ctx, name, val); err != nil {
+			resolvedVals[i] = val
+		}
+		for i, name := range names {
+			if err := a.resolved(ctx, name, resolvedVals[i]); err != nil {
 				return s, heldRefused("%s", err.Error())
 			}
 		}
+	}
+	var b strings.Builder
+	last := 0
+	for i, m := range locs {
+		val := resolvedVals[i]
 		if o.Resolved != nil && !o.Dry {
 			*o.Resolved = append(*o.Resolved, val)
 		}

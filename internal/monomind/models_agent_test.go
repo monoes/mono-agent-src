@@ -243,3 +243,11 @@ func TestListModelsKeepsAliasOf(t *testing.T) {
 		t.Fatalf("models = %+v", got)
 	}
 }
+
+func TestLastJSONDocumentSkipsBannerWithBraces(t *testing.T) {
+	raw := []byte("Warning: ignoring malformed {foo} in config\n{\"supported\":true,\"models\":[]}\n")
+	got := string(lastJSONDocument(raw))
+	if got != "{\"supported\":true,\"models\":[]}\n" {
+		t.Fatalf("lastJSONDocument = %q", got)
+	}
+}

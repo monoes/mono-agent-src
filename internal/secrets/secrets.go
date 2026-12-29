@@ -56,11 +56,6 @@ func addEntry(ctx context.Context, db *sql.DB, profileID, kind, name string, fie
 		}
 	}
 
-	// A grant is bound to a name, not a value: a new value under a granted
-	// name must be granted again.
-	if err := revokeNamedGrant(ctx, db, profileID, name); err != nil {
-		return "", fmt.Errorf("secrets.addEntry: %w", err)
-	}
 	dek, err := getOrCreateDEK(ctx, db, profileID)
 	if err != nil {
 		return "", fmt.Errorf("secrets.addEntry: %w", err)
@@ -82,45 +77,34 @@ func addEntry(ctx context.Context, db *sql.DB, profileID, kind, name string, fie
 		}
 	}
 
-	// Take a dedicated connection and open an IMMEDIATE transaction so the
-	// write lock is acquired up front — see vault.Register
-	// (internal/vault/vault.go) for why BEGIN IMMEDIATE is required here.
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return "", fmt.Errorf("secrets.addEntry: get conn: %w", err)
-	}
-	defer conn.Close()
-
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		dbconn.AbandonBegin(conn)
-		return "", fmt.Errorf("secrets.addEntry: begin tx: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+	// Run the insert and named-grant revocation together in one BEGIN IMMEDIATE
+	// transaction so concurrent writes queue cleanly and a failed insert never
+	// revokes an existing grant.
+	var id string
+	if err := dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		var seq int
+		if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM vault_secrets`).Scan(&seq); err != nil {
+			return fmt.Errorf("secrets.addEntry: next seq: %w", err)
 		}
-	}()
+		id = fmt.Sprintf("sec-%03d", seq)
+		now := time.Now().UTC().Format(time.RFC3339)
 
-	var seq int
-	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM vault_secrets`).Scan(&seq); err != nil {
-		return "", fmt.Errorf("secrets.addEntry: next seq: %w", err)
+		if _, err := conn.ExecContext(ctx, `
+			INSERT INTO vault_secrets (id, seq, profile_id, kind, name, username, url, ciphertext, nonce, notes_ciphertext, notes_nonce, created_at, updated_at, kv, field_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+			id, seq, profileID, kind, name, nullStr(username), nullStr(url), ciphertext, nonce, notesCiphertext, notesNonce, now, now, len(fields),
+		); err != nil {
+			return fmt.Errorf("secrets.addEntry: insert: %w", err)
+		}
+		// A grant is bound to a name, not a value: a new value under a granted
+		// name must be granted again.
+		if err := revokeNamedGrantTx(ctx, conn, profileID, name); err != nil {
+			return fmt.Errorf("secrets.addEntry: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return "", err
 	}
-	id := fmt.Sprintf("sec-%03d", seq)
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	_, err = conn.ExecContext(ctx, `
-		INSERT INTO vault_secrets (id, seq, profile_id, kind, name, username, url, ciphertext, nonce, notes_ciphertext, notes_nonce, created_at, updated_at, kv, field_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-		id, seq, profileID, kind, name, nullStr(username), nullStr(url), ciphertext, nonce, notesCiphertext, notesNonce, now, now, len(fields),
-	)
-	if err != nil {
-		return "", fmt.Errorf("secrets.addEntry: insert: %w", err)
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return "", fmt.Errorf("secrets.addEntry: commit: %w", err)
-	}
-	committed = true
 	return id, nil
 }
 
@@ -190,20 +174,6 @@ func Update(ctx context.Context, db *sql.DB, profileID, id string, name, usernam
 		}
 	}
 
-	// A grant is bound to a name, not a value: changing a granted secret's
-	// value (or its name) drops it from the explicit grant.
-	if fields != nil || name != nil {
-		drop := []string{entryName(ctx, db, profileID, id)}
-		if name != nil {
-			drop = append(drop, *name)
-		}
-		if fields != nil || *name != drop[0] {
-			if err := revokeNamedGrant(ctx, db, profileID, drop...); err != nil {
-				return fmt.Errorf("secrets.Update: %w", err)
-			}
-		}
-	}
-
 	var dek []byte
 	if notes != nil || fields != nil {
 		var err error
@@ -255,14 +225,30 @@ func Update(ctx context.Context, db *sql.DB, profileID, id string, name, usernam
 
 	args = append(args, id, profileID)
 	query := fmt.Sprintf(`UPDATE vault_secrets SET %s WHERE id = ? AND profile_id = ?`, strings.Join(sets, ", "))
-	res, err := db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("secrets.Update: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("secrets.Update: entry %q not found", id)
-	}
-	return nil
+	return dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		oldName := entryNameTx(ctx, conn, profileID, id)
+		res, err := conn.ExecContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("secrets.Update: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("secrets.Update: entry %q not found", id)
+		}
+		// A grant is bound to a name, not a value: changing a granted secret's
+		// value (or its name) drops it from the explicit grant atomically.
+		if fields != nil || name != nil {
+			drop := []string{oldName}
+			if name != nil {
+				drop = append(drop, *name)
+			}
+			if fields != nil || *name != oldName {
+				if err := revokeNamedGrantTx(ctx, conn, profileID, drop...); err != nil {
+					return fmt.Errorf("secrets.Update: %w", err)
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // List returns metadata for every entry under profileID — never decrypts.
@@ -286,19 +272,24 @@ func List(ctx context.Context, db *sql.DB, profileID string) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// Delete removes an entry.
+// Delete removes an entry and atomically drops its name from any named agent grant.
 func Delete(ctx context.Context, db *sql.DB, profileID, id string) error {
 	if err := checkReservedWrite(ctx, db, profileID, id); err != nil {
 		return err
 	}
-	if err := revokeNamedGrant(ctx, db, profileID, entryName(ctx, db, profileID, id)); err != nil {
-		return fmt.Errorf("secrets.Delete: %w", err)
-	}
-	_, err := db.ExecContext(ctx, `DELETE FROM vault_secrets WHERE id = ? AND profile_id = ?`, id, profileID)
-	if err != nil {
-		return fmt.Errorf("secrets.Delete: %w", err)
-	}
-	return nil
+	return dbconn.WithWriteTx(ctx, db, func(conn *sql.Conn) error {
+		oldName := entryNameTx(ctx, conn, profileID, id)
+		res, err := conn.ExecContext(ctx, `DELETE FROM vault_secrets WHERE id = ? AND profile_id = ?`, id, profileID)
+		if err != nil {
+			return fmt.Errorf("secrets.Delete: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 && oldName != "" {
+			if err := revokeNamedGrantTx(ctx, conn, profileID, oldName); err != nil {
+				return fmt.Errorf("secrets.Delete: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func nullStr(s string) interface{} {

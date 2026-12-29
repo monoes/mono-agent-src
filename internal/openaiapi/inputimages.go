@@ -159,13 +159,30 @@ func decodeInputImage(p ImagePart, param string, limit int64) (inputImage, *apiE
 	if !ok {
 		return inputImage{}, errInvalid("invalid_image", param, "images must be image/png, image/jpeg, image/gif or image/webp")
 	}
-	// Refuse by the encoded size before decoding: an image over the limit is never held decoded.
-	if int64(len(payload)) > (limit+2)/3*4+4 {
+	// Strip RFC 2045 line breaks (\r, \n) before checking encoded length so MIME-wrapped
+	// base64 near the size limit is not falsely rejected, while bounding raw input first.
+	maxEncoded := (limit+2)/3*4 + 4
+	if int64(len(payload)) > maxEncoded*2 {
 		return inputImage{}, errImageTooLarge(param, limit)
 	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimRight(payload, "="))
-	if err != nil {
-		raw, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(payload, "="))
+	if strings.ContainsAny(payload, "\r\n") {
+		payload = strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' {
+				return -1
+			}
+			return r
+		}, payload)
+	}
+	// Refuse by the encoded size before decoding: an image over the limit is never held decoded.
+	if int64(len(payload)) > maxEncoded {
+		return inputImage{}, errImageTooLarge(param, limit)
+	}
+	var raw []byte
+	var err error
+	if strings.ContainsRune(payload, '=') {
+		raw, err = base64.StdEncoding.DecodeString(payload)
+	} else {
+		raw, err = base64.RawStdEncoding.DecodeString(payload)
 	}
 	if err != nil {
 		return inputImage{}, errInvalid("invalid_image", param, "the image data is not valid base64")

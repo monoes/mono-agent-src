@@ -160,6 +160,9 @@ type Crawler struct {
 	// requests counts every page request attempted, which is what the
 	// crawl's budget is actually spent on.
 	requests int
+	// ownsTransport is true when New cloned or created a dedicated
+	// http.Transport so Run can close its idle connections on exit.
+	ownsTransport bool
 }
 
 type item struct {
@@ -222,6 +225,9 @@ func New(opts Options) (*Crawler, error) {
 	client.CheckRedirect = c.checkRedirect
 	if !opts.AllowPrivateHosts {
 		client.Transport = guardTransport(client.Transport, opts.Timeout)
+		if _, ok := client.Transport.(*http.Transport); ok {
+			c.ownsTransport = true
+		}
 	}
 	c.robots = newRobotsCache(c.client, opts.UserAgent)
 	for _, h := range opts.AllowHosts {
@@ -253,6 +259,9 @@ func New(opts Options) (*Crawler, error) {
 // cancelled context, on MaxPages, or when the frontier empties; an error
 // fetching one page is recorded and the crawl continues.
 func (c *Crawler) Run(ctx context.Context) (*Summary, error) {
+	if c.ownsTransport {
+		defer c.client.CloseIdleConnections()
+	}
 	sum := &Summary{Pages: []PageResult{}}
 	queue := append([]item(nil), c.seeds...)
 	for _, s := range c.seeds {
@@ -366,7 +375,7 @@ func (c *Crawler) visit(ctx context.Context, it item, sum *Summary) ([]string, e
 		}
 	}
 
-	ex, err := extractPage(f.Body, f.URL)
+	ex, err := extractPageWithContentType(f.Body, f.ContentType, f.URL)
 	if err != nil {
 		c.note(sum, &sum.Failed, it, "parse: "+err.Error())
 		return nil, err

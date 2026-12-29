@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/attachments"
@@ -22,8 +23,9 @@ func (c cronLogger) Error(err error, msg string, kv ...interface{}) {
 
 // Scheduler manages recurring cron-triggered workflow jobs.
 type Scheduler struct {
-	cron   *cron.Cron
-	logger zerolog.Logger
+	cron      *cron.Cron
+	logger    zerolog.Logger
+	startOnce sync.Once
 }
 
 func NewScheduler(logger zerolog.Logger) *Scheduler {
@@ -42,13 +44,17 @@ var (
 
 // Start begins the scheduler. A job that fires on the cron loop itself
 // reports each pass, so a wedged loop stops reporting and the heartbeat shows it.
+// Calling Start more than once is a no-op so duplicate tick/prune jobs are
+// never registered.
 func (s *Scheduler) Start() {
-	if _, err := s.cron.AddFunc(tickSpec, noteTick); err != nil {
-		s.logger.Error().Err(err).Msg("scheduler tick job not registered")
-	}
-	noteTick()
-	s.startAttachmentPrune()
-	s.cron.Start()
+	s.startOnce.Do(func() {
+		if _, err := s.cron.AddFunc(tickSpec, noteTick); err != nil {
+			s.logger.Error().Err(err).Msg("scheduler tick job not registered")
+		}
+		noteTick()
+		s.startAttachmentPrune()
+		s.cron.Start()
+	})
 }
 
 // pruneSpec is how often synced attachments past their retention are removed.
@@ -116,7 +122,7 @@ func (s *Scheduler) RemoveJob(id cron.EntryID) {
 
 // NextPeriod calculates the next execution time for a recurring action within a time window.
 func NextPeriod(start, end time.Time, pollIntervalMinutes int) *time.Time {
-	if pollIntervalMinutes <= 0 {
+	if pollIntervalMinutes <= 0 || start.After(end) {
 		return nil
 	}
 	now := time.Now().Truncate(time.Minute)

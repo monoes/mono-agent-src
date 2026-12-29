@@ -46,28 +46,31 @@ func newAutoBreaker(threshold int, cooldown time.Duration, now func() time.Time)
 	return &autoBreaker{threshold: threshold, cooldown: cooldown, now: now}
 }
 
-// allow reports whether to ask Jev. A true after the cooldown makes this question
-// the probe: it must be followed by record or abandon.
-func (b *autoBreaker) allow() bool {
+// allow reports whether to ask Jev, and whether this question holds the half-open probe
+// slot. A true allowed must be followed by record(answered, isProbe) or abandon(isProbe).
+func (b *autoBreaker) allow() (allowed, isProbe bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.failures < b.threshold {
-		return true
+		return true, false
 	}
 	if b.probing || b.now().Before(b.until) {
-		return false
+		return false, false
 	}
 	b.probing = true
-	return true
+	return true, true
 }
 
 // record is the outcome of a question that allow let through: whether Jev
-// answered it.
-func (b *autoBreaker) record(answered bool) breakerTransition {
+// answered it. Only the probe owner (or an answered question closing the breaker)
+// clears b.probing so a slow pre-cooldown request cannot release another request's probe.
+func (b *autoBreaker) record(answered, isProbe bool) breakerTransition {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	wasOpen := b.failures >= b.threshold
-	b.probing = false
+	if isProbe || answered {
+		b.probing = false
+	}
 	if answered {
 		b.failures = 0
 		if wasOpen {
@@ -87,8 +90,11 @@ func (b *autoBreaker) record(answered bool) breakerTransition {
 }
 
 // abandon ends a question that says nothing about Jev, because its caller left:
-// it counts as neither, and frees the probe if it was the probe.
-func (b *autoBreaker) abandon() {
+// it counts as neither, and frees the probe only if this caller held it.
+func (b *autoBreaker) abandon(isProbe bool) {
+	if !isProbe {
+		return
+	}
 	b.mu.Lock()
 	b.probing = false
 	b.mu.Unlock()

@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -57,18 +56,13 @@ func (a *App) taskCLI(stdin string, args ...string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, taskCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), taskCLITimeout)
 	defer cancel()
 	full, err := a.scopedArgs(append([]string{"task"}, args...)...)
 	if err != nil {
 		return aiError(err)
 	}
-	cmd := exec.CommandContext(ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, full...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

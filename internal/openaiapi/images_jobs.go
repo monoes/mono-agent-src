@@ -98,22 +98,33 @@ func wantsAsync(r *http.Request) bool {
 // its place. It reports false when every job kept is still running.
 func (s *imageJobs) add(keyID string) (*imageJob, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now()
-	for id, j := range s.jobs {
-		if j.done && now.Sub(j.finished) > imageJobTTL {
-			delete(s.jobs, id)
-		}
-	}
+	s.purgeExpiredLocked(now, nil)
 	s.trimKey(keyID) // before failStuck: a job failed just now is for its client to read
-	s.failStuck(now)
+	cancels := s.failStuck(now)
 	s.trim(nil, 1)
 	if len(s.jobs) >= maxImageJobs {
+		s.mu.Unlock()
+		for _, c := range cancels {
+			c()
+		}
 		return nil, false
 	}
 	j := &imageJob{id: newRequestID("imgjob_"), keyID: keyID, created: now.Unix(), started: now}
 	s.jobs[j.id] = j
+	s.mu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
 	return j, true
+}
+
+func (s *imageJobs) purgeExpiredLocked(now time.Time, keep *imageJob) {
+	for id, j := range s.jobs {
+		if j != keep && j.done && now.Sub(j.finished) > imageJobTTL {
+			delete(s.jobs, id)
+		}
+	}
 }
 
 // trimKey drops the oldest finished jobs of key while it holds maxJobsPerKey or more, so
@@ -138,19 +149,25 @@ func (s *imageJobs) trimKey(keyID string) {
 	}
 }
 
-// failStuck ends the running jobs that have outlived stuckAfter. Their turn is past its
-// own timeout, so it is not coming back; if it ever does, finish leaves the answer as is.
-func (s *imageJobs) failStuck(now time.Time) {
+// failStuck ends the running jobs that have outlived stuckAfter and returns their cancel
+// functions so the caller can stop their turns and watchers outside the lock.
+func (s *imageJobs) failStuck(now time.Time) []context.CancelFunc {
 	if s.stuckAfter <= 0 {
-		return
+		return nil
 	}
+	var cancels []context.CancelFunc
 	for _, j := range s.jobs {
 		if !j.done && now.Sub(j.started) > s.stuckAfter {
 			j.err = &apiError{Status: http.StatusBadGateway, Type: "api_error", Code: "runtime_error",
 				Message: "The image job did not finish in time and was dropped."}
 			j.done, j.finished = true, now
+			if j.cancel != nil {
+				cancels = append(cancels, j.cancel)
+				j.cancel = nil
+			}
 		}
 	}
+	return cancels
 }
 
 // trim drops the oldest finished jobs (never keep) while there is no room for room more
@@ -185,19 +202,23 @@ func (s *imageJobs) trim(keep *imageJob, room int) {
 	}
 }
 
-// finish records the end of a job, then drops older finished jobs while too many bytes
-// are held: the bound holds when images arrive, not only when the next job is added.
+// finish records the end of a job, then drops expired and older finished jobs while too many
+// bytes are held: the bound holds when images arrive, not only when the next job is added.
 func (s *imageJobs) finish(j *imageJob, images [][]byte, e *apiError, u *usage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if j.done { // dropped as stuck: the client has been told
 		return
 	}
-	j.images, j.err, j.usage, j.done, j.finished = images, e, u, true, s.now()
+	now := s.now()
+	j.images, j.err, j.usage, j.done, j.finished = images, e, u, true, now
+	j.cancel = nil
+	s.purgeExpiredLocked(now, j)
 	s.trim(j, 0)
 }
 
-// get returns the job of key with id, nil when there is none (or it is another key's).
+// get returns the job of key with id, false when there is none, it is another key's, or it
+// has expired past imageJobTTL.
 func (s *imageJobs) get(keyID, id string) (snapshot imageJob, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -205,14 +226,25 @@ func (s *imageJobs) get(keyID, id string) (snapshot imageJob, ok bool) {
 	if j == nil || j.keyID != keyID {
 		return imageJob{}, false
 	}
+	if j.done && s.now().Sub(j.finished) > imageJobTTL {
+		delete(s.jobs, id)
+		return imageJob{}, false
+	}
 	return *j, true
 }
 
-// attach gives j the function that ends its turn.
+// attach gives j the function that ends its turn; if j was already marked done (e.g. dropped
+// as stuck before attach ran), cancel is invoked immediately.
 func (s *imageJobs) attach(j *imageJob, cancel context.CancelFunc) {
 	s.mu.Lock()
-	j.cancel = cancel
+	done := j.done
+	if !done {
+		j.cancel = cancel
+	}
 	s.mu.Unlock()
+	if done && cancel != nil {
+		cancel()
+	}
 }
 
 // remove deletes the job of key with id, ending its turn when it still runs; it reports

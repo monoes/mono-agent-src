@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"mime"
 	"os"
 	"os/exec"
@@ -32,6 +33,35 @@ func (a *App) documentPath(id string) (string, error) {
 // picked from a file dialog.
 const maxInlinePreviewBytes = 25 * 1024 * 1024
 
+// readDocumentBounded opens path, verifies it is a regular file within
+// maxBytes, and reads at most maxBytes from the open handle so a growing
+// file, FIFO, or device cannot OOM or hang the desktop backend.
+func readDocumentBounded(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading document file: %w", err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("reading document file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("cannot preview non-regular file %q", filepath.Base(path))
+	}
+	if fi.Size() > maxBytes {
+		return nil, fmt.Errorf("file too large to preview inline (%d MB) — open it with your system's default application instead", fi.Size()/1024/1024)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading document file: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file too large to preview inline (over %d MB) — open it with your system's default application instead", maxBytes/1024/1024)
+	}
+	return data, nil
+}
+
 // GetProfileDocumentData reads a vault document from disk and returns it as
 // a base64 data URL (e.g. "data:application/pdf;base64,..."), the same
 // technique GetVaultImageData uses for images — the reliable way to load
@@ -46,12 +76,9 @@ func (a *App) GetProfileDocumentData(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if fi, statErr := os.Stat(path); statErr == nil && fi.Size() > maxInlinePreviewBytes {
-		return "", fmt.Errorf("file too large to preview inline (%d MB) — open it with your system's default application instead", fi.Size()/1024/1024)
-	}
-	data, err := os.ReadFile(path)
+	data, err := readDocumentBounded(path, maxInlinePreviewBytes)
 	if err != nil {
-		return "", fmt.Errorf("reading document file: %w", err)
+		return "", err
 	}
 	mimeType := mime.TypeByExtension(filepath.Ext(path))
 	if mimeType == "" {
@@ -71,12 +98,9 @@ func (a *App) GetProfileDocumentText(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if fi, statErr := os.Stat(path); statErr == nil && fi.Size() > maxInlinePreviewBytes {
-		return "", fmt.Errorf("file too large to preview inline (%d MB) — open it with your system's default application instead", fi.Size()/1024/1024)
-	}
-	data, err := os.ReadFile(path)
+	data, err := readDocumentBounded(path, maxInlinePreviewBytes)
 	if err != nil {
-		return "", fmt.Errorf("reading document file: %w", err)
+		return "", err
 	}
 	return string(data), nil
 }
@@ -99,10 +123,15 @@ func (a *App) OpenPathWithOS(path string) error {
 	// Start, not Run: the launched app (e.g. a text editor or Office) may
 	// stay open indefinitely, so this only reports launch failures (missing
 	// binary, ...), not the opened app's own exit code — same fire-and-forget
-	// shape as app_update.go's install scripts.
+	// shape as app_update.go's install scripts. Wait in a goroutine to reap
+	// the helper process so it never lingers as a zombie on Unix.
 	opener := exec.Command(name, args...)
 	suppressConsole(opener)
-	return opener.Start()
+	if err := opener.Start(); err != nil {
+		return err
+	}
+	go func() { _ = opener.Wait() }()
+	return nil
 }
 
 // launchableExts are file types the OS would run rather than show, on any

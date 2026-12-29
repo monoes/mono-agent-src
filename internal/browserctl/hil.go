@@ -329,10 +329,13 @@ func DecideSubmitItemIf(ctx context.Context, db *sql.DB, profile, id string, app
 	if err := updateSubmitIf(ctx, db, profile, it.ID, "pending", to, rec, g); err != nil {
 		if errors.Is(err, errRaced) {
 			cur, gerr := GetSubmitItem(ctx, db, profile, it.ID)
-			if gerr == nil && g != nil && cur.Status == "pending" {
+			if gerr != nil {
+				return cur, gerr
+			}
+			if g != nil && cur.Status == "pending" {
 				return cur, ErrItemChanged
 			}
-			return cur, gerr
+			return cur, &SubmitStateError{ID: cur.ID, Status: cur.Status, Profile: profile}
 		}
 		return it, err
 	}

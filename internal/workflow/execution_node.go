@@ -49,7 +49,7 @@ func (r *runner) prepare(node WorkflowNode) (*nodeTask, error) {
 	// Check context cancellation.
 	select {
 	case <-ctx.Done():
-		return nil, ErrExecutionCancelled
+		return nil, cancelError(ctx)
 	default:
 	}
 

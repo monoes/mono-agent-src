@@ -131,7 +131,8 @@
       "partial_one": "{{count}} section couldn't be read",
       "partial_other": "{{count}} sections couldn't be read",
       "unreadMessages_one": "unread message",
-      "unreadMessages_other": "unread messages"
+      "unreadMessages_other": "unread messages",
+      "retry": "Retry"
     },
     "stat": {
       "workflows": "Workflows",
@@ -333,7 +334,9 @@
       "hint": "Operator gates block agents from running sensitive commands on your behalf. All gates are ON by default. Only you can toggle a gate here or in your own terminal.",
       "warningTitle": "Operator gate disabled:",
       "warningBody": "{{count}} gate(s) are currently OFF ({{gates}}). Agents can run those guarded actions without operator confirmation while disabled.",
-      "saveError": "Couldn't update gate: {{message}}"
+      "saveError": "Couldn't update gate: {{message}}",
+      "loading": "Loading operator gates…",
+      "retry": "Retry"
     },
     "language": {
       "sectionTitle": "Language",
@@ -348,7 +351,9 @@
       "pairOpened": "Opened the pairing page in your browser.",
       "pairNotOpened": "Couldn't open the pairing page.",
       "pairRestart": "The running bridge uses a different pairing token than this app.",
-      "details": "Details"
+      "details": "Details",
+      "loading": "Loading browsers…",
+      "retry": "Retry"
     },
     "health": {
       "sectionTitle": "System health",
@@ -2253,7 +2258,9 @@
         "empty": "Give the session a title.",
         "tooLong": "The title is longer than {{max}} characters. Shorten it; nothing is cut for you."
       }
-    }
+    },
+    "retry": "Retry",
+    "clearSearch": "Clear search"
   },
   "publication": {
     "title": "Publication",
@@ -2301,7 +2308,9 @@
       "agent_id": "Agent ID",
       "org_id": "Organization ID",
       "role_id": "Role ID"
-    }
+    },
+    "retry": "Retry",
+    "clear": "Clear"
   },
   "ask": {
     "regionLabel": "Waiting for your approval",
@@ -3356,6 +3365,8 @@
       "items_one": "{{count}} item",
       "items_other": "{{count}} items",
       "jsonTitle": "WORKFLOW JSON",
+      "copyJson": "Copy JSON",
+      "copiedJson": "Copied",
       "needs": "Needs a {{what}} connection",
       "region": "Workflow canvas (mouse only). Use the JSON view button in the toolbar for a keyboard and screen reader view.",
       "required": "(required)",
@@ -3509,6 +3520,8 @@
       "templates": "Templates",
       "toCanvas": "Switch to visual canvas",
       "toJson": "Switch to JSON view",
+      "fitView": "Fit to view",
+      "redo": "Redo",
       "undo": "Undo",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out"
@@ -3727,7 +3740,9 @@
     "colSize": "Size",
     "colDate": "Date",
     "noMatch": "Nothing matches your search",
-    "empty": "Nothing here yet — run a workflow or drop images, audio or video here"
+    "empty": "Nothing here yet — run a workflow or drop images, audio or video here",
+    "clearSearch": "Clear search",
+    "retry": "Retry"
   },
   "nodeRunnerMore": {
     "op_runStatus": "run status",
@@ -3955,6 +3970,10 @@
     "init_needed": "This profile isn't set up with monomind yet. Uploads are still saved and still sent for indexing; a document that could not be indexed says so in its row.",
     "init_button": "Initiate monomind",
     "no_results": "No matching content found.",
+    "loading": "Loading documents…",
+    "retry": "Retry",
+    "close_results": "Close search results",
+    "clear_search": "Clear search",
     "select_all": "Select all documents",
     "col_name": "Name",
     "col_type": "Type",
@@ -4171,6 +4190,7 @@
     "refresh": "Refresh",
     "retry": "Retry",
     "search_placeholder": "Search username or name...",
+    "clear_search": "Clear search",
     "all_platforms": "All Platforms",
     "profile_count_one": "{{n}} profile",
     "profile_count_other": "{{n}} profiles",
@@ -4417,6 +4437,10 @@
     "waiting_submit": "waiting for your submit",
     "reopen_refill": "reopen and refill",
     "none": "No applications.",
+    "loading": "Loading applications…",
+    "retry": "Retry",
+    "clear_search": "Clear search",
+    "add_anyway": "Add anyway",
     "pick_cv": "Select CV data JSON",
     "pick_letter": "Select cover letter data JSON",
     "process_question": "Process {{n}} pending application(s)?",
@@ -4622,7 +4646,8 @@
     "scraped": "scraped {{date}}",
     "comments": "Comments",
     "no_comments": "No comments scraped yet — run list_post_comments to populate",
-    "logs": "Logs"
+    "logs": "Logs",
+    "close": "Close"
   },
   "ui6PagesImages": {
     "video_named": "video {{name}}",
@@ -4647,7 +4672,8 @@
     "none": "No images found",
     "select": "Select",
     "file_kind": "FILE",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "close": "Close"
   },
   "ui6Set": {
     "quip_agents": "Waking up the agents…",
@@ -6461,6 +6487,7 @@
     "nothing_pending": "No pending reviews across lead campaigns, workflow pauses, outbound drafts, or agent organizations.",
     "title_caps": "HUMAN IN LOOP",
     "close_panel": "Close panel",
+    "dismiss_error": "Dismiss error",
     "choice_approve": "approve",
     "choice_reject": "reject",
     "choice_needs_human": "needs human",

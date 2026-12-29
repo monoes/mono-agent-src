@@ -286,8 +286,29 @@ func fetchOrCreateFileKEK(profileID string) ([]byte, error) {
 		return nil, fmt.Errorf("secrets: creating file-based KEK: %w", err)
 	}
 
-	f, err := os.OpenFile(fileKeyringPath(profileID), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	dst := fileKeyringPath(profileID)
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".vault-kek-*.tmp")
 	if err != nil {
+		return nil, fmt.Errorf("secrets: creating file-based KEK: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("secrets: creating file-based KEK: %w", err)
+	}
+	if _, err := tmp.Write(wrapped); err != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("secrets: writing file-based KEK: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("secrets: syncing file-based KEK: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, fmt.Errorf("secrets: writing file-based KEK: %w", err)
+	}
+	if err := os.Link(tmpPath, dst); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			// Another process won the create race; adopt its key so both
 			// processes wrap DEKs under the same KEK.
@@ -300,16 +321,7 @@ func fetchOrCreateFileKEK(profileID string) ([]byte, error) {
 			}
 			return winner, nil
 		}
-		return nil, fmt.Errorf("secrets: creating file-based KEK: %w", err)
-	}
-	if _, err := f.Write(wrapped); err != nil {
-		f.Close()
-		os.Remove(fileKeyringPath(profileID))
-		return nil, fmt.Errorf("secrets: writing file-based KEK: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(fileKeyringPath(profileID))
-		return nil, fmt.Errorf("secrets: writing file-based KEK: %w", err)
+		return nil, fmt.Errorf("secrets: installing file-based KEK: %w", err)
 	}
 	rememberFilePassphrase(profileID, passphrase)
 	return kek, nil

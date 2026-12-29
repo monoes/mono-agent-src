@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/workflow"
 )
@@ -50,6 +52,18 @@ func (n *SplitInBatchesNode) Execute(ctx context.Context, input workflow.NodeInp
 		batchSize = int(v)
 	case float32:
 		batchSize = int(v)
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return nil, fmt.Errorf("split_in_batches: batch_size is required and must be a number")
+		}
+		batchSize = int(n)
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return nil, fmt.Errorf("split_in_batches: batch_size is required and must be a number")
+		}
+		batchSize = n
 	default:
 		return nil, fmt.Errorf("split_in_batches: batch_size is required and must be a number")
 	}

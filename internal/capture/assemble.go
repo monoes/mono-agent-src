@@ -141,10 +141,12 @@ func (a *Assembler) Accept(id string, data map[string]any) (*Envelope, error) {
 	if _, chunked := data["chunk"]; chunked {
 		if final, _ := data["final"].(bool); final {
 			a.drop(id)
+			a.expired[id] = time.Now()
 			return nil, errors.New("message claims to be both a chunk and the closing envelope")
 		}
 		if err := a.acceptChunk(id, data); err != nil {
 			a.drop(id)
+			a.expired[id] = time.Now()
 			return nil, err
 		}
 		return nil, nil
@@ -276,6 +278,7 @@ func (a *Assembler) acceptFinal(id string, data map[string]any) (*Envelope, erro
 func (a *Assembler) inlineArtifacts(st *inflight, data map[string]any) (map[string]Artifact, error) {
 	rawList, _ := data["artifacts"].([]any)
 	out := make(map[string]Artifact, len(rawList))
+	seenLower := make(map[string]string, len(rawList))
 	for _, item := range rawList {
 		entry, _ := item.(map[string]any)
 		if entry == nil {
@@ -285,9 +288,11 @@ func (a *Assembler) inlineArtifacts(st *inflight, data map[string]any) (map[stri
 		if !ValidArtifactName(name) {
 			return nil, fmt.Errorf("artifacts: invalid artifact name %q", name)
 		}
-		if _, dup := out[name]; dup {
-			return nil, fmt.Errorf("artifacts: %s listed twice", name)
+		lower := strings.ToLower(name)
+		if prev, dup := seenLower[lower]; dup {
+			return nil, fmt.Errorf("artifacts: %s listed twice (collides with %s)", name, prev)
 		}
+		seenLower[lower] = name
 		encoded, _ := entry["bytes"].(string)
 		set, haveChunks := st.chunks[name]
 		chunkedFlag, _ := entry["chunked"].(bool)

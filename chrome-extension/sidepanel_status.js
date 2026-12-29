@@ -176,6 +176,62 @@
     }
 
     if (status === "unpaired" || reason === "auth_rejected") {
+      if (reason === "pair_waiting") {
+        const code = String(state.code || "");
+        const claimId = String(state.claimId || "");
+        const validPair = /^[A-Za-z0-9-]+$/.test(code) && /^[A-Za-z0-9-]+$/.test(claimId);
+        const cmd = validPair
+          ? `monoagentcli extension approve ${claimId.slice(0, 8)} --code ${code}`
+          : "monoagentcli extension approve <id> --code <code>";
+        return frame({
+          key: "pair_waiting",
+          tone: "busy",
+          label: "Waiting for approval",
+          title: code ? `Approve this browser (code ${code})` : "Waiting for pairing approval",
+          body:
+            said ||
+            "Approve this browser in the MonoAgent app or from your own terminal (not one started from a coder session):",
+          command: cmd,
+          busy: true,
+          queues: true,
+        });
+      }
+      if (reason === "bridge_signed_out") {
+        return frame({
+          key: "bridge_signed_out",
+          tone: "warn",
+          label: "Sign in required",
+          title: "Sign in to MonoAgent to pair this browser",
+          body: said || "The bridge is running, but nobody is signed in. Sign in and this browser pairs automatically:",
+          command: ACCOUNT_COMMAND,
+          queues: true,
+        });
+      }
+      if (reason === "bridge_outdated") {
+        return frame({
+          key: "bridge_outdated",
+          tone: "warn",
+          label: "Bridge outdated",
+          title: "The running bridge is older than this extension",
+          body: said || "Restart MonoAgent's background service to update, or pair by hand with a token:",
+          command: "monoagentcli doctor",
+          action: { id: ACTIONS.PAIR, label: "Paste a token instead" },
+          queues: true,
+        });
+      }
+      if (reason === "pair_denied" || reason === "pair_expired") {
+        const denied = reason === "pair_denied";
+        return frame({
+          key: reason,
+          tone: "warn",
+          label: denied ? "Pairing denied" : "Pairing expired",
+          title: denied ? "The pairing request was denied" : "The pairing request expired",
+          body: said || "Ask again or pair this browser by hand:",
+          command: PAIR_OPEN_COMMAND,
+          action: { id: ACTIONS.RETRY, label: "Try again" },
+          queues: true,
+        });
+      }
       // Two different problems wearing one status. Never paired is a setup
       // step nobody has done yet; rejected means a token exists and the
       // server refused it — usually because the bridge was re-paired
@@ -364,7 +420,15 @@
     const h = health || null;
 
     if (w && w.status === "connected") return w;
-    if (w && (w.status === "unpaired" || w.reason === "auth_rejected")) return w;
+    if (
+      w &&
+      (w.status === "unpaired" ||
+        w.reason === "auth_rejected" ||
+        w.reason === "profile_not_allowed" ||
+        w.reason === "bad_url")
+    ) {
+      return w;
+    }
 
     if (!h) return w || { status: "checking", reason: "" };
 

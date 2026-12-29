@@ -408,8 +408,11 @@ func (s *Server) dispatch(c *extConn, resp *Response) {
 			s.logger.Warn().Str("id", resp.ID).Msg("duplicate response for an already-answered command")
 		}
 	case resp.Type == keepalivePingType:
-		// The extension's own keepalive (background.js, every 20s): it
-		// only keeps the socket busy, so there is nothing to route.
+		// Reply to the extension's application-level keepalive ping so the
+		// extension can detect a half-open socket without waiting on TCP.
+		if c != nil {
+			_ = c.write([]byte(`{"type":"pong"}`))
+		}
 	case isCdpEvent(resp):
 		s.fanoutCdpEvent(c, resp)
 	case isCaptureResponse(resp):

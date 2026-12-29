@@ -24,6 +24,7 @@
   let deps = null;
   let ackSupported = false;
   const pendingAcks = new Map(); // id -> { resolve, timer }
+  const inFlightIds = new Set(); // queued capture ids currently awaiting ack on this socket
 
   function setAckSupported(flag) {
     ackSupported = !!flag;
@@ -33,6 +34,7 @@
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pendingAcks.delete(id);
+        inFlightIds.delete(id);
         resolve({ ok: false, pending: true });
       }, ACK_TIMEOUT_MS);
       if (timer && timer.unref) timer.unref();
@@ -43,6 +45,7 @@
   function handleFrame(msg) {
     if (!msg || msg.type !== ACK_TYPE || !msg.id) return false;
     ackSupported = true;
+    inFlightIds.delete(msg.id);
     const ok = !!msg.success;
     const error = msg.error || "";
     const waiter = pendingAcks.get(msg.id);
@@ -58,6 +61,7 @@
   }
 
   function disconnected() {
+    inFlightIds.clear();
     for (const [id, waiter] of pendingAcks.entries()) {
       clearTimeout(waiter.timer);
       waiter.resolve({ ok: false, pending: true });
@@ -228,10 +232,12 @@
           // landed on disk; a crash or disconnect before ack leaves it queued
           // for reconnect flush.
           const preQueued = await root.MonoCapture.queueCapture(chrome.storage.local, ready);
+          inFlightIds.add(id);
           const ackP = waitForAck(id);
           try {
             sendEnvelope(id, ready, PUSH_TYPE);
           } catch (err) {
+            inFlightIds.delete(id);
             const waiter = pendingAcks.get(id);
             if (waiter) {
               clearTimeout(waiter.timer);
@@ -249,6 +255,9 @@
             return { ok: true, queued: true, title: result.meta.title, warnings: result.warnings };
           }
           const errMsg = ack.error || preQueued.reason || "bridge did not confirm capture";
+          if (!preQueued.queued && root.MonoCaptureQueue && root.MonoCaptureQueue.recordFailure) {
+            await root.MonoCaptureQueue.recordFailure(chrome.storage.local, ready, errMsg, { keepEnvelope: false });
+          }
           badge("!", "#c0392b");
           return {
             ok: false,
@@ -290,7 +299,7 @@
       (envelope) => sendEnvelope(envelope.id, envelope, PUSH_TYPE),
       // A queued capture may name a profile deleted since (#862).
       preparer({ verify: true }),
-      { awaitAck: ackSupported }
+      { awaitAck: ackSupported, skipIds: inFlightIds }
     );
   }
 

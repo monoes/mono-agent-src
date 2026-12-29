@@ -30,12 +30,14 @@ type Watcher struct {
 	interval time.Duration
 	onChange func()
 
-	mu   sync.Mutex
-	last string
+	mu      sync.Mutex
+	last    string
+	started bool
+	stopped bool
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
-	doneCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 // NewWatcher creates a Watcher for inbox; interval <= 0 means
@@ -44,14 +46,24 @@ func NewWatcher(inbox string, interval time.Duration, onChange func()) *Watcher 
 	if interval <= 0 {
 		interval = DefaultPollInterval
 	}
-	return &Watcher{inbox: inbox, interval: interval, onChange: onChange, stopCh: make(chan struct{}), doneCh: make(chan struct{})}
+	return &Watcher{inbox: inbox, interval: interval, onChange: onChange, stopCh: make(chan struct{})}
 }
 
 // Start primes the snapshot and polls in the background until Stop.
+// Calling Start more than once, or after Stop, is a safe no-op.
 func (w *Watcher) Start() {
+	w.mu.Lock()
+	if w.started || w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.started = true
+	w.wg.Add(1)
+	w.mu.Unlock()
+
 	w.poll(false)
 	go func() {
-		defer close(w.doneCh)
+		defer w.wg.Done()
 		t := time.NewTicker(w.interval)
 		defer t.Stop()
 		for {
@@ -66,10 +78,13 @@ func (w *Watcher) Start() {
 }
 
 // Stop ends polling and waits for the goroutine to exit. Safe to call more
-// than once.
+// than once, and safe even if Start was never called.
 func (w *Watcher) Stop() {
+	w.mu.Lock()
+	w.stopped = true
+	w.mu.Unlock()
 	w.stopOnce.Do(func() { close(w.stopCh) })
-	<-w.doneCh
+	w.wg.Wait()
 }
 
 func (w *Watcher) poll(emit bool) {

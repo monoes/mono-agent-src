@@ -81,6 +81,11 @@
     return { queued, failed, counts: { queued: queued.length, failed: failed.length }, unfiled };
   }
 
+  const withLock = (storage, fn) =>
+    root.MonoCapture && typeof root.MonoCapture.locked === "function"
+      ? root.MonoCapture.locked(storage, fn)
+      : fn();
+
   /**
    * recordFailure is the end of the line for a capture that cannot be
    * queued. It keeps the envelope when there is room, so retry is still
@@ -88,17 +93,19 @@
    */
   async function recordFailure(storage, envelope, reason, opts) {
     const o = Object.assign({ keepEnvelope: true }, opts || {});
-    const current = await list(storage, FAILURES_KEY);
-    const entry = {
-      failedAt: new Date().toISOString(),
-      reason: reason || "unknown failure",
-      envelope: o.keepEnvelope
-        ? envelope
-        : { id: envelope && envelope.id, meta: (envelope && envelope.meta) || {}, artifacts: [] },
-    };
-    const next = current.concat([entry]).slice(-MAX_FAILURES);
-    await put(storage, FAILURES_KEY, next);
-    return { failed: true, reason: entry.reason, depth: next.length };
+    return withLock(storage, async () => {
+      const current = await list(storage, FAILURES_KEY);
+      const entry = {
+        failedAt: new Date().toISOString(),
+        reason: reason || "unknown failure",
+        envelope: o.keepEnvelope
+          ? envelope
+          : { id: envelope && envelope.id, meta: (envelope && envelope.meta) || {}, artifacts: [] },
+      };
+      const next = current.concat([entry]).slice(-MAX_FAILURES);
+      await put(storage, FAILURES_KEY, next);
+      return { failed: true, reason: entry.reason, depth: next.length };
+    });
   }
 
   /**
@@ -173,33 +180,47 @@
     try {
       deps.send(ready);
     } catch (err) {
-      const entries = found.entries.slice();
-      entries[found.index] = Object.assign({}, found.entry, { reason: err.message });
-      await put(storage, found.where, entries);
+      await withLock(storage, async () => {
+        const current = await list(storage, found.where);
+        const idx = current.findIndex((e, i) => keyOf(e, i) === key);
+        if (idx < 0) return;
+        const next = current.slice();
+        next[idx] = Object.assign({}, current[idx], { reason: err.message });
+        await put(storage, found.where, next);
+      });
       return { ok: false, reason: err.message };
     }
 
-    const entries = found.entries.slice();
-    entries.splice(found.index, 1);
-    await put(storage, found.where, entries);
+    await withLock(storage, async () => {
+      const current = await list(storage, found.where);
+      const idx = current.findIndex((e, i) => keyOf(e, i) === key);
+      if (idx < 0) return;
+      const next = current.slice();
+      next.splice(idx, 1);
+      await put(storage, found.where, next);
+    });
     return { ok: true, title: (envelope.meta && envelope.meta.title) || null };
   }
 
   /** remove drops one pending item on the user's say-so — the only way anything leaves unsent. */
   async function remove(storage, key) {
-    const found = await find(storage, key);
-    if (!found) return { ok: false, reason: "that capture is no longer pending" };
-    const entries = found.entries.slice();
-    entries.splice(found.index, 1);
-    await put(storage, found.where, entries);
-    return { ok: true };
+    return withLock(storage, async () => {
+      const found = await find(storage, key);
+      if (!found) return { ok: false, reason: "that capture is no longer pending" };
+      const entries = found.entries.slice();
+      entries.splice(found.index, 1);
+      await put(storage, found.where, entries);
+      return { ok: true };
+    });
   }
 
   /** clearFailures dismisses every failure at once. */
   async function clearFailures(storage) {
-    const failures = await list(storage, FAILURES_KEY);
-    await put(storage, FAILURES_KEY, []);
-    return { ok: true, cleared: failures.length };
+    return withLock(storage, async () => {
+      const failures = await list(storage, FAILURES_KEY);
+      await put(storage, FAILURES_KEY, []);
+      return { ok: true, cleared: failures.length };
+    });
   }
 
   // --- the badge ----------------------------------------------------------

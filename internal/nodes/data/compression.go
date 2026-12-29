@@ -116,9 +116,12 @@ func gzipDecompress(data []byte) (string, error) {
 		return "", err
 	}
 	defer r.Close()
-	out, err := io.ReadAll(r)
+	out, err := io.ReadAll(io.LimitReader(r, maxBinaryBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(out)) > maxBinaryBytes {
+		return "", fmt.Errorf("decompressed data exceeds the %d byte limit", maxBinaryBytes)
 	}
 	return base64.StdEncoding.EncodeToString(out), nil
 }
@@ -147,15 +150,18 @@ func zipDecompress(data []byte) (string, error) {
 	if len(r.File) == 0 {
 		return base64.StdEncoding.EncodeToString([]byte{}), nil
 	}
-	// Read first file in the archive
+	// Read first file in the archive, bounded by maxBinaryBytes.
 	rc, err := r.File[0].Open()
 	if err != nil {
 		return "", err
 	}
 	defer rc.Close()
-	out, err := io.ReadAll(rc)
+	out, err := io.ReadAll(io.LimitReader(rc, maxBinaryBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(out)) > maxBinaryBytes {
+		return "", fmt.Errorf("decompressed data exceeds the %d byte limit", maxBinaryBytes)
 	}
 	return base64.StdEncoding.EncodeToString(out), nil
 }

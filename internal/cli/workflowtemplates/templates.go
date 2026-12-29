@@ -42,47 +42,74 @@ func (d Deps) newTemplatesCmd() *cobra.Command {
 // find something relevant, and get the exact command to run it.
 func (d Deps) newSearchCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "search [query]",
+		Use:   "search [query...]",
 		Short: i18n.T("workflow.search.short"),
 		Long:  i18n.T("workflow.search.long"),
-		Args:  cobra.MaximumNArgs(1),
+		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			query := ""
-			if len(args) == 1 {
-				query = strings.ToLower(args[0])
-			}
+			rawQuery := strings.TrimSpace(strings.Join(args, " "))
+			terms := strings.Fields(strings.ToLower(rawQuery))
 			matches := func(fields ...string) bool {
-				if query == "" {
+				if len(terms) == 0 {
 					return true
 				}
-				for _, f := range fields {
-					if strings.Contains(strings.ToLower(f), query) {
-						return true
+				lowered := make([]string, len(fields))
+				for i, f := range fields {
+					lowered[i] = strings.ToLower(f)
+				}
+				for _, term := range terms {
+					found := false
+					for _, f := range lowered {
+						if strings.Contains(f, term) {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return false
 					}
 				}
-				return false
+				return true
 			}
 
 			type hit struct {
-				Source  string   `json:"source"` // "template" or "workflow"
-				ID      string   `json:"id"`
-				Name    string   `json:"name"`
-				Inputs  []string `json:"inputs,omitempty"`
-				Active  bool     `json:"active,omitempty"`
-				Command string   `json:"command"`
+				Source      string   `json:"source"` // "template" or "workflow"
+				ID          string   `json:"id"`
+				Name        string   `json:"name"`
+				Description string   `json:"description,omitempty"`
+				Inputs      []string `json:"inputs,omitempty"`
+				Active      bool     `json:"active,omitempty"`
+				Command     string   `json:"command"`
 			}
 			var hits []hit
 
 			pflag := browserctl.ProfileFlag(d.ProfileID())
 			for _, t := range workflow.ListTemplates() {
-				if !matches(t.ID, t.Name, t.Description) {
+				fields := []string{t.ID, t.Name, t.Summary, t.Description}
+				if tmplFile, ok := workflow.GetTemplate(t.ID); ok {
+					for _, n := range tmplFile.Nodes {
+						fields = append(fields, n.Type)
+					}
+				}
+				if !matches(fields...) {
 					continue
 				}
 				runCmd := fmt.Sprintf("monoagentcli %s workflow templates run %s", pflag, t.ID)
 				if ex := ExampleInputJSON(t.Inputs); ex != "" {
 					runCmd += " --input '" + ex + "'"
 				}
-				hits = append(hits, hit{Source: "template", ID: t.ID, Name: t.Name, Inputs: t.Inputs, Command: runCmd})
+				desc := t.Summary
+				if desc == "" {
+					desc = t.Description
+				}
+				hits = append(hits, hit{
+					Source:      "template",
+					ID:          t.ID,
+					Name:        t.Name,
+					Description: desc,
+					Inputs:      t.Inputs,
+					Command:     runCmd,
+				})
 			}
 
 			db, err := d.OpenDB()
@@ -106,11 +133,12 @@ func (d Deps) newSearchCmd() *cobra.Command {
 					continue
 				}
 				hits = append(hits, hit{
-					Source:  "workflow",
-					ID:      wf.ID,
-					Name:    wf.Name,
-					Active:  wf.IsActive,
-					Command: fmt.Sprintf("monoagentcli %s workflow run %s", pflag, wf.ID),
+					Source:      "workflow",
+					ID:          wf.ID,
+					Name:        wf.Name,
+					Description: wf.Description,
+					Active:      wf.IsActive,
+					Command:     fmt.Sprintf("monoagentcli %s workflow run %s", pflag, wf.ID),
 				})
 			}
 
@@ -122,8 +150,12 @@ func (d Deps) newSearchCmd() *cobra.Command {
 			}
 
 			if len(hits) == 0 {
-				fmt.Fprintf(os.Stdout, "Nothing matches %q.\n", query)
-				fmt.Fprintf(os.Stdout, "Try `monoagentcli %s workflow search` with no query, or `monoagentcli ref templates`.\n", pflag)
+				if rawQuery == "" {
+					fmt.Fprintln(os.Stdout, "No templates or saved workflows found.")
+				} else {
+					fmt.Fprintf(os.Stdout, "Nothing matches %q.\n", rawQuery)
+					fmt.Fprintf(os.Stdout, "Try `monoagentcli %s workflow search` with no query, or `monoagentcli ref templates`.\n", pflag)
+				}
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -212,14 +244,41 @@ func ExampleInputJSON(inputs []string) string {
 	parts := make([]string, 0, len(inputs))
 	for _, key := range inputs {
 		// Plural keys are arrays in the bundled templates (prompts, urls, …);
-		// find_jobs' keywords is one search string.
-		if strings.HasSuffix(key, "s") && key != "keywords" {
+		// find_jobs' keywords is a search string and lead_scoring's employees is a count.
+		if strings.HasSuffix(key, "s") && key != "keywords" && key != "employees" {
 			parts = append(parts, fmt.Sprintf("%q:[\"...\",\"...\"]", key))
 		} else {
 			parts = append(parts, fmt.Sprintf("%q:\"...\"", key))
 		}
 	}
 	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// templateSetupIssues reports both placeholder values (REPLACE_WITH_*,
+// @example.com, *.example.com) and empty credential_id fields in tmpl so
+// `templates show` and `templates use` surface everything a user must set up.
+func templateSetupIssues(tmpl workflow.WorkflowFile) []workflow.ValidationIssue {
+	out := workflow.TemplatePlaceholderIssues(tmpl)
+	for _, n := range tmpl.Nodes {
+		if n.Disabled {
+			continue
+		}
+		raw, exists := n.Config["credential_id"]
+		if !exists {
+			continue
+		}
+		if s, ok := raw.(string); ok && strings.TrimSpace(s) == "" {
+			out = append(out, workflow.ValidationIssue{
+				NodeID:   n.ID,
+				Field:    "credential_id",
+				Code:     workflow.IssueNeedsSetup,
+				Severity: "warning",
+				Message:  fmt.Sprintf("needs setup: no account chosen for \"credential_id\" (%s)", n.Type),
+				Hint:     fmt.Sprintf("pick a connected account for config.credential_id before running (`monoagentcli --profile <name> connect for-node %s`)", n.Type),
+			})
+		}
+	}
+	return out
 }
 
 // newWorkflowTemplatesShowCmd prints everything needed to run one template.
@@ -240,7 +299,7 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 					break
 				}
 			}
-			placeholders := workflow.TemplatePlaceholderIssues(tmplFile)
+			setupIssues := templateSetupIssues(tmplFile)
 
 			if d.JSONOutput() {
 				out := map[string]interface{}{
@@ -250,8 +309,11 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 					"inputs":      meta.Inputs,
 					"definition":  tmplFile,
 				}
-				if len(placeholders) > 0 {
-					out["needs_setup"] = placeholders
+				if meta.Summary != "" {
+					out["summary"] = meta.Summary
+				}
+				if len(setupIssues) > 0 {
+					out["needs_setup"] = setupIssues
 				}
 				return json.NewEncoder(os.Stdout).Encode(out)
 			}
@@ -260,17 +322,17 @@ func (d Deps) newTemplatesShowCmd() *cobra.Command {
 			fmt.Fprintf(os.Stdout, "INPUT KEYS: %s\n\n", InputKeyList(meta.Inputs))
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NODE\tTYPE")
+			fmt.Fprintln(w, "ID\tNODE\tTYPE")
 			for _, n := range tmplFile.Nodes {
-				fmt.Fprintf(w, "%s\t%s\n", n.Name, n.Type)
+				fmt.Fprintf(w, "%s\t%s\t%s\n", n.ID, n.Name, n.Type)
 			}
 			if err := w.Flush(); err != nil {
 				return err
 			}
 
-			if len(placeholders) > 0 {
-				fmt.Fprintln(os.Stdout, "\nNeeds setup (replace placeholders before running):")
-				for _, is := range placeholders {
+			if len(setupIssues) > 0 {
+				fmt.Fprintln(os.Stdout, "\nNeeds setup (configure before running):")
+				for _, is := range setupIssues {
 					fmt.Fprintf(os.Stdout, "  - [%s] %s\n", is.NodeID, is.Message)
 				}
 			}
@@ -292,9 +354,13 @@ func (d Deps) newTemplatesListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List bundled workflow templates",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templates := workflow.ListTemplates()
 			if d.JSONOutput() {
+				if templates == nil {
+					templates = []workflow.Template{}
+				}
 				return json.NewEncoder(os.Stdout).Encode(templates)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -308,6 +374,7 @@ func (d Deps) newTemplatesListCmd() *cobra.Command {
 			pflag := browserctl.ProfileFlag(d.ProfileID())
 			fmt.Fprintf(os.Stdout, "\nRun one:     monoagentcli %s workflow templates run <id> --input '{\"<key>\":\"...\"}'\n", pflag)
 			fmt.Fprintln(os.Stdout, "Inspect one: monoagentcli workflow templates show <id>")
+			fmt.Fprintf(os.Stdout, "Save a copy: monoagentcli %s workflow templates use <id>\n", pflag)
 			return nil
 		},
 	}
@@ -369,9 +436,9 @@ func (d Deps) newTemplatesUseCmd() *cobra.Command {
 			}
 			fmt.Fprintf(os.Stdout, "Created workflow %q from template %q  (id: %s, %d nodes, %d connections)\n",
 				wf.Name, args[0], wf.ID, len(wf.Nodes), len(wf.Connections))
-			if placeholders := workflow.TemplatePlaceholderIssues(tmplFile); len(placeholders) > 0 {
-				fmt.Fprintln(os.Stdout, "Needs setup (replace placeholders before activating):")
-				for _, is := range placeholders {
+			if setupIssues := templateSetupIssues(tmplFile); len(setupIssues) > 0 {
+				fmt.Fprintln(os.Stdout, "Needs setup (configure before activating):")
+				for _, is := range setupIssues {
 					fmt.Fprintf(os.Stdout, "  - [%s] %s\n", is.NodeID, is.Message)
 				}
 			}

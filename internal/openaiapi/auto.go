@@ -215,7 +215,8 @@ func (g *Gateway) pickAuto(ctx context.Context, profileID, prompt string, candid
 		return autoPick{Model: candidates[0], By: "rule"}
 	}
 	breaker := g.autoBreakerFor(profileID)
-	if !breaker.allow() { // Jev has not been answering: the rule picks, without waiting for it
+	allowed, isProbe := breaker.allow()
+	if !allowed { // Jev has not been answering: the rule picks, without waiting for it
 		return autoPick{Model: ruleChoice(candidates), By: "rule"}
 	}
 	options := make(map[string]string, len(candidates))
@@ -226,11 +227,11 @@ func (g *Gateway) pickAuto(ctx context.Context, profileID, prompt string, candid
 	defer cancel()
 	id, p, ceiling, err := g.ask(cctx, profileID, clipRunes(prompt, autoPromptRunes), options)
 	if ctx.Err() != nil { // the caller left: nothing was decided, and Jev is not to blame
-		breaker.abandon()
+		breaker.abandon(isProbe)
 		return autoPick{Model: ruleChoice(candidates), By: "rule"}
 	}
 	noProbability := errors.Is(err, errNoProbability)
-	switch breaker.record(err == nil || noProbability) {
+	switch breaker.record(err == nil || noProbability, isProbe) {
 	case breakerOpened:
 		g.deps.Logf("auto: Jev gave no answer %d times in a row for profile %s: stop asking it for %s, the rule decides meanwhile", breaker.threshold, profileID, breaker.cooldown)
 	case breakerClosed:

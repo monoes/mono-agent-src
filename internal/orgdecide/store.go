@@ -286,13 +286,17 @@ type Decision struct {
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
 }
 
+// fixedTimestampFormat is a fixed-width UTC RFC3339Nano format whose text
+// representation sorts identically to chronological time in SQLite comparisons.
+const fixedTimestampFormat = "2006-01-02T15:04:05.000000000Z"
+
 // Record inserts a decision row.
 func (s *Store) Record(ctx context.Context, d *Decision) error {
 	if d.ID == "" {
 		d.ID = uuid.NewString()
 	}
 	if d.CreatedAt == "" {
-		d.CreatedAt = s.now().UTC().Format(time.RFC3339Nano)
+		d.CreatedAt = s.now().UTC().Format(fixedTimestampFormat)
 	}
 	var confidence, probs interface{}
 	if d.Confidence != 0 {
@@ -351,7 +355,7 @@ func (s *Store) List(ctx context.Context, profileID, org string, f DecisionFilte
 	if limit <= 0 {
 		limit = 200
 	}
-	q += ` ORDER BY created_at DESC LIMIT ?`
+	q += ` ORDER BY rowid DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -390,7 +394,7 @@ func (s *Store) LatestFor(ctx context.Context, profileID, org, kind, ref string)
 	var d Decision
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, level, resolver, verdict, created_at FROM org_decisions
-		 WHERE profile_id = ? AND org_name = ? AND item_kind = ? AND item_ref = ? ORDER BY created_at DESC LIMIT 1`,
+		 WHERE profile_id = ? AND org_name = ? AND item_kind = ? AND item_ref = ? ORDER BY rowid DESC LIMIT 1`,
 		profileID, org, kind, ref).Scan(&d.ID, &d.Level, &d.Resolver, &d.Verdict, &d.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

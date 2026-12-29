@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, useContext, useRef, useState } from 'react'
+import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -92,16 +92,19 @@ function MdCodePre({ children, ...rest }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const ref = useRef(null)
+  const timerRef = useRef(null)
+  useEffect(() => () => clearTimeout(timerRef.current), [])
   const copy = () => {
     copyToClipboard(ref.current?.textContent || '')
     setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setCopied(false), 1500)
   }
   // overflow:auto bounds a huge single code line to this block's own
   // scrollbar rather than blowing out the panel's layout.
   return (
     <div style={{ position: 'relative', margin: '0.35em 0', maxWidth: '100%' }}>
-      <pre ref={ref} style={{ background: '#020509', border: '1px solid #1e3a4f', borderRadius: 6, padding: 8, overflow: 'auto', margin: 0, maxWidth: '100%' }} {...rest}>
+      <pre ref={ref} style={{ background: '#020509', border: '1px solid #1e3a4f', borderRadius: 6, padding: '8px 56px 8px 8px', overflow: 'auto', margin: 0, maxWidth: '100%' }} {...rest}>
         <InPre.Provider value>{children}</InPre.Provider>
       </pre>
       <button type="button" onClick={copy} title={t('chatLinks.copyCode')} aria-label={t('chatLinks.copyCode')}

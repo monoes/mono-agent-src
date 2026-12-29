@@ -106,8 +106,8 @@ func (n *GoogleDriveNode) Execute(ctx context.Context, input workflow.NodeInput,
 		if fileID == "" {
 			return nil, fmt.Errorf("google_drive: file_id is required for download_file")
 		}
-		url := driveBaseURL + "/files/" + fileID + "?alt=media"
-		content, err := driveDownload(ctx, url, accessToken)
+		dlURL := driveBaseURL + "/files/" + url.PathEscape(fileID) + "?alt=media"
+		content, err := driveDownload(ctx, dlURL, accessToken)
 		if err != nil {
 			return nil, fmt.Errorf("google_drive download_file: %w", err)
 		}
@@ -140,7 +140,7 @@ func (n *GoogleDriveNode) Execute(ctx context.Context, input workflow.NodeInput,
 		if fileID == "" {
 			return nil, fmt.Errorf("google_drive: file_id is required for delete_file")
 		}
-		_, err := driveRequest(ctx, "DELETE", driveBaseURL+"/files/"+fileID, accessToken, nil)
+		_, err := driveRequest(ctx, "DELETE", driveBaseURL+"/files/"+url.PathEscape(fileID), accessToken, nil)
 		if err != nil {
 			return nil, fmt.Errorf("google_drive delete_file: %w", err)
 		}
@@ -231,7 +231,14 @@ func driveDownload(ctx context.Context, url, accessToken string) ([]byte, error)
 		body, _ := readBodyCapped(resp.Body)
 		return nil, fmt.Errorf("google_drive HTTP %d: %s", resp.StatusCode, errorBodyEcho(body))
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("google_drive: reading file: %w", err)
+	}
+	if int64(len(data)) > maxResponseBody {
+		return nil, fmt.Errorf("google_drive: file exceeds %d MiB in-memory download limit", maxResponseBody>>20)
+	}
+	return data, nil
 }
 
 // driveUploadFile streams a local file to Google Drive using a resumable

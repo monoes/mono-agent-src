@@ -177,20 +177,37 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 		return nil
 	}
 
+	routeHint := func() string {
+		if h.Route == nil {
+			return ""
+		}
+		return h.Route(bridge)
+	}
+	lifetimeHint := func() string {
+		if h.Lifetime == nil {
+			return ""
+		}
+		return h.Lifetime(bridge)
+	}
+
 	// 0. Browsers are attached, just none this profile may use. The
 	// extension is plainly installed and a browser is plainly running, so
 	// neither check below applies, and launching another browser would not
 	// pick the right one. Wait for this profile's browser (its service
 	// worker may be asleep), then say how to bind one.
-	if hint := h.Route(bridge); hint != "" {
+	if hint := routeHint(); hint != "" {
+		poll := h.RouteWaitPoll
+		if poll <= 0 {
+			poll = 250 * time.Millisecond
+		}
 		deadline := time.Now().Add(timeout)
 		for !bridge.IsConnected() && time.Now().Before(deadline) {
-			time.Sleep(h.RouteWaitPoll)
+			time.Sleep(poll)
 		}
 		if bridge.IsConnected() {
 			return nil
 		}
-		return fmt.Errorf("no browser for this profile connected within %s%s", timeout, h.Route(bridge))
+		return fmt.Errorf("no browser for this profile connected within %s%s", timeout, routeHint())
 	}
 
 	// 1. Check if the extension is installed
@@ -222,7 +239,7 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 			time.Sleep(500 * time.Millisecond)
 		}
 		if !bridge.IsConnected() {
-			return fmt.Errorf("Chrome is running, but the MonoAgent extension did not connect within %s — make sure the extension is enabled in chrome://extensions and reload it if necessary%s%s%s", timeout, FallbackPortHint(bridge), h.Lifetime(bridge), h.Route(bridge))
+			return fmt.Errorf("Chrome is running, but the MonoAgent extension did not connect within %s — make sure the extension is enabled in chrome://extensions and reload it if necessary%s%s%s", timeout, FallbackPortHint(bridge), lifetimeHint(), routeHint())
 		}
 		return nil
 	}
@@ -263,7 +280,7 @@ func EnsureConnected(bridge ConnChecker, timeout time.Duration, h Hints) error {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if !bridge.IsConnected() {
-		return fmt.Errorf("%s was opened, but the MonoAgent extension did not connect within %s — make sure it is enabled in chrome://extensions and reload it if necessary%s%s%s", browserName, timeout, FallbackPortHint(bridge), h.Lifetime(bridge), h.Route(bridge))
+		return fmt.Errorf("%s was opened, but the MonoAgent extension did not connect within %s — make sure it is enabled in chrome://extensions and reload it if necessary%s%s%s", browserName, timeout, FallbackPortHint(bridge), lifetimeHint(), routeHint())
 	}
 	return nil
 }

@@ -305,7 +305,7 @@ func (d Deps) newPersonApproveCmd() *cobra.Command {
 			if err != nil {
 				return d.taskErr(err)
 			}
-			return d.writeSession(cmd, p, se, "Approved")
+			return d.writeContinued(cmd, p, se, "Approved", actor)
 		})
 	cmd.Flags().Int64Var(&rev, "rev", 0, "The plan revision you read in person inbox (required); the approval is refused if the plan moved")
 	cmd.Flags().StringVar(&digest, "digest", "", "The plan digest person inbox showed (optional): also refuses a plan whose content differs")
@@ -324,6 +324,7 @@ func (d Deps) newPersonDenyCmd() *cobra.Command {
 			if _, err := cs.DenyPlan(cmd.Context(), proof, it, actor.Label(), note); err != nil {
 				return d.InvalidInput("%v", err)
 			}
+			d.startHostForQueued()
 			se, err := store.GetSession(cmd.Context(), p.ID, it.RefID, actor)
 			if err != nil {
 				return d.taskErr(err)
@@ -344,6 +345,7 @@ func (d Deps) newPersonAskCmd() *cobra.Command {
 			if err != nil {
 				return d.InvalidInput("%v", err)
 			}
+			d.startHostForQueued()
 			if d.JSONOutput() {
 				return d.WriteJSON(cmd.OutOrStdout(), map[string]any{"profile": p, "sessionId": it.RefID, "commandId": c.ID, "item": "open"})
 			}

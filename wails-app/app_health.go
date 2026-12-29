@@ -428,7 +428,7 @@ func (a *App) streamHealthFix(ctx context.Context, run *healthRun, cliBin, fixID
 	if waitErr != nil {
 		msg = waitErr.Error()
 	}
-	if s := strings.TrimSpace(stderr.String()); s != "" {
+	if s := cliStderr([]byte(stderr.String())); s != "" {
 		msg += ": " + s
 	}
 	return healthFixEvent{FixID: fixID, Kind: "error", Message: msg}

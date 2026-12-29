@@ -131,7 +131,8 @@
       "partial_one": "{{count}} sección no se pudo leer",
       "partial_other": "{{count}} secciones no se pudieron leer",
       "unreadMessages_one": "mensaje sin leer",
-      "unreadMessages_other": "mensajes sin leer"
+      "unreadMessages_other": "mensajes sin leer",
+      "retry": "Reintentar"
     },
     "stat": {
       "workflows": "Flujos de trabajo",
@@ -333,7 +334,9 @@
       "hint": "Las puertas de operador impiden que los agentes ejecuten comandos sensibles por ti. Todas están activadas por defecto. Solo tú puedes activarlas o desactivarlas aquí o en tu terminal.",
       "warningTitle": "Puerta de operador desactivada:",
       "warningBody": "{{count}} puerta(s) están desactivadas ({{gates}}). Los agentes pueden ejecutar esas acciones protegidas sin confirmación del operador mientras estén desactivadas.",
-      "saveError": "No se pudo actualizar la puerta: {{message}}"
+      "saveError": "No se pudo actualizar la puerta: {{message}}",
+      "loading": "Cargando puertas de operador…",
+      "retry": "Reintentar"
     },
     "language": {
       "sectionTitle": "Idioma",
@@ -348,7 +351,9 @@
       "pairOpened": "Se abrió la página de emparejamiento en tu navegador.",
       "pairNotOpened": "No se pudo abrir la página de emparejamiento.",
       "pairRestart": "El puente en marcha usa un token de emparejamiento distinto al de esta app.",
-      "details": "Detalles"
+      "details": "Detalles",
+      "loading": "Cargando navegadores…",
+      "retry": "Reintentar"
     },
     "health": {
       "sectionTitle": "Estado del sistema",
@@ -2253,7 +2258,9 @@
         "empty": "Pon un título a la sesión.",
         "tooLong": "El título supera los {{max}} caracteres. Acórtalo; no se recorta nada por ti."
       }
-    }
+    },
+    "retry": "Reintentar",
+    "clearSearch": "Limpiar búsqueda"
   },
   "publication": {
     "title": "Publicación",
@@ -2301,7 +2308,9 @@
       "agent_id": "ID del agente",
       "org_id": "ID de organización",
       "role_id": "ID del rol"
-    }
+    },
+    "retry": "Reintentar",
+    "clear": "Limpiar"
   },
   "ask": {
     "regionLabel": "Esperando tu aprobación",
@@ -3356,6 +3365,8 @@
       "items_one": "{{count}} elemento",
       "items_other": "{{count}} elementos",
       "jsonTitle": "JSON DEL FLUJO DE TRABAJO",
+      "copyJson": "Copiar JSON",
+      "copiedJson": "Copiado",
       "needs": "Necesita una conexión {{what}}",
       "region": "Lienzo del flujo de trabajo (solo con ratón). Usa el botón de vista JSON de la barra de herramientas para una vista accesible con teclado y lector de pantalla.",
       "required": "(obligatorio)",
@@ -3509,6 +3520,8 @@
       "templates": "Plantillas",
       "toCanvas": "Cambiar al lienzo visual",
       "toJson": "Cambiar a la vista JSON",
+      "fitView": "Ajustar a la vista",
+      "redo": "Rehacer",
       "undo": "Deshacer",
       "zoomIn": "Acercar",
       "zoomOut": "Alejar"
@@ -3727,7 +3740,9 @@
     "colSize": "Tamaño",
     "colDate": "Fecha",
     "noMatch": "Nada coincide con tu búsqueda",
-    "empty": "Aún no hay nada: ejecuta un flujo de trabajo o suelta imágenes, audio o vídeo aquí"
+    "empty": "Aún no hay nada: ejecuta un flujo de trabajo o suelta imágenes, audio o vídeo aquí",
+    "clearSearch": "Limpiar búsqueda",
+    "retry": "Reintentar"
   },
   "nodeRunnerMore": {
     "op_runStatus": "estado de la ejecución",
@@ -3955,6 +3970,10 @@
     "init_needed": "Este perfil aún no está configurado con monomind. Los archivos subidos se guardan igualmente y se envían a indexar; un documento que no se pudo indexar lo indica en su fila.",
     "init_button": "Iniciar monomind",
     "no_results": "No se encontró contenido que coincida.",
+    "loading": "Cargando documentos…",
+    "retry": "Reintentar",
+    "close_results": "Cerrar resultados de búsqueda",
+    "clear_search": "Limpiar búsqueda",
     "select_all": "Seleccionar todos los documentos",
     "col_name": "Nombre",
     "col_type": "Tipo",
@@ -4171,6 +4190,7 @@
     "refresh": "Actualizar",
     "retry": "Reintentar",
     "search_placeholder": "Buscar usuario o nombre...",
+    "clear_search": "Limpiar búsqueda",
     "all_platforms": "Todas las plataformas",
     "profile_count_one": "{{n}} perfil",
     "profile_count_other": "{{n}} perfiles",
@@ -4417,6 +4437,10 @@
     "waiting_submit": "esperando tu envío",
     "reopen_refill": "reabrir y volver a rellenar",
     "none": "No hay candidaturas.",
+    "loading": "Cargando candidaturas…",
+    "retry": "Reintentar",
+    "clear_search": "Limpiar búsqueda",
+    "add_anyway": "Añadir de todos modos",
     "pick_cv": "Selecciona el JSON con los datos del CV",
     "pick_letter": "Selecciona el JSON con los datos de la carta de presentación",
     "process_question": "¿Procesar las candidaturas pendientes ({{n}})?",
@@ -4622,7 +4646,8 @@
     "scraped": "extraída el {{date}}",
     "comments": "Comentarios",
     "no_comments": "Aún no se han extraído comentarios: ejecuta list_post_comments para obtenerlos",
-    "logs": "Registros"
+    "logs": "Registros",
+    "close": "Cerrar"
   },
   "ui6PagesImages": {
     "video_named": "vídeo {{name}}",
@@ -4647,7 +4672,8 @@
     "none": "No se encontraron imágenes",
     "select": "Elegir",
     "file_kind": "ARCHIVO",
-    "refresh": "Actualizar"
+    "refresh": "Actualizar",
+    "close": "Cerrar"
   },
   "ui6Set": {
     "quip_agents": "Despertando a los agentes…",
@@ -6461,6 +6487,7 @@
     "nothing_pending": "No hay revisiones pendientes en campañas de contactos, pausas de flujos de trabajo, borradores salientes ni organizaciones de agentes.",
     "title_caps": "HUMANO EN EL BUCLE",
     "close_panel": "Cerrar panel",
+    "dismiss_error": "Cerrar error",
     "choice_approve": "aprobar",
     "choice_reject": "rechazar",
     "choice_needs_human": "requiere una persona",

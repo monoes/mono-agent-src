@@ -1,6 +1,6 @@
 # Example Workflows
 
-Eleven ready-to-import, structurally valid workflow JSONs. None of them use
+Twelve ready-to-import, structurally valid workflow JSONs. None of them use
 social-platform nodes — they work with the default build
 (`go build ./cmd/monoagentcli`; none of them need the social platform nodes).
 
@@ -31,8 +31,8 @@ profiles (`monoagentcli profile list`).
 
 Every example except `image-gen-vault.json` and `outlook-inbox-sync.json`
 (which adapt the bundled `gemimg` / `outlook_email_sync` templates) and
-`agent-builder-migration.json` (a starter to adapt, not run as-is) is also
-bundled as a template — `monoagentcli workflow templates list` — under the
+`agent-builder-migration.json` / `error-auto-repair.json` (starters to adapt,
+not run as-is) is also bundled as a template — `monoagentcli workflow templates list` — under the
 file name with underscores (e.g. `morning_briefing`). A test keeps the two
 copies identical.
 

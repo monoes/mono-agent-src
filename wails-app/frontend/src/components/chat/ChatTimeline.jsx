@@ -27,7 +27,7 @@ function NoticeBanner({ notice }) {
   const Icon = NOTICE_ICON[notice.severity] || Info
   const color = NOTICE_COLOR[notice.severity] || '#00b4d8'
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '6px 8px', marginTop: 6, borderRadius: 6, background: `${color}14`, border: `1px solid ${color}40` }}>
+    <div role={notice.severity === 'error' ? 'alert' : undefined} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: 6, paddingLeft: 8, paddingRight: 8, marginTop: 6, borderRadius: 6, background: `${color}14`, border: `1px solid ${color}40` }}>
       <Icon size={11} color={color} style={{ marginTop: 1, flexShrink: 0 }} />
       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color }}>{notice.message}</span>
     </div>

@@ -237,7 +237,9 @@ func DecideSiteItem(ctx context.Context, db *sql.DB, profile, id string, approve
 
 // DecideSiteItemIf is DecideSiteItem that, with g set, marks the item only
 // while its row is as g says; otherwise it returns ErrItemChanged and the item
-// stays pending. An approval still adds its allow rule first.
+// stays pending (without granting an allow rule). When unguarded, approving
+// still writes the allow rule before updating the status so anyone seeing
+// "approved" finds the rule in place.
 func DecideSiteItemIf(ctx context.Context, db *sql.DB, profile, id string, approve bool, g *RowGuard) (SiteItem, error) {
 	it, rec, err := findSite(ctx, db, profile, id)
 	if err != nil {
@@ -245,6 +247,23 @@ func DecideSiteItemIf(ctx context.Context, db *sql.DB, profile, id string, appro
 	}
 	if it.Status != "pending" {
 		return it, &SubmitStateError{ID: id, Status: it.Status, Profile: profile}
+	}
+	// Verify RowGuard before granting any allow rule so a stale/changed card
+	// can never mutate browser permissions.
+	if g != nil {
+		var ro, ed, status string
+		qerr := db.QueryRowContext(ctx,
+			`SELECT status, COALESCE(readonly_data,''), COALESCE(editable_data,'')
+			 FROM hil_pending WHERE id = ? AND profile_id = ?`, id, profile).Scan(&status, &ro, &ed)
+		if qerr != nil {
+			return it, qerr
+		}
+		if status != "pending" {
+			return it, &SubmitStateError{ID: id, Status: status, Profile: profile}
+		}
+		if ro != g.ReadOnly || ed != g.Editable {
+			return it, ErrItemChanged
+		}
 	}
 	to := "rejected"
 	if approve {

@@ -65,6 +65,7 @@ func (d Deps) newPersonAnswerAskCmd() *cobra.Command {
 				case err != nil:
 					return err
 				}
+				d.startHostForQueued()
 				if d.JSONOutput() {
 					return d.WriteJSON(cmd.OutOrStdout(), map[string]any{"profile": p, "askId": a.ID, "status": a.Status, "commandId": c.ID})
 				}

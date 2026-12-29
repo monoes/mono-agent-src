@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/account"
@@ -12,6 +13,14 @@ import (
 func (s *Server) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	var req rpcRequest
 	if err := json.Unmarshal(line, &req); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32600, Message: "invalid request: " + err.Error()},
+			}
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      json.RawMessage("null"),
@@ -165,7 +174,7 @@ func (s *Server) instructions() string {
 	if s.opts.APIOnly {
 		return "Tools here manage the OpenAI-compatible API: its keys, its models, its status and its settings. Start with api_status or api_config_get. The full rules of every tool are the resource monoagent://ref/api-tools."
 	}
-	return "Start with docs(topic) or workflow_list; validate before run; hil_list for pending approvals. The user's task board: task_next shows what is ready to work on."
+	return "Start with docs(topic) or workflow_list; validate before run; hil_list for pending approvals. Drive a profile's browser with browser_* tools or monoagentcli --profile <p> browser ... (see docs(\"browser\")). The user's task board: task_next shows what is ready to work on."
 }
 
 func (s *Server) result(id json.RawMessage, result interface{}) *rpcResponse {

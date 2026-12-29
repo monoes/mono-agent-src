@@ -97,15 +97,13 @@ func (a *App) startChatTurn(conversationID, turnID, message string, tools, allow
 	if err != nil {
 		return a.chatBindingError(err)
 	}
-	h, alreadyActive, err := a.chatSup.admit(conversationID, turnID)
+	h, alreadyActive, err := a.chatSup.admitWith(conversationID, turnID, pid, false, mission)
 	if err != nil {
 		return fmt.Sprintf(`{"ok":false,"turnId":%q,"status":"busy"}`, turnID)
 	}
 	if alreadyActive {
 		return fmt.Sprintf(`{"ok":true,"turnId":%q,"status":"active"}`, turnID)
 	}
-	h.profileID = pid
-	h.mission = mission
 	if a.isCoderConversation(pid, conversationID) {
 		resp, err := a.chatSup.startHostTurn(h, message, attachments)
 		if err != nil {
@@ -141,7 +139,7 @@ func (a *App) StopChatTurn(conversationID, turnID string) string {
 		return a.chatBindingError(fmt.Errorf("chat supervisor not initialized"))
 	}
 	if h := a.chatSup.lookup(conversationID, turnID); h != nil {
-		if h.host {
+		if h.isHost() {
 			return a.stopHostTurn(conversationID)
 		}
 		h.requestStop()
@@ -263,8 +261,12 @@ func (a *App) chatTurns(conversationID, cursor string, limit int, more ...string
 	if cursor != "" {
 		args = append(args, "--cursor", cursor)
 	}
+	pid, err := a.profileID()
+	if err != nil {
+		return a.chatBindingError(err)
+	}
 	var page chatTurnPage
-	if err := a.chatCLI(&page, args...); err != nil {
+	if err := a.chatSup.cli(pid, &page, args...); err != nil {
 		// Unknown (or deleted) conversation: no turns, as before, plus
 		// notFound so a caller holding on to it (a restored coder bubble)
 		// can let it go.
@@ -273,12 +275,11 @@ func (a *App) chatTurns(conversationID, cursor string, limit int, more ...string
 		}
 		return a.chatBindingError(err)
 	}
-	hostPID, _ := a.profileID()
 	out := make([]chatTurnListItem, 0, len(page.Items))
 	for _, r := range page.Items {
 		t := r.Turn()
 		if t.Status == "active" && isHostOwner(t.OwnerInstanceID) {
-			a.chatSup.followHostTurn(hostPID, conversationID, t.ID, t.LastCommittedSeq)
+			a.chatSup.followHostTurn(pid, conversationID, t.ID, t.LastCommittedSeq)
 		}
 		item := chatTurnListItem{Turn: t, OwnedByThisInstance: !isForeignActiveTurn(t, a.chatSup.instanceID)}
 		for _, e := range r.Events {

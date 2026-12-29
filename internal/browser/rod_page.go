@@ -59,14 +59,25 @@ func (rp *RodPage) WaitLoad() error {
 }
 
 func (rp *RodPage) WaitDOMStable(timeout time.Duration) error {
-	// Rod's WaitDOMStable(d, diff) checks that the DOM change is <= diff%
-	// over interval d. We use the provided timeout as both the page-level
-	// deadline and the stability check interval, with 0 diff (exact match).
-	return rp.page.Timeout(timeout).WaitDOMStable(timeout, 0)
+	// Rod's WaitDOMStable(d, diff) waits until the DOM stays unchanged across
+	// interval d, bounded by the page's context timeout. Using timeout for
+	// both guarantees context.DeadlineExceeded before the interval finishes.
+	quiet := 500 * time.Millisecond
+	if timeout > 0 && quiet >= timeout {
+		quiet = timeout / 2
+		if quiet <= 0 {
+			quiet = time.Millisecond
+		}
+	}
+	tp := rp.page.Timeout(timeout)
+	defer tp.CancelTimeout()
+	return tp.WaitDOMStable(quiet, 0)
 }
 
 func (rp *RodPage) WaitIdle(timeout time.Duration) error {
-	return rp.page.Timeout(timeout).WaitIdle(timeout)
+	tp := rp.page.Timeout(timeout)
+	defer tp.CancelTimeout()
+	return tp.WaitIdle(timeout)
 }
 
 func (rp *RodPage) Reload() error {
@@ -84,19 +95,23 @@ func (rp *RodPage) GetURL() (string, error) {
 // -- Element queries ---------------------------------------------------------
 
 func (rp *RodPage) Element(selector string, timeout time.Duration) (ElementHandle, error) {
-	el, err := rp.page.Timeout(timeout).Element(selector)
+	tp := rp.page.Timeout(timeout)
+	el, err := tp.Element(selector)
 	if err != nil {
+		tp.CancelTimeout()
 		return nil, err
 	}
-	return NewRodElement(el), nil
+	return NewRodElement(el.CancelTimeout()), nil
 }
 
 func (rp *RodPage) ElementX(xpath string, timeout time.Duration) (ElementHandle, error) {
-	el, err := rp.page.Timeout(timeout).ElementX(xpath)
+	tp := rp.page.Timeout(timeout)
+	el, err := tp.ElementX(xpath)
 	if err != nil {
+		tp.CancelTimeout()
 		return nil, err
 	}
-	return NewRodElement(el), nil
+	return NewRodElement(el.CancelTimeout()), nil
 }
 
 func (rp *RodPage) Elements(selector string) ([]ElementHandle, error) {
@@ -122,26 +137,36 @@ func (rp *RodPage) Race(selectors []string, timeout time.Duration) (int, Element
 	}
 
 	timedPage := rp.page.Timeout(timeout)
+	winIdx := -1
 	race := timedPage.Race()
-	for _, sel := range selectors {
-		race = race.Element(sel)
+	for i, sel := range selectors {
+		idx := i
+		race = race.Element(sel).Handle(func(_ *rod.Element) error {
+			winIdx = idx
+			return nil
+		})
 	}
 
 	el, err := race.Do()
 	if err != nil {
+		timedPage.CancelTimeout()
 		return -1, nil, err
 	}
+	cleanEl := el.CancelTimeout()
 
-	// Determine which selector won by testing Matches on the returned element.
+	if winIdx >= 0 && winIdx < len(selectors) {
+		return winIdx, NewRodElement(cleanEl), nil
+	}
+
+	// Fallback — determine which selector won by testing Matches.
 	for i, sel := range selectors {
-		matched, mErr := el.Matches(sel)
+		matched, mErr := cleanEl.Matches(sel)
 		if mErr == nil && matched {
-			return i, NewRodElement(el), nil
+			return i, NewRodElement(cleanEl), nil
 		}
 	}
 
-	// Fallback — return the element with index -1 (should not normally happen).
-	return -1, NewRodElement(el), nil
+	return -1, NewRodElement(cleanEl), nil
 }
 
 // -- Keyboard / input --------------------------------------------------------

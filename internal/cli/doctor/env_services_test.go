@@ -4,6 +4,7 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/daemonhb"
+	"github.com/monoes/mono-agent/internal/health"
 )
 
 // The stand-in daemon is this test binary run again (see TestLockAcrossProcesses in
@@ -344,5 +346,40 @@ func TestStopDaemonRefusesPidsThatAreNeverADaemon(t *testing.T) {
 		if err := stopDaemon(context.Background(), pid, func(string) {}); err == nil {
 			t.Errorf("stopDaemon(%d) did not refuse", pid)
 		}
+	}
+}
+
+func TestDaemonHookPopulatesSchedulerAgeMS(t *testing.T) {
+	hbPath := filepath.Join(t.TempDir(), "hb.json")
+	t.Setenv("MONOAGENT_DAEMON_HEARTBEAT", hbPath)
+	writeHB := func(hb daemonhb.Heartbeat) {
+		t.Helper()
+		b, err := json.Marshal(hb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(hbPath, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := &health.Env{}
+	addServiceHooks(env, EnvDeps{DBPath: func() string { return "" }})
+
+	// Stale scheduler tick surfaces as SchedulerAgeMS > SchedulerStaleAfter.
+	writeHB(daemonhb.Heartbeat{
+		PID:           os.Getpid(),
+		TS:            time.Now(),
+		SchedulerTick: time.Now().Add(-5 * time.Minute),
+	})
+	d := env.Daemon(context.Background())
+	if !d.Running || d.SchedulerAgeMS <= health.SchedulerStaleAfter.Milliseconds() {
+		t.Fatalf("stale scheduler tick: got %+v, want Running=true and SchedulerAgeMS > %d", d, health.SchedulerStaleAfter.Milliseconds())
+	}
+
+	// Absent scheduler tick leaves SchedulerAgeMS at 0.
+	writeHB(daemonhb.Heartbeat{PID: os.Getpid(), TS: time.Now()})
+	d = env.Daemon(context.Background())
+	if !d.Running || d.SchedulerAgeMS != 0 {
+		t.Fatalf("missing scheduler tick: got %+v, want SchedulerAgeMS=0", d)
 	}
 }

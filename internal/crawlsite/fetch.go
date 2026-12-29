@@ -1,6 +1,7 @@
 package crawlsite
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -95,16 +96,27 @@ func (c *Crawler) fetch(ctx context.Context, rawURL string) (*fetched, error) {
 	ctype := resp.Header.Get("Content-Type")
 	mediaType, _, _ := mime.ParseMediaType(ctype)
 	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	var bodyReader io.Reader = resp.Body
 	if mediaType == "" {
-		// No Content-Type at all: sniff the first bytes rather than guess.
-		mediaType = "text/html"
+		// No (or malformed) Content-Type: sniff the first 512 bytes rather than
+		// blindly treating a binary download as HTML.
+		sniff := make([]byte, 512)
+		n, rerr := io.ReadFull(resp.Body, sniff)
+		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("read body: %w", rerr)
+		}
+		sniff = sniff[:n]
+		detected := http.DetectContentType(sniff)
+		mediaType, _, _ = mime.ParseMediaType(detected)
+		mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+		bodyReader = io.MultiReader(bytes.NewReader(sniff), resp.Body)
 	}
 	if !htmlTypes[mediaType] {
 		return nil, fmt.Errorf("%w (%s)", errNotHTML, mediaType)
 	}
 
 	limit := c.opts.MaxBytes
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	body, err := io.ReadAll(io.LimitReader(bodyReader, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("read body: %w", err)
 	}

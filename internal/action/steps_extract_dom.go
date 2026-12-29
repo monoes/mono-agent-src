@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/monoes/mono-agent/internal/browser"
 )
@@ -28,12 +29,23 @@ func (ae *ActionExecutor) stepExtractText(ctx context.Context, step StepDef) (*S
 	var text string
 	var elem browser.ElementHandle
 	var lastErr error
+	deadline := time.Now().Add(timeout)
 
-	for _, sel := range selectors {
+	for i, sel := range selectors {
+		if ctx != nil && ctx.Err() != nil {
+			return &StepResult{Success: false, StepID: step.ID, Error: ctx.Err()}, nil
+		}
+		perSel := time.Until(deadline)
+		if rem := len(selectors) - i; rem > 1 && perSel > 0 {
+			perSel = perSel / time.Duration(rem)
+		}
+		if perSel < raceProbeTimeout {
+			perSel = raceProbeTimeout
+		}
 		// Check for XPath attribute pattern: //path/@attribute
 		basePath, attrName, isAttr := resolveXPathAttribute(sel)
 		if isAttr {
-			el, err := ae.page.ElementX(basePath, timeout)
+			el, err := ae.page.ElementX(basePath, perSel)
 			if err == nil && el != nil {
 				attrVal, _ := el.Attribute(attrName)
 				if attrVal != nil {
@@ -52,9 +64,9 @@ func (ae *ActionExecutor) stepExtractText(ctx context.Context, step StepDef) (*S
 		var el browser.ElementHandle
 		var err error
 		if isXPath(sel) {
-			el, err = ae.page.ElementX(sel, timeout)
+			el, err = ae.page.ElementX(sel, perSel)
 		} else {
-			el, err = ae.page.Element(sel, timeout)
+			el, err = ae.page.Element(sel, perSel)
 		}
 		if err == nil && el != nil {
 			t, tErr := el.Text()
@@ -73,7 +85,7 @@ func (ae *ActionExecutor) stepExtractText(ctx context.Context, step StepDef) (*S
 		return &StepResult{
 			Success: false,
 			StepID:  step.ID,
-			Error:   fmt.Errorf("extract_text %s: failed to extract text: %v", step.ID, lastErr),
+			Error:   fmt.Errorf("extract_text %s: failed to extract text (tried [%s]): %w", step.ID, formatSelectorSummary(selectors), lastErr),
 		}, nil
 	}
 
@@ -126,14 +138,25 @@ func (ae *ActionExecutor) stepExtractAttribute(ctx context.Context, step StepDef
 	var attrValue string
 	var elem browser.ElementHandle
 	var lastErr error
+	deadline := time.Now().Add(timeout)
 
-	for _, sel := range selectors {
+	for i, sel := range selectors {
+		if ctx != nil && ctx.Err() != nil {
+			return &StepResult{Success: false, StepID: step.ID, Error: ctx.Err()}, nil
+		}
+		perSel := time.Until(deadline)
+		if rem := len(selectors) - i; rem > 1 && perSel > 0 {
+			perSel = perSel / time.Duration(rem)
+		}
+		if perSel < raceProbeTimeout {
+			perSel = raceProbeTimeout
+		}
 		var el browser.ElementHandle
 		var err error
 		if isXPath(sel) {
-			el, err = ae.page.ElementX(sel, timeout)
+			el, err = ae.page.ElementX(sel, perSel)
 		} else {
-			el, err = ae.page.Element(sel, timeout)
+			el, err = ae.page.Element(sel, perSel)
 		}
 		if err == nil && el != nil {
 			val, _ := el.Attribute(attrName)
@@ -153,7 +176,7 @@ func (ae *ActionExecutor) stepExtractAttribute(ctx context.Context, step StepDef
 		return &StepResult{
 			Success: false,
 			StepID:  step.ID,
-			Error:   fmt.Errorf("extract_attribute %s: attribute %q not found: %v", step.ID, attrName, lastErr),
+			Error:   fmt.Errorf("extract_attribute %s: attribute %q not found (tried [%s]): %w", step.ID, attrName, formatSelectorSummary(selectors), lastErr),
 		}, nil
 	}
 
@@ -314,7 +337,7 @@ func (ae *ActionExecutor) stepExtractMultiple(ctx context.Context, step StepDef)
 	}
 	ae.execCtx.SetStepResult(step.ID, result)
 	ae.execCtx.SetVariable(step.ID+".count", count)
-	ae.execCtx.SetVariable("resultsCount", len(ae.execCtx.ExtractedItems))
+	ae.execCtx.SetVariable("resultsCount", ae.execCtx.ExtractedItemsCount())
 
 	return result, nil
 }

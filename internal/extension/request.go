@@ -295,7 +295,10 @@ func (s *Server) serveRequest(c *extConn, msg []byte) {
 	// A restricted browser may act only for its allowed profiles: a request
 	// that names another one, or none at all, is refused before any handler
 	// (chat.send, vault.save, task add... all name their profile in params).
-	if req.Method != MethodPing && !c.servesNow(req.String("profile")) {
+	// Profile-less metadata queries (ping, profile.list — which filters its
+	// result to the browser's allowed profiles — and summary runtime/model
+	// catalogs) stay open so restricted browsers can populate their pickers.
+	if !isProfileFreeMetadataMethod(req.Method) && !c.servesNow(req.String("profile")) {
 		s.replyError(c, req.ID, CodeForbidden, fmt.Errorf("this browser's token may not act for profile %q: change what it may run with `monoagentcli extension browsers allow`", req.String("profile")))
 		return
 	}

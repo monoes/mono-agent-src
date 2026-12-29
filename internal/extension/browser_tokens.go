@@ -325,7 +325,10 @@ func pairedBrowserIDs() map[string]bool {
 		return nil
 	}
 	defer unlock()
-	list, _ := readBrowsersLocked()
+	list, err := readBrowsersLocked()
+	if err != nil {
+		return nil
+	}
 	out := make(map[string]bool, len(list))
 	for _, e := range list {
 		out[e.ID] = true

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	neturl "net/url"
@@ -57,15 +56,17 @@ type App struct {
 	// orgSignSupport caches whether monomind requires signed orgs (#288).
 	orgSignSupport orgSignSupport
 
-	docWatchMu   sync.Mutex
-	pickedDocsMu sync.Mutex
-	pickedDocs   map[string]bool      // paths a picker handed out; the next batch may upload only these
-	docBatchBusy atomic.Bool          // an UploadProfileDocuments batch is running
-	docWatcher   *docscan.Watcher     // polls the active profile's whole folder (minus .monomind/) for document changes; see restartDocumentWatcher
-	capWatcher   *capturedocs.Watcher // polls the active profile's browser-capture inbox; see restartDocumentWatcher
+	docWatchMu    sync.Mutex
+	pickedDocsMu  sync.Mutex
+	pickedDocs    map[string]bool      // paths a picker handed out; the next batch may upload only these
+	docBatchBusy  atomic.Bool          // an UploadProfileDocuments batch is running
+	docWatcher    *docscan.Watcher     // polls the active profile's whole folder (minus .monomind/) for document changes; see restartDocumentWatcher
+	docSyncCancel context.CancelFunc   // cancels in-flight document syncs when docWatcher restarts or stops
+	capWatcher    *capturedocs.Watcher // polls the active profile's browser-capture inbox; see restartDocumentWatcher
 
-	imgWatchMu sync.Mutex
-	imgWatcher *imagescan.Watcher // polls the active profile's whole folder for images; see restartImageWatcher
+	imgWatchMu    sync.Mutex
+	imgWatcher    *imagescan.Watcher // polls the active profile's whole folder for images; see restartImageWatcher
+	imgSyncCancel context.CancelFunc // cancels in-flight media syncs when imgWatcher restarts or stops
 
 	taskWatchMu      sync.Mutex
 	taskWatchStop    func() // stops the active profile's task board watcher; see restartTaskWatcher
@@ -144,7 +145,7 @@ var confirmCloseDialog = func(ctx context.Context, message string) bool {
 	if err != nil {
 		return true
 	}
-	return dialogConfirmed(res, runtime.QuestionDialog, "Quit", "Cancel")
+	return dialogConfirmed(dialogGOOS, runtime.QuestionDialog, "Quit", res)
 }
 
 // activeWorkCount returns the number of distinct in-flight workflow, node,
@@ -206,7 +207,15 @@ func (a *App) shutdown(_ context.Context) {
 func (a *App) stopRunningCmds() {
 	var reaped []chan struct{}
 	a.runningMu.Lock()
+	seen := make(map[*exec.Cmd]struct{}, len(a.runningCmds))
 	for _, cmd := range a.runningCmds {
+		if cmd == nil {
+			continue
+		}
+		if _, dup := seen[cmd]; dup {
+			continue
+		}
+		seen[cmd] = struct{}{}
 		if r := reapedChan(cmd); r != nil {
 			killChatProcessGroup(cmd)
 			reaped = append(reaped, r)
@@ -346,8 +355,7 @@ func (a *App) ExportData() (*ExportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(a.ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(a.parentCtx(), cliBin, full...)
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -357,8 +365,8 @@ func (a *App) ExportData() (*ExportResult, error) {
 		return nil, fmt.Errorf("export failed: %w", err)
 	}
 	var res ExportResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		return nil, fmt.Errorf("unexpected export output: %w", err)
+	if err := decodeCLIOutput("export", out, &res); err != nil {
+		return nil, err
 	}
 	a.emitLog("EXPORT", "INFO", fmt.Sprintf("Exported %d people to %s", res.PeopleCount, res.OutputDir))
 	return &res, nil
@@ -428,16 +436,17 @@ func (a *App) IsDBConnected() bool {
 // use regardless.
 func (a *App) bootstrapProfileMonograph(profileID string) {
 	db := a.db
+	parent := a.parentCtx()
 	go func() {
 		bin, err := monomind.Find()
 		if err != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 		defer cancel()
 		cmd := monomind.CommandContext(ctx, bin, "monograph", "build", "--path", profiledir.MonomindDir(db, profileID))
 		suppressConsole(cmd)
-		if err := cmd.Run(); err != nil {
+		if err := cmd.Run(); err != nil && parent.Err() == nil {
 			a.emitLog("SYSTEM", "WARN", fmt.Sprintf("profile %s: monograph bootstrap: %v", profileID, err))
 		}
 	}()

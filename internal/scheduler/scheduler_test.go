@@ -126,3 +126,31 @@ func TestScheduler_ReportsTicks(t *testing.T) {
 		t.Fatalf("scheduler reported %d ticks, want at least 2 (one at start, one from the loop)", n.Load())
 	}
 }
+
+func TestNextPeriod_InvertedWindowReturnsNil(t *testing.T) {
+	now := time.Now().Truncate(time.Minute)
+	start := now.Add(60 * time.Minute)
+	end := now.Add(30 * time.Minute)
+	if got := NextPeriod(start, end, 15); got != nil {
+		t.Fatalf("NextPeriod with start > end = %v, want nil", got)
+	}
+}
+
+func TestScheduler_StartIsIdempotent(t *testing.T) {
+	var n atomic.Int32
+	oldSpec, oldNote := tickSpec, noteTick
+	tickSpec, noteTick = "@every 1h", func() { n.Add(1) }
+	defer func() { tickSpec, noteTick = oldSpec, oldNote }()
+
+	oldPrune := prune
+	prune = func() (int, error) { return 0, nil }
+	defer func() { prune = oldPrune }()
+
+	s := NewScheduler(zerolog.Nop())
+	s.Start()
+	s.Start()
+	defer s.Stop()
+	if got := n.Load(); got != 1 {
+		t.Fatalf("double Start() invoked initial noteTick %d times, want 1", got)
+	}
+}

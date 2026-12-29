@@ -82,7 +82,9 @@ func decompressFiles(in []namedFile, prefix string) ([]namedFile, error) {
 			if err != nil {
 				return nil, fmt.Errorf("binary property %q: %w", f.prop, err)
 			}
-			if err := untarAll(zr, budget, add); err != nil {
+			err = untarAll(zr, budget, add)
+			_ = zr.Close()
+			if err != nil {
 				return nil, fmt.Errorf("binary property %q: %w", f.prop, err)
 			}
 		case "gzip":
@@ -91,12 +93,14 @@ func decompressFiles(in []namedFile, prefix string) ([]namedFile, error) {
 				return nil, fmt.Errorf("binary property %q: %w", f.prop, err)
 			}
 			data, err := budget.read(zr, f.prop)
+			zrName := zr.Name
+			_ = zr.Close()
 			if err != nil {
 				return nil, err
 			}
 			name := strings.TrimSuffix(strings.TrimSuffix(f.meta.FileName, ".gz"), ".gzip")
 			if name == "" || name == f.meta.FileName {
-				name = zr.Name
+				name = zrName
 			}
 			if name == "" {
 				m := completeMeta(binaryMeta{}, data)

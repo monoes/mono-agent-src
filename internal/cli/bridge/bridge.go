@@ -77,7 +77,9 @@ func NewServer(logger zerolog.Logger, o Options) *extension.Server {
 	// Every bridge that owns the connection writes the summaries its
 	// captures ask for. `extension serve` re-installs this with its own
 	// narration (runExtensionServe).
-	o.InstallCaptureSummaries(srv, LoggerLogf(logger))
+	if o.InstallCaptureSummaries != nil {
+		o.InstallCaptureSummaries(srv, LoggerLogf(logger))
+	}
 	return srv
 }
 
@@ -87,9 +89,15 @@ func NewServer(logger zerolog.Logger, o Options) *extension.Server {
 // deadline cannot outlast it by more than one probe (each is bounded by the
 // status probe timeout).
 func FindRunning(ctx context.Context, addrs []string) (extension.Status, string, bool) {
+	if ctx.Err() != nil {
+		return extension.Status{}, "", false
+	}
 	// A candidate that proves it holds the pairing token wins over one that
 	// merely answers the status shape (callers send the token to the result).
 	if base, ok := extension.PickBridge(addrs); ok {
+		if ctx.Err() != nil {
+			return extension.Status{}, "", false
+		}
 		if st, err := extension.FetchStatus(base); err == nil {
 			return st, base, true
 		}

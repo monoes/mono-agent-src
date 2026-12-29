@@ -162,7 +162,7 @@ func readEntry(dir string) (Entry, bool) {
 		return Entry{}, false
 	}
 	for _, f := range files {
-		if f.IsDir() {
+		if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
 			continue
 		}
 		// meta.json counts towards the size but is not an artifact.

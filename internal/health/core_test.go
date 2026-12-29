@@ -88,8 +88,22 @@ func TestVaultCheckMapsStates(t *testing.T) {
 	}
 	for state, st := range want {
 		env := &Env{ProfileID: "p1", VaultState: func(context.Context, string) (string, error) { return state, nil }}
-		if res := checkVault(context.Background(), env); res.Status != st {
+		res := checkVault(context.Background(), env)
+		if res.Status != st {
 			t.Errorf("state %q: %q, want %q", state, res.Status, st)
+		}
+		if strings.HasPrefix(res.Detail, "\n") {
+			t.Errorf("state %q: detail has leading newline: %q", state, res.Detail)
+		}
+	}
+	for state, wantCmd := range map[string]string{
+		"key-missing":  "monoagentcli --profile p1 secret export",
+		"key-mismatch": "monoagentcli --profile p1 secret export",
+		"not-bound":    "monoagentcli --profile p1 secret rebind",
+	} {
+		env := &Env{ProfileID: "p1", VaultState: func(context.Context, string) (string, error) { return state, nil }}
+		if res := checkVault(context.Background(), env); !strings.Contains(res.Detail, wantCmd) {
+			t.Errorf("state %q: detail %q missing %q", state, res.Detail, wantCmd)
 		}
 	}
 	if res := checkVault(context.Background(), &Env{}); res.Status != StatusSkip {

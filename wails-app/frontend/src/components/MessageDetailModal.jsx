@@ -26,7 +26,7 @@ export default function MessageDetailModal({ message, personLabel, onClose }) {
   const [allowRemoteImages, setAllowRemoteImages] = useState(false)
   const { t } = useTranslation()
 
-  useEffect(() => { setAllowRemoteImages(false) }, [message])
+  useEffect(() => { setAllowRemoteImages(false); setReplyText('') }, [message?.id])
 
   useEscapeClose(onClose, !!message)
 
@@ -73,7 +73,7 @@ export default function MessageDetailModal({ message, personLabel, onClose }) {
               {message.sent_at && <span>{message.sent_at.slice(0, 16).replace('T', ' ')}</span>}
             </div>
           </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2, flexShrink: 0 }}>
+          <button type="button" aria-label={i18nOr('ui6PagesMsgs.close')} onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 2, flexShrink: 0 }}>
             <X size={18} />
           </button>
         </div>

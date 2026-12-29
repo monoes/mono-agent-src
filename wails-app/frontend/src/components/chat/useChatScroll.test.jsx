@@ -125,4 +125,53 @@ describe('useChatScroll', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('clears unreadCount when the user manually scrolls back to the bottom', () => {
+    const container = makeContainer({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+    const { result, rerender } = renderHook(({ signal }) => {
+      const scroll = useChatScroll(signal)
+      scroll.containerRef.current = container
+      return scroll
+    }, { initialProps: { signal: 0 } })
+
+    // Scroll up away from bottom -> unread increments
+    container.scrollTop = 150
+    act(() => { container.dispatchEvent(new Event('scroll')) })
+    rerender({ signal: 1 })
+    rerender({ signal: 2 })
+    expect(result.current.isFollowing).toBe(false)
+    expect(result.current.unreadCount).toBe(2)
+
+    // Scroll back to bottom manually -> resumes following and clears unreadCount
+    container.scrollTop = 480
+    act(() => { container.dispatchEvent(new Event('scroll')) })
+    expect(result.current.isFollowing).toBe(true)
+    expect(result.current.unreadCount).toBe(0)
+  })
+
+  it('stays following during smooth auto-scroll downward frames, but unsticks immediately if the user scrolls up', () => {
+    const container = makeContainer({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+    // Simulate smooth scrollTo not jumping synchronously
+    container.scrollTo = vi.fn()
+    const { result, rerender } = renderHook(({ signal }) => {
+      const scroll = useChatScroll(signal)
+      scroll.containerRef.current = container
+      return scroll
+    }, { initialProps: { signal: 0 } })
+
+    // Content grows while following -> triggers smooth scrollTo
+    Object.defineProperty(container, 'scrollHeight', { value: 1400, configurable: true })
+    rerender({ signal: 1 })
+    expect(container.scrollTo).toHaveBeenCalled()
+
+    // Intermediate smooth-scroll frame still > 80px from bottom, moving down -> stays following
+    container.scrollTop = 620
+    act(() => { container.dispatchEvent(new Event('scroll')) })
+    expect(result.current.isFollowing).toBe(true)
+
+    // User scrolls upward mid-animation -> immediately stops following
+    container.scrollTop = 400
+    act(() => { container.dispatchEvent(new Event('scroll')) })
+    expect(result.current.isFollowing).toBe(false)
+  })
 })

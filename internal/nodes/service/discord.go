@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -219,7 +218,7 @@ func discordRequestList(ctx context.Context, method, endpoint, botToken string, 
 	}
 	var result []interface{}
 	if err := json.Unmarshal(respBytes, &result); err != nil {
-		return nil, fmt.Errorf("parsing JSON array response: %w (body: %s)", err, string(respBytes))
+		return nil, fmt.Errorf("parsing JSON array response: %w (body: %s)", err, errorBodyEcho(respBytes))
 	}
 	return result, nil
 }
@@ -237,17 +236,17 @@ func discordDo(ctx context.Context, method, endpoint, botToken string, body inte
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP %s %s: %w", method, endpoint, err)
+		return nil, fmt.Errorf("HTTP %s %s: %w", method, stripURLQueryAndUser(endpoint), sanitizeURLInErr(err))
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readBodyCapped(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("reading response body: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBytes))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 	return respBytes, nil
 }

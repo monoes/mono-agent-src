@@ -94,6 +94,9 @@ func (d Deps) newNodeSchemaCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, ok := workflow.ReadEmbeddedSchema(args[0])
 			if !ok {
+				if matches := closeTypeMatches(args[0], workflow.ListEmbeddedSchemas()); len(matches) > 0 {
+					return d.NotFound("no schema for node type %q. Did you mean one of: %s — or run `monoagentcli node list`", args[0], strings.Join(matches, ", "))
+				}
 				return d.NotFound("no schema for node type %q — run `monoagentcli node list` to see available types", args[0])
 			}
 			var buf bytes.Buffer
@@ -167,9 +170,10 @@ func (d Deps) newNodeListCmd() *cobra.Command {
 			sort.Strings(types)
 
 			if filter != "" {
+				needle := strings.ToLower(filter)
 				var filtered []string
 				for _, t := range types {
-					if strings.Contains(t, filter) {
+					if strings.Contains(strings.ToLower(t), needle) {
 						filtered = append(filtered, t)
 					}
 				}
@@ -186,6 +190,11 @@ func (d Deps) newNodeListCmd() *cobra.Command {
 					})
 				}
 				return json.NewEncoder(os.Stdout).Encode(entries)
+			}
+
+			if len(types) == 0 && filter != "" {
+				fmt.Printf("No node types matching %q (run `monoagentcli node list` without --filter to see all types)\n", filter)
+				return nil
 			}
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)

@@ -521,6 +521,6 @@ func (s *Server) sweepRevoked() {
 	s.connMu.Unlock()
 	for _, c := range drop {
 		s.logger.Warn().Str("browser", c.tokenID).Msg("closing the socket of a revoked browser")
-		_ = c.ws.Close()
+		c.closeUnauthorized("browser token revoked")
 	}
 }

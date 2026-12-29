@@ -78,7 +78,7 @@ func (f *inflight) cancel(params json.RawMessage) {
 // left to dispatch; done is nil for a line that cannot be cancelled.
 func (f *inflight) admit(ctx context.Context, line []byte) (lineCtx context.Context, done func() bool, handled bool) {
 	var req rpcRequest
-	if json.Unmarshal(line, &req) != nil {
+	if json.Unmarshal(line, &req) != nil || req.JSONRPC != "2.0" {
 		return ctx, nil, false
 	}
 	switch {

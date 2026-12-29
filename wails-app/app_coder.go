@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -47,10 +46,9 @@ func (a *App) jsonCLIStdin(stdin string, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), chatCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), chatCLITimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, bin, full...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -68,7 +66,7 @@ func cliAnswer(args []string, out, stderr []byte, err error) (string, error) {
 		_ = json.Unmarshal([]byte(lastLine(string(out))), &refusal)
 		msg := refusal.Error
 		if msg == "" {
-			msg = lastLine(string(stderr))
+			msg = lastLine(cliStderr(stderr))
 		}
 		if msg == "" {
 			msg = err.Error()

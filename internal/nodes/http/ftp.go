@@ -109,14 +109,19 @@ func (n *FTPNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 		}
 		defer r.Close()
 
-		data, err := io.ReadAll(r)
-		if err != nil {
-			return nil, fmt.Errorf("http.ftp: read failed: %w", err)
-		}
-
 		if localPath != "" {
-			if err := os.WriteFile(localPath, data, 0o644); err != nil {
-				return nil, fmt.Errorf("http.ftp: write local file failed: %w", err)
+			f, err := os.Create(localPath)
+			if err != nil {
+				return nil, fmt.Errorf("http.ftp: create local file failed: %w", err)
+			}
+			_, copyErr := io.Copy(f, r)
+			closeErr := f.Close()
+			if copyErr != nil {
+				_ = os.Remove(localPath)
+				return nil, fmt.Errorf("http.ftp: write local file failed: %w", copyErr)
+			}
+			if closeErr != nil {
+				return nil, fmt.Errorf("http.ftp: close local file failed: %w", closeErr)
 			}
 			resultItem = workflow.NewItem(map[string]interface{}{
 				"success":    true,
@@ -124,6 +129,14 @@ func (n *FTPNode) Execute(ctx context.Context, input workflow.NodeInput, config 
 				"local_path": localPath,
 			})
 		} else {
+			const maxInlineFTPDownload = 64 << 20 // 64 MiB
+			data, err := io.ReadAll(io.LimitReader(r, maxInlineFTPDownload+1))
+			if err != nil {
+				return nil, fmt.Errorf("http.ftp: read failed: %w", err)
+			}
+			if int64(len(data)) > maxInlineFTPDownload {
+				return nil, fmt.Errorf("http.ftp: downloaded file exceeds %d MiB inline limit; set 'local_path' to stream directly to disk", maxInlineFTPDownload>>20)
+			}
 			resultItem = workflow.NewItem(map[string]interface{}{
 				"success":  true,
 				"path":     remotePath,

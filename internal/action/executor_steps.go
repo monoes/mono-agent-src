@@ -60,8 +60,29 @@ func (ae *ActionExecutor) executeSteps(ctx context.Context, steps []StepDef) err
 					StepID:  resolved.ID,
 					Error:   err,
 				}
+			} else if result.Error == nil && err != nil {
+				result.Error = err
 			}
 			result.StepID = resolved.ID
+
+			// Never allow onError policies to swallow context cancellation or
+			// an explicit abort/safe-stop raised inside a nested body.
+			cause := result.Error
+			if cause == nil {
+				cause = err
+			}
+			if isContextError(cause) {
+				return cause
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if result.Abort || isHalt(cause) {
+				if isHalt(cause) {
+					return cause
+				}
+				return abortError(result)
+			}
 
 			// Apply error handler if defined.
 			onErr := resolved.OnError

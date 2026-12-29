@@ -70,6 +70,9 @@ func Merge(parts []ProfilePart, shared Summary, current string) Summary {
 // SortRecent orders runs newest first and keeps at most limit of them
 // (limit <= 0 keeps all).
 func SortRecent(rows []ExecRow, limit int) []ExecRow {
+	if rows == nil {
+		return []ExecRow{}
+	}
 	sort.SliceStable(rows, func(i, j int) bool { return before(rows[j].CreatedAt, rows[i].CreatedAt) })
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
@@ -250,6 +253,9 @@ func addSystem(out *Summary, p ProfilePart) {
 			out.Jev = &JevSection{}
 		}
 		d := out.Jev
+		if d.Provider == "" {
+			d.Provider = s.Provider
+		}
 		if s.KeyConfigured && !d.KeyConfigured || d.KeySource == "" {
 			d.KeySource = s.KeySource
 		}

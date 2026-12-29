@@ -41,6 +41,13 @@ func (a *App) orgProjectRoot() string {
 	if err != nil {
 		return ""
 	}
+	return a.orgProjectRootFor(profileID)
+}
+
+func (a *App) orgProjectRootFor(profileID string) string {
+	if profileID == "" {
+		return ""
+	}
 	if err := profiledir.EnsureLayout(a.db, profileID); err != nil {
 		a.emitLog("ORG", "WARN", fmt.Sprintf("could not prepare profile folder for %q: %v (leaving the project root to the CLI)", profileID, err))
 		return ""
@@ -68,17 +75,20 @@ func (a *App) restrictFileWriteForOrgs() bool {
 // verbatim, or an {"error":"..."} payload on failure (aiError shape,
 // app_ai.go) so the frontend's existing error-guard idiom applies unchanged.
 func (a *App) runOrgCLI(args ...string) string {
-	cliBin, err := findMonoAgentCLI()
-	if err != nil {
-		return aiError(err)
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, orgCLITimeout)
-	defer cancel()
-	projectRoot := a.orgProjectRoot()
 	pid, err := a.profileID()
 	if err != nil {
 		return aiError(err)
 	}
+	return a.runOrgCLIFor(pid, a.orgProjectRootFor(pid), args...)
+}
+
+func (a *App) runOrgCLIFor(pid, projectRoot string, args ...string) string {
+	cliBin, err := findMonoAgentCLI()
+	if err != nil {
+		return aiError(err)
+	}
+	ctx, cancel := context.WithTimeout(a.parentCtx(), orgCLITimeout)
+	defer cancel()
 	fullArgs, err := orgCLIRunArgs(pid, projectRoot, args...)
 	if err != nil {
 		return aiError(err)

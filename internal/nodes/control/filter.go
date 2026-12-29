@@ -43,12 +43,13 @@ func (n *FilterNode) Execute(ctx context.Context, input workflow.NodeInput, conf
 	}
 
 	engine := workflow.NewExpressionEngine()
+	baseCtx := input.ItemContext(nil).Prepared()
 
 	passed := make([]workflow.Item, 0)
 	rejected := make([]workflow.Item, 0)
 
 	for _, item := range input.Items {
-		exprCtx := input.ItemContext(item.JSON)
+		exprCtx := baseCtx.WithJSON(item.JSON)
 
 		result, err := engine.EvaluateBool(condition, exprCtx)
 		if err != nil {

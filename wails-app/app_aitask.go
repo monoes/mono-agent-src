@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -83,12 +82,9 @@ func (a *App) jsonCLIInto(result any, full []string) error {
 	if err != nil {
 		return err
 	}
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cmd := exec.CommandContext(ctx, bin, full...)
-	suppressConsole(cmd)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
+	defer cancel()
+	cmd := cliCommandContext(ctx, bin, full...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -104,10 +100,7 @@ func (a *App) jsonCLIInto(result any, full []string) error {
 		}
 		return &aitaskError{msg: msg, code: ref.Code, fallback: ref.Fallback}
 	}
-	if result == nil {
-		return nil
-	}
-	return json.Unmarshal(out, result)
+	return decodeCLIOutput("monoagentcli", out, result)
 }
 
 type aitaskError struct{ msg, code, fallback, current string }

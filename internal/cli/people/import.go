@@ -37,7 +37,7 @@ func (d Deps) newPeopleImportCmd() *cobra.Command {
 				o.file = args[0]
 			}
 			if o.file == "" {
-				return fmt.Errorf("--file is required")
+				return d.InvalidInput("--file is required")
 			}
 			return d.runPeopleImport(cmd, o)
 		},
@@ -79,6 +79,13 @@ func (d Deps) runPeopleImport(cmd *cobra.Command, o importOptions) error {
 		return d.InvalidInput("%v", err)
 	}
 	if len(rawPeople) == 0 {
+		if d.JSONOutput() {
+			return writeJSONTo(os.Stdout, importReport{
+				DryRun:      o.dryRun,
+				SkippedRows: []skippedRow{},
+				KeptRows:    []skippedRow{},
+			})
+		}
 		fmt.Fprintln(os.Stderr, "No people found in file.")
 		return nil
 	}
@@ -89,12 +96,11 @@ func (d Deps) runPeopleImport(cmd *cobra.Command, o importOptions) error {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
-	if !o.dryRun {
-		// Take the SQLite write lock before the first read so a concurrent
-		// committer cannot trigger SQLITE_BUSY_SNAPSHOT (517) on the first write.
-		if _, err := tx.ExecContext(ctx, `UPDATE people SET updated_at = updated_at WHERE id = ''`); err != nil {
-			return fmt.Errorf("acquiring write lock: %w", err)
-		}
+	// Take the SQLite write lock before the first read (even on --dry-run, which
+	// executes writes inside tx before rolling back) so a concurrent committer
+	// cannot trigger SQLITE_BUSY_SNAPSHOT (517) on the first write.
+	if _, err := tx.ExecContext(ctx, `UPDATE people SET updated_at = updated_at WHERE id = ''`); err != nil {
+		return fmt.Errorf("acquiring write lock: %w", err)
 	}
 
 	imp := &importer{

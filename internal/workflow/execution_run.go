@@ -317,6 +317,11 @@ func (r *runner) runBatch(batch []WorkflowNode) error {
 		}
 	}
 	if firstErr != nil {
+		if len(paused) > 0 {
+			c, cancel := dbCtx()
+			rejectPendingReviews(c, r.store, r.exec.ID)
+			cancel()
+		}
 		r.abandon(paused, "not resumed: the run failed at another node")
 		return firstErr
 	}

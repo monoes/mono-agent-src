@@ -41,7 +41,7 @@ For the full guide:  monoagentcli ref crawling`,
 			rawURL := args[0]
 
 			if waitSecs < 0 || waitSecs > 120 {
-				return fmt.Errorf("--wait must be between 0 and 120 seconds, got %d", waitSecs)
+				return clicore.InvalidInput("--wait must be between 0 and 120 seconds, got %d", waitSecs)
 			}
 
 			// file://, javascript:, and friends would point the browser at local or
@@ -49,6 +49,9 @@ For the full guide:  monoagentcli ref crawling`,
 			parsed, err := clicore.WebURL(rawURL)
 			if err != nil {
 				return err
+			}
+			if d.RenderHTML == nil {
+				return fmt.Errorf("crawl: HTML renderer is not configured")
 			}
 
 			home, err := os.UserHomeDir()
@@ -61,7 +64,8 @@ For the full guide:  monoagentcli ref crawling`,
 			}
 			htmlFile := filepath.Join(captureDir, clicore.CaptureFileName(parsed.Hostname(), time.Now()))
 
-			fmt.Fprintf(os.Stderr, "Opening %s in your browser through the extension...\n", parsed.Hostname())
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(cmd.ErrOrStderr(), "Opening %s in your browser through the extension...\n", parsed.Hostname())
 			html, err := d.RenderHTML(cmd.Context(), rawURL, time.Duration(waitSecs)*time.Second)
 			if err != nil {
 				return err
@@ -78,35 +82,35 @@ For the full guide:  monoagentcli ref crawling`,
 			}
 
 			if d.JSONOutput() {
-				return clicore.WriteJSONTo(cmd.OutOrStdout(), map[string]any{
+				return clicore.WriteJSONTo(out, map[string]any{
 					"url": rawURL, "html_file": htmlFile, "html_size": len(html), "skill_ready": skillInstalled,
 				})
 			}
 
 			// Print structured output Claude can read and act on.
-			fmt.Printf("\n[MONOAGENT_CRAWL]\n")
-			fmt.Printf("url:       %s\n", rawURL)
-			fmt.Printf("html_file: %s\n", htmlFile)
-			fmt.Printf("html_size: %d bytes\n", len(html))
-			fmt.Printf("skill_ready: %v\n", skillInstalled)
-			fmt.Printf("[/MONOAGENT_CRAWL]\n\n")
+			fmt.Fprintf(out, "\n[MONOAGENT_CRAWL]\n")
+			fmt.Fprintf(out, "url:       %s\n", rawURL)
+			fmt.Fprintf(out, "html_file: %s\n", htmlFile)
+			fmt.Fprintf(out, "html_size: %d bytes\n", len(html))
+			fmt.Fprintf(out, "skill_ready: %v\n", skillInstalled)
+			fmt.Fprintf(out, "[/MONOAGENT_CRAWL]\n\n")
 
 			if skillInstalled {
-				fmt.Printf("Next — run the Claude Code skill:\n")
-				fmt.Printf("  /action-template-generator\n\n")
-				fmt.Printf("When prompted, provide the HTML file path:\n")
-				fmt.Printf("  %s\n\n", htmlFile)
-				fmt.Printf("After the skill writes the package, validate and install it:\n")
-				fmt.Printf("  monoagentcli automation validate <id>\n")
-				fmt.Printf("  monoagentcli automation install <id> --dry-run\n")
-				fmt.Printf("Then ask the operator to run, in their own terminal:\n")
-				fmt.Printf("  monoagentcli automation install <id> --local\n")
+				fmt.Fprintf(out, "Next — run the Claude Code skill:\n")
+				fmt.Fprintf(out, "  /action-template-generator\n\n")
+				fmt.Fprintf(out, "When prompted, provide the HTML file path:\n")
+				fmt.Fprintf(out, "  %s\n\n", htmlFile)
+				fmt.Fprintf(out, "After the skill writes the package, validate and install it:\n")
+				fmt.Fprintf(out, "  monoagentcli automation validate <id>\n")
+				fmt.Fprintf(out, "  monoagentcli automation install <id> --dry-run\n")
+				fmt.Fprintf(out, "Then ask the operator to run, in their own terminal:\n")
+				fmt.Fprintf(out, "  monoagentcli automation install <id> --local\n")
 			} else {
-				fmt.Printf("Claude skill not installed. Run once:\n")
-				fmt.Printf("  monoagentcli init --claude\n\n")
-				fmt.Printf("Then run:\n")
-				fmt.Printf("  /action-template-generator\n")
-				fmt.Printf("  (provide html_file: %s)\n", htmlFile)
+				fmt.Fprintf(out, "Claude skill not installed. Run once:\n")
+				fmt.Fprintf(out, "  monoagentcli init --claude\n\n")
+				fmt.Fprintf(out, "Then run:\n")
+				fmt.Fprintf(out, "  /action-template-generator\n")
+				fmt.Fprintf(out, "  (provide html_file: %s)\n", htmlFile)
 			}
 
 			return nil

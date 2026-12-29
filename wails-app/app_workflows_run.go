@@ -193,6 +193,7 @@ func (a *App) runWorkflowProcess(id, inputJSON string) error {
 
 	bindRun(cmd)
 	if err := cmd.Start(); err != nil {
+		untrackChatGroup(cmd)
 		return fmt.Errorf("failed to start workflow: %w", err)
 	}
 	started = true

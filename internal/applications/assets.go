@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/dbconn"
 )
 
 // Caps on what a fill record may hold. A value past a cap is refused, not cut.
@@ -100,9 +102,11 @@ func looksSecret(label, value string) bool {
 	return secretLabel.MatchString(label) || secretValue.MatchString(strings.TrimSpace(value))
 }
 
-func (s *Store) requireApplication(ctx context.Context, profileID, id string) error {
+func requireApplicationOn(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, profileID, id string) error {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM applications WHERE id = ? AND profile_id = ?`, id, profileID).Scan(&one)
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM applications WHERE id = ? AND profile_id = ?`, id, profileID).Scan(&one)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("%w: application %q", ErrNotFound, id)
 	}
@@ -110,6 +114,10 @@ func (s *Store) requireApplication(ctx context.Context, profileID, id string) er
 		return fmt.Errorf("applications: lookup %q: %w", id, err)
 	}
 	return nil
+}
+
+func (s *Store) requireApplication(ctx context.Context, profileID, id string) error {
+	return requireApplicationOn(ctx, s.db, profileID, id)
 }
 
 func validRef(ref string) bool {
@@ -121,23 +129,43 @@ func (s *Store) AddLink(ctx context.Context, profileID, id string, kind LinkKind
 	if !ValidLinkKind(kind) || !validRef(refID) {
 		return fmt.Errorf("%w: link %q %q", ErrInvalidInput, kind, refID)
 	}
-	if err := s.requireApplication(ctx, profileID, id); err != nil {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("applications.AddLink: conn: %w", err)
+	}
+	defer conn.Close()
+	if err := beginImmediate(ctx, conn); err != nil {
+		return fmt.Errorf("applications.AddLink: begin: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			dbconn.AbandonBegin(conn)
+		}
+	}()
+	if err := requireApplicationOn(ctx, conn, profileID, id); err != nil {
 		return err
 	}
 	if kind == LinkConversation {
 		var other string
-		err := s.db.QueryRowContext(ctx,
+		err := conn.QueryRowContext(ctx,
 			`SELECT ref_id FROM application_links WHERE application_id = ? AND kind = 'conversation'`, id).Scan(&other)
+		if err != nil && err != sql.ErrNoRows {
+			return fmt.Errorf("applications.AddLink: check conversation: %w", err)
+		}
 		if err == nil && other != refID {
 			return fmt.Errorf("%w: application already has a conversation link", ErrInvalidInput)
 		}
 	}
-	_, err := s.db.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		`INSERT OR IGNORE INTO application_links (application_id, kind, ref_id, profile_id, source, created_at) VALUES (?, ?, ?, ?, 'cli', ?)`,
-		id, string(kind), refID, profileID, time.Now().UTC().Format(time.RFC3339))
-	if err != nil {
+		id, string(kind), refID, profileID, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		return fmt.Errorf("applications.AddLink: %w", err)
 	}
+	if _, err := conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`); err != nil {
+		return fmt.Errorf("applications.AddLink: commit: %w", err)
+	}
+	committed = true
 	return nil
 }
 
@@ -203,33 +231,46 @@ func (s *Store) RecordFill(ctx context.Context, profileID, id string, f Fill) er
 		}
 		fields[i] = fl
 	}
-	if err := s.requireApplication(ctx, profileID, id); err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
+		return fmt.Errorf("applications.RecordFill: conn: %w", err)
+	}
+	defer conn.Close()
+	if err := beginImmediate(ctx, conn); err != nil {
 		return fmt.Errorf("applications.RecordFill: begin: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	committed := false
+	defer func() {
+		if !committed {
+			dbconn.AbandonBegin(conn)
+		}
+	}()
+	if err := requireApplicationOn(ctx, conn, profileID, id); err != nil {
+		return err
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := tx.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO application_fills (application_id, status, screenshot_path, note, updated_at) VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(application_id) DO UPDATE SET status = excluded.status, screenshot_path = excluded.screenshot_path,
 		   note = excluded.note, updated_at = excluded.updated_at`,
 		id, string(f.Status), f.Screenshot, f.Note, now); err != nil {
 		return fmt.Errorf("applications.RecordFill: upsert: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM application_fill_fields WHERE application_id = ?`, id); err != nil {
+	if _, err := conn.ExecContext(ctx, `DELETE FROM application_fill_fields WHERE application_id = ?`, id); err != nil {
 		return fmt.Errorf("applications.RecordFill: clear fields: %w", err)
 	}
 	for _, fl := range fields {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := conn.ExecContext(ctx,
 			`INSERT INTO application_fill_fields (application_id, label, value, source, generated) VALUES (?, ?, ?, ?, ?)`,
 			id, fl.Label, fl.Value, fl.Source, fl.Generated); err != nil {
 			return fmt.Errorf("applications.RecordFill: field: %w", err)
 		}
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`); err != nil {
+		return fmt.Errorf("applications.RecordFill: commit: %w", err)
+	}
+	committed = true
+	return nil
 }
 
 // GetFill returns the application's fill record; Status FillNone when nothing was recorded.

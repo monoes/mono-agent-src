@@ -59,7 +59,8 @@ func (a *App) ConnectPlatformOAuthFields(platformID string, fieldPairs []string,
 	if err != nil {
 		return fmt.Sprintf("error: %v", err)
 	}
-	ctx, finish := trackOAuthFlow(a.ctx, platformID)
+	parent := a.parentCtx()
+	ctx, finish := trackOAuthFlow(parent, platformID)
 
 	go func() {
 		defer finish()
@@ -76,7 +77,7 @@ func (a *App) ConnectPlatformOAuthFields(platformID string, fieldPairs []string,
 		}
 		conn, err := runOAuthConnect(ctx, cliBin, args, secretFieldsJSON, emit)
 		if err != nil {
-			if ctx.Err() != nil && a.ctx.Err() == nil {
+			if ctx.Err() != nil && parent.Err() == nil {
 				done(map[string]interface{}{"success": false, "cancelled": true, "error": "Cancelled"})
 				return
 			}
@@ -126,8 +127,7 @@ func oauthConnectArgs(profileID, platformID string, fieldPairs []string, secrets
 // connection JSON; they are forwarded as progress too, so the URL is in
 // the app when no browser opens.
 func runOAuthConnect(ctx context.Context, cliBin string, args []string, stdin string, emit func(msg, kind string)) (*connections.SafeConnection, error) {
-	cmd := exec.CommandContext(ctx, cliBin, args...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, args...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -167,7 +167,7 @@ func runOAuthConnect(ctx context.Context, cliBin string, args []string, stdin st
 			out.WriteString(line + "\n")
 		}
 	}()
-	var lastErr string
+	var errLines strings.Builder
 	scanner := bufio.NewScanner(stderr)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -178,13 +178,14 @@ func runOAuthConnect(ctx context.Context, cliBin string, args []string, stdin st
 		if json.Unmarshal([]byte(line), &ev) == nil && ev.Message != "" {
 			syncEmit(ev.Message, ev.Kind)
 		} else if line != "" {
-			lastErr = line
+			errLines.WriteString(line)
+			errLines.WriteByte('\n')
 		}
 	}
 	<-outDone
 	if err := cmd.Wait(); err != nil {
-		if lastErr != "" {
-			return nil, errors.New(lastErr)
+		if cleaned := lastLine(cliStderr([]byte(errLines.String()))); cleaned != "" {
+			return nil, errors.New(cleaned)
 		}
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -27,12 +28,41 @@ type browserRow struct {
 	Warning  string `json:"warning,omitempty"`
 }
 
+// browserRowWarning returns the warning note for a connected browser's
+// extension version: ExtensionUpdateNote when below MinExtension, or a partial-
+// feature notice when below FullExtension (e.g. 1.12.0 lacks watch-on-create_tab).
+func browserRowWarning(version string) string {
+	if note := extension.ExtensionUpdateNote(version); note != "" {
+		return note
+	}
+	if extension.VersionOlder(version, extension.FullExtension) {
+		return fmt.Sprintf("extension %s is below %s; some features (such as first-load network capture on browser open) require updating the extension",
+			strings.TrimSpace(version), extension.FullExtension)
+	}
+	return ""
+}
+
+// missedFirstLoadWarning explains why `browser open` did not capture the page's
+// first load: naming the extension version when it is older than FullExtension,
+// or advising `browser reload` without blaming the version when it is current.
+func missedFirstLoadWarning(version string) string {
+	v := strings.TrimSpace(version)
+	if extension.VersionOlder(v, extension.FullExtension) {
+		if v == "" {
+			v = "an unknown version"
+		}
+		return fmt.Sprintf("warning: extension %s is older than %s: the page's first load was not recorded in `browser network` (update the extension, or `browser reload`)",
+			v, extension.FullExtension)
+	}
+	return "warning: the page's first load was not recorded in `browser network` (run `browser reload` to capture it)"
+}
+
 // browserRows turns the bridge's connections into `browser browsers` rows.
 func browserRows(infos []extension.ConnInfo) []browserRow {
 	rows := []browserRow{}
 	for _, b := range infos {
 		row := browserRow{Instance: b.Instance, Label: b.Label, Profile: b.Profile, Version: b.Version, Legacy: b.Legacy, Conflict: b.Conflict,
-			Outdated: extension.ExtensionOutdated(b.Version), Warning: extension.ExtensionUpdateNote(b.Version)}
+			Outdated: extension.ExtensionOutdated(b.Version), Warning: browserRowWarning(b.Version)}
 		if !b.ConnectedAt.IsZero() {
 			row.ConnectedAt = b.ConnectedAt.UTC().Format(time.RFC3339)
 		}
@@ -160,7 +190,7 @@ func newBrowserOpenCmd(cfg *globalConfig) *cobra.Command {
 				return r.err(err)
 			}
 			if r.s.MissedFirstLoad() {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: this browser's extension is older: the page's first load was not recorded in `browser network` (update the extension, or `browser reload`)")
+				fmt.Fprintln(cmd.ErrOrStderr(), missedFirstLoadWarning(r.s.Browser().Version))
 			}
 			return r.printTab("Opened")
 		},

@@ -215,9 +215,17 @@ func applicationsSection(ctx context.Context, o Options) *ApplicationsSection {
 	for rows.Next() {
 		var st string
 		var n int
-		if rows.Scan(&st, &n) == nil {
-			s.ByStatus[st] = n
+		if err := rows.Scan(&st, &n); err != nil {
+			rows.Close()
+			s.Error = err.Error()
+			return s
 		}
+		s.ByStatus[st] = n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		s.Error = err.Error()
+		return s
 	}
 	rows.Close()
 	err = o.DB.QueryRowContext(ctx, `SELECT

@@ -61,8 +61,13 @@ func PrimaryArtifact(artifacts []string) string {
 			return name
 		}
 	}
-	if len(artifacts) > 0 {
-		return artifacts[0] // capture.List sorts them
+	for _, name := range artifacts {
+		if strings.HasPrefix(name, ".") ||
+			strings.EqualFold(name, "summary.json") ||
+			strings.EqualFold(name, "classification.json") {
+			continue
+		}
+		return name // capture.List sorts them
 	}
 	return ""
 }

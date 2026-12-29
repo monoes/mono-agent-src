@@ -30,6 +30,7 @@ func TestEveryReaderOfACardsTextIsAccountedFor(t *testing.T) {
 		"internal/hilscrub/hilscrub.go":           "the scrub itself",
 		"internal/browserctl/gate.go":             "a browser card (browser:): never scrubbed, holds no send text",
 		"internal/browserctl/hil.go":              "browser cards about a page's form",
+		"internal/browserctl/site.go":             "browser cards about a page's form",
 		"internal/cli/hil/browser_submit.go":      "browser cards",
 		"internal/nodes/control/human_in_loop.go": "reads the answer of its own item, edited by the person",
 	}

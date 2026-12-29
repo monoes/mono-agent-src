@@ -19,9 +19,11 @@ func TestUnsolicitedCaptureSendsAckAndDeduplicates(t *testing.T) {
 	srv.SetCaptureInbox(t.TempDir())
 
 	var writes atomic.Int32
+	wroteCh := make(chan struct{}, 4)
 	srv.OnCapture(func(res *capture.Result, err error) {
 		if err == nil {
 			writes.Add(1)
+			wroteCh <- struct{}{}
 		}
 	})
 
@@ -79,6 +81,11 @@ func TestUnsolicitedCaptureSendsAckAndDeduplicates(t *testing.T) {
 	}
 	if ack1.Type != captureAckType || ack1.ID != "cap-1" || !ack1.Success {
 		t.Fatalf("unexpected ack 1: %+v", ack1)
+	}
+	select {
+	case <-wroteCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for OnCapture callback after ack 1")
 	}
 
 	// 2. Duplicate resend of cap-1 → dropped (no second write) and still acked.

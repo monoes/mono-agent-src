@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../../services/api.js'
 
@@ -31,28 +31,42 @@ const row = (enabled) => ({
 export default function OpGateSection() {
   const { t } = useTranslation()
   const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
   const [busyGate, setBusyGate] = useState('')
   const [err, setErr] = useState('')
+  const seqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
+    setLoading(true)
+    setErr('')
     try {
-      setData(await api.opGateList())
+      const res = await api.opGateList()
+      if (seq !== seqRef.current) return
+      setData(res)
       setErr('')
     } catch (e) {
-      setErr(String(e?.message || e))
+      if (seq === seqRef.current) setErr(String(e?.message || e))
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
     }
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { ++seqRef.current }
+  }, [load])
 
   const toggle = async (name, enabled) => {
+    const seq = ++seqRef.current
     setBusyGate(name)
     setErr('')
     try {
-      setData(await api.opGateSet(name, enabled))
+      const res = await api.opGateSet(name, enabled)
+      if (seq === seqRef.current) setData(res)
     } catch (e) {
-      setErr(t('settings.opGate.saveError', { message: String(e?.message || e) }))
+      if (seq === seqRef.current) setErr(t('settings.opGate.saveError', { message: String(e?.message || e) }))
     } finally {
-      setBusyGate('')
+      if (seq === seqRef.current) setBusyGate('')
     }
   }
 
@@ -68,6 +82,10 @@ export default function OpGateSection() {
           <strong>{t('settings.opGate.warningTitle')}</strong>{' '}
           {t('settings.opGate.warningBody', { count: disabled.length, gates: disabled.join(', ') })}
         </div>
+      )}
+
+      {loading && !data && (
+        <div role="status" style={hint}>{t('settings.opGate.loading')}</div>
       )}
 
       {gates.length > 0 && (
@@ -93,7 +111,12 @@ export default function OpGateSection() {
         </div>
       )}
 
-      {err && <div role="alert" data-testid="opgate-error" style={{ ...hint, color: 'var(--red)', wordBreak: 'break-word' }}>{err}</div>}
+      {err && (
+        <div role="alert" data-testid="opgate-error" style={{ ...hint, color: 'var(--red)', wordBreak: 'break-word', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <span>{err}</span>
+          {!data && <button type="button" className="btn btn-secondary btn-sm" onClick={load}>{t('settings.opGate.retry')}</button>}
+        </div>
+      )}
     </div>
   )
 }

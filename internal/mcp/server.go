@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/monoes/mono-agent/internal/apiconfig"
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/secrets"
 )
 
@@ -125,6 +126,9 @@ type Options struct {
 	// grant's (org, role) bundle, for monomind's role tool provider. See
 	// grant.go.
 	Grant string
+	// BrowserBridge overrides browserctl.FindBridge for the browser_* tools
+	// (tests inject a fake browserctl.Sender). Nil uses browserctl.FindBridge.
+	BrowserBridge func() (browserctl.Sender, error)
 }
 
 type rpcRequest struct {

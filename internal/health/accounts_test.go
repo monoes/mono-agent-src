@@ -41,7 +41,7 @@ func TestConnectionsCheck(t *testing.T) {
 	}
 	// Rejected, with a refresh token → silent refresh (auto).
 	if f := got["accounts.connection.aaaaaaaa"].Fix; f == nil || f.ID != FixConnectionRefresh+":aaaaaaaa-1" || f.Safety != SafetyAuto ||
-		f.Command != "monoagentcli connect refresh aaaaaaaa-1" {
+		f.Command != "monoagentcli --profile <id> connect refresh aaaaaaaa-1" {
 		t.Errorf("rejected, refreshable: %+v", f)
 	}
 	// No refresh token → reconnect, naming the row's platform.
@@ -53,7 +53,8 @@ func TestConnectionsCheck(t *testing.T) {
 		t.Errorf("working: %+v", got["accounts.connection.cccccccc"])
 	}
 	// A failure of unknown cause → the refresh asks first.
-	if f := got["accounts.connection.dddddddd"].Fix; f == nil || f.ID != FixConnectionTryRefresh+":dddddddd-4" || f.Safety != SafetyConfirm {
+	if f := got["accounts.connection.dddddddd"].Fix; f == nil || f.ID != FixConnectionTryRefresh+":dddddddd-4" || f.Safety != SafetyConfirm ||
+		f.Command != "monoagentcli --profile <id> connect refresh dddddddd-4" {
 		t.Errorf("unknown failure: %+v", f)
 	}
 	// Not answering → a warning with nothing to fix: no refresh, which on

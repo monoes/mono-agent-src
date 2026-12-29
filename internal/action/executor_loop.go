@@ -157,6 +157,11 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 					"success": false, "skipped": true, "status": "not sent", "message": "Not sent: " + reason + ".", "item_index": idx,
 				})
 				ae.reachedIndexByLoop[loop.ID] = idx + 1
+				if ae.db != nil && ae.action != nil && (sideEffect || (idx+1)%50 == 0 || idx == len(collection)-1) {
+					if err := ae.db.UpdateActionReachedIndex(ae.action.ID, idx+1); err != nil {
+						ae.logger.Warn().Err(err).Int("index", idx+1).Msg("failed to update reached index after skipped item")
+					}
+				}
 				continue
 			}
 		}
@@ -164,7 +169,7 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		failedBefore := ae.execCtx.FailedItemsCount()
 		stepErr := ae.runTarget(targets, idx, func() error { return ae.executeSteps(ctx, loopSteps) })
 		if stepErr != nil {
-			if isHalt(stepErr) {
+			if isHalt(stepErr) || isContextError(stepErr) {
 				return stepErr
 			}
 			ae.logger.Warn().
@@ -188,9 +193,11 @@ func (ae *ActionExecutor) executeLoop(ctx context.Context, loop LoopDef, allStep
 		ae.reachedIndexByLoop[loop.ID] = idx + 1
 
 		// Update reached index in storage for resume support.
-		// Batch writes: persist every 50 iterations or on the last item to avoid N+1 DB writes.
+		// Side-effect loops persist on every completed iteration so a mid-run
+		// abort or cancel never replays already-sent items; read-only loops
+		// batch every 50 iterations or on the last item to avoid N+1 DB writes.
 		if ae.db != nil && ae.action != nil {
-			if (idx+1)%50 == 0 || idx == len(collection)-1 {
+			if sideEffect || (idx+1)%50 == 0 || idx == len(collection)-1 {
 				if err := ae.db.UpdateActionReachedIndex(ae.action.ID, idx+1); err != nil {
 					ae.logger.Warn().Err(err).Int("index", idx+1).Msg("failed to update reached index")
 				}
@@ -463,6 +470,25 @@ func (ae *ActionExecutor) getAllReferencedIDs(loop LoopDef, allSteps []StepDef) 
 			}
 			if len(step.Else) > 0 {
 				queue = append(queue, step.Else...)
+			}
+			// Inline nested steps (e.g. for_each.Steps) may themselves contain
+			// condition branches referencing top-level step IDs.
+			var collectInlineRefs func([]StepDef)
+			collectInlineRefs = func(nested []StepDef) {
+				for _, ns := range nested {
+					if len(ns.Then) > 0 {
+						queue = append(queue, ns.Then...)
+					}
+					if len(ns.Else) > 0 {
+						queue = append(queue, ns.Else...)
+					}
+					if len(ns.Steps) > 0 {
+						collectInlineRefs(ns.Steps)
+					}
+				}
+			}
+			if len(step.Steps) > 0 {
+				collectInlineRefs(step.Steps)
 			}
 		}
 	}

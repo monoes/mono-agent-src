@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -271,12 +272,13 @@ func (a *App) runConnCLI(stdin string, result interface{}, args ...string) error
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(a.parentCtx(), defaultCLITimeout)
+	defer cancel()
 	full, err := a.scopedArgs(args...)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(a.ctx, cliBin, full...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, full...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -284,8 +286,7 @@ func (a *App) runConnCLI(stdin string, result interface{}, args ...string) error
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			lines := strings.Split(strings.TrimSpace(string(ee.Stderr)), "\n")
-			msg := strings.TrimSpace(lines[len(lines)-1])
+			msg := lastLine(cliStderr(ee.Stderr))
 			if msg == "" {
 				msg = err.Error()
 			}
@@ -293,8 +294,5 @@ func (a *App) runConnCLI(stdin string, result interface{}, args ...string) error
 		}
 		return err
 	}
-	if result == nil {
-		return nil
-	}
-	return json.Unmarshal(out, result)
+	return decodeCLIOutput("monoagentcli "+strings.Join(args, " "), out, result)
 }

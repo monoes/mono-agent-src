@@ -118,6 +118,7 @@ func (d Deps) newPersonDropCmd() *cobra.Command {
 			if err != nil {
 				return d.taskErr(err)
 			}
+			d.startHostForQueued()
 			if d.JSONOutput() {
 				out := map[string]any{"profile": p, "dropped": dropped, "replacement": repl, "leadTold": true}
 				return d.WriteJSON(cmd.OutOrStdout(), out)
@@ -148,6 +149,9 @@ func (d Deps) newPersonKeepCmd() *cobra.Command {
 				return d.taskErr(err)
 			}
 			_, terr := cs.TellLeadAboutDrop(cmd.Context(), proof, it, coderhost.DropDenied, strings.TrimSpace(note))
+			if terr == nil {
+				d.startHostForQueued()
+			}
 			if d.JSONOutput() {
 				return d.WriteJSON(cmd.OutOrStdout(), map[string]any{"profile": p, "taskId": it.RefID, "kept": true, "leadTold": terr == nil})
 			}

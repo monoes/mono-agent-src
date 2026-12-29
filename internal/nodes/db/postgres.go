@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	_ "github.com/lib/pq"
@@ -176,11 +177,14 @@ func buildPostgresQuery(operation, table string, data map[string]interface{}, ex
 	if err := validateIdentifier(table); err != nil {
 		return "", nil, fmt.Errorf("invalid table name: %w", err)
 	}
+	keys := make([]string, 0, len(data))
 	for k := range data {
 		if err := validateIdentifier(k); err != nil {
 			return "", nil, fmt.Errorf("invalid column name: %w", err)
 		}
+		keys = append(keys, k)
 	}
+	sort.Strings(keys)
 
 	whereClause, _ := config["where"].(string)
 	if whereClause != "" {
@@ -198,10 +202,10 @@ func buildPostgresQuery(operation, table string, data map[string]interface{}, ex
 		placeholders := make([]string, 0, len(data))
 		params := make([]interface{}, 0, len(data))
 		idx := 1
-		for k, v := range data {
+		for _, k := range keys {
 			cols = append(cols, `"`+k+`"`)
 			placeholders = append(placeholders, fmt.Sprintf("$%d", idx))
-			params = append(params, v)
+			params = append(params, data[k])
 			idx++
 		}
 		q := fmt.Sprintf(`INSERT INTO "%s" (%s) VALUES (%s)`, table, strings.Join(cols, ", "), strings.Join(placeholders, ", "))
@@ -217,9 +221,9 @@ func buildPostgresQuery(operation, table string, data map[string]interface{}, ex
 		sets := make([]string, 0, len(data))
 		params := make([]interface{}, 0, len(data)+len(existingParams))
 		idx := 1
-		for k, v := range data {
+		for _, k := range keys {
 			sets = append(sets, fmt.Sprintf(`"%s" = $%d`, k, idx))
-			params = append(params, v)
+			params = append(params, data[k])
 			idx++
 		}
 		params = append(params, existingParams...)

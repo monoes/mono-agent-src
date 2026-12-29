@@ -306,7 +306,13 @@ func (s *Service) Start(ctx context.Context, id string) (Task, error) {
 		return Task{}, err
 	}
 	if !moved {
-		return s.Store.Get(id)
+		cur, gerr := s.Store.Get(id)
+		if gerr == nil && Terminal(cur.Status) {
+			// A concurrent cancel (or terminal transition) won the race after Admit reserved
+			// budget; release the unspent reservation so it cannot leak cap space.
+			s.unadmit(ctx, id)
+		}
+		return cur, gerr
 	}
 	if err := s.Launcher.Detach(ctx, id, token); err != nil {
 		_, _ = s.Store.move(id, []string{StatusRunning}, StatusFailed, map[string]any{"error": clip(err.Error()), "token_hash": ""})
@@ -423,6 +429,9 @@ func (s *Service) Fail(id, token, reason string) (Task, error) {
 		return Task{}, err
 	}
 	if !moved {
+		if cur, gerr := s.Store.Get(id); gerr == nil {
+			t = cur
+		}
 		return Task{}, closedError(t, "fail it")
 	}
 	return s.Store.Get(id)
@@ -439,6 +448,9 @@ func (s *Service) Cancel(id string) (Task, error) {
 		return Task{}, err
 	}
 	if !moved {
+		if cur, gerr := s.Store.Get(id); gerr == nil {
+			t = cur
+		}
 		return Task{}, closedError(t, "cancel it")
 	}
 	return s.Store.Get(id)

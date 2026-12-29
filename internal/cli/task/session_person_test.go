@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -200,5 +201,57 @@ func TestPersonAskTellsTheLeadAndLeavesTheItemOpen(t *testing.T) {
 	}
 	if st := sessionState(t, db, big); st.Session.State != "draft" {
 		t.Fatalf("asking approves nothing: %+v", st.Session)
+	}
+}
+
+func TestPersonApproveQueuesContinuationAndStartsHost(t *testing.T) {
+	t.Parallel()
+	db, _, big := giantWithItem(t)
+	ensureHostSession(t, db, "conv-big")
+	rev, _ := inboxRev(t, db)
+	calls, queued := 0, false
+	out, err := runTaskWith(t, db, func(d *Deps) {
+		d.SendStartingHost = func(queue func() (bool, error)) (bool, error) {
+			calls++
+			ok, err := queue()
+			queued = ok
+			return ok, err
+		}
+	}, "session", "person", "approve", id(big), "--rev", id(rev))
+	if err != nil || calls != 1 || !queued {
+		t.Fatalf("person approve: err=%v calls=%d queued=%v\n%s", err, calls, queued, out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	cont, _ := doc["continuation"].(map[string]any)
+	sends := pendingSends(t, db, "conv-big")
+	if cont == nil || cont["status"] != "queued" || len(sends) != 1 || sends[0].TurnID != cont["turnId"] {
+		t.Fatalf("continuation=%v sends=%+v", doc["continuation"], sends)
+	}
+}
+
+func TestPersonDenyAndAskStartHost(t *testing.T) {
+	t.Parallel()
+	db, _, big := giantWithItem(t)
+	calls := 0
+	withHost := func(d *Deps) {
+		d.SendStartingHost = func(queue func() (bool, error)) (bool, error) {
+			calls++
+			return queue()
+		}
+	}
+	if _, err := runTaskWith(t, db, withHost, "session", "person", "ask", id(big), "--text", "why?"); err != nil {
+		t.Fatalf("person ask: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("person ask SendStartingHost calls = %d, want 1", calls)
+	}
+	if _, err := runTaskWith(t, db, withHost, "session", "person", "deny", id(big), "--note", "split"); err != nil {
+		t.Fatalf("person deny: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("person deny SendStartingHost calls = %d, want 2", calls)
 	}
 }

@@ -64,8 +64,15 @@ const updateCheckTimeout = 30 * time.Second
 // backgroundUpdateCheck runs once on startup (after a short delay) and then
 // every 24 hours, emitting "update:available" when a newer release exists.
 func (a *App) backgroundUpdateCheck() {
-	time.Sleep(10 * time.Second)
-	if info := a.CheckForUpdate(); info.UpdateAvailable {
+	ctx := a.parentCtx()
+	initial := time.NewTimer(10 * time.Second)
+	select {
+	case <-initial.C:
+	case <-ctx.Done():
+		initial.Stop()
+		return
+	}
+	if info := a.CheckForUpdate(); info.UpdateAvailable && a.ctx != nil {
 		eventsEmit(a.ctx, "update:available", info)
 	}
 
@@ -74,10 +81,10 @@ func (a *App) backgroundUpdateCheck() {
 	for {
 		select {
 		case <-ticker.C:
-			if info := a.CheckForUpdate(); info.UpdateAvailable {
+			if info := a.CheckForUpdate(); info.UpdateAvailable && a.ctx != nil {
 				eventsEmit(a.ctx, "update:available", info)
 			}
-		case <-a.ctx.Done():
+		case <-ctx.Done():
 			return
 		}
 	}

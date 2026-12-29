@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -17,16 +16,11 @@ func (a *App) runUnifiedCLI(label string, fullArgs []string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, orgCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), orgCLITimeout)
 	defer cancel()
 	a.emitLog("ORG", "INFO", fmt.Sprintf("$ %s %s", cliBin, strings.Join(fullArgs, " ")))
 	startedAt := time.Now()
-	cmd := exec.CommandContext(ctx, cliBin, fullArgs...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, fullArgs...)
 	out, runErr := cmd.Output()
 	elapsed := time.Since(startedAt).Round(time.Millisecond)
 	res := cliResultJSON(cliBin, out, runErr)
@@ -47,7 +41,7 @@ func (a *App) runOrgSub(label string, sub []string, buildErr error) string {
 	if err != nil {
 		return aiError(err)
 	}
-	args, err := orgCLIArgs(pid, a.orgProjectRoot(), sub)
+	args, err := orgCLIArgs(pid, a.orgProjectRootFor(pid), sub)
 	if err != nil {
 		return aiError(err)
 	}

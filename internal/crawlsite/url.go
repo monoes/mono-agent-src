@@ -65,9 +65,12 @@ func normalizeParsed(u *url.URL) (string, error) {
 	if (out.Scheme == "http" && port == "80") || (out.Scheme == "https" && port == "443") {
 		port = ""
 	}
-	out.Host = host
 	if port != "" {
-		out.Host = host + ":" + port
+		out.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		out.Host = "[" + host + "]"
+	} else {
+		out.Host = host
 	}
 	out.Fragment, out.RawFragment = "", ""
 	out.User = nil
@@ -102,10 +105,17 @@ func (s *scope) add(host string) {
 	if h == "" {
 		return
 	}
-	if i := strings.LastIndex(h, ":"); i > 0 && !strings.Contains(h[i:], "]") {
-		h = h[:i] // an allow-list entry may carry a port; match on the host
+	if splitHost, _, err := net.SplitHostPort(h); err == nil {
+		h = splitHost
+	} else {
+		h = strings.Trim(h, "[]")
 	}
-	s.hosts[strings.TrimPrefix(h, "*.")] = true
+	h = strings.TrimPrefix(h, "*.")
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return
+	}
+	s.hosts[h] = true
 }
 
 // allows reports whether host is in scope. With includeSubdomains, an
@@ -113,7 +123,10 @@ func (s *scope) add(host string) {
 // not a public-suffix-aware one, so "--allow-host com" would be a mistake
 // the caller has to not make.
 func (s *scope) allows(host string) bool {
-	h := strings.ToLower(host)
+	h := strings.TrimSuffix(strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]"), ".")
+	if h == "" {
+		return false
+	}
 	if s.hosts[h] {
 		return true
 	}
@@ -121,7 +134,7 @@ func (s *scope) allows(host string) bool {
 		return false
 	}
 	for allowed := range s.hosts {
-		if strings.HasSuffix(h, "."+allowed) {
+		if allowed != "" && strings.HasSuffix(h, "."+allowed) {
 			return true
 		}
 	}

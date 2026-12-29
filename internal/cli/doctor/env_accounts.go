@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/connections"
 	"github.com/monoes/mono-agent/internal/health"
 )
@@ -57,7 +58,7 @@ func addAccountHooks(env *health.Env, db *sql.DB) {
 		// Manager.Refresh falls back to the interactive browser flow when
 		// there is no refresh token; a fix must never do that.
 		if rt, _ := conn.Data["refresh_token"].(string); conn.Method != connections.MethodOAuth || rt == "" {
-			return fmt.Errorf("connection %q has no refresh token — reconnect it: monoagentcli connect %s", id, conn.Platform)
+			return fmt.Errorf("connection %q has no refresh token — reconnect it: monoagentcli %s connect %s", id, browserctl.ProfileFlag(profileID), conn.Platform)
 		}
 		mgr, err := connections.NewManager(db)
 		if err != nil {

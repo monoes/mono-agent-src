@@ -195,3 +195,68 @@ func TestPreviewsAreWithheldFromAnUnmarkedProcessInACoderTurn(t *testing.T) {
 		t.Fatal("a real terminal outside a turn lost its previews")
 	}
 }
+
+func TestDoctorReportHidesSkippedStaleSendingAndIncludesProfileInCommands(t *testing.T) {
+	rep := &health.Report{
+		ProfileID: "work",
+		Summary:   map[health.Status]int{},
+		Results: []health.Result{
+			{ID: health.CheckStaleSending, Group: health.GroupCore, Title: "Messages stuck sending", Status: health.StatusSkip},
+			{ID: health.CheckProfile, Group: health.GroupCore, Title: "Profile", Status: health.StatusWarn, Summary: "folder missing",
+				Fix:     &health.FixInfo{ID: health.FixProfileLayout, Label: "Create profile folder", Safety: health.SafetyAuto},
+				Actions: []health.FixInfo{{ID: health.ActionNodeUpdate, Label: "Update managed Node.js", Safety: health.SafetyConfirm}}},
+			{ID: health.CheckAutostart, Group: health.GroupServices, Title: "Start at login", Status: health.StatusInfo, Summary: "off",
+				Fix: &health.FixInfo{ID: health.FixAutostart, Label: "Start the daemon at login", Safety: health.SafetyConfirm, Optional: true}},
+		},
+	}
+	var out bytes.Buffer
+	printDoctorReportWith(&out, rep, false, false)
+	s := out.String()
+	if strings.Contains(s, "Messages stuck sending") {
+		t.Errorf("skipped comms.stale_sending row should stay out of text report:\n%s", s)
+	}
+	for _, want := range []string{
+		"monoagentcli --profile work doctor fix core.profile.layout",
+		"monoagentcli --profile work doctor fix monomind.node.update",
+		"Run `monoagentcli --profile work doctor --fix` to apply 1 fix(es).",
+		"run one with `monoagentcli --profile work doctor fix <id>`.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("report missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestApplyReportFixesToRoutesJSONEventsToErrOutAndNotesDeclined(t *testing.T) {
+	reg := health.NewRegistry(nil, []health.Fix{
+		{FixInfo: health.FixInfo{ID: "a.auto", Label: "Auto fix", Safety: health.SafetyAuto},
+			Apply: func(_ context.Context, _ *health.Env, progress func(string)) error {
+				progress("working")
+				return nil
+			}},
+		{FixInfo: health.FixInfo{ID: "b.confirm", Label: "Confirm fix", Safety: health.SafetyConfirm},
+			Apply: func(context.Context, *health.Env, func(string)) error { return nil }},
+	})
+	rep := &health.Report{Results: []health.Result{
+		{ID: "x", Status: health.StatusFail, Fix: &health.FixInfo{ID: "a.auto"}},
+		{ID: "y", Status: health.StatusWarn, Fix: &health.FixInfo{ID: "b.confirm"}},
+	}}
+	testhome.SetHome(t, t.TempDir())
+	var errBuf bytes.Buffer
+	outcomes := applyReportFixesTo(context.Background(), testDeps(true), reg, rep,
+		map[string]bool{}, func(health.FixInfo) bool { return false }, func(string) {}, true, &errBuf)
+	if len(outcomes) != 2 || outcomes[0].Outcome != "applied" || outcomes[1].Outcome != "declined" {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+	for _, want := range []string{`"kind":"fix_start"`, `"fix_id":"a.auto"`, `"message":"working"`, `"kind":"fix_end"`} {
+		if !strings.Contains(errBuf.String(), want) {
+			t.Errorf("errBuf missing %q:\n%s", want, errBuf.String())
+		}
+	}
+	if note := declinedFixNote(outcomes); !strings.Contains(note, "--yes") {
+		t.Errorf("declinedFixNote = %q, want --yes hint", note)
+	}
+	if note := declinedFixNote(outcomes[:1]); note != "" {
+		t.Errorf("declinedFixNote with no declined fixes = %q", note)
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 
@@ -95,13 +94,13 @@ func (n *HuggingFaceNode) generateImage(ctx context.Context, apiKey string, conf
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readBodyCapped(resp.Body)
 	if err != nil {
 		return item, fmt.Errorf("huggingface: read response: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return item, fmt.Errorf("huggingface generate_image: HTTP %d: %s", resp.StatusCode, string(respBytes))
+		return item, fmt.Errorf("huggingface generate_image: HTTP %d: %s", resp.StatusCode, errorBodyEcho(respBytes))
 	}
 
 	// Response is raw binary image data — save to temp file.

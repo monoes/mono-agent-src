@@ -522,6 +522,7 @@ func (tm *TriggerManager) DeactivateAll() {
 	// "already active".
 	tm.active = make(map[string]map[string]*triggerEntry)
 	tm.fingerprints = make(map[string]string)
+	tm.profiles = make(map[string]string)
 }
 
 // deactivateEntry tears down a single trigger entry. Callers remove it from

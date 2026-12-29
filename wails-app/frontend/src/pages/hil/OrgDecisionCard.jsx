@@ -124,7 +124,7 @@ export function OrgDecisionCard({ item, onAnswerQuestion, onApproveAction, onDen
                 type="text"
                 value={answerText}
                 onChange={e => setAnswerText(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && answerText.trim()) handleAnswer() }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent?.isComposing && answerText.trim() && !loading) handleAnswer() }}
                 placeholder={t('ui7Hil.answer_placeholder')}
                 style={{
                   flex: 1, padding: '7px 10px',

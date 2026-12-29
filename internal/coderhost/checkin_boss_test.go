@@ -342,3 +342,56 @@ func TestBossIdleOneSurfacesInInboxWithoutPausingChildren(t *testing.T) {
 		t.Fatalf("child k1 blocked at Idle=1: %q", why)
 	}
 }
+
+func TestSyntheticBossPausedClearsOnPersonReplyAndTreeProgress(t *testing.T) {
+	hasSynthetic := func(t *testing.T, r *bossRig) bool {
+		t.Helper()
+		items, err := r.st.OpenPersonItems("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if it.ID == -r.boss.ID && it.Kind == ItemBossPaused {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("person reply clears synthetic item immediately", func(t *testing.T) {
+		r := newBossRig(t, 1, 0)
+		r.wake(t, t0)
+		_, at := idleWakes(t, r, t0, 3)
+		if !hasSynthetic(t, r) {
+			t.Fatal("setup: expected synthetic boss_paused at Idle=1")
+		}
+		// User replies to the boss and that turn completes (streak resets to 0).
+		addTurn(t, r.st, "m", "t-person-reply", "completed", "go ahead", at.Add(time.Minute))
+		if hasSynthetic(t, r) {
+			t.Fatal("synthetic boss_paused stayed open after person reply completed")
+		}
+	})
+
+	t.Run("tree progress clears snapshot idle count without shifting wake timer", func(t *testing.T) {
+		r := newBossRig(t, 1, 0)
+		r.wake(t, t0)
+		_, at := idleWakes(t, r, t0, 3)
+		if !hasSynthetic(t, r) {
+			t.Fatal("setup: expected synthetic boss_paused at Idle=1")
+		}
+		// A child completes a task (progress) without generating a wake event yet (< 30m).
+		if _, err := r.st.db.Exec(`INSERT INTO tasks (profile_id, title, status, position, session_id, kind, created_at, updated_at) VALUES ('p', 'done-task', 'done', 1, ?, 'task', 'x', 'x')`, r.dirs[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if c := r.wake(t, at.Add(2*time.Minute)); c.ID != 0 {
+			t.Fatalf("unexpected early wake: %+v", c)
+		}
+		if hasSynthetic(t, r) {
+			t.Fatal("synthetic boss_paused stayed open after tree progress cleared idle count")
+		}
+		// Wake timer (30 min after at) was not shifted forward by saving the cleared snapshot.
+		if c := r.wake(t, at.Add(BossWakeInterval)); c.ID == 0 {
+			t.Fatal("expected scheduled wake at BossWakeInterval after original turn end")
+		}
+	})
+}

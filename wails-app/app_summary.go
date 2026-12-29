@@ -61,7 +61,7 @@ func decodeCLIJSON(out string, result interface{}) error {
 	if json.Unmarshal([]byte(out), &e) == nil && e.Error != nil {
 		return errors.New(*e.Error)
 	}
-	return json.Unmarshal([]byte(out), result)
+	return decodeCLIOutput("monoagentcli", []byte(out), result)
 }
 
 // GetSummary returns `monoagentcli summary --json` verbatim.

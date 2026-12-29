@@ -1,0 +1,18 @@
+- **Desktop UI & Frontend Polish:**
+  - Added NodeRunner Redo (`Cmd/Ctrl+Shift+Z`/`Y`), `Cmd/Ctrl+S` save, `Esc` dismiss, drag undo/dirty tracking, Fit-to-view, and Copy JSON.
+  - Improved Human-in-Loop UX with stale-filter reset, IME-safe `Cmd/Ctrl+Enter` submission, and immediate badge synchronization.
+  - Eliminated stale async/profile-switch fetch races and added consistent loading, retry, and clear states across Dashboard, Tasks, Applications, Documents, People, Profile, Publications, Media Vault, Communications, Settings, FileViewer, and Chat; kept `en.json`/`es.json` 100% synced.
+- **Wails Backend & Desktop Reliability:**
+  - Fixed swapped arguments in `confirmCloseDialog` (which previously caused close confirmation to always return `false`), added Cobra usage stripping (`cli_stderr.go`), `decodeCLIOutput`, and context-aware CLI cancellation across desktop bindings.
+  - Fixed `chatTurnHandle` data race and `chatGroupReaped` leak, pinned `profileID` across async turns, added bounded document preview reads (`readDocumentBounded`), and reaped OS file-opener child processes.
+- **Workflow Engine, Nodes & Scheduler:**
+  - Fixed nil-map panic in `execution_retry.go`, `RetryAfter()` handling, NaN/overflow timeout guards, parallel-branch orphaned HIL cleanup, and sub-workflow `ErrQueueFull` recovery.
+  - Serialized `scheduleFirePlan` under a mutex, guarded `Scheduler.Start()` with `sync.Once`, added `429 Retry-After` and idempotent `502`/`503`/`504` retries, bounded response/error/archive sizes, hoisted expression `.Prepared()`, and bounded MongoDB cleanup.
+- **Open-Ended Mode, Coder Host & Tasks:**
+  - Wired `writeContinued` into `task session person approve`, `startHostForQueued()` into `person deny/ask/answer-ask/drop/keep`, and immediate `SendToChild` wake-up into `BossGrantBudget`.
+  - Fixed synthetic `boss_paused` HIL leaks, orphan `child_stuck` cleanup, rubric-only finish-check infinite loops, `aitask` Start/Cancel budget leaks, and `monomind.Capabilities` lock hold / upgrade invalidation.
+- **Browser, Chrome Extension & Capture:**
+  - Exposed profile-scoped `browser_*` MCP tools (`browser_browsers`, `browser_tabs`, `browser_open`, `browser_a11y`, `browser_click`, `browser_type`, `browser_screenshot`), added the `browser` topic to MCP `docs` and server instructions, surfaced read-only bound browser & tab titles in `doctor` (`browser.profile`) and `profile get`, and reconciled `browser open` vs `browser browsers` extension version warnings (#1976).
+  - Fixed `capture_ack` delivery (`health.captureAck`), stale WebSocket handler clobbering, `sharedProof` alongside per-browser `proof`, sidepanel 4403/`bad_url` handling, CDP per-tab serialization, `RodPage.WaitDOMStable`, Gemini multi-turn image snapshotting, Telegram selectors, and `capturedocs.Watcher.Stop()` deadlock.
+- **CLI, Templates, Doctor & Summary:**
+  - Validated all 22 bundled templates and 13 examples, improved multi-word `workflow search` + template node-type search, wired `SchedulerAgeMS` wedged-scheduler checks in `doctor`, hid blank `comms.stale_sending` skip rows, added `--profile` flags to doctor/setup hints, eliminated redundant disk scans in `summary`, and normalized JSON `[]` outputs across `summary`/`workflowio`/`node run`.

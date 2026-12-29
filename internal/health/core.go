@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/monoes/mono-agent/internal/browserctl"
 )
 
 // Group names.
@@ -225,6 +227,13 @@ func checkVault(ctx context.Context, env *Env) Result {
 	if err != nil {
 		detail = err.Error()
 	}
+	withHint := func(hint string) string {
+		if detail == "" {
+			return hint
+		}
+		return detail + "\n" + hint
+	}
+	pf := browserctl.ProfileFlag(env.ProfileID)
 	switch state {
 	case "ok":
 		return Result{Status: StatusOK, Summary: "key in OS keychain unlocks the vault"}
@@ -236,13 +245,13 @@ func checkVault(ctx context.Context, env *Env) Result {
 		return Result{Status: StatusFail, Summary: "OS keychain is unavailable — secrets can't be stored or read", Detail: detail}
 	case "key-missing":
 		return Result{Status: StatusFail, Summary: "vault key is missing from the OS keychain — stored secrets are unreadable",
-			Detail: detail + "\nrestore from a `monoagentcli secret export` backup"}
+			Detail: withHint(fmt.Sprintf("restore from a `monoagentcli %s secret export` backup", pf))}
 	case "key-mismatch":
 		return Result{Status: StatusFail, Summary: "OS keychain holds a different key than the vault was sealed with",
-			Detail: detail + "\nrestore from a `monoagentcli secret export` backup"}
+			Detail: withHint(fmt.Sprintf("restore from a `monoagentcli %s secret export` backup", pf))}
 	case "not-bound":
 		return Result{Status: StatusFail, Summary: "the vault key was made for another install (a copied database?) — stored secrets are not opened here",
-			Detail: detail + "\nif this database was moved on purpose, run `monoagentcli secret rebind`"}
+			Detail: withHint(fmt.Sprintf("if this database was moved on purpose, run `monoagentcli %s secret rebind`", pf))}
 	default:
 		return Result{Status: StatusFail, Summary: "cannot check the vault", Detail: detail}
 	}

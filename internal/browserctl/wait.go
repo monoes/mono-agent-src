@@ -71,6 +71,9 @@ func (s *Session) Wait(ctx context.Context, w WaitFor, timeout time.Duration) (s
 	deadline := time.Now().Add(timeout)
 	var last error
 	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		// The tab may have navigated: its new page must be one the caller may
 		// look at, and the look is bound to it.
 		err := s.UseTab(s.tabID)
@@ -111,10 +114,12 @@ func (s *Session) Wait(ctx context.Context, w WaitFor, timeout time.Duration) (s
 			}
 			return "", &WaitTimeoutError{What: w.what(), After: timeout}
 		}
+		timer := time.NewTimer(min(waitPoll, time.Until(deadline)))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return "", ctx.Err()
-		case <-time.After(min(waitPoll, time.Until(deadline))):
+		case <-timer.C:
 		}
 	}
 }

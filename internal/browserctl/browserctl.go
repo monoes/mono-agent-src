@@ -317,9 +317,17 @@ func (s *Session) UseTab(id int) error {
 	if err != nil {
 		return err
 	}
+	prevTabID, prevInst, prevProf := s.state.TabID, s.state.Instance, s.state.Profile
+	needsSave := prevTabID != id || prevInst != s.info.Instance || prevProf != s.profile
+	if needsSave {
+		s.state.TabID, s.state.Instance, s.state.Profile = id, s.info.Instance, s.profile
+		if err := s.saveState(); err != nil {
+			s.state.TabID, s.state.Instance, s.state.Profile = prevTabID, prevInst, prevProf
+			return err
+		}
+	}
 	s.tabID, s.url, s.blankTab = id, u, isBlank
-	s.state.TabID, s.state.Instance, s.state.Profile = id, s.info.Instance, s.profile
-	return s.saveState()
+	return nil
 }
 
 // blank is a tab with no page yet, which an agent may only navigate or close.

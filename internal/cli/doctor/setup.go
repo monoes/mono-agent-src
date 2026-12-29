@@ -99,6 +99,9 @@ Safe to run again at any time; it only does what is still missing.
 			ctx := cmd.Context()
 			reg := health.Default()
 			opts := health.Options{Groups: groups}
+			if err := validateSelection(reg, opts); err != nil {
+				return err
+			}
 			out := cmd.OutOrStdout()
 			// In JSON mode stdout carries the final report; headings and
 			// progress go to stderr as NDJSON events.
@@ -266,7 +269,7 @@ func setupFixes(ctx context.Context, cfg *Deps, reg *health.Registry, opts healt
 				return false
 			}
 			one := &health.Report{Results: []health.Result{r}}
-			for _, o := range applyReportFixes(ctx, cfg, reg, one, tried, ask, ev.progress, false) {
+			for _, o := range applyReportFixesTo(ctx, cfg, reg, one, tried, ask, ev.progress, false, ev.w) {
 				got++
 				so := setupOutcome{fixOutcome: o}
 				if started && ev.json {
@@ -429,7 +432,11 @@ func printManualSteps(w io.Writer, rep *health.Report) {
 		}
 	}
 	if len(declined) > 0 {
-		fmt.Fprintln(w, "\nNot done, since nobody said yes (run `monoagentcli setup` in a terminal, or add --yes to accept):")
+		cli := "monoagentcli"
+		if rep.ProfileID != "" {
+			cli = "monoagentcli --profile " + rep.ProfileID
+		}
+		fmt.Fprintf(w, "\nNot done, since nobody said yes (run `%s setup` in a terminal, or add --yes to accept):\n", cli)
 		for _, s := range declined {
 			fmt.Fprintln(w, s)
 		}

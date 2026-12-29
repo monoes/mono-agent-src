@@ -57,7 +57,7 @@ func (ae *ActionExecutor) stepCondition(ctx context.Context, step StepDef) (*Ste
 	condStr, isStr := step.Condition.(string)
 	if isStr && strings.Contains(condStr, "resultsCount") && count > 1 {
 		lastCountKey := fmt.Sprintf("last_extracted_%s", recursionKey)
-		currentExtracted := len(ae.execCtx.ExtractedItems)
+		currentExtracted := ae.execCtx.ExtractedItemsCount()
 		if prevVal, ok := ae.execCtx.GetVariable(lastCountKey); ok {
 			if prevCount, ok := prevVal.(int); ok && currentExtracted <= prevCount {
 				ae.logger.Debug().
@@ -71,7 +71,7 @@ func (ae *ActionExecutor) stepCondition(ctx context.Context, step StepDef) (*Ste
 		ae.execCtx.SetVariable(lastCountKey, currentExtracted)
 	} else if isStr && strings.Contains(condStr, "resultsCount") {
 		lastCountKey := fmt.Sprintf("last_extracted_%s", recursionKey)
-		ae.execCtx.SetVariable(lastCountKey, len(ae.execCtx.ExtractedItems))
+		ae.execCtx.SetVariable(lastCountKey, ae.execCtx.ExtractedItemsCount())
 	}
 
 	// Resolve branch IDs to steps and loops, and execute in order. A branch id
@@ -98,27 +98,15 @@ func (ae *ActionExecutor) stepCondition(ctx context.Context, step StepDef) (*Ste
 			continue
 		}
 		if err := runStepBatch(stepBatch); err != nil {
-			return &StepResult{
-				Success: false,
-				StepID:  step.ID,
-				Error:   fmt.Errorf("condition %s branch execution: %w", step.ID, err),
-			}, nil
+			return ae.bodyResult(step, fmt.Errorf("condition %s branch execution: %w", step.ID, err), condResult)
 		}
 		stepBatch = nil
 		if err := ae.executeLoop(ctx, loop, ae.actionDef.Steps); err != nil {
-			return &StepResult{
-				Success: false,
-				StepID:  step.ID,
-				Error:   fmt.Errorf("condition %s branch loop %s: %w", step.ID, id, err),
-			}, nil
+			return ae.bodyResult(step, fmt.Errorf("condition %s branch loop %s: %w", step.ID, id, err), condResult)
 		}
 	}
 	if err := runStepBatch(stepBatch); err != nil {
-		return &StepResult{
-			Success: false,
-			StepID:  step.ID,
-			Error:   fmt.Errorf("condition %s branch execution: %w", step.ID, err),
-		}, nil
+		return ae.bodyResult(step, fmt.Errorf("condition %s branch execution: %w", step.ID, err), condResult)
 	}
 
 	return &StepResult{Success: true, Data: condResult, StepID: step.ID}, nil

@@ -13,6 +13,7 @@ import (
 	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/jev/jevtest"
 	"github.com/monoes/mono-agent/internal/storage"
+	"github.com/monoes/mono-agent/internal/summary"
 	"github.com/monoes/mono-agent/internal/testdb"
 )
 
@@ -110,6 +111,42 @@ func TestSummaryText(t *testing.T) {
 	}
 	if !strings.Contains(out, "needs you     1") || !strings.Contains(out, "workflows") {
 		t.Fatalf("text = %s", out)
+	}
+}
+
+func TestSummarySectionCaseInsensitiveAndTrailingComma(t *testing.T) {
+	cfg := newSummaryCLITestDB(t)
+	out, err := runSummary(t, cfg, "--section", "HIL, workflows,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["hil"]; !ok {
+		t.Fatalf("expected hil section in %s", out)
+	}
+	if _, ok := got["workflows"]; !ok {
+		t.Fatalf("expected workflows section in %s", out)
+	}
+	if _, ok := got["executions"]; ok {
+		t.Fatalf("unexpected executions section in %s", out)
+	}
+}
+
+func TestSummaryTextShowsWaitingAndSectionError(t *testing.T) {
+	var buf strings.Builder
+	printSummaryText(&buf, summary.Summary{
+		Workflows:  &summary.WorkflowsSection{Error: "store offline"},
+		Executions: &summary.ExecutionsSection{Running: 1, Queued: 2, Waiting: 3},
+	})
+	out := buf.String()
+	if !strings.Contains(out, "(error: store offline)") {
+		t.Errorf("expected section error in text output, got:\n%s", out)
+	}
+	if !strings.Contains(out, "1 running, 2 queued, 3 waiting") {
+		t.Errorf("expected waiting count in text output, got:\n%s", out)
 	}
 }
 

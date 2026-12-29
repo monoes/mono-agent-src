@@ -875,12 +875,13 @@ export default function People({ onProfile, isActive = true, onNavigate }) {
       const rows = data || []
       setPeople(rows)
       setCount(total || 0)
-      Promise.resolve().then(() => api.getAllPersonMessages(500)).then(m => setComms(commsByPerson(m))).catch(() => {})
+      Promise.resolve().then(() => api.getAllPersonMessages(500)).then(m => { if (seq === loadSeq.current) setComms(commsByPerson(m)) }).catch(() => {})
 
       // Bulk-load tags for all visible people
       if (rows.length > 0) {
         const ids = rows.map(p => p.id)
         const tm  = await api.getPeopleTagsMap(ids)
+        if (seq !== loadSeq.current) return
         setTagsMap(tm || {})
       } else {
         setTagsMap({})
@@ -968,11 +969,23 @@ export default function People({ onProfile, isActive = true, onNavigate }) {
             <Search size={13} style={{ position: 'absolute', left: 10, color: 'var(--text-muted)', pointerEvents: 'none' }} />
             <input
               className="search-input"
-              style={{ paddingLeft: 30 }}
+              aria-label={t('ui6PagesPeople.search_placeholder')}
+              style={{ paddingLeft: 30, paddingRight: search ? 26 : undefined }}
               placeholder={t('ui6PagesPeople.search_placeholder')}
               value={search}
               onChange={e => setSearch(e.target.value)}
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label={t('ui6PagesPeople.clear_search')}
+                title={t('ui6PagesPeople.clear_search')}
+                style={{ position: 'absolute', right: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 2, display: 'flex' }}
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
           <select className="filter-select" value={platform} onChange={e => handlePlatformChange(e.target.value)}>
             <option value="">{t('ui6PagesPeople.all_platforms')}</option>

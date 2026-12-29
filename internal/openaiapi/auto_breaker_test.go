@@ -37,45 +37,53 @@ func TestAutoBreakerStopsAskingAfterConsecutiveFailures(t *testing.T) {
 	b := newAutoBreaker(3, 30*time.Second, clock.now)
 
 	for i := 1; i <= 3; i++ {
-		if !b.allow() {
-			t.Fatalf("failure %d: a closed breaker must allow the question", i)
+		allowed, isProbe := b.allow()
+		if !allowed || isProbe {
+			t.Fatalf("failure %d: a closed breaker must allow non-probe, got (%v,%v)", i, allowed, isProbe)
 		}
-		if got := b.record(false); (got == breakerOpened) != (i == 3) {
+		if got := b.record(false, isProbe); (got == breakerOpened) != (i == 3) {
 			t.Fatalf("failure %d: transition %v, the third failure opens it", i, got)
 		}
 	}
-	if b.allow() {
+	if ok, _ := b.allow(); ok {
 		t.Error("an open breaker must not allow a question")
 	}
 	clock.advance(29 * time.Second)
-	if b.allow() {
+	if ok, _ := b.allow(); ok {
 		t.Error("still open before the cooldown has passed")
 	}
 
 	// Half-open: exactly one question goes out, the others use the rule meanwhile.
 	clock.advance(2 * time.Second)
-	if !b.allow() {
-		t.Fatal("after the cooldown one question must go out")
+	allowed, isProbe := b.allow()
+	if !allowed || !isProbe {
+		t.Fatalf("after the cooldown one question must go out as probe, got (%v,%v)", allowed, isProbe)
 	}
-	if b.allow() {
+	if ok, _ := b.allow(); ok {
 		t.Error("only one question is the probe: a second one must wait for its answer")
 	}
-	if got := b.record(false); got != breakerReopened {
+	// A non-probe request finishing or abandoning must not clear the active probe slot.
+	b.abandon(false)
+	if ok, _ := b.allow(); ok {
+		t.Error("non-probe abandon must not release another caller's probe")
+	}
+	if got := b.record(false, isProbe); got != breakerReopened {
 		t.Errorf("a failed probe opens it again, quietly, got %v", got)
 	}
-	if b.allow() {
+	if ok, _ := b.allow(); ok {
 		t.Error("open again for another cooldown")
 	}
 
 	clock.advance(31 * time.Second)
-	if !b.allow() {
+	allowed, isProbe = b.allow()
+	if !allowed || !isProbe {
 		t.Fatal("the next probe")
 	}
-	if got := b.record(true); got != breakerClosed {
+	if got := b.record(true, isProbe); got != breakerClosed {
 		t.Errorf("a probe that Jev answers closes it, got %v", got)
 	}
 	for i := 0; i < 2; i++ {
-		if !b.allow() {
+		if ok, _ := b.allow(); !ok {
 			t.Errorf("closed again: every question goes out, question %d was held back", i+1)
 		}
 	}
@@ -85,30 +93,31 @@ func TestAutoBreakerStopsAskingAfterConsecutiveFailures(t *testing.T) {
 func TestAutoBreakerCountsConsecutiveFailuresOnly(t *testing.T) {
 	b := newAutoBreaker(3, 30*time.Second, newFakeClock().now)
 	for i := 0; i < 10; i++ {
-		b.allow()
-		b.record(false)
-		b.allow()
-		b.record(false)
-		b.allow()
-		if got := b.record(true); got != breakerNone { // an answer in between: it never reaches three
+		_, p1 := b.allow()
+		b.record(false, p1)
+		_, p2 := b.allow()
+		b.record(false, p2)
+		_, p3 := b.allow()
+		if got := b.record(true, p3); got != breakerNone { // an answer in between: it never reaches three
 			t.Fatalf("round %d: %v", i, got)
 		}
 	}
-	if !b.allow() {
+	if ok, _ := b.allow(); !ok {
 		t.Error("two failures and an answer, ten times: still closed")
 	}
 
 	// An abandoned probe frees the probe for the next request, and counts as nothing.
 	clock := newFakeClock()
 	b = newAutoBreaker(1, time.Second, clock.now)
-	b.allow()
-	b.record(false)
+	_, p := b.allow()
+	b.record(false, p)
 	clock.advance(2 * time.Second)
-	if !b.allow() {
+	allowed, isProbe := b.allow()
+	if !allowed || !isProbe {
 		t.Fatal("the probe")
 	}
-	b.abandon()
-	if !b.allow() {
+	b.abandon(isProbe)
+	if ok, _ := b.allow(); !ok {
 		t.Error("an abandoned probe must free the next request to be the probe")
 	}
 }

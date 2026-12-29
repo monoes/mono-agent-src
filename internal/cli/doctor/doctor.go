@@ -52,7 +52,10 @@ func withoutServiceFixes(rep *health.Report) *health.Report {
 }
 
 func fixUntilStable(ctx context.Context, cfg *Deps, reg *health.Registry, opts health.Options, rep *health.Report,
-	confirm func(health.FixInfo) bool, progress func(string)) (*health.Report, []fixOutcome) {
+	confirm func(health.FixInfo) bool, progress func(string), errOut io.Writer) (*health.Report, []fixOutcome) {
+	if errOut == nil {
+		errOut = os.Stderr
+	}
 	var outcomes []fixOutcome
 	tried := map[string]bool{}
 	// Services (the daemon) start last: while anything else still gets
@@ -65,7 +68,7 @@ func fixUntilStable(ctx context.Context, cfg *Deps, reg *health.Registry, opts h
 		if holdServices {
 			view = withoutServiceFixes(rep)
 		}
-		got := applyReportFixes(ctx, cfg, reg, view, tried, confirm, progress, cfg.JSONOutput())
+		got := applyReportFixesTo(ctx, cfg, reg, view, tried, confirm, progress, cfg.JSONOutput(), errOut)
 		outcomes = append(outcomes, got...)
 		rep = runHealth(ctx, cfg, reg, opts)
 		if len(got) == 0 {
@@ -81,7 +84,7 @@ func fixUntilStable(ctx context.Context, cfg *Deps, reg *health.Registry, opts h
 		// with fixes that a later pass might have unblocked.
 		msg := fmt.Sprintf("stopped after %d passes with fixes still being applied — run doctor --fix again", maxFixPasses+1)
 		if cfg.JSONOutput() {
-			writeFixEvent(os.Stderr, fixEvent{Kind: "line", Message: msg})
+			writeFixEvent(errOut, fixEvent{Kind: "line", Message: msg})
 		} else {
 			progress(msg)
 		}
@@ -178,13 +181,13 @@ Exit code 1 means a required check failed.`,
 			var outcomes []fixOutcome
 			if fix {
 				rep, outcomes = fixUntilStable(ctx, cfg, reg, opts, rep,
-					fixPrompter(cmd, yes, cfg.JSONOutput()), progressWriter(out, cfg.JSONOutput()))
+					fixPrompter(cmd, yes, cfg.JSONOutput()), progressWriter(out, cfg.JSONOutput()), cmd.ErrOrStderr())
 			}
 
 			if cfg.JSONOutput() {
 				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
-				if err := enc.Encode(doctorJSON{Report: rep, Fixes: outcomes}); err != nil {
+				if err := enc.Encode(doctorJSON{Report: rep, Fixes: outcomes, Note: declinedFixNote(outcomes)}); err != nil {
 					return err
 				}
 			} else {
@@ -245,6 +248,16 @@ A fix that is not safe to apply unasked (it installs software, registers the MCP
 type doctorJSON struct {
 	*health.Report
 	Fixes []fixOutcome `json:"fixes,omitempty"`
+	Note  string       `json:"note,omitempty"`
+}
+
+func declinedFixNote(outcomes []fixOutcome) string {
+	for _, o := range outcomes {
+		if o.Outcome == "declined" {
+			return "some fixes were declined because nobody said yes (no terminal, or --json): rerun with --yes to accept them"
+		}
+	}
+	return ""
 }
 
 type fixOutcome struct {
@@ -304,9 +317,17 @@ func fixPrompter(cmd *cobra.Command, yes, asJSON bool) func(health.FixInfo) bool
 // order: auto directly, confirm when confirm() agrees, manual never.
 func applyReportFixes(ctx context.Context, cfg *Deps, reg *health.Registry, rep *health.Report,
 	tried map[string]bool, confirm func(health.FixInfo) bool, progress func(string), fixEvents bool) []fixOutcome {
+	return applyReportFixesTo(ctx, cfg, reg, rep, tried, confirm, progress, fixEvents, os.Stderr)
+}
+
+func applyReportFixesTo(ctx context.Context, cfg *Deps, reg *health.Registry, rep *health.Report,
+	tried map[string]bool, confirm func(health.FixInfo) bool, progress func(string), fixEvents bool, errOut io.Writer) []fixOutcome {
+	if errOut == nil {
+		errOut = os.Stderr
+	}
 	if cfg.JSONOutput() {
 		// stdout carries the final report; keep progress off it.
-		progress = progressWriter(os.Stderr, true)
+		progress = progressWriter(errOut, true)
 	}
 	var outcomes []fixOutcome
 	for _, res := range rep.Results {
@@ -331,14 +352,14 @@ func applyReportFixes(ctx context.Context, cfg *Deps, reg *health.Registry, rep 
 		if fixEvents {
 			// Same per-fix events as `setup --json` (which emits its own and
 			// passes false), on stderr beside the fix's own lines.
-			writeFixEvent(os.Stderr, fixEvent{Kind: "fix_start", FixID: f.ID, Message: f.Label})
+			writeFixEvent(errOut, fixEvent{Kind: "fix_start", FixID: f.ID, Message: f.Label})
 		} else if !cfg.JSONOutput() {
 			progress("→ " + f.Label)
 		}
 		if err := applyFix(ctx, cfg, f, progress); err != nil {
 			outcomes = append(outcomes, fixOutcome{ID: f.ID, Outcome: "failed", Error: err.Error()})
 			if fixEvents {
-				writeFixEvent(os.Stderr, fixEvent{Kind: "fix_end", FixID: f.ID, Outcome: "failed", Message: err.Error()})
+				writeFixEvent(errOut, fixEvent{Kind: "fix_end", FixID: f.ID, Outcome: "failed", Message: err.Error()})
 			} else if !cfg.JSONOutput() {
 				progress("✗ " + err.Error())
 			}
@@ -346,7 +367,7 @@ func applyReportFixes(ctx context.Context, cfg *Deps, reg *health.Registry, rep 
 		}
 		outcomes = append(outcomes, fixOutcome{ID: f.ID, Outcome: "applied"})
 		if fixEvents {
-			writeFixEvent(os.Stderr, fixEvent{Kind: "fix_end", FixID: f.ID, Outcome: "applied"})
+			writeFixEvent(errOut, fixEvent{Kind: "fix_end", FixID: f.ID, Outcome: "applied"})
 		}
 	}
 	return outcomes
@@ -436,6 +457,10 @@ func printDoctorReportWith(w io.Writer, rep *health.Report, fixed, previews bool
 			}
 		}
 	}
+	cli := "monoagentcli"
+	if rep.ProfileID != "" {
+		cli = "monoagentcli --profile " + rep.ProfileID
+	}
 	for _, r := range rep.Results {
 		if r.Group != group {
 			flushFolds()
@@ -450,8 +475,8 @@ func printDoctorReportWith(w io.Writer, rep *health.Report, fixed, previews bool
 			folds[1].names = append(folds[1].names, r.Title)
 			continue
 		}
-		if r.ID == health.CheckSchedulesPaused && r.Status == health.StatusSkip {
-			continue // nothing is waiting on a sign-in
+		if (r.ID == health.CheckSchedulesPaused || r.ID == health.CheckStaleSending) && r.Status == health.StatusSkip {
+			continue // nothing is waiting on a sign-in or stuck sending
 		}
 		req := ""
 		if r.Required && r.Status == health.StatusFail {
@@ -480,21 +505,21 @@ func printDoctorReportWith(w io.Writer, rep *health.Report, fixed, previews bool
 			} else if r.Fix.Safety != health.SafetyManual {
 				fixable[r.Fix.ID] = true
 			}
-			line := fmt.Sprintf("fix [%s]: %s — monoagentcli doctor fix %s", kind, r.Fix.Label, r.Fix.ID)
+			line := fmt.Sprintf("fix [%s]: %s — %s doctor fix %s", kind, r.Fix.Label, cli, r.Fix.ID)
 			if r.Fix.Safety == health.SafetyManual && r.Fix.Command != "" {
 				line = "to fix: " + r.Fix.Command
 			}
 			fmt.Fprintf(w, "      %s\n", line)
 		}
 		for _, a := range r.Actions {
-			fmt.Fprintf(w, "      also: %s — monoagentcli doctor fix %s\n", a.Label, a.ID)
+			fmt.Fprintf(w, "      also: %s — %s doctor fix %s\n", a.Label, cli, a.ID)
 		}
 	}
 	flushFolds()
 	s := rep.Summary
 	fmt.Fprintf(w, "\n%d ok · %d warning · %d failed · %d skipped · %d info\n",
 		s[health.StatusOK], s[health.StatusWarn], s[health.StatusFail], s[health.StatusSkip], s[health.StatusInfo])
-	for _, line := range doctorFooter(len(fixable), len(optional), fixed) {
+	for _, line := range doctorFooterFor(len(fixable), len(optional), fixed, rep.ProfileID) {
 		fmt.Fprintln(w, line)
 	}
 }
@@ -503,12 +528,20 @@ func printDoctorReportWith(w io.Writer, rep *health.Report, fixed, previews bool
 // confirm fixes, never the optional ones (those run one at a time, by id),
 // and nothing of the manual ones.
 func doctorFooter(fixable, optional int, fixed bool) []string {
+	return doctorFooterFor(fixable, optional, fixed, "")
+}
+
+func doctorFooterFor(fixable, optional int, fixed bool, profileID string) []string {
+	cli := "monoagentcli"
+	if profileID != "" {
+		cli = "monoagentcli --profile " + profileID
+	}
 	var lines []string
 	if fixable > 0 && !fixed {
-		lines = append(lines, fmt.Sprintf("Run `monoagentcli doctor --fix` to apply %d fix(es).", fixable))
+		lines = append(lines, fmt.Sprintf("Run `%s doctor --fix` to apply %d fix(es).", cli, fixable))
 	}
 	if optional > 0 {
-		lines = append(lines, fmt.Sprintf("%d optional fix(es) are not applied by --fix; run one with `monoagentcli doctor fix <id>`.", optional))
+		lines = append(lines, fmt.Sprintf("%d optional fix(es) are not applied by --fix; run one with `%s doctor fix <id>`.", optional, cli))
 	}
 	return lines
 }

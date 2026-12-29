@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 
 	"github.com/olekukonko/tablewriter"
@@ -26,6 +27,18 @@ func profileDeps(cfg *globalConfig) profilecli.Deps {
 		return newPlainTable(w, headers, nil)
 	}
 	d.UnbindBrowsers = extensioncli.UnbindProfile
+	d.ProfileBrowser = func(ctx context.Context, profileID string) (*profilecli.ProfileBrowserInfo, error) {
+		info, err := extensioncli.ProbeProfileBrowser(ctx, profileID)
+		if err != nil || info == nil {
+			return nil, err
+		}
+		return &profilecli.ProfileBrowserInfo{
+			Instance: info.Instance,
+			Label:    info.Label,
+			Bound:    info.Bound,
+			Tabs:     info.Tabs,
+		}, nil
+	}
 	d.WithJSONErrors = func(cmd *cobra.Command) { withJSONErrors(cfg, cmd) }
 	d.Reported = func(err error) error { return reportedError{Err: err} }
 	return d

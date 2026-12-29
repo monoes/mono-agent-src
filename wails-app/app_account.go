@@ -63,11 +63,9 @@ func (a *App) AccountStatus() string {
 	if err != nil {
 		return accountFailure(accountCauseNotFound, err.Error())
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, accountStatusTimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), accountStatusTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cliBin, "--json", "account", "status")
-	suppressConsole(cmd)
-	stopGracefully(cmd)
+	cmd := cliCommandContext(ctx, cliBin, "--json", "account", "status")
 	out, runErr := cmd.Output()
 	var stderr string
 	var ee *exec.ExitError
@@ -98,7 +96,7 @@ func classifyAccountStatus(stdout []byte, stderr string, runErr error, timedOut 
 	case runErr == nil:
 		return accountFailure(accountCauseTooOld, "monoagentcli answered `account status` with something this app does not understand")
 	}
-	msg := lastLine(stderr)
+	msg := lastLine(cliStderr([]byte(stderr)))
 	if msg == "" {
 		msg = runErr.Error()
 	}
@@ -143,7 +141,7 @@ func (a *App) runAccountLogin(event string) string {
 		accountLoginMu.Unlock()
 		return `{"error":"a monoes.me login is already in progress","code":"busy"}`
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, accountLoginTimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), accountLoginTimeout)
 	accountLoginCancel = cancel
 	accountLoginMu.Unlock()
 	defer func() {
@@ -226,10 +224,9 @@ func (a *App) accountCLIStdin(stdin string, args ...string) string {
 	if err != nil {
 		return aiError(err)
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, accountCLITimeout)
+	ctx, cancel := context.WithTimeout(a.parentCtx(), accountCLITimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cliBin, append([]string{"--json"}, args...)...)
-	suppressConsole(cmd)
+	cmd := cliCommandContext(ctx, cliBin, append([]string{"--json"}, args...)...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

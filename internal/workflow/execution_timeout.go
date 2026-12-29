@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -28,10 +30,12 @@ func executionTimeout(wf *Workflow) time.Duration {
 		secs = float64(v)
 	case int64:
 		secs = float64(v)
+	case json.Number:
+		secs, _ = v.Float64()
 	case string:
 		secs, _ = strconv.ParseFloat(strings.TrimSpace(v), 64)
 	}
-	if secs <= 0 {
+	if secs <= 0 || math.IsNaN(secs) || secs > math.MaxInt64/float64(time.Second) {
 		return 0
 	}
 	return time.Duration(secs * float64(time.Second))

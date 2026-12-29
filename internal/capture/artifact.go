@@ -93,6 +93,7 @@ func (a Artifact) stream(w io.Writer) error {
 		return err
 	}
 	buf := make([]byte, copyBufSize)
+	var copied int64
 	for _, part := range a.parts {
 		src, err := os.Open(part)
 		if err != nil {
@@ -103,9 +104,10 @@ func (a Artifact) stream(w io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("copy spooled chunk %s: %w", filepath.Base(part), err)
 		}
-		if n == 0 && a.size > 0 {
-			return fmt.Errorf("spooled chunk %s is empty", filepath.Base(part))
-		}
+		copied += n
+	}
+	if copied != a.size {
+		return fmt.Errorf("spooled artifact size mismatch: copied %d bytes, expected %d", copied, a.size)
 	}
 	return nil
 }
@@ -125,7 +127,17 @@ func (a Artifact) hash() (string, error) {
 // regardless, and the durability that matters is applied to the assembled
 // file in the staging directory.
 func writeSpoolPart(path string, body []byte) error {
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("spool chunk: %w", err)
+	}
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("spool chunk: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("spool chunk: %w", err)
 	}
 	return nil

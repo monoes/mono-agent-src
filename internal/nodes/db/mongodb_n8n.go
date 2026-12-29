@@ -52,13 +52,13 @@ var mongoOpen = func(ctx context.Context, uri string) (func(db, coll string) mon
 		return nil, nil, err
 	}
 	get := func(db, coll string) mongoCollection { return driverCollection{client.Database(db).Collection(coll)} }
-	return get, func() { _ = client.Disconnect(context.Background()) }, nil
+	return get, func() { disconnectMongoClient(client) }, nil
 }
 
 type driverCollection struct{ c *mongo.Collection }
 
 func drainCursor(ctx context.Context, cur *mongo.Cursor) ([]map[string]interface{}, error) {
-	defer cur.Close(ctx)
+	defer closeMongoCursor(cur)
 	var out []map[string]interface{}
 	for cur.Next(ctx) {
 		var doc bson.D

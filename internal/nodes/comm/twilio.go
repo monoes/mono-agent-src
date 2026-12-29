@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -183,7 +182,7 @@ func twilioPost(ctx context.Context, endpoint, accountSID, authToken string, for
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := readCommBodyCapped(resp.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +199,7 @@ func twilioPost(ctx context.Context, endpoint, accountSID, authToken string, for
 				return nil, fmt.Errorf("HTTP %d (Twilio code %d): %s", resp.StatusCode, int(code), msg)
 			}
 		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(bodyBytes))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, commErrorBodyEcho(bodyBytes))
 	}
 
 	var result map[string]interface{}

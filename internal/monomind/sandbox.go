@@ -290,13 +290,7 @@ func capabilitiesFor(ctx context.Context, bin string) (*CapabilitySet, error) {
 	if bin == "" {
 		return Capabilities(ctx)
 	}
-	binCaps.Lock()
-	h, ok := binCaps.m[bin]
-	binCaps.Unlock()
-	if ok && time.Since(h.at) < capabilityTTL {
-		return NewCapabilitySet(h.vi.Version, h.vi.Capabilities...), nil
-	}
-	vi, err := Handshake(ctx, bin) // fills binCaps
+	vi, err := recentHandshake(ctx, bin)
 	if err != nil {
 		return nil, err
 	}

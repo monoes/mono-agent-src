@@ -92,7 +92,9 @@ func (w *mdWriter) block(n *html.Node) {
 		}
 		w.para(strings.Join(quoted, "\n"))
 	case "pre":
-		w.para("```\n" + strings.Trim(textOf(n), "\n") + "\n```")
+		code := strings.Trim(textOf(n), "\n")
+		fence := backtickFence(code, 3)
+		w.para(fence + "\n" + code + "\n" + fence)
 	case "table":
 		w.table(n)
 	case "img":
@@ -226,13 +228,22 @@ func collectRows(n *html.Node) [][]string {
 	return rows
 }
 
-// inline renders n's children as one line of Markdown.
+// inline renders n's children as inline Markdown, preserving explicit <br>
+// line breaks while collapsing whitespace runs within each line.
 func (w *mdWriter) inline(n *html.Node) string {
 	var b strings.Builder
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		b.WriteString(w.inlineOne(c))
 	}
-	return strings.TrimSpace(squashSpace(b.String()))
+	raw := b.String()
+	if !strings.Contains(raw, "  \n") {
+		return strings.TrimSpace(squashSpace(raw))
+	}
+	parts := strings.Split(raw, "  \n")
+	for i, part := range parts {
+		parts[i] = strings.TrimSpace(squashSpace(part))
+	}
+	return strings.TrimSpace(strings.Join(parts, "  \n"))
 }
 
 // inlineOne renders a single node as inline Markdown. block() calls it for
@@ -257,7 +268,7 @@ func (w *mdWriter) inlineOne(n *html.Node) string {
 	case "em", "i", "cite":
 		return wrapNonEmpty(w.inline(n), "*")
 	case "code", "kbd", "samp":
-		return wrapNonEmpty(strings.TrimSpace(squashSpace(textOf(n))), "`")
+		return wrapCodeSpan(strings.TrimSpace(squashSpace(textOf(n))))
 	case "del", "s":
 		return wrapNonEmpty(w.inline(n), "~~")
 	case "a":
@@ -275,7 +286,7 @@ func (w *mdWriter) link(n *html.Node) string {
 	if href == "" || text == "" {
 		return text
 	}
-	return "[" + text + "](" + href + ")"
+	return "[" + text + "](" + escapeMDURL(href) + ")"
 }
 
 func (w *mdWriter) image(n *html.Node) string {
@@ -294,7 +305,43 @@ func (w *mdWriter) image(n *html.Node) string {
 	if src == "" {
 		return ""
 	}
-	return "![" + squashSpace(attr(n, "alt")) + "](" + src + ")"
+	return "![" + squashSpace(attr(n, "alt")) + "](" + escapeMDURL(src) + ")"
+}
+
+var mdURLReplacer = strings.NewReplacer("(", "%28", ")", "%29", " ", "%20")
+
+func escapeMDURL(u string) string {
+	return mdURLReplacer.Replace(u)
+}
+
+func backtickFence(s string, min int) string {
+	maxRun, cur := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			cur++
+			if cur > maxRun {
+				maxRun = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	n := min
+	if maxRun+1 > n {
+		n = maxRun + 1
+	}
+	return strings.Repeat("`", n)
+}
+
+func wrapCodeSpan(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	fence := backtickFence(s, 1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
 }
 
 // resolve makes a document-relative URL absolute, and drops the ones that

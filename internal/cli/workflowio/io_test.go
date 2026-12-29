@@ -225,4 +225,21 @@ func TestOwnedWorkflowAndFile(t *testing.T) {
 	if file.ID != "o1" || file.Nodes[0].Type != "trigger.manual" || file.Nodes[0].Position.X != 5 {
 		t.Errorf("file = %+v", file)
 	}
+	empty := WorkflowFileFromWorkflow(&workflow.Workflow{ID: "e1", Name: "Empty"})
+	raw, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"nodes":[]`) || !strings.Contains(string(raw), `"connections":[]`) {
+		t.Errorf("expected empty nodes/connections arrays, got %s", raw)
+	}
+}
+
+func TestImportEmptyInputExits3(t *testing.T) {
+	testhome.SetHome(t, t.TempDir())
+	cfg := newTestConfig(t)
+	_, _, _, err := run(t, testDeps(t, cfg), "   \n", "import")
+	if exitCode(err) != 3 || !strings.Contains(err.Error(), "empty workflow input") {
+		t.Fatalf("empty import: exit %d (%v), want exit 3 with empty input hint", exitCode(err), err)
+	}
 }

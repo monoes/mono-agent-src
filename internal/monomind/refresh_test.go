@@ -132,3 +132,21 @@ func TestRefreshDiscovery(t *testing.T) {
 		t.Fatal("the old sandbox modes outlived a failed refresh")
 	}
 }
+
+func TestCapabilitiesForDetectsInPlaceUpgrade(t *testing.T) {
+	write, _ := countingMonomind(t, "9.0.0")
+	ctx := context.Background()
+	bin, err := Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := capabilitiesFor(ctx, bin)
+	if err != nil || set.Version != "9.0.0" {
+		t.Fatalf("initial capabilitiesFor = %+v %v", set, err)
+	}
+	write("9.1.0")
+	set, err = capabilitiesFor(ctx, bin)
+	if err != nil || set.Version != "9.1.0" {
+		t.Fatalf("after in-place upgrade capabilitiesFor = %+v %v", set, err)
+	}
+}

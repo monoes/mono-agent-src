@@ -30,6 +30,10 @@ func exprStr(v interface{}) string {
 		return ""
 	case string:
 		return t
+	case float64:
+		return formatFloat(t, 64)
+	case float32:
+		return formatFloat(float64(t), 32)
 	}
 	return fmt.Sprintf("%v", v)
 }

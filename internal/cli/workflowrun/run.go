@@ -196,7 +196,7 @@ func (d Deps) newTemplatesRunCmd() *cobra.Command {
 			}
 			defer closeBrowsers()
 
-			ctx := context.Background()
+			ctx := cmd.Context()
 			if err := engine.Start(ctx); err != nil {
 				return fmt.Errorf("start engine: %w", err)
 			}

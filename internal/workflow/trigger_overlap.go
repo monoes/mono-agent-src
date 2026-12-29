@@ -93,6 +93,7 @@ type scheduleFirePlan struct {
 	policy     schedulePolicy
 	poll       time.Duration // queueOnePoll when the trigger was registered
 
+	mu       sync.Mutex  // serialises overlap checks and triggerFn calls
 	pending  atomic.Bool // queue_one: a tick is waiting for the active run to end
 	done     chan struct{}
 	stopOnce sync.Once
@@ -112,6 +113,8 @@ func (p *scheduleFirePlan) fire(items []Item) bool {
 		p.tm.triggerFn(p.workflowID, p.nodeID, items)
 		return true
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	queued, active, err := p.tm.activeRuns(p.workflowID)
 	if err != nil {
 		// Never start a run on a failed read: one may be active. The next tick retries.
@@ -145,18 +148,25 @@ func (p *scheduleFirePlan) fire(items []Item) bool {
 // then starts the deferred tick's run.
 func (p *scheduleFirePlan) fireWhenIdle(items []Item) {
 	defer p.pending.Store(false)
-	t := time.NewTicker(p.poll)
+	poll := p.poll
+	if poll <= 0 {
+		poll = time.Second
+	}
+	t := time.NewTicker(poll)
 	defer t.Stop()
 	for {
 		select {
 		case <-p.done:
 			return
 		case <-t.C:
+			p.mu.Lock()
 			// On a read error keep waiting: the next poll retries.
 			if queued, active, err := p.tm.activeRuns(p.workflowID); err == nil && queued+active == 0 {
 				p.tm.triggerFn(p.workflowID, p.nodeID, items)
+				p.mu.Unlock()
 				return
 			}
+			p.mu.Unlock()
 		}
 	}
 }
@@ -269,12 +279,23 @@ func (tm *TriggerManager) missedTicks(ctx context.Context, workflowID string, no
 			from = floor.Add(-time.Nanosecond) // a tick exactly at the floor is inside the window
 		}
 	}
-	var ticks []time.Time
+	var ring [maxCatchUpRuns]time.Time
+	count := 0
 	for t := sched.Next(from); !t.IsZero() && !t.After(now); t = sched.Next(t) {
-		ticks = append(ticks, t)
-		if len(ticks) > maxCatchUpRuns {
-			ticks = ticks[1:]
-		}
+		ring[count%maxCatchUpRuns] = t
+		count++
 	}
+	if count == 0 {
+		return nil, nil
+	}
+	if count <= maxCatchUpRuns {
+		ticks := make([]time.Time, count)
+		copy(ticks, ring[:count])
+		return ticks, nil
+	}
+	start := count % maxCatchUpRuns
+	ticks := make([]time.Time, maxCatchUpRuns)
+	copy(ticks, ring[start:])
+	copy(ticks[maxCatchUpRuns-start:], ring[:start])
 	return ticks, nil
 }
