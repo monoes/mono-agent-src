@@ -75,6 +75,9 @@ type App struct {
 	dbMigratePending atomic.Bool // `db migrate` was refused for sign-in; AccountStatus retries it (app_db_prepare.go)
 
 	work signedInWork // what runs only while the session allows work; see app_account_gate.go
+
+	desktop     desktopHelper // nil until first asked for; see app_desktop_permissions.go
+	desktopOnce sync.Once
 }
 
 // NewApp creates the App instance.

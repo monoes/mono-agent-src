@@ -536,6 +536,36 @@ export namespace main {
 	}
 	
 	
+	export class DesktopPermissions {
+	    installed: boolean;
+	    preview: boolean;
+	    helperName: string;
+	    helperPath: string;
+	    macos: string;
+	    controlPane: string;
+	    screenLocked: boolean;
+	    screenRecording: string;
+	    control: string;
+	    statusError: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DesktopPermissions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.preview = source["preview"];
+	        this.helperName = source["helperName"];
+	        this.helperPath = source["helperPath"];
+	        this.macos = source["macos"];
+	        this.controlPane = source["controlPane"];
+	        this.screenLocked = source["screenLocked"];
+	        this.screenRecording = source["screenRecording"];
+	        this.control = source["control"];
+	        this.statusError = source["statusError"];
+	    }
+	}
 	export class Survivor {
 	    pid: number;
 	    command: string;

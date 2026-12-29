@@ -335,6 +335,8 @@ export function GetDaemonStatus():Promise<string>;
 
 export function GetDashboardStats():Promise<main.DashboardStats>;
 
+export function GetDesktopPermissions():Promise<main.DesktopPermissions>;
+
 export function GetDraftPersonMessages():Promise<Array<main.PersonMessageWithPerson>>;
 
 export function GetEffectiveTools(arg1:string,arg2:string):Promise<string>;
@@ -659,6 +661,8 @@ export function OpenAnyFilesPicker(arg1:string):Promise<Array<string>>;
 
 export function OpenChromiumBrowser(arg1:string):Promise<void>;
 
+export function OpenDesktopPermissionPane(arg1:string):Promise<void>;
+
 export function OpenFolderFilesPicker(arg1:string):Promise<Array<string>>;
 
 export function OpenJSONFilePicker(arg1:string):Promise<string>;
@@ -788,6 +792,8 @@ export function ResumeApplicationFill(arg1:string):Promise<main.AITask>;
 export function ResumeOrgAutonomy(arg1:string):Promise<string>;
 
 export function RevealChatPath(arg1:string,arg2:string):Promise<void>;
+
+export function RevealDesktopHelper():Promise<void>;
 
 export function RevealProfileFolder(arg1:string):Promise<void>;
 

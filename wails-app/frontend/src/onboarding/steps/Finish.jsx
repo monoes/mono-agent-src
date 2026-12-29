@@ -5,18 +5,17 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, GitBranch, Building2, MessageSquare, FileText, Users, Share2, Clock, KanbanSquare, KeyRound, Plug, Library } from 'lucide-react'
-import { STEPS, statusesOf, railLabel } from '../steps.js'
+import { stepsFor, statusesOf, railLabel } from '../steps.js'
 import { CATALOGUE } from '../catalogue.js'
 import './Finish.css'
 
 const ICONS = { workflow: GitBranch, org: Building2, chat: MessageSquare, doc: FileText, people: Users, share: Share2, clock: Clock, board: KanbanSquare, key: KeyRound, plug: Plug, library: Library }
 
-export const SUMMARY_STEPS = STEPS.filter(s => s.id !== 'finish').map(s => s.id)
-
 export default function Finish({ state, complete, onFinish, goTo, setCanContinue, setOnContinue, setContinueLabel }) {
   const { t } = useTranslation()
   const statuses = statusesOf(state)
-  const left = SUMMARY_STEPS.filter(id => statuses[id] !== 'done').length
+  const summary = stepsFor('full', state).filter(s => s.id !== 'finish').map(s => s.id)
+  const left = summary.filter(id => statuses[id] !== 'done').length
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // a sign-in refusal says so in the shell's words
@@ -50,7 +49,7 @@ export default function Finish({ state, complete, onFinish, goTo, setCanContinue
     <>
       <p className="onb-lead">{left ? t('onboarding.finish.left', { count: left }) : t('onboarding.finish.allDone')}</p>
       <ul className="onb-fin-sum" aria-label={t('onboarding.finish.summary')}>
-        {SUMMARY_STEPS.map(id => {
+        {summary.map(id => {
           const st = statuses[id]
           return (
             <li key={id} className={st === 'done' ? 'done' : 'skipped'}>

@@ -132,6 +132,15 @@ func (a *App) gatherOnboardingFacts(full bool) (onboardingFacts, bool) {
 	if full && f.ProfileID != "" {
 		facts = a.startOnboardingFacts(f.ProfileID)
 	}
+	// The desktop helper is the machine's, not a profile's. Only the full
+	// read asks it for its permissions.
+	helper := a.desktopHelperOf()
+	f.DesktopHelper = helper.Installed()
+	var desktopCh chan bool
+	if full && f.DesktopHelper {
+		desktopCh = make(chan bool, 1)
+		go func() { desktopCh <- desktopGranted(ctx, helper) }()
+	}
 	countKnown := false
 	select {
 	case l := <-listCh:
@@ -171,6 +180,12 @@ func (a *App) gatherOnboardingFacts(full bool) (onboardingFacts, bool) {
 		f.MonomindOn = recv(facts.monomind)
 		f.AgentUsable = recv(facts.agents)
 		f.BrowserAssigned = recv(facts.browser)
+	}
+	if desktopCh != nil {
+		select {
+		case f.DesktopGranted = <-desktopCh:
+		case <-ctx.Done():
+		}
 	}
 	return f, countKnown
 }
@@ -284,8 +299,8 @@ func (a *App) MarkOnboardingStep(id string) error {
 	return fmt.Errorf("onboarding step %q cannot be marked", id)
 }
 
-// SkipOnboardingStep records a skipped step: system, agents, permissions and
-// firstRun machine-wide; about, monomind and browser for the selected
+// SkipOnboardingStep records a skipped step: system, agents, permissions,
+// desktop and firstRun machine-wide; about, monomind and browser for the selected
 // profile. welcome, profile and finish cannot be skipped.
 func (a *App) SkipOnboardingStep(id string) error {
 	if err := a.signedOut(); err != nil {

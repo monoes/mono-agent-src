@@ -30,6 +30,7 @@ import Monomind from './steps/Monomind.jsx'
 import Agents from './steps/Agents.jsx'
 import Browser from './steps/Browser.jsx'
 import Permissions from './steps/Permissions.jsx'
+import DesktopControl from './steps/DesktopControl.jsx'
 import FirstRun from './steps/FirstRun.jsx'
 import Finish from './steps/Finish.jsx'
 import './onboarding.css'
@@ -44,6 +45,7 @@ export const STEP_COMPONENTS = {
   agents: Agents,
   browser: Browser,
   permissions: Permissions,
+  desktop: DesktopControl,
   firstRun: FirstRun,
   finish: Finish,
 }
@@ -99,7 +101,9 @@ const KEY_EVENTS = ['keydown', 'keyup', 'keypress']
 
 export default function Onboarding({ state, startStep, mode = 'full', onFinish, reload, mark, skip, complete, banners = null, over = false, onBack }) {
   const { t } = useTranslation()
-  const steps = useMemo(() => stepsFor(mode), [mode])
+  // Decided once: a step appearing under the person would shift their place.
+  const [opened] = useState(state)
+  const steps = useMemo(() => stepsFor(mode, opened), [mode, opened])
   const statuses = useMemo(() => statusesOf(state), [state])
   const [index, setIndex] = useState(() => startIndex(steps, startStep || state?.currentStep, statuses))
   const [canContinue, setCanContinueState] = useState(false)

@@ -662,6 +662,10 @@ export function GetDashboardStats() {
   return window['go']['main']['App']['GetDashboardStats']();
 }
 
+export function GetDesktopPermissions() {
+  return window['go']['main']['App']['GetDesktopPermissions']();
+}
+
 export function GetDraftPersonMessages() {
   return window['go']['main']['App']['GetDraftPersonMessages']();
 }
@@ -1310,6 +1314,10 @@ export function OpenChromiumBrowser(arg1) {
   return window['go']['main']['App']['OpenChromiumBrowser'](arg1);
 }
 
+export function OpenDesktopPermissionPane(arg1) {
+  return window['go']['main']['App']['OpenDesktopPermissionPane'](arg1);
+}
+
 export function OpenFolderFilesPicker(arg1) {
   return window['go']['main']['App']['OpenFolderFilesPicker'](arg1);
 }
@@ -1568,6 +1576,10 @@ export function ResumeOrgAutonomy(arg1) {
 
 export function RevealChatPath(arg1, arg2) {
   return window['go']['main']['App']['RevealChatPath'](arg1, arg2);
+}
+
+export function RevealDesktopHelper() {
+  return window['go']['main']['App']['RevealDesktopHelper']();
 }
 
 export function RevealProfileFolder(arg1) {

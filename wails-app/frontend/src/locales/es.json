@@ -6793,6 +6793,7 @@
         "agents": "Tus agentes",
         "browser": "Navegador",
         "permissions": "Permisos",
+        "desktop": "Control del Mac",
         "firstRun": "Primera ejecución",
         "finish": "Todo listo"
       },
@@ -7097,6 +7098,70 @@
         "desc": "No cambia nada."
       },
       "widens": "Hoy la mayoría de los agentes solo pueden usar páginas locales y de desarrollo. Esta opción les permite abrir cualquier sitio; los envíos siguen esperándote."
+    },
+    "desktop": {
+      "title": "Deja que los agentes usen tu Mac",
+      "lead": "El control del escritorio necesita dos permisos. Se conceden a una app auxiliar aparte, no a MonoAgent ni a tu terminal.",
+      "power": "Juntos dan a la app auxiliar el control total de este Mac.",
+      "powerDetail": "Un agente que la use puede ver todo lo que hay en la pantalla, hacer clic y escribir como tú, abrir cualquier app, leer tus datos y cambiar ajustes. Concédelos solo si es lo que quieres. Puedes saltar este paso y desactivarlos después en Ajustes del Sistema > Privacidad y seguridad.",
+      "helper": "la app auxiliar de MonoAgent",
+      "preview": "Vista previa de desarrollo: no hay app auxiliar real y no se abre ni se concede nada.",
+      "checking": "Preguntando a la app auxiliar…",
+      "notInstalled": "La app auxiliar de control del escritorio no está instalada, así que no hay nada que conceder.",
+      "noAnswer": "No se pudo preguntar a la app auxiliar qué puede hacer: {{error}}",
+      "grants": "Permisos",
+      "grant": {
+        "screenRecording": "Grabación de pantalla",
+        "control": "Control de tu Mac"
+      },
+      "state": {
+        "granted": "Concedido",
+        "missing": "Necesario",
+        "unknown": "No se puede comprobar"
+      },
+      "locked": {
+        "title": "Tu pantalla está bloqueada",
+        "body": "Con la pantalla bloqueada no se pueden comprobar los permisos ni funciona el control del escritorio. Desbloquea el Mac y este paso seguirá solo."
+      },
+      "pane": {
+        "screenRecording": "Grabación de pantalla y del audio del sistema",
+        "accessibility": "Accesibilidad",
+        "deviceControl": "Control del dispositivo y acceso a datos",
+        "systemOverride": "Anulación de las protecciones del sistema y las apps",
+        "unknown": "Privacidad y seguridad"
+      },
+      "open": {
+        "screenRecording": "Abrir los ajustes de Grabación de pantalla",
+        "accessibility": "Abrir los ajustes de Accesibilidad",
+        "deviceControl": "Abrir los ajustes de control del dispositivo",
+        "systemOverride": "Abrir los ajustes de anulación de protecciones",
+        "unknown": "Abrir los ajustes del permiso de control"
+      },
+      "where": {
+        "screenRecording": "En Ajustes del Sistema, ve a Privacidad y seguridad > Grabación de pantalla y del audio del sistema (en versiones anteriores de macOS, Grabación de pantalla).",
+        "accessibility": "En Ajustes del Sistema, ve a Privacidad y seguridad > Accesibilidad.",
+        "deviceControl": "En Ajustes del Sistema, ve a Privacidad y seguridad > Control del dispositivo y acceso a datos (Device Control and Data Access).",
+        "systemOverride": "En Ajustes del Sistema, ve a Privacidad y seguridad > Anulación de las protecciones del sistema y las apps (System & App Protection Override). El apartado Accesibilidad no es el correcto.",
+        "unknown": "En Ajustes del Sistema, ve a Privacidad y seguridad y abre el apartado que tenga tu macOS: Accesibilidad (macOS 26 y anteriores), Control del dispositivo y acceso a datos (27.0 a 27.2) o Anulación de las protecciones del sistema y las apps (27.3 y posteriores)."
+      },
+      "how": {
+        "add": "Haz clic en +, pulsa Comando+Mayúsculas+G, pega la ruta de abajo, pulsa Retorno y elige Abrir. O arrastra {{helper}} desde el Finder a la lista.",
+        "switchOn": "Activa el interruptor junto a {{helper}}. macOS puede pedirte la contraseña o Touch ID.",
+        "override": "Cuando macOS pregunte, haz clic en «Anular protecciones del sistema». macOS puede pedirte la contraseña o Touch ID.",
+        "notChooseApps": "No hagas clic en «Seleccionar apps»: hacer clic y escribir no funcionará.",
+        "chooseAppsFix": "Si ya lo hiciste, quita {{helper}} de la lista y vuelve a añadirlo con +.",
+        "reopen": "Si macOS propone salir de la app auxiliar y volver a abrirla, acepta."
+      },
+      "reveal": "Mostrar la app auxiliar en el Finder",
+      "copyPath": "Copiar ruta",
+      "demo": {
+        "override": "Anular protecciones del sistema",
+        "chooseApps": "Seleccionar apps",
+        "pause": "Pausar la animación",
+        "play": "Reproducir la animación"
+      },
+      "waiting": "Esperando {{name}}. El paso avanza solo.",
+      "done": "Los dos permisos están concedidos."
     },
     "firstRun": {
       "title": "Tu primera ejecución",
