@@ -35,6 +35,10 @@ const BrowserRules = "The user's browser: `monoagentcli --profile <your profile 
 	"Tab hygiene: always close any browser tab you opened (`browser close --tab <id>`) as soon as you no longer need it, " +
 	"unless you are intentionally leaving that tab open for the user to complete a human-only step (such as a CAPTCHA, verification code, or sign-in)."
 
+// GitCommitRules applies to every coder lead, mission worker, and open-ended
+// session so git commits and PRs never attribute AI agents as co-authors.
+const GitCommitRules = "Git & PRs: never add Claude, Gemini, Codex, or any AI agent as a Co-Authored-By trailer or 'Generated with ...' attribution in git commit messages or pull request descriptions."
+
 // profileRules is what each access profile tells the worker it may do.
 var profileRules = map[string]string{
 	ProfileWorkspace: workspaceRules + " " + BrowserRules,
@@ -77,6 +81,7 @@ func workerSystemPrompt(st Staff, cwd string, files []string, canSpawn bool) str
 		b.WriteString("- Stay within these files unless the brief needs more: " + strings.Join(files, ", ") + "\n")
 	}
 	b.WriteString("- Do only what the brief asks. Other workers may be working in the same folder at the same time; don't undo their changes.\n")
+	b.WriteString("- " + GitCommitRules + "\n")
 	if canSpawn {
 		b.WriteString("- You may bring in sub-workers with org_spawn when part of the brief can run in parallel or needs another specialty, " +
 			"org_wait for their reports and org_message them. They can't start workers of their own, their access can't exceed yours, " +
