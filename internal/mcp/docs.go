@@ -25,6 +25,8 @@ CLI equivalents (prefix --json for JSON output):
   Additional CLI verbs: navigate, reload, back, forward, close, press, select,
   hover, scroll, wait, upload, fill, dialog, observe, text, html, attr, count,
   console, network, styles, tokens, source, diff, sweep, pick, eval, submit.
+  Tab hygiene: close any tab you opened (browser close --tab <id>) once you no
+  longer need it, unless intentionally leaving it open for a human step.
 
 Permissions & origin allowlist (Settings -> Agent browser permissions):
   Levels per agent kind (coder, apply, org, chat, other):
