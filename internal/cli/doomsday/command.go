@@ -435,6 +435,9 @@ func (d Deps) newStop() *cobra.Command {
 				failure = fmt.Errorf("%d process(es) survive stop", len(o.Survivors))
 			case !o.IntentRecorded:
 				fmt.Fprintln(out, "Stop intent NOT RECORDED in the database: not reporting stopped.")
+				if len(o.Incomplete) > 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), "  "+strings.Join(o.Incomplete, "\n  "))
+				}
 				failure = errors.New("stop intent is NOT RECORDED")
 			case len(o.Incomplete) > 0:
 				fmt.Fprintln(out, "NOT stopped:\n  "+strings.Join(o.Incomplete, "\n  "))

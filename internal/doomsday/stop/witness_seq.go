@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -127,7 +128,7 @@ func (s *Sequencer) classify(ctx context.Context, gen int64) (DBHead, error) {
 	if err != nil {
 		return DBHead{}, &FreshnessError{Row: 13, Reason: "the chained head cannot be read: " + err.Error()}
 	}
-	if id := latestDBID(recs); rerr == nil && s.Pin != nil && id != "" && id != s.Pin.Identity().String() {
+	if id := latestDBID(recs); rerr == nil && s.Pin != nil && id != "" && !dbIDMatches(id, s.Pin.Identity()) {
 		return DBHead{}, &FreshnessError{Row: 13, Reason: "the database file is not the one the witness recorded"}
 	}
 	in := Freshness{Records: forGeneration(recs, gen), Damaged: rerr != nil, D: h, DBGen: gen, DBRunning: state == string(StateRunning)}
@@ -493,4 +494,20 @@ func endedHow(out UnitOutcome) string {
 		return "best-effort"
 	}
 	return "rmdir"
+}
+
+// dbIDMatches checks whether the pinned database file matches the RecDBID string
+// recorded in the witness. On macOS APFS, st_dev is assigned dynamically per boot
+// (so it shifts across reboots while the 64-bit APFS object inode st_ino stays
+// permanent); matching the non-zero hex inode on darwin avoids bricking open-ended
+// stop/start after a reboot while still catching any file replacement or swap.
+func dbIDMatches(recorded string, current FileID) bool {
+	if recorded == current.String() {
+		return true
+	}
+	if runtime.GOOS != "darwin" || current.Ino == 0 {
+		return false
+	}
+	_, recIno, ok := strings.Cut(recorded, ":")
+	return ok && recIno != "" && recIno == fmt.Sprintf("%x", current.Ino)
 }
