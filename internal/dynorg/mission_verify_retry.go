@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/monoes/mono-agent/internal/ai/chatevents"
 	"github.com/monoes/mono-agent/internal/tasks"
 )
 
@@ -119,9 +118,10 @@ func (c *Conductor) verifyRetries(ctx context.Context, mc *MissionRun, sid int64
 			continue
 		}
 		if n >= mc.verifyAttempts() {
-			if _, err := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, t.ID, fmt.Sprintf("%s: %d verifier runs ended without one; the operator judges it", noVerdictBlockNote, n), missionActor()); err == nil {
+			note := fmt.Sprintf("%s: %d verifier runs ended without one; the operator judges it", noVerdictBlockNote, n)
+			if _, err := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, t.ID, note, missionActor()); err == nil {
 				notes = append(notes, fmt.Sprintf("task #%d is blocked: %s (%d runs)", t.ID, noVerdictBlockNote, n))
-				c.notice("mission.verify", fmt.Sprintf("Task #%d is blocked for the operator: %s after %d runs.", t.ID, noVerdictBlockNote, n), chatevents.SeverityError)
+				c.notifyTaskBlocked(ctx, mc, sid, t.ID, note)
 			}
 			continue
 		}

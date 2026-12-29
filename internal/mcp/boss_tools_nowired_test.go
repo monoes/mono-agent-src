@@ -27,6 +27,7 @@ func TestEveryBossToolWithNothingWiredRefusesAsOffAndWritesNothing(t *testing.T)
 		"session_boss_strategy_propose": {"title": "t", "rationale": "r", "criteria": []string{"c0"}},
 		"session_boss_strategy_report":  {"direction": "d", "state": "stalled"},
 		"session_boss_set_model":        {"session": m.se.ID, "model": "x", "reason": "r"},
+		"session_boss_stop_child":       {"session": m.se.ID, "reason": "r"},
 		"session_boss_pending":          {},
 	}
 	if len(args) != len(bossToolNames) {

@@ -235,6 +235,14 @@ func (s *Store) budgetRequestOpen(q querier, b BudgetRequest) bool {
 	return true
 }
 
+// voidSessionBudgetRequests marks any open budget requests of a stopped child task session void.
+func (s *Store) voidSessionBudgetRequests(ctx context.Context, profileID string, sessionID int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE coder_budget_requests SET status = ?, answered_at = ?
+		WHERE profile_id = ? AND session_id = ? AND status = ?`,
+		BudgetRequestVoid, s.stamp(), profileID, sessionID, BudgetRequestOpen)
+	return err
+}
+
 // openRowOf is the target's row still marked open, or the zero request.
 func (s *Store) openRowOf(q querier, profileID, target string) (BudgetRequest, error) {
 	b, err := scanBudgetRequest(q.QueryRow(`SELECT `+budgetRequestColumns+` FROM coder_budget_requests WHERE profile_id = ? AND target_conversation_id = ? AND status = 'open'`, profileID, target))

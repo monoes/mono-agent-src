@@ -70,5 +70,15 @@ func (s *Store) openPursuitWaitItems(profileID string) ([]PersonItem, error) {
 			out = append(out, it)
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var live []PersonItem
+	for _, it := range out {
+		if !s.sessionEnded(profileID, it.ConversationID) {
+			live = append(live, it)
+		}
+	}
+	return live, nil
 }

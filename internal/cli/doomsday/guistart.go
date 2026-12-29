@@ -128,7 +128,7 @@ func ValidateCharterTexts(c Charter) error {
 }
 
 // MaxDisplayRunes is the cap of every free text the render shows whole.
-const MaxDisplayRunes = 2000
+const MaxDisplayRunes = 8000
 
 // charterStrings is every string inside v, whatever the field is called or how it is held: strings, structs, slices,
 // arrays, pointers, interfaces and maps (keys and values).

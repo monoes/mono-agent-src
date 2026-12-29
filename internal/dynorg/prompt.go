@@ -45,7 +45,7 @@ var profileRules = map[string]string{
 		"`monoagentcli publication register --stdin-json` using exact published content, destination, returned URL/ID and your agent identity. " +
 		"Built-in publishing nodes record automatically; custom workflow publishers use a downstream publication.register node. See `monoagentcli ref publication`.",
 	ProfileResearch: "You read and report: read files, search, and use the web. Do not edit, create or delete files, " +
-		"and run only read-only commands.",
+		"and run only read-only commands. You do not have access to monoagentcli or task-board/mission MCP tools; rely on the plan, context and files provided inline in your brief.",
 }
 
 // workerSystemPrompt is a worker's system prompt: its agent definition,

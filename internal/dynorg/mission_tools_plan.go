@@ -304,7 +304,7 @@ func (c *Conductor) missionResult(ctx context.Context, m *MissionConfig, id int6
 	}
 	rev := ReviewerFor(c.cfg.Staffer)
 	extra["review"] = map[string]any{"runtime": rev.Runtime, "model": rev.Model, "brief": BuildReviewBrief(plan.Session, plan.Tasks)}
-	extra["next"] = "Start a read-only reviewer worker (org_spawn, role reviewer) on review.brief with that runtime and model, read its report, then apply the right points with mission_replan. Do not execute any task: the session waits for the operator's approval."
+	extra["next"] = "Start a read-only reviewer worker (org_spawn, role reviewer) with that runtime and model, passing review.brief verbatim inline (read-only reviewers cannot call monoagentcli or mission MCP tools to read the plan), read its report, then apply the right points with mission_replan. Do not execute any task: the session waits for the operator's approval."
 	return marshal(extra)
 }
 

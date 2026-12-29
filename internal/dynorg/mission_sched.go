@@ -84,6 +84,10 @@ type MissionRun struct {
 	Children ChildSpawner
 	// Record reads the run's record (internal/missionrecord) for the final report. Nil: the report carries none.
 	Record func(ctx context.Context, session int64) (chatevents.RunRecord, error)
+	// OnTaskBlocked is called when the conductor blocks a task in Review for the person
+	// (e.g. unsandboxed acceptance commands, no verifier model, or verifier retry cap reached)
+	// so the host can raise a visible person/HIL item immediately rather than waiting for a check-in.
+	OnTaskBlocked func(ctx context.Context, sessionID, taskID int64, note string)
 }
 
 func (m *MissionRun) poll() time.Duration { return orDur(m.Poll, 2*time.Second) }

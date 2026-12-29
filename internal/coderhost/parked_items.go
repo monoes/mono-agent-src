@@ -134,12 +134,12 @@ func (s *Store) openParkedQuestionItems(profileID string) ([]PersonItem, error) 
 	for _, it := range cand {
 		q, err := s.GetQuestion(profileID, it.RefID)
 		if err != nil { // unreadable: show it, the safe direction
-			if !s.sessionStopped(profileID, it.ConversationID) {
+			if !s.sessionEnded(profileID, it.ConversationID) {
 				out = append(out, it)
 			}
 			continue
 		}
-		if s.personOwns(q) && !s.sessionStopped(profileID, it.ConversationID) {
+		if s.personOwns(q) && !s.sessionEnded(profileID, it.ConversationID) {
 			out = append(out, it)
 		}
 	}

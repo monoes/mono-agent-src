@@ -355,7 +355,7 @@ func (c *Conductor) missionVerify(ctx context.Context, mc *MissionRun, sid, task
 		if _, berr := mc.Store.BlockSessionTask(ctx, mc.ProfileID, sid, taskID, note, missionActor()); berr != nil {
 			return VerifyView{}, berr
 		}
-		c.notice("mission.verify", fmt.Sprintf("Task #%d waits for you: %s.", taskID, note), chatevents.SeverityWarning)
+		c.notifyTaskBlocked(ctx, mc, sid, taskID, note)
 		return VerifyView{}, fmt.Errorf("task #%d is blocked for the person: %s", taskID, note)
 	}
 	if err != nil {

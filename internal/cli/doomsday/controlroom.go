@@ -201,8 +201,31 @@ func feedText(w io.Writer, p FeedPage) {
 		fmt.Fprintf(w, "the audit chain is consistent but unanchored (%s): not compared with the witness\n", p.Integrity.Reason)
 	}
 	for _, r := range p.Items {
-		fmt.Fprintf(w, "%d %s %s %s\n", r.Seq, r.Class, r.Kind, r.Result)
+		fmt.Fprintln(w, feedRowText(r))
 	}
+}
+
+func feedRowText(r FeedRow) string {
+	parts := []string{fmt.Sprintf("%d", r.Seq), r.Class, r.Kind}
+	if r.Op != "" && r.Op != r.Kind {
+		parts = append(parts, r.Op)
+	}
+	if r.Result != "" {
+		parts = append(parts, r.Result)
+	}
+	if r.AmountMicro != nil {
+		parts = append(parts, fmt.Sprintf("$%.6f", float64(*r.AmountMicro)/1e6))
+	}
+	if r.Count != nil {
+		parts = append(parts, fmt.Sprintf("count=%d", *r.Count))
+	}
+	if r.Ref != "" {
+		parts = append(parts, "ref="+r.Ref)
+	}
+	if len(r.Exceeded) > 0 {
+		parts = append(parts, "exceeded="+strings.Join(r.Exceeded, ","))
+	}
+	return strings.Join(parts, " ")
 }
 
 func errSuffix(code string) string {

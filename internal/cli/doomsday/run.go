@@ -245,8 +245,12 @@ func (d Deps) newRun() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(d.humanOut(cmd), Render(ch, canon.Hash))
-			d.warnBossTools(d.humanOut(cmd), ch.Pins.Boss.Provider)
+			if !d.json() {
+				fmt.Fprintln(cmd.OutOrStdout(), Render(ch, canon.Hash))
+				d.warnBossTools(cmd.OutOrStdout(), ch.Pins.Boss.Provider)
+			} else {
+				d.warnBossTools(cmd.ErrOrStderr(), ch.Pins.Boss.Provider)
+			}
 			// One run goes at a time: say so before the chat exists, so a refused start leaves no chat behind. (startFromChat checks
 			// again under the start lock; only a start racing this one can still leave a chat.)
 			st, err := e.Status(cmd.Context())

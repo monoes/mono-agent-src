@@ -427,3 +427,33 @@ func TestACommandThatWasNotRunSaysWhyInTheBrief(t *testing.T) {
 		t.Fatalf("the brief does not say shell commands are not run:\n%s", b)
 	}
 }
+
+func TestBlockForPersonNotifiesHookAndSurfacesInStallNote(t *testing.T) {
+	r := newRig(t, rigOpts{})
+	r.mc.Checks = nil
+	var hookSid, hookTask int64
+	var hookNote string
+	r.mc.OnTaskBlocked = func(_ context.Context, sid, taskID int64, note string) {
+		hookSid, hookTask, hookNote = sid, taskID, note
+	}
+	a := r.add(spec{title: "a", accept: "`go test ./...` exits 0"})
+	b := r.add(spec{title: "b", accept: "rubric: follows a", deps: []int64{a.ID}})
+	r.approve()
+	r.toReview(a.ID)
+
+	_, err := r.verify(a.ID)
+	if err == nil || !strings.Contains(err.Error(), "blocked for the person") || !strings.Contains(err.Error(), ToolMissionTaskDropPropose) {
+		t.Fatalf("verify err = %v, want blocked for the person with %s hint", err, ToolMissionTaskDropPropose)
+	}
+	if hookSid != r.sid || hookTask != a.ID || !strings.Contains(hookNote, "sandbox") {
+		t.Fatalf("OnTaskBlocked = (%d, %d, %q), want (%d, %d, sandbox note)", hookSid, hookTask, hookNote, r.sid, a.ID)
+	}
+
+	// mission_next stallNote must explicitly surface the blocked task and its downstream waiter.
+	res := r.next(r.c)
+	wantBlocked := fmt.Sprintf("task #%d is blocked in review (operator review or %s needed)", a.ID, ToolMissionTaskDropPropose)
+	wantWait := fmt.Sprintf("task #%d waits for #%d (review, blocked)", b.ID, a.ID)
+	if !strings.Contains(res.Note, wantBlocked) || !strings.Contains(res.Note, wantWait) {
+		t.Fatalf("stallNote = %q, want %q and %q", res.Note, wantBlocked, wantWait)
+	}
+}

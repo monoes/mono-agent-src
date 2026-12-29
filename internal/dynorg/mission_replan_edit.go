@@ -13,15 +13,18 @@ import (
 // out stays as it is. Notes replace the task's own text; its files, size and risk stay.
 type TaskEdit struct {
 	TaskID     int64   `json:"task_id"`
+	ID         int64   `json:"id,omitempty"`
 	Title      *string `json:"title,omitempty"`
 	Notes      *string `json:"notes,omitempty"`
 	Acceptance *string `json:"acceptance,omitempty"`
 }
 
-// UnmarshalJSON accepts acceptance as a string or a list of strings, as a plan task does.
+// UnmarshalJSON accepts acceptance as a string or a list of strings, as a plan task does,
+// and accepts id as a fallback alias for task_id when task_id is omitted.
 func (e *TaskEdit) UnmarshalJSON(b []byte) error {
 	var in struct {
 		TaskID     int64           `json:"task_id"`
+		ID         int64           `json:"id"`
 		Title      *string         `json:"title"`
 		Notes      *string         `json:"notes"`
 		Acceptance json.RawMessage `json:"acceptance"`
@@ -29,7 +32,14 @@ func (e *TaskEdit) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
-	*e = TaskEdit{TaskID: in.TaskID, Title: in.Title, Notes: in.Notes}
+	if in.TaskID != 0 && in.ID != 0 && in.TaskID != in.ID {
+		return fmt.Errorf("conflicting task_id (%d) and id (%d): set task_id only", in.TaskID, in.ID)
+	}
+	taskID := in.TaskID
+	if taskID == 0 && in.ID > 0 {
+		taskID = in.ID
+	}
+	*e = TaskEdit{TaskID: taskID, Title: in.Title, Notes: in.Notes}
 	if len(in.Acceptance) > 0 && string(in.Acceptance) != "null" {
 		a, err := acceptanceText(in.Acceptance)
 		if err != nil {

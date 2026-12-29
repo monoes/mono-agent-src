@@ -89,3 +89,46 @@ func TestMissionReplanEditIsValidatedAndWritesNothing(t *testing.T) {
 		t.Error("edited a claimed task")
 	}
 }
+
+func TestMissionReplanEditAcceptsIDAlias(t *testing.T) {
+	st := missionStore(t)
+	c, _, _ := missionConductor(t, st, "conv-1", true, nil)
+	res, _ := call(t, c, ToolMissionPlan, goodPlan())
+	sid := int64(res["session_id"].(float64))
+	t1 := int64(res["task_ids"].(map[string]any)["t1"].(float64))
+	t2 := int64(res["task_ids"].(map[string]any)["t2"].(float64))
+
+	// Fallback: "id" alone is accepted when "task_id" is omitted.
+	if _, err := call(t, c, ToolMissionReplan, map[string]any{
+		"note": "use id alias",
+		"edit": []any{map[string]any{"id": t1, "title": "Renamed via id alias"}},
+	}); err != nil {
+		t.Fatalf("replan with id alias failed: %v", err)
+	}
+	if got := taskTitled(t, st, sid, t1); got.Title != "Renamed via id alias" {
+		t.Fatalf("title %q, want Renamed via id alias", got.Title)
+	}
+
+	// Conflicting task_id and id must fail with a clear error and write nothing.
+	before := taskTitled(t, st, sid, t1).Title
+	if _, err := call(t, c, ToolMissionReplan, map[string]any{
+		"note": "conflicting ids",
+		"edit": []any{map[string]any{"task_id": t1, "id": t2, "title": "Should not apply"}},
+	}); err == nil || !strings.Contains(err.Error(), "conflicting task_id") {
+		t.Fatalf("conflicting task_id/id error = %v, want conflicting task_id", err)
+	}
+	if got := taskTitled(t, st, sid, t1); got.Title != before {
+		t.Fatalf("conflicting edit modified task: %q", got.Title)
+	}
+
+	// Matching task_id and id both set is accepted.
+	if _, err := call(t, c, ToolMissionReplan, map[string]any{
+		"note": "matching task_id and id",
+		"edit": []any{map[string]any{"task_id": t1, "id": t1, "title": "Renamed with both"}},
+	}); err != nil {
+		t.Fatalf("replan with matching task_id and id failed: %v", err)
+	}
+	if got := taskTitled(t, st, sid, t1); got.Title != "Renamed with both" {
+		t.Fatalf("title %q, want Renamed with both", got.Title)
+	}
+}

@@ -1,0 +1,6 @@
+- **Open-Ended Mode, Boss Lifecycle & Missions:**
+  - Removed `session_spawn` friction for Open-Ended bosses: added `reason` and `access` enums (`coding`/`workspace`) to tool schemas, skipped the first-call repeat refusal for boss sessions, clarified the `access: "full"` error message, and matched parent model aliases (e.g. `"opus"` → `claude-opus-5-6`).
+  - Added `session_boss_stop_child` so Open-Ended bosses can cleanly stop descendant child task sessions and void their open budget/person items, and excluded ended/stopped child sessions' stale person items from blocking `session_boss_finish_begin`.
+  - Prevented macOS unsandboxed acceptance-command deadlocks in `review` by warning mission leads & reviewers when no sandbox is available, adding `OnTaskBlocked` notification hooks, and surfacing blocked tasks in `stallNote`.
+  - Accepted `id` as a fallback alias for `task_id` in `mission_replan` edits, and updated lead/reviewer prompts so read-only reviewers receive plans inline.
+  - Fixed `doomsday start --json` stdout purity, raised the charter display cap from 2,000 to 8,000 chars with parity in `doomsday render`, and surfaced safe non-secret boss/strategy events in `doomsday feed` instead of `other (redacted)`.
