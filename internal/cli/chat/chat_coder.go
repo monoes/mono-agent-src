@@ -17,6 +17,7 @@ import (
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/coderhost"
+	"github.com/monoes/mono-agent/internal/dynorg"
 	"github.com/monoes/mono-agent/internal/hilsend"
 	"github.com/monoes/mono-agent/internal/monomind"
 	"github.com/monoes/mono-agent/internal/operator"
@@ -66,7 +67,7 @@ func coderSystemPrompt(cwd string) string {
 	return "You are running as mono-agent's coder chat: a full coding-agent session with unrestricted " +
 		"access to this computer, working in " + cwd + ". The user sees every tool call you make " +
 		"(commands, edits, file writes) live in the chat. Work inside that folder unless the user " +
-		"asks for something elsewhere, and say plainly what you changed.\n\n" + chatBlocksPrompt()
+		"asks for something elsewhere, and say plainly what you changed. " + dynorg.GitCommitRules + "\n\n" + chatBlocksPrompt()
 }
 
 // coderLeadSystemPrompt is the lead's whole system prompt for a turn in cwd:
