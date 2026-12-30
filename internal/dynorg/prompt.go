@@ -3,6 +3,8 @@ package dynorg
 import (
 	"fmt"
 	"strings"
+
+	"github.com/monoes/mono-agent/internal/desktopctl"
 )
 
 // Caps on what goes into a worker's system prompt.
@@ -33,7 +35,8 @@ const BrowserRules = "The user's browser: `monoagentcli --profile <your profile 
 	"Exit 3 with code `origin_changed` means the tab moved: " +
 	"check where it is (`browser tabs`) before acting again. " +
 	"Tab hygiene: always close any browser tab you opened (`browser close --tab <id>`) as soon as you no longer need it, " +
-	"unless you are intentionally leaving that tab open for the user to complete a human-only step (such as a CAPTCHA, verification code, or sign-in)."
+	"unless you are intentionally leaving that tab open for the user to complete a human-only step (such as a CAPTCHA, verification code, or sign-in). " +
+	desktopctl.AgentRules
 
 // GitCommitRules applies to every coder lead, mission worker, and open-ended
 // session so git commits and PRs never attribute AI agents as co-authors.

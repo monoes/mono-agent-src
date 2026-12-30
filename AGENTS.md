@@ -254,6 +254,14 @@ the full run list, use `monoagentcli --profile work --json workflow executions -
 - Every download must match the release's signed `manifest.json` (Ed25519 signature by a key pinned in `internal/release/keys.go`, then the asset's size and SHA-256), or nothing is installed. While no key is pinned and `release.AllowLegacyGitHubUpdates` is true, the GitHub release's `SHA256SUMS.txt` is used instead; a manifest that fails a check never falls back. Older releases are refused unless `update --force`. Maintainers: `release keygen` stores the private key in the OS keychain and prints the line to pin; `release verify <manifest> <sig> [--pubkey]` checks a signature.
 - With `--json`, progress is NDJSON on stderr and the result goes to stdout.
 
+### Desktop control (macOS)
+
+`monoagentcli desktop status|apps|request|see|act|stop|resume|doctor|setup` and
+the `desktop_*` MCP tools drive native apps through a separate helper app. Only
+for what the browser and other tools technically cannot do, never around a
+refusal. `monoagentcli ref desktop` is the reference;
+`docs/desktop-control.md` has install and limits.
+
 ### What the desktop app calls
 
 The desktop app does everything through these commands; they are equally usable from scripts. All support `--json`: snake_case keys, `[]` for empty lists, exit 2 for not found and exit 3 for invalid input.
