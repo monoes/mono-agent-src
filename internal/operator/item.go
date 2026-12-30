@@ -8,6 +8,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/browserctl"
 	"github.com/monoes/mono-agent/internal/commsync"
+	"github.com/monoes/mono-agent/internal/desktopctl"
 	"github.com/monoes/mono-agent/internal/extension"
 	"github.com/monoes/mono-agent/internal/hilsend"
 )
@@ -15,7 +16,8 @@ import (
 // ItemRefusal reads HIL item id of profileID and, when only the operator
 // decides it, refuses it to a path an agent can reach (the MCP server's and
 // the HTTP API's hil tools): a browser form submit or a site an agent asked
-// to use (internal/browserctl), a send (internal/hilsend), or a workflow
+// to use (internal/browserctl), a send (internal/hilsend), a desktop control item
+// (internal/desktopctl), or a workflow
 // Human-in-Loop item whose approval lets a message to a person go out, or
 // that was queued before that was recorded (commsync.OutboundHIL). Any other
 // workflow item, and one that isn't there (the caller reports that), give nil.
@@ -27,7 +29,7 @@ func ItemRefusal(ctx context.Context, db *sql.DB, profileID, id string) error {
 		return nil
 	case err != nil:
 		return fmt.Errorf("read HIL item %s: %w", id, err)
-	case browserctl.IsSubmitItem(nc), browserctl.IsSiteItem(nc), hilsend.IsSend(nc):
+	case browserctl.IsSubmitItem(nc), browserctl.IsSiteItem(nc), hilsend.IsSend(nc), desktopctl.IsDesktopItem(nc):
 		return &ItemError{ID: id, Profile: profileID}
 	}
 	if _, pair := extension.IsPairCard(nc); pair {
