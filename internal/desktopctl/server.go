@@ -64,6 +64,14 @@ func (b *Broker) serveOne(ctx context.Context, conn net.Conn) {
 		return
 	}
 	c.Session = req.Session
+	// A caller that goes away takes its pending question and action with it.
+	_ = conn.SetReadDeadline(time.Time{})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		_, _ = conn.Read(make([]byte, 1))
+		cancel()
+	}()
 	_ = json.NewEncoder(conn).Encode(b.Handle(ctx, c, req))
 }
 

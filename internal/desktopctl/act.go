@@ -223,6 +223,9 @@ func (b *Broker) approve(ctx context.Context, c Caller, s *session, args ActArgs
 	msg += "\n\nAsked because " + p.why + ". The names above come from the screen."
 	data := map[string]string{"app": p.app.Name, "action": p.action.Kind, "target": p.label}
 	yes, err := b.Asker.Ask(ctx, Prompt{Title: "Allow this once?", Message: msg, Allow: "Allow once"})
+	if ctx.Err() != nil {
+		return p, Errorf(CodeStopped, "cancelled while the user was asked; nothing was done")
+	}
 	if err != nil || !yes || b.Stopped() {
 		s.denied[p.digest] = true
 		b.record(c, "denied", data)
@@ -318,7 +321,8 @@ func (b *Broker) after(ctx context.Context, c Caller, s *session, args ActArgs, 
 	res.View = b.keep(s, app, snap)
 	step.State = hashOf(snap.WindowTitle, res.View.Elements)
 	if args.Expect != "" || args.ExpectGone != "" {
-		ok := (args.Expect == "" || contains(snap.Tree, args.Expect)) && (args.ExpectGone == "" || !contains(snap.Tree, args.ExpectGone))
+		browser := CategoryOf(p.app) == CategoryBrowser // page content stays unread
+		ok := (args.Expect == "" || contains(snap.Tree, args.Expect, browser)) && (args.ExpectGone == "" || !contains(snap.Tree, args.ExpectGone, browser))
 		res.Verified = &ok
 		if !ok {
 			res.Advice = strings.TrimSpace(res.Advice + " The expected result is not there: do not assume it worked.")
@@ -326,10 +330,11 @@ func (b *Broker) after(ctx context.Context, c Caller, s *session, args ActArgs, 
 	}
 }
 
-func contains(tree *Node, want string) bool {
+func contains(tree *Node, want string, browser bool) bool {
 	found := false
 	walk(tree, nil, func(t Target) {
-		if !secretTarget(t.Node) && strings.Contains(strings.ToLower(t.Node.Name+"\n"+t.Node.Value+"\n"+t.Node.Description), strings.ToLower(want)) {
+		page := browser && (t.under("webarea") || t.Node.Role == "webarea")
+		if !page && !secretTarget(t.Node) && strings.Contains(strings.ToLower(t.Node.Name+"\n"+t.Node.Value+"\n"+t.Node.Description), strings.ToLower(want)) {
 			found = true
 		}
 	})

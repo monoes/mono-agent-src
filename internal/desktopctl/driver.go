@@ -7,6 +7,8 @@ type App struct {
 	Name     string `json:"name"`
 	PID      int    `json:"pid"`
 	BundleID string `json:"bundle_id,omitempty"`
+	// Presentation is "background" for processes with no windows of their own.
+	Presentation string `json:"presentation,omitempty"`
 }
 
 // Node is one element of an accessibility tree.

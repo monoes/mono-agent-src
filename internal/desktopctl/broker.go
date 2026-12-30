@@ -239,6 +239,9 @@ func (b *Broker) Apps(ctx context.Context, c Caller) ([]AppState, error) {
 	}
 	out := make([]AppState, 0, len(apps))
 	for _, a := range apps {
+		if a.Presentation == "background" {
+			continue
+		}
 		st := AppState{Name: a.Name, BundleID: a.BundleID}
 		access, closed := b.access(c, a)
 		switch {
