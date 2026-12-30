@@ -149,7 +149,10 @@ func registerCodexMCP(ctx context.Context, home, exe string, st mcpRuntimeState,
 		}
 	}
 	args := append([]string{"mcp", "add", mcpServerName, "--", exe}, mcpServeArgs...)
-	return runRuntimeCLI(ctx, progress, codex, args...)
+	if err := runRuntimeCLI(ctx, progress, codex, args...); err != nil {
+		return err
+	}
+	return forwardCodexSessionToken(home, mcpServerName)
 }
 
 // --- Gemini CLI -------------------------------------------------------

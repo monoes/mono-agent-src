@@ -180,7 +180,7 @@ Safe to run again at any time; it only does what is still missing.
 	cmd.Flags().StringSliceVar(&groups, "group", nil, "Only check and fix these groups (e.g. core)")
 	cmd.Flags().StringSliceVar(&wants.runtimes, "runtime", nil, "Also install these AI agent runtimes (e.g. claude, codex)")
 	cmd.Flags().BoolVar(&wants.autostart, "autostart", false, "Also start the daemon at login")
-	cmd.Flags().BoolVar(&wants.mcp, "mcp", false, "Also register monoagent's MCP server (with --allow-mutations) with every installed coding agent (Claude Code, Codex, Gemini CLI, opencode)")
+	cmd.Flags().BoolVar(&wants.mcp, "mcp", false, "Also register monoagent's MCP server (with --allow-mutations) with every installed coding agent (Claude Code, Codex, Gemini CLI, opencode, Antigravity)")
 	cmd.Flags().BoolVar(&wants.deps, "deps", false, "Also download the Claude Agent SDK (about 300 MB) now instead of on the first Claude turn")
 	return cmd
 }
