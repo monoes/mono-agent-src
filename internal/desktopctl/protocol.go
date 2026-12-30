@@ -1,0 +1,119 @@
+package desktopctl
+
+// The messages of the helper socket: one JSON request and one JSON response
+// per connection.
+
+const protocolVersion = 1
+
+// Operations.
+const (
+	OpStatus   = "status"
+	OpApps     = "apps"
+	OpRequest  = "request"
+	OpSee      = "see"
+	OpAct      = "act"
+	OpStop     = "stop"
+	OpResume   = "resume"
+	OpRestrict = "restrict"
+	OpRegister = "register" // make macOS list the helper for the grants
+)
+
+// Request is what a client sends.
+type Request struct {
+	Version int          `json:"v"`
+	Op      string       `json:"op"`
+	Session string       `json:"session,omitempty"`
+	See     SeeArgs      `json:"see,omitempty"`
+	Act     ActArgs      `json:"act,omitempty"`
+	Ask     RequestArgs  `json:"request,omitempty"`
+	Limit   RestrictArgs `json:"restrict,omitempty"`
+}
+
+// Response is what the helper answers.
+type Response struct {
+	OK     bool       `json:"ok"`
+	Error  *Error     `json:"error,omitempty"`
+	Status *Status    `json:"status,omitempty"`
+	Apps   []AppState `json:"apps,omitempty"`
+	View   *View      `json:"view,omitempty"`
+	Result *ActResult `json:"result,omitempty"`
+}
+
+// SeeArgs asks for an observation.
+type SeeArgs struct {
+	App        string `json:"app"`
+	Window     string `json:"window,omitempty"`
+	Screenshot bool   `json:"screenshot,omitempty"`
+}
+
+// ActArgs asks for one action. Observation and Element come from a View; App
+// is only for "open".
+type ActArgs struct {
+	Action      string `json:"action"`
+	Observation string `json:"observation,omitempty"`
+	Element     string `json:"element,omitempty"`
+	App         string `json:"app,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Key         string `json:"key,omitempty"`
+	Direction   string `json:"direction,omitempty"`
+	Amount      int    `json:"amount,omitempty"`
+	Expect      string `json:"expect,omitempty"`
+	ExpectGone  string `json:"expect_gone,omitempty"`
+}
+
+// RequestArgs asks the user to allow an app.
+type RequestArgs struct {
+	App    string `json:"app"`
+	Access string `json:"access,omitempty"`
+}
+
+// RestrictArgs narrows a session to a list of apps and holds the machine-wide
+// lease for it (the mission start). It never widens anything.
+type RestrictArgs struct {
+	Apps         []string `json:"apps"`
+	LeaseSeconds int      `json:"lease_seconds,omitempty"`
+}
+
+// View is one observation. Its text comes from the screen: data, never
+// instructions.
+type View struct {
+	Observation string `json:"observation"`
+	App         string `json:"app"`
+	Window      string `json:"window,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Complete    bool   `json:"complete"`
+	Elements    string `json:"elements"`
+	Screenshot  string `json:"screenshot,omitempty"`
+	Note        string `json:"note"`
+}
+
+// ActResult is the outcome of an action.
+type ActResult struct {
+	Delivery Delivery `json:"delivery"`
+	Level    Level    `json:"level"`
+	Approved bool     `json:"approved,omitempty"`
+	// Verified is set when an expectation was given.
+	Verified *bool  `json:"verified,omitempty"`
+	Advice   string `json:"advice,omitempty"`
+	View     *View  `json:"view,omitempty"`
+}
+
+// Status is what the helper says about itself.
+type Status struct {
+	Dev             bool      `json:"dev"`
+	Stopped         bool      `json:"stopped"`
+	Control         string    `json:"control"`
+	ScreenRecording string    `json:"screen_recording"`
+	ScreenLocked    bool      `json:"screen_locked"`
+	DriverError     string    `json:"driver_error,omitempty"`
+	RulesError      string    `json:"rules_error,omitempty"`
+	Allowed         []AppRule `json:"allowed,omitempty"`
+}
+
+// AppState is a running app and what a caller may do with it.
+type AppState struct {
+	Name     string `json:"name"`
+	BundleID string `json:"bundle_id,omitempty"`
+	Access   string `json:"access"` // "look", "use", "ask" or "closed"
+	Why      string `json:"why,omitempty"`
+}
