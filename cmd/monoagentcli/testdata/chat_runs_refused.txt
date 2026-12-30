@@ -248,6 +248,10 @@ daemon restart
 daemon uninstall
 db migrate
 db prune-backups
+desktop act
+desktop request
+desktop resume
+desktop setup
 doctor
 doctor fix
 documents render

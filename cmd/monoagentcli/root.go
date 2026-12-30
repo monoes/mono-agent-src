@@ -157,6 +157,7 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 		newIntegrationCmd(cfg),
 		newDBCmd(cfg),
 		newDoomsdayCmd(cfg),
+		newDesktopCmd(cfg),
 	)
 
 	// `workflow run --full-outputs`: skip credential-key redaction of
@@ -173,6 +174,10 @@ func buildRootCmd(installProvider bool) *cobra.Command {
 		if sub, _, err := cmd.Find([]string{name}); err == nil && sub != nil && sub != cmd {
 			sub.Hidden = true
 		}
+	}
+
+	if browser, _, err := cmd.Find([]string{"browser"}); err == nil && browser != cmd {
+		installDesktopHint(browser)
 	}
 
 	rejectUnknownSubcommands(cmd)

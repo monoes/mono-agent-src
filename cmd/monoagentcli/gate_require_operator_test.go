@@ -43,6 +43,7 @@ func requireOperatorRows() []reqOpRow {
 		{name: "application fill start", file: "application_fill_wire.go", build: newApplicationCmd, args: []string{"fill", "start", "no-such-application"}},
 		{name: "chat coder set --send-approval", file: "chat_adapter.go", build: newCoderSetCmd, args: []string{"--send-approval=true"}},
 		{name: "config set (reserved row)", file: "config_list_template_adapter.go", build: newConfigCmd, args: []string{"set", "agent_purposes.x", "v"}},
+		{name: "desktop resume", file: "desktop.go", build: newDesktopCmd, args: []string{"resume"}},
 		{name: "doctor (workflow publication hooks)", file: "doctor_adapter.go", direct: func(cfg *globalConfig) func(string) error { return healthEnvDeps(cfg).RequireOperator }},
 		{name: "hil allow add", file: "hil.go", build: newHILCmd, args: []string{"allow", "add"}},
 		{name: "image scan on", file: "image.go", build: newImageCmd, args: []string{"scan", "on"}},
