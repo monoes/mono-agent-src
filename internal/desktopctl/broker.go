@@ -19,6 +19,8 @@ type Broker struct {
 	Record    *Recorder
 	// Authorities are consulted besides the rules file and the live grants.
 	Authorities []Authority
+	Vault       Vault
+	OnAct       func(Caller, Performed)
 	Paths       Paths
 	Dev         bool
 

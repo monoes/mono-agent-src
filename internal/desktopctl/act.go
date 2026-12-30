@@ -27,6 +27,7 @@ type plan struct {
 	label  string
 	key    string // the action, for loops and uncertain delivery
 	digest string // the exact target, for approvals
+	target Target
 }
 
 // Act carries out one action.
@@ -139,11 +140,18 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 			return p, Errorf(CodeInvalid, "%s needs an element", args.Action)
 		}
 	}
+	p.target = target
 	p.level, p.why = Classify(p.action, target, p.app)
+	if args.Secret != "" {
+		if err := b.releaseSecret(c, p.app, p.action, target); err != nil {
+			return p, err
+		}
+		p.level, p.why = LevelConseq, "typing a secret"
+	}
 	if p.level >= LevelRefused {
 		return p, Errorf(CodeForbidden, "%s", p.why)
 	}
-	p.key = hashOf(p.app.BundleID, p.app.Name, args.Action, markID, args.Text, args.Key, args.Direction)
+	p.key = hashOf(p.app.BundleID, p.app.Name, args.Action, markID, args.Text, args.Secret, args.Key, args.Direction)
 	p.digest = hashOf(append([]string{p.key, p.action.WindowID, fmt.Sprint(p.app.PID)}, fields...)...)
 	return p, nil
 }
@@ -262,7 +270,24 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 	s.acts++
 	b.mu.Unlock()
 
-	delivery, err := b.driver(c).Act(ctx, p.action)
+	action := p.action
+	if args.Secret != "" {
+		value, err := b.Vault.Secret(ctx, c, p.app, args.Secret)
+		if err != nil {
+			return nil, Errorf(CodeForbidden, "the vault gave no secret %q; nothing was done", args.Secret)
+		}
+		action.Text = value
+	}
+	delivery, err := b.driver(c).Act(ctx, action)
+	if err != nil && args.Secret != "" {
+		// A driver message could quote what it was typing.
+		var de *DriverError
+		if errors.As(err, &de) {
+			err = &DriverError{Code: de.Code, Delivery: de.Delivery}
+		} else {
+			err = errors.New("typing the secret failed")
+		}
+	}
 	res := &ActResult{Delivery: delivery, Level: p.level, Approved: approved}
 	step := Step{Action: p.key, Mutation: args.Action != ActScroll}
 	if err != nil {
@@ -284,6 +309,14 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 			s.stuck[p.key] = why
 		}
 		return nil, Errorf(CodeDriver, "not delivered, safe to retry after looking again: %v", err)
+	}
+	if b.OnAct != nil {
+		done := Performed{App: p.app.Name, BundleID: p.app.BundleID, Action: args.Action, Path: strings.Join(p.target.Path, "/"),
+			Text: args.Text, Key: args.Key, Direction: args.Direction, Amount: args.Amount, Level: p.level, Delivery: res.Delivery}
+		if n := p.target.Node; n != nil {
+			done.Role, done.Name = n.Role, n.Name
+		}
+		b.OnAct(c, done)
 	}
 	b.after(ctx, c, s, args, p, res, &step)
 	if why := s.detector.Observe(step); why != "" {

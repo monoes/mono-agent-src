@@ -54,11 +54,13 @@ type ActArgs struct {
 	Element     string `json:"element,omitempty"`
 	App         string `json:"app,omitempty"`
 	Text        string `json:"text,omitempty"`
-	Key         string `json:"key,omitempty"`
-	Direction   string `json:"direction,omitempty"`
-	Amount      int    `json:"amount,omitempty"`
-	Expect      string `json:"expect,omitempty"`
-	ExpectGone  string `json:"expect_gone,omitempty"`
+	// Secret names a vault entry to type instead of Text (see Vault).
+	Secret     string `json:"secret,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Direction  string `json:"direction,omitempty"`
+	Amount     int    `json:"amount,omitempty"`
+	Expect     string `json:"expect,omitempty"`
+	ExpectGone string `json:"expect_gone,omitempty"`
 }
 
 // RequestArgs asks the user to allow an app.
