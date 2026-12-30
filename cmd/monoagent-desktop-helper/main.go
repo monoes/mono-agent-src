@@ -1,0 +1,90 @@
+// Command monoagent-desktop-helper is the process inside the desktop helper app:
+// the only one that holds the macOS permissions. It is started with `open` or
+// by launchd and serves a unix socket. Keep it small: rebuilding the ad-hoc
+// signed binary makes macOS ask for both grants again.
+//
+// It reads no policy from its environment or arguments.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/monoes/mono-agent/internal/desktopctl"
+	"github.com/monoes/mono-agent/internal/desktopctl/agentdesktop"
+)
+
+// mode is set at build time: "dev" builds the user-writable development
+// helper. Anything else runs only from the root-owned install, so that a copy
+// of it, which keeps the macOS grants, cannot be pointed at rules the user's
+// own processes can write.
+var mode = "release"
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	home, err := desktopctl.Home()
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	paths := desktopctl.PathsUnder(home)
+	dev := mode == "dev"
+	rulesPath, owner := desktopctl.SystemRules, 0
+	if dev {
+		rulesPath, owner = paths.DevRules, os.Getuid()
+	} else if !strings.HasPrefix(exe, desktopctl.SystemApp+"/") || !rootOwned(exe) {
+		return errors.New("this helper runs only from its root-owned install at " + desktopctl.SystemApp)
+	}
+	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
+		return err
+	}
+	// Listening first: a second copy must not disturb the first one's state.
+	l, err := desktopctl.Listen(paths.Socket)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	record, err := desktopctl.OpenRecord(paths.Record)
+	if err != nil {
+		return err
+	}
+	_ = os.RemoveAll(paths.DriverState) // nothing from an earlier run is believed
+	pin := agentdesktop.Pins[runtime.GOOS+"/"+runtime.GOARCH]
+	driver, err := agentdesktop.New(filepath.Join(filepath.Dir(exe), "..", "Resources"), pin.Files, paths.DriverState, home)
+	if err != nil {
+		return err
+	}
+	broker := &desktopctl.Broker{
+		Driver: driver, Asker: desktopctl.NewAsker(), System: desktopctl.NewSystem(), Record: record, Paths: paths, Dev: dev,
+		Rules: func() (desktopctl.Rules, error) { return desktopctl.LoadRules(rulesPath, owner) },
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		for {
+			desktopctl.SweepShots(paths.Shots, time.Now())
+			time.Sleep(time.Hour)
+		}
+	}()
+	go func() { <-ctx.Done(); l.Close() }()
+	return broker.Serve(ctx, l)
+}
