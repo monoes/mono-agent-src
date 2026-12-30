@@ -53,5 +53,5 @@ func newDesktopHelper() desktopHelper {
 	case "1", "locked":
 		return &previewDesktopHelper{locked: v == "locked", opened: map[string]time.Time{}}
 	}
-	return noDesktopHelper{}
+	return realDesktopHelper{}
 }

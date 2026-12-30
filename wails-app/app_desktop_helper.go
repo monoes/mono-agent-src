@@ -1,9 +1,8 @@
 // wails-app/app_desktop_helper.go
 //
 // The desktop-control helper as the app sees it. The helper is a separate app
-// that holds the macOS permissions; it is not part of the product yet, so the
-// default implementation reports "not installed". Only the helper can read its
-// own permissions: nothing here ever asks about this process's.
+// that holds the macOS permissions (app_desktop_real.go). Only the helper can
+// read its own permissions: nothing here ever asks about this process's.
 package main
 
 import (
@@ -48,7 +47,7 @@ const desktopPreviewEnv = "MONOAGENT_DESKTOP_PREVIEW"
 
 var errNoDesktopHelper = errors.New("the desktop control helper is not installed")
 
-// noDesktopHelper is the default: no helper.
+// noDesktopHelper stands for a machine without the helper (tests).
 type noDesktopHelper struct{}
 
 func (noDesktopHelper) Installed() bool { return false }
