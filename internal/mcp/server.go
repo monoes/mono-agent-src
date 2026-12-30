@@ -17,6 +17,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/apiconfig"
 	"github.com/monoes/mono-agent/internal/browserctl"
+	"github.com/monoes/mono-agent/internal/desktopctl"
 	"github.com/monoes/mono-agent/internal/secrets"
 )
 
@@ -129,6 +130,9 @@ type Options struct {
 	// BrowserBridge overrides browserctl.FindBridge for the browser_* tools
 	// (tests inject a fake browserctl.Sender). Nil uses browserctl.FindBridge.
 	BrowserBridge func() (browserctl.Sender, error)
+	// DesktopClient overrides desktopctl.NewClient for the desktop_* tools
+	// (tests serve a fake desktop).
+	DesktopClient func(autostart bool) (desktopctl.Client, error)
 }
 
 type rpcRequest struct {
@@ -150,9 +154,12 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
+// toolContent is one block of a tool result (see images.go for its JSON).
 type toolContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
 }
 
 type toolResult struct {
