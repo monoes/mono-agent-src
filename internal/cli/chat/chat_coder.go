@@ -303,6 +303,13 @@ func runCoderTurn(cmd *cobra.Command, cfg *Deps, journal *turnJournal, t coderTu
 			}
 		}
 	}
+	if journal != nil && t.confine == nil {
+		prompt, warning := missionDesktop(ctx, cfg, journal.profileID, journal.conversationID, t.missionConfirmed)
+		opts.SystemPrompt += prompt
+		if warning != "" {
+			journal.notice(noticeCoderStatus, warning, chatevents.SeverityWarning)
+		}
+	}
 	// Set last, so nothing a dynamic org derives from opts inherits the box.
 	opts.Box = box
 	if journal != nil {

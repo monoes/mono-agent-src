@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/desktopctl"
 )
 
@@ -31,6 +32,10 @@ func (d Deps) status() *cobra.Command {
 			return d.emit(cmd.OutOrStdout(), s, func() {
 				out := cmd.OutOrStdout()
 				say(out, "control: %s\nscreen recording: %s\nscreen locked: %t\nstopped: %t", s.Control, s.ScreenRecording, s.ScreenLocked, s.Stopped)
+				if s.Holder != "" {
+					say(out, "in use by: %s", s.Holder)
+				}
+				say(out, "stop key (Esc twice): %s", s.StopKey)
 				if s.Dev {
 					say(out, "DEVELOPMENT helper: user-writable install, weaker protection")
 				}
@@ -178,8 +183,5 @@ func (d Deps) resume() *cobra.Command {
 }
 
 func (d Deps) require(what string) error {
-	if d.RequireOperator == nil {
-		return cliError(desktopctl.Errorf(desktopctl.CodeForbidden, "only the user can %s", what))
-	}
-	return d.RequireOperator(what)
+	return clicore.RequireOperator(d.RequireOperator, what)
 }

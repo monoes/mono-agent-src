@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,6 +75,11 @@ type Settings struct {
 	// already in flight on its session, so flipping it never mixes the two. A store that cannot answer leaves it off.
 	MissionWorkerReservations bool `json:"mission_worker_reservations"`
 
+	// DesktopApps: the apps a mission chat may use through desktop control, chosen by the operator before its first
+	// message (names or bundle ids). Empty means the mission has no desktop. It only narrows what the desktop helper
+	// allows; its missions workers and child chats are held to the root chat's list. Operator-only.
+	DesktopApps []string `json:"desktop_apps,omitempty"`
+
 	// OwedStopNotice: set by the operator's `doomsday stop` when it stopped a run but could not write the chat message; the
 	// next stop writes it and clears this. A closed code and times only, never text: the message is rebuilt from them. It
 	// names the run (charter, generation, the time its stop was recorded) so another run's flag is not honoured. Operator-only:
@@ -119,7 +125,7 @@ var (
 
 // OperatorOnly lists the fields only the operator changes: what the session may
 // do on its own (autonomy, limits, who may message it).
-var OperatorOnly = []string{"checkin_limit", "autonomy_preset", "autonomy_classes", "max_children", "max_concurrent", "max_depth", "mesh_accept", "agent_approval", "approval_ceiling_usd", "mission", "chat_mode", "mission_directions", "mission_worker_reservations", "owed_stop_notice"}
+var OperatorOnly = []string{"checkin_limit", "autonomy_preset", "autonomy_classes", "max_children", "max_concurrent", "max_depth", "mesh_accept", "agent_approval", "approval_ceiling_usd", "mission", "chat_mode", "mission_directions", "mission_worker_reservations", "owed_stop_notice", "desktop_apps"}
 
 // DefaultSettings is what a session has until something is changed.
 func DefaultSettings() Settings {
@@ -222,6 +228,14 @@ func (s Settings) validateAt(depthCeiling int) error {
 	if !(s.ApprovalCeilingUSD >= 0 && s.ApprovalCeilingUSD <= 1e6) { // also false for NaN
 		return errors.New("approval_ceiling_usd must be between 0 and 1000000 (0 = no ceiling)")
 	}
+	if len(s.DesktopApps) > 20 {
+		return errors.New("desktop_apps names at most 20 apps")
+	}
+	for _, a := range s.DesktopApps {
+		if strings.TrimSpace(a) != a || a == "" || len(a) > 200 || strings.ContainsAny(a, "\n\r\x00") {
+			return errors.New("desktop_apps are app names or bundle ids, one line each, at most 200 characters")
+		}
+	}
 	if o := s.OwedStopNotice; o != nil && !o.valid() {
 		return errors.New("owed_stop_notice needs a charter, a generation, times and one of " + strings.Join(OwedStopCodes, ", "))
 	}
@@ -256,6 +270,11 @@ func (s Settings) applyAt(patch []byte, depthCeiling int) (Settings, []string, e
 	if s.OwedStopNotice != nil {
 		c := *s.OwedStopNotice
 		out.OwedStopNotice = &c
+	}
+	if _, patched := keys["desktop_apps"]; patched {
+		out.DesktopApps = nil
+	} else {
+		out.DesktopApps = slices.Clone(s.DesktopApps)
 	}
 	// A patched map or list replaces the old one (not merged into it), and the
 	// copy shares no storage with s.
