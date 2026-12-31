@@ -27,6 +27,7 @@ type Request struct {
 	Act     ActArgs      `json:"act,omitempty"`
 	Ask     RequestArgs  `json:"request,omitempty"`
 	Limit   RestrictArgs `json:"restrict,omitempty"`
+	Grant   GrantArgs    `json:"grant,omitempty"`
 }
 
 // Response is what the helper answers.
@@ -37,6 +38,7 @@ type Response struct {
 	Apps   []AppState `json:"apps,omitempty"`
 	View   *View      `json:"view,omitempty"`
 	Result *ActResult `json:"result,omitempty"`
+	Grant  *GrantInfo `json:"grant,omitempty"`
 }
 
 // SeeArgs asks for an observation.
@@ -110,6 +112,9 @@ type Status struct {
 	DriverError     string    `json:"driver_error,omitempty"`
 	RulesError      string    `json:"rules_error,omitempty"`
 	Allowed         []AppRule `json:"allowed,omitempty"`
+	// RunGrants says this helper knows run grants; Grant is the live one.
+	RunGrants bool       `json:"run_grants,omitempty"`
+	Grant     *GrantInfo `json:"grant,omitempty"`
 }
 
 // AppState is a running app and what a caller may do with it.

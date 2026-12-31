@@ -77,6 +77,14 @@ func run() error {
 		Driver: driver, Asker: desktopctl.NewAsker(), System: desktopctl.NewSystem(), Record: record, Paths: paths, Dev: dev,
 		Rules: func() (desktopctl.Rules, error) { return desktopctl.LoadRules(rulesPath, owner) },
 	}
+	grants := desktopctl.EnableRunGrants(broker, desktopctl.NewProcs())
+	grants.Awake = desktopctl.KeepAwake
+	go func() {
+		for {
+			time.Sleep(15 * time.Second)
+			grants.Sweep()
+		}
+	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
