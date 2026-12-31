@@ -83,6 +83,7 @@ var writeAllowlist = map[string]struct {
 	"internal/applypark/cap.go":                     {"reads applications.max_parked only", 1},
 	"internal/automation/health_repair.go":          {"reads automation.autoRepair only", 1},
 	"internal/browserctl/policy.go":                 {"reads the browser allowlist only", 1},
+	"internal/desktopctl/websites/websites.go":      {"the desktop helper reads the browser permissions row only, over a read-only connection", 1},
 	"internal/cli/statuscli/status.go":              {"counts the rows only", 1},
 	"internal/hilsend/gate.go":                      {"reads the send settings row only", 1},
 	"internal/monomind/runmemory.go":                {"reads memory.runs only", 1},
