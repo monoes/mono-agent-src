@@ -5,6 +5,7 @@ import { FolderOpen, Copy, Check, FolderRoot } from 'lucide-react'
 import { api, notify } from '../../services/api.js'
 import { copyToClipboard } from './toolCardUtils.js'
 import { ChatModeSelector } from './ChatModeSelector.jsx'
+import { MissionDesktopApps } from './MissionDesktopApps.jsx'
 import { OpenEndedStop } from './OpenEndedStop.jsx'
 import ShowBossLink from '../agents/ShowBossLink.jsx'
 import i18nOr from '../../lib/i18nOr.js'
@@ -92,7 +93,7 @@ export function CoderUsageBar({ states, model, runtime }) {
   )
 }
 
-export function CoderHeader({ cwd, chatMode, openEnded }) {
+export function CoderHeader({ cwd, chatMode, openEnded, desktop }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   if (!cwd && !(chatMode && (chatMode.state || chatMode.error))) return null
@@ -111,6 +112,7 @@ export function CoderHeader({ cwd, chatMode, openEnded }) {
     }}>
       {cwd && <CoderBadge />}
       {chatMode && <ChatModeSelector chatMode={chatMode} />}
+      {chatMode?.state?.mode === 'mission' && desktop && <MissionDesktopApps desktop={desktop} locked={!!chatMode.state.locked} />}
       {chatMode && openEnded && <OpenEndedStop chatMode={chatMode} {...openEnded} />}
       {(openEnded?.unboundWarning || openEnded?.unboundUnknown) && (
         <span role="status" data-testid="open-unbound-chip" title={openEnded.unboundWarning || ''} style={{ fontFamily: mono, fontSize: 10, fontWeight: 700, color: openEnded.unboundWarning ? '#fff' : '#1a1a1a', background: openEnded.unboundWarning ? '#b91c1c' : 'var(--yellow)', borderRadius: 4, padding: '2px 6px' }}>

@@ -393,6 +393,13 @@ export const api = {
   // Steering for the boss behind a chat whose open-ended run is going (`coder sessions steer`): never an answer, never an approval.
   steerBoss: (conversationID, text) =>
     GoApp.SteerBoss(conversationID, text).then(parseStreamResult),
+  // Desktop control: what the helper is doing, Stop, and a mission chat's apps.
+  getDesktopControl: () => GoApp.GetDesktopControl().then(parseStreamResult),
+  stopDesktopControl: () => GoApp.StopDesktopControl().then(parseStreamResult),
+  resumeDesktopControl: () => GoApp.ResumeDesktopControl().then(parseStreamResult),
+  listDesktopApps: () => GoApp.ListDesktopApps().then(parseStreamResult),
+  setMissionDesktopApps: (conversationID, apps) =>
+    GoApp.SetMissionDesktopApps(conversationID, apps).then(parseStreamResult),
   setChatMissionToggle: (conversationID, on) =>
     GoApp.SetChatMissionToggle(conversationID, !!on).then(parseStreamResult),
   coderStopBackground: (conversationID, turnID) =>

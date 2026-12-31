@@ -335,6 +335,8 @@ export function GetDaemonStatus():Promise<string>;
 
 export function GetDashboardStats():Promise<main.DashboardStats>;
 
+export function GetDesktopControl():Promise<string>;
+
 export function GetDesktopPermissions():Promise<main.DesktopPermissions>;
 
 export function GetDraftPersonMessages():Promise<Array<main.PersonMessageWithPerson>>;
@@ -595,6 +597,8 @@ export function ListChatConversations(arg1:string,arg2:number):Promise<string>;
 
 export function ListConnections(arg1:string):Promise<Array<connections.SafeConnection>>;
 
+export function ListDesktopApps():Promise<string>;
+
 export function ListExcludedDocuments():Promise<Array<main.ExcludedDocument>>;
 
 export function ListHistory(arg1:string,arg2:number,arg3:main.HistoryFilter):Promise<main.HistoryPage>;
@@ -789,6 +793,8 @@ export function RestoreExcludedDocument(arg1:string):Promise<void>;
 
 export function ResumeApplicationFill(arg1:string):Promise<main.AITask>;
 
+export function ResumeDesktopControl():Promise<string>;
+
 export function ResumeOrgAutonomy(arg1:string):Promise<string>;
 
 export function RevealChatPath(arg1:string,arg2:string):Promise<void>;
@@ -875,6 +881,8 @@ export function SetLeadSpendLimit(arg1:string,arg2:number):Promise<string>;
 
 export function SetMissionChildren(arg1:boolean):Promise<string>;
 
+export function SetMissionDesktopApps(arg1:string,arg2:Array<string>):Promise<string>;
+
 export function SetOAuthCredentials(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function SetOrgAutonomy(arg1:string,arg2:string):Promise<string>;
@@ -918,6 +926,8 @@ export function StopAgentValidation():Promise<string>;
 export function StopChatAgent(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function StopChatTurn(arg1:string,arg2:string):Promise<string>;
+
+export function StopDesktopControl():Promise<string>;
 
 export function StopNodeRun(arg1:string):Promise<void>;
 

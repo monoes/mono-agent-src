@@ -7304,5 +7304,29 @@
       "hint": "Walk through the onboarding again. What is already done stays done.",
       "action": "Rerun onboarding"
     }
+  },
+  "desktopControl": {
+    "label": "Desktop",
+    "idle": "idle",
+    "off": "helper not running",
+    "inUse": "in use",
+    "stopped": "stopped",
+    "stop": "Stop desktop control",
+    "stopShort": "Stop",
+    "resume": "Resume",
+    "activity": "Desktop activity",
+    "none": "No activity yet",
+    "stopKeyOn": "Esc twice also stops",
+    "stopKeyOff": "No stop key: {{why}}",
+    "failed": "Desktop control: {{error}}"
+  },
+  "missionDesktop": {
+    "button": "Desktop apps ({{n}})",
+    "title": "Apps this mission may use",
+    "hint": "Chosen before the first message. Nothing chosen means no desktop control.",
+    "lockedHint": "The mission has started: apps can only be removed.",
+    "none": "No running apps",
+    "refused": "Not allowed: {{list}}",
+    "failed": "Desktop apps: {{error}}"
   }
 }

@@ -7304,5 +7304,29 @@
       "hint": "Recorre de nuevo la bienvenida. Lo que ya está hecho sigue hecho.",
       "action": "Repetir la bienvenida"
     }
+  },
+  "desktopControl": {
+    "label": "Escritorio",
+    "idle": "inactivo",
+    "off": "ayudante sin iniciar",
+    "inUse": "en uso",
+    "stopped": "detenido",
+    "stop": "Detener el control del escritorio",
+    "stopShort": "Detener",
+    "resume": "Reanudar",
+    "activity": "Actividad en el escritorio",
+    "none": "Sin actividad todavía",
+    "stopKeyOn": "Esc dos veces también lo detiene",
+    "stopKeyOff": "Sin tecla de parada: {{why}}",
+    "failed": "Control del escritorio: {{error}}"
+  },
+  "missionDesktop": {
+    "button": "Apps de escritorio ({{n}})",
+    "title": "Apps que puede usar esta misión",
+    "hint": "Se eligen antes del primer mensaje. Sin ninguna, no hay control del escritorio.",
+    "lockedHint": "La misión ya empezó: solo se pueden quitar apps.",
+    "none": "No hay apps abiertas",
+    "refused": "No permitidas: {{list}}",
+    "failed": "Apps de escritorio: {{error}}"
   }
 }
