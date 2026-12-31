@@ -13,8 +13,8 @@ import (
 // the mission's app list. A process that detaches from its parents does leave
 // the group, and is then held by the rules and the user's allowances alone.
 
-// Procs reads the process table.
-type Procs interface {
+// ProcTable reads the process table.
+type ProcTable interface {
 	// Ancestors lists pid and its parents, nearest first.
 	Ancestors(pid int) []int
 	// Stamp tells one process from a later one with the same pid; "" is gone.
@@ -43,7 +43,7 @@ type binding struct {
 	apps         []string
 }
 
-func (b *Broker) procs() Procs {
+func (b *Broker) procs() ProcTable {
 	if b.Procs != nil {
 		return b.Procs
 	}

@@ -27,6 +27,7 @@ type Request struct {
 	Act     ActArgs      `json:"act,omitempty"`
 	Ask     RequestArgs  `json:"request,omitempty"`
 	Limit   RestrictArgs `json:"restrict,omitempty"`
+	Grant   GrantArgs    `json:"grant,omitempty"`
 }
 
 // Response is what the helper answers.
@@ -37,6 +38,7 @@ type Response struct {
 	Apps   []AppState `json:"apps,omitempty"`
 	View   *View      `json:"view,omitempty"`
 	Result *ActResult `json:"result,omitempty"`
+	Grant  *GrantInfo `json:"grant,omitempty"`
 }
 
 // SeeArgs asks for an observation.
@@ -117,6 +119,9 @@ type Status struct {
 	// Holder is who holds the desktop now; StopKey is "on" or why it is not.
 	Holder  string `json:"holder,omitempty"`
 	StopKey string `json:"stop_key,omitempty"`
+	// RunGrants says this helper knows run grants; Grant is the live one.
+	RunGrants bool       `json:"run_grants,omitempty"`
+	Grant     *GrantInfo `json:"grant,omitempty"`
 }
 
 // AppState is a running app and what a caller may do with it.

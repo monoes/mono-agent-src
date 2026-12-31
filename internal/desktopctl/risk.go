@@ -19,6 +19,7 @@ const (
 var (
 	dangerWords = regexp.MustCompile(`(?i)\b(send|delete|remove|erase|trash|buy|purchase|pay|order|checkout|subscribe|unsubscribe|upload|attach|share|publish|post|submit|allow|grant|authori[sz]e|permission|accept|agree|confirm|install|uninstall|transfer|sign|reset|discard|don'?t save|replace|overwrite|quit|log ?out|sign ?out|block|report|reply|forward|invite|deploy|merge|empty|format|enable|disable|ok|yes|continue|done)\b`)
 	secretWords = regexp.MustCompile(`(?i)(password|passcode|passphrase|verification code|security code|one[- ]time code|2fa|two[- ]factor|\botp\b|\bcvv\b|\bcvc\b|captcha|not a robot|verify you are human)`)
+	codeWords   = regexp.MustCompile(`(?i)(verification code|security code|one[- ]time code|2fa|two[- ]factor|\botp\b|captcha|not a robot|verify you are human)`)
 	// keys that only move about; everything else can act.
 	safeKeys = map[string]bool{"tab": true, "shift+tab": true, "escape": true, "up": true, "down": true, "left": true,
 		"right": true, "home": true, "end": true, "pageup": true, "pagedown": true, "cmd+a": true, "cmd+c": true,

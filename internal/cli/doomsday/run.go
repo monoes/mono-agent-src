@@ -184,6 +184,7 @@ func (d Deps) newRun() *cobra.Command {
 		criteria, checks, lift []string
 		boss, verifier         string
 		cwd                    string
+		desk                   desktopFlags
 	)
 	c := &cobra.Command{
 		Use:   "run GOAL",
@@ -194,7 +195,7 @@ func (d Deps) newRun() *cobra.Command {
 			"Models are pinned from the validated roster unless --boss and --verifier (provider/model[@version]) are given; the verifier must differ from the boss. " +
 			clicore.OperatorOnlyHelp,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			if err := d.operatorGate("start an open-ended run"); err != nil {
 				return err
 			}
@@ -260,6 +261,15 @@ func (d Deps) newRun() *cobra.Command {
 			if st.Active {
 				return runExistsError(st.RunID)
 			}
+			// The desktop checks and the dialog come before anything is made: a no leaves nothing behind.
+			plan, err := d.desktopCheck(cmd, desk, d.profile(), ch)
+			if err != nil {
+				return err
+			}
+			if err := d.ask(cmd, plan); err != nil {
+				return err
+			}
+			defer func() { d.settle(cmd, e, plan, err) }()
 			// The chat is the boss's: it runs the pinned boss model, whatever else is asked.
 			chat, err := d.OpenChat(cmd, ch.Pins.Boss.Provider, ch.Pins.Boss.Model, cwd)
 			if err != nil {
@@ -275,6 +285,7 @@ func (d Deps) newRun() *cobra.Command {
 	c.Flags().StringSliceVar(&lift, "lift", nil, "Lift only these lines (default: every line but platform_caps)")
 	c.Flags().StringVar(&boss, "boss", "", "The boss model, provider/model[@version] (default: the best validated model)")
 	c.Flags().StringVar(&verifier, "verifier", "", "The finishing verifier model, a different one (default: the next validated model)")
+	desk.add(c)
 	c.Flags().StringVar(&cwd, "cwd", "", "The folder the run works in (default: the current folder, but never your home folder or /)")
 	return c
 }

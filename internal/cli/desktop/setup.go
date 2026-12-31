@@ -79,7 +79,7 @@ func (d Deps) doctor() *cobra.Command {
 				report["record_error"] = err.Error()
 				add("record: " + err.Error())
 			}
-			add("stop: `monoagentcli desktop stop` or quit the helper. There is NO stop key: a global Esc-twice hook is not wired. Actions also wait while you use the keyboard or pointer.")
+			add("stop: `monoagentcli desktop stop`, the Stop button in the app, quit the helper, or Esc twice while agents are on the desktop (only when `desktop status` says the stop key is on). Actions also wait while you use the keyboard or pointer.")
 			return d.emit(cmd.OutOrStdout(), report, func() {
 				for _, l := range lines {
 					say(cmd.OutOrStdout(), "%s", l)

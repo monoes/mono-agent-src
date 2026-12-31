@@ -20,6 +20,7 @@ type Broker struct {
 	// Authorities are consulted besides the rules file and the live grants.
 	Authorities []Authority
 	Vault       Vault
+	Runs        *RunGrants // set by EnableRunGrants
 	OnAct       func(Caller, Performed)
 	Paths       Paths
 	Dev         bool
@@ -27,7 +28,7 @@ type Broker struct {
 	Grants LiveGrants
 	Lease  Lease
 	// Procs reads process ancestry; nil reads the real process table.
-	Procs Procs
+	Procs ProcTable
 	// StopKey says whether the stop key works here; nil means there is none.
 	StopKey func() string
 	// OnRegister asks the OS to list the helper for further grants.
@@ -102,6 +103,9 @@ func (b *Broker) Stop(c Caller) error {
 	b.mu.Unlock()
 	b.Grants.Clear()
 	b.Lease.Clear()
+	if b.Runs != nil {
+		b.Runs.End("stop")
+	}
 	b.record(c, "stop", nil)
 	return os.WriteFile(b.Paths.StopFile, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
 }
@@ -290,6 +294,9 @@ func (b *Broker) Status(ctx context.Context, c Caller) *Status {
 	if b.StopKey != nil {
 		st.StopKey = b.StopKey()
 	}
+	if b.Runs != nil {
+		st.RunGrants, st.Grant = true, b.Runs.Info(c)
+	}
 	return st
 }
 
@@ -318,6 +325,9 @@ func (b *Broker) Ask(ctx context.Context, c Caller, args RequestArgs) ([]AppStat
 	}
 	if access == AccessUse || access == args.Access {
 		return []AppState{{Name: app.Name, BundleID: app.BundleID, Access: access}}, nil
+	}
+	if b.Runs != nil && b.Runs.Waiting(c) {
+		return nil, Errorf(CodeNotAllowed, "this run's desktop is its boss's: ask the boss to lend it (desktop lend); no dialog is shown")
 	}
 	s := b.session(c.Session)
 	key := app.BundleID + "|" + app.Name + "|" + args.Access

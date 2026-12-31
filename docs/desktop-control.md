@@ -62,6 +62,39 @@ the mission's processes end. A process that detaches from its parent leaves the
 binding, and so does everything if the helper restarts mid-turn; the rules file
 and your dialogs still apply then.
 
+## Full grant for an open-ended run
+
+```bash
+monoagentcli --profile <p> doomsday run "goal" --budget 5 --desktop
+  # optional: --desktop-secret NAME [--desktop-secret-uses 10] --desktop-password-app 1Password
+```
+
+`doomsday start` takes the same flags; the app's start form does not offer it
+yet. Before anything is made the command checks the helper, the driver hash,
+the macOS permission, the stop switch, the screen lock, the coder host and the
+named vault entries. Then the helper shows one dialog that states what you
+accept; you type `full access to this Mac`. There are no approvals afterwards:
+actions are recorded.
+
+The boss of that run has the grant. It may lend it to one child session at a
+time (`desktop lend`), never more than it has. Vault entries you named are
+typed by the helper into password fields; models never see them. At a CAPTCHA,
+2FA prompt or ban the run records it, skips the item and goes on. The Mac is
+kept from sleeping while the grant lasts.
+
+It ends with `desktop stop`, `doomsday stop`, the run's finish, a used-up
+budget, or the helper or coder host quitting. The run ending by itself is
+noticed within 15 seconds; a grant that is not renewed lapses in 2 minutes. A
+grant cannot be given again to a run that lost it.
+
+Who holds it is decided from the kernel's process tree: the helper believes
+only the coder host named in the grant about which processes are turns. Nothing
+an agent can send creates or widens a grant. Same-user limits: an agent with a
+shell that already has macOS Accessibility through your terminal could click
+the dialog itself; a user-writable (`--dev`) helper can be replaced; the
+record and stop files are the user's. Vault entries are not limited to hosts
+on the desktop, unlike `vault.use`.
+
 ## Stopping
 
 `monoagentcli desktop stop`, the **Stop** button in the app's status bar, or

@@ -52,7 +52,7 @@ func (b *Broker) Act(ctx context.Context, c Caller, args ActArgs) (*ActResult, e
 	s := b.session(c.Session)
 	p, err := b.plan(ctx, c, s, args)
 	if err != nil {
-		return nil, err
+		return nil, b.skipUnattended(c, p, err)
 	}
 	if why := s.stuck[p.key]; why != "" {
 		return nil, Errorf(CodeStuck, "%s. %s", why, NextRung)
@@ -216,6 +216,9 @@ func (b *Broker) waitForUser(ctx context.Context) error {
 func (b *Broker) approve(ctx context.Context, c Caller, s *session, args ActArgs, p plan) (plan, error) {
 	if s.denied[p.digest] {
 		return p, Errorf(CodeDenied, "the user already refused this; do not ask again or go around it")
+	}
+	if b.Runs != nil && b.Runs.Waiting(c) {
+		return p, Errorf(CodeNotApproved, "nobody is there to approve this: ask the run's boss to lend you the desktop, or skip it; no dialog is shown")
 	}
 	msg := "An agent wants to " + p.action.Kind
 	if p.label != "" {

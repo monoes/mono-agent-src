@@ -97,6 +97,8 @@ func (b *Broker) Handle(ctx context.Context, c Caller, req Request) (res Respons
 		err = b.Resume(ctx, c)
 	case req.Op == OpRestrict:
 		err = b.Restrict(c, req.Limit)
+	case req.Op == OpRunGrant:
+		res.Grant, err = b.runGrant(ctx, c, req.Grant)
 	case req.Op == OpRegister:
 		err = b.driver(c).RequestPermissions(ctx)
 		if b.OnRegister != nil {

@@ -12,7 +12,7 @@ import "slices"
 // chatNoRunsReads read, or stop something.
 var chatNoRunsReads = map[string]string{
 	"version": "", "task digest": "",
-	"desktop apps": "", "desktop doctor": "", "desktop see": "", "desktop status": "", "desktop stop": "",
+	"desktop apps": "", "desktop doctor": "", "desktop see": "", "desktop status": "", "desktop stop": "", "desktop reclaim": "",
 	"instructions get": "", "context show": "",
 	"ref": "", "ref account": "", "ref api": "", "ref browser": "", "ref commands": "", "ref connections": "",
 	"ref crawling": "", "ref desktop": "", "ref examples": "", "ref expressions": "", "ref node": "", "ref nodes": "", "ref org": "",
@@ -41,7 +41,7 @@ var chatNoRunsReads = map[string]string{
 // chat's shell had before; those that write an org's document have a further
 // condition (internal/cli/org).
 var chatNoRunsWrites = map[string]string{
-	"workflow connect": "", "workflow create": "", "workflow delete": "", "workflow disconnect": "",
+	"desktop lend": "", "workflow connect": "", "workflow create": "", "workflow delete": "", "workflow disconnect": "",
 	"workflow import": "", "workflow node add": "", "workflow node remove": "", "workflow node set": "",
 	"workflow save": "", "workflow templates use": "", "workflow versions prune": "", "workflow versions restore": "",
 

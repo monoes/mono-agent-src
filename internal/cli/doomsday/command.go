@@ -52,6 +52,9 @@ type Deps struct {
 	// UnboundWarning is "running without peer-credential binding: <reason>" while binding is off because the machine cannot run it, for
 	// `status` of an open run. Nil: status says nothing about it.
 	UnboundWarning func(ctx context.Context) string
+	// Desktop asks for the full desktop grant of `--desktop`; nil refuses the flag. Profile names the run's profile.
+	Desktop DesktopLauncher
+	Profile func() string
 	// BossMCPRegistered says whether the boss's runtime has monoagent's MCP server in its own settings (integrations.
 	// MCPRegisteredFor), for the warning `start` and `run` print before a run starts. Nil: no warning.
 	BossMCPRegistered func(runtimeID string) (registered, known bool)
@@ -87,6 +90,13 @@ func (d Deps) statusEngine() Engine {
 		}
 	}
 	return d.engine()
+}
+
+func (d Deps) profile() string {
+	if d.Profile == nil {
+		return ""
+	}
+	return d.Profile()
 }
 
 func (d Deps) json() bool { return d.JSONOutput != nil && d.JSONOutput() }
@@ -204,13 +214,14 @@ func (d Deps) newStart() *cobra.Command {
 	var hash, guiPhrase string
 	var boss int64
 	var chat, expect string
+	var desk desktopFlags
 	c := &cobra.Command{
 		Use:   "start",
 		Short: "Lift the lines of a charter and start a run (the user's own)",
 		Long: "Renders the charter, then needs the typed phrase (" + Phrase(0, "xxxxxxxx") + " with its numbers), " +
 			"or from a script --yes-i-lift with the full hash from `render`. " + clicore.OperatorOnlyHelp,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if err := d.operatorGate("start an open-ended run"); err != nil {
 				return err
 			}
@@ -277,6 +288,14 @@ func (d Deps) newStart() *cobra.Command {
 				return err
 			}
 			ack.Expect = expect
+			plan, err := d.desktopCheck(cmd, desk, d.profile(), ch)
+			if err != nil {
+				return err
+			}
+			if err := d.ask(cmd, plan); err != nil {
+				return err
+			}
+			defer func() { d.settle(cmd, e, plan, err) }()
 			if chat != "" {
 				return d.startFromChat(cmd, e, ch, canon, ack, chat)
 			}
@@ -326,6 +345,7 @@ func (d Deps) newStart() *cobra.Command {
 		},
 	}
 	f.add(c)
+	desk.add(c)
 	c.Flags().BoolVar(&yes, "yes-i-lift", false, "Script start: needs --hash with the full charter hash; recorded as a script's acknowledgement")
 	c.Flags().StringVar(&hash, "hash", "", "The full charter hash, for --yes-i-lift")
 	c.Flags().StringVar(&guiPhrase, "gui-phrase", "", "The phrase the app derives from the preview on the person's approval (nothing is typed); the CLI re-derives it and compares (recorded as a gui acknowledgement)")
@@ -402,6 +422,11 @@ func (d Deps) newStop() *cobra.Command {
 					fmt.Fprintln(out, "stopped: the finish was ended; nothing can commit or park it any more")
 					return nil
 				}
+			}
+			if d.Desktop != nil { // the desktop grant goes first; with no helper there is none
+				dctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+				_ = d.Desktop.End(dctx)
+				cancel()
 			}
 			o, err := eng.Stop(cmd.Context())
 			if errors.Is(err, ErrNoOpenRun) {

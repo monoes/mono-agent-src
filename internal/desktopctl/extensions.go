@@ -1,6 +1,10 @@
 package desktopctl
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // Seams for what is built on top of the broker. All are unset by default, and
 // unset means the feature does not exist. They are set in the helper only:
@@ -23,6 +27,22 @@ type Performed struct {
 	Delivery              Delivery
 }
 
+const skipAdvice = "record it, skip this item and go on with other work; do not retry or go around it"
+
+// skipUnattended records a refusal met by a run working on its own (a CAPTCHA,
+// a one-time code, a window that stays closed) and tells it to move on.
+func (b *Broker) skipUnattended(c Caller, p plan, err error) error {
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeForbidden || b.Runs == nil || b.Runs.Info(c) == nil || b.Runs.Info(c).You == "" {
+		return err
+	}
+	_ = b.record(c, "skipped", map[string]string{"app": p.app.Name, "why": e.Msg})
+	if strings.Contains(e.Msg, skipAdvice) {
+		return e
+	}
+	return Errorf(e.Code, "%s. Unattended: %s", e.Msg, skipAdvice)
+}
+
 // releaseSecret checks that a secret may be typed into this target.
 func (b *Broker) releaseSecret(c Caller, app App, a Action, t Target) error {
 	switch {
@@ -32,6 +52,8 @@ func (b *Broker) releaseSecret(c Caller, app App, a Action, t Target) error {
 		return Errorf(CodeInvalid, "a secret is typed with type or set-value and no text")
 	case t.Node == nil || !t.Node.HasState("secure"):
 		return Errorf(CodeForbidden, "a secret goes into a password field only")
+	case codeWords.MatchString(t.label()):
+		return Errorf(CodeForbidden, "one-time code or CAPTCHA field: %s", skipAdvice)
 	}
 	return nil
 }
