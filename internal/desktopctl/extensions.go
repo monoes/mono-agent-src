@@ -54,6 +54,8 @@ func (b *Broker) skipUnattended(c Caller, p plan, err error) error {
 // releaseSecret checks that a secret may be typed into this target.
 func (b *Broker) releaseSecret(c Caller, app App, a Action, t Target) error {
 	switch {
+	case c.VM:
+		return Errorf(CodeForbidden, "secrets are not typed into the VM")
 	case b.Vault == nil || !b.preApproved(c, app):
 		return Errorf(CodeForbidden, "secrets are not typed for this caller; the user signs in")
 	case a.Kind != ActType && a.Kind != ActSetValue || a.Text != "":

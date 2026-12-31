@@ -19,3 +19,8 @@ func tryLock(path string) (release func(), err error) {
 	}
 	return func() { _ = f.Close() }, nil
 }
+
+func ownedByRoot(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/monoes/mono-agent/internal/desktopctl"
 	"github.com/monoes/mono-agent/internal/desktopctl/agentdesktop"
 	"github.com/monoes/mono-agent/internal/desktopctl/websites"
+	"github.com/monoes/mono-agent/internal/vmbox"
 )
 
 // mode is set at build time: "dev" builds the user-writable development
@@ -89,6 +90,13 @@ func run() error {
 			grants.Sweep()
 		}
 	}()
+	vm := vmbox.Routed{Dir: filepath.Join(home, ".monoagent", "vm"), StopFile: paths.StopFile}
+	broker.DriverFor = func(c desktopctl.Caller) desktopctl.Driver {
+		if c.VM {
+			return vm
+		}
+		return driver
+	}
 	runs := &desktopctl.RunLog{}
 	broker.OnAct, broker.History = runs.Add, runs.Of
 	broker.Sites = websites.Gate(filepath.Join(home, ".monoagent", "monoagent.db"))

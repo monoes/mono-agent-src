@@ -82,7 +82,7 @@ typed by the helper into password fields; models never see them. At a CAPTCHA,
 2FA prompt or ban the run records it, skips the item and goes on. The Mac is
 kept from sleeping while the grant lasts.
 
-It ends with `desktop stop`, `doomsday stop`, the run's finish, a used-up
+It ends with `desktop stop`, Esc twice (when the stop key is on), `doomsday stop`, the run's finish, a used-up
 budget, or the helper or coder host quitting. The run ending by itself is
 noticed within 15 seconds; a grant that is not renewed lapses in 2 minutes. A
 grant cannot be given again to a run that lost it.

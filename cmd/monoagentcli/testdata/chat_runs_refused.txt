@@ -249,6 +249,7 @@ daemon uninstall
 db migrate
 db prune-backups
 desktop act
+desktop lend
 desktop replay run
 desktop request
 desktop resume
@@ -257,6 +258,7 @@ desktop vm act
 desktop vm build
 desktop vm copy-in
 desktop vm patch
+desktop vm request
 desktop vm see
 desktop vm take
 desktop vm up

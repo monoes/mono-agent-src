@@ -125,7 +125,7 @@ func (b *Broker) acquire(c Caller, now time.Time) error {
 	if g, _, ok := b.group(c); ok {
 		return b.Lease.Acquire(missionPrefix+g, missionLease, now)
 	}
-	return b.Lease.Acquire(c.Session, actLease, now)
+	return b.Lease.Acquire(hostSession(c.Session), actLease, now)
 }
 
 // holder is who has the desktop now.

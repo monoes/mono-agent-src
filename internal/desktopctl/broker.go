@@ -176,12 +176,14 @@ func (b *Broker) access(c Caller, app App) (access, closed string) {
 			return AccessNone, why
 		}
 	}
-	s := b.session(c.Session)
-	b.mu.Lock()
-	only := s.only
-	b.mu.Unlock()
-	if only != nil && !listed(only, app) {
-		return AccessNone, "this session is limited to other apps"
+	for _, id := range []string{c.Session, hostSession(c.Session)} {
+		s := b.session(id)
+		b.mu.Lock()
+		only := s.only
+		b.mu.Unlock()
+		if only != nil && !listed(only, app) {
+			return AccessNone, "this session is limited to other apps"
+		}
 	}
 	if _, apps, bound := b.group(c); bound && !listed(apps, app) {
 		return AccessNone, "not one of the apps chosen for this mission"
@@ -321,6 +323,9 @@ func (b *Broker) Ask(ctx context.Context, c Caller, args RequestArgs) ([]AppStat
 	}
 	defer b.busy.Unlock()
 	app, err := b.findApp(ctx, c, args.App)
+	if c.VM && notRunning(err) { // asked before it is opened
+		app, err = vmApp(args.App), nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -22,6 +22,9 @@ CLI: monoagentcli desktop status | apps | request <app> [--look] |
      replay save|show|run <name> | stop | resume (user) | doctor |
      setup (user)
 
+Disposable VM (desktop vm up): desktop vm apps | request | see | act take
+the same loop, rules, approvals, record and stop, through the helper.
+
 Loop: apps -> request <app> (dialog on the user's screen) -> see <app> ->
 act -> read the new observation. Pass --expect / --expect-gone to check the
 result. Element ids belong to one observation.

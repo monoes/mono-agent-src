@@ -8,6 +8,9 @@ import "sync"
 type Caller struct {
 	PID, UID int
 	Session  string
+	// VM is set by the transport for a vm_* operation: the caller is served by
+	// the VM driver and can reach nothing on this machine through it.
+	VM bool
 }
 
 // Authority is one source of permission held by the helper. The admin rules

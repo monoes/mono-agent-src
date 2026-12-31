@@ -221,6 +221,11 @@ func (b *Broker) screenshot(ctx context.Context, c Caller, app App, window strin
 	if CategoryOf(app) == CategoryBrowser {
 		return "", Errorf(CodeForbidden, "no desktop screenshots of browsers: use browser_screenshot, under the browser permissions")
 	}
+	if c.VM {
+		if err := b.wholeScreen(ctx, c); err != nil {
+			return "", err
+		}
+	}
 	SweepShots(b.Paths.Shots, time.Now())
 	if err := os.MkdirAll(b.Paths.Shots, 0o700); err != nil {
 		return "", err

@@ -32,7 +32,7 @@ const StopKeyInterval = 25 * time.Millisecond
 // stop key only counts then, so that Esc Esc in an editor stops nothing on an
 // idle desktop.
 func (b *Broker) Active() bool {
-	if b.holder() != "" {
+	if b.holder() != "" || (b.Runs != nil && b.Runs.live()) {
 		return true
 	}
 	b.mu.Lock()

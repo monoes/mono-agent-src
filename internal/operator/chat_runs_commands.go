@@ -43,7 +43,7 @@ var chatNoRunsReads = map[string]string{
 // chat's shell had before; those that write an org's document have a further
 // condition (internal/cli/org).
 var chatNoRunsWrites = map[string]string{
-	"desktop lend": "", "workflow connect": "", "workflow create": "", "workflow delete": "", "workflow disconnect": "",
+	"workflow connect": "", "workflow create": "", "workflow delete": "", "workflow disconnect": "",
 	"workflow import": "", "workflow node add": "", "workflow node remove": "", "workflow node set": "",
 	"workflow save": "", "workflow templates use": "", "workflow versions prune": "", "workflow versions restore": "",
 

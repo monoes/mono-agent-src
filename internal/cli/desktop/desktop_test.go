@@ -26,9 +26,12 @@ func run(t *testing.T, d Deps, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func served(t *testing.T) Deps {
+func served(t *testing.T, setup ...func(*desktopctl.Broker)) Deps {
 	t.Helper()
 	b, _, _ := desktoptest.Broker(t)
+	for _, f := range setup {
+		f(b)
+	}
 	dir, err := os.MkdirTemp("", "d")
 	if err != nil {
 		t.Fatal(err)

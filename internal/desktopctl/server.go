@@ -79,41 +79,42 @@ func (b *Broker) serveOne(ctx context.Context, conn net.Conn) {
 
 // Handle carries out one request for a caller the transport identified.
 func (b *Broker) Handle(ctx context.Context, c Caller, req Request) (res Response) {
-	var err error
+	c, op, err := b.vmCall(c, req.Op)
 	switch {
+	case err != nil && req.Version == protocolVersion:
 	case req.Version != protocolVersion:
 		err = Errorf(CodeInvalid, "this helper speaks protocol %d, the client %d: update both", protocolVersion, req.Version)
-	case req.Op == OpStatus:
+	case op == OpStatus:
 		res.Status = b.Status(ctx, c)
-	case req.Op == OpApps:
+	case op == OpApps:
 		res.Apps, err = b.Apps(ctx, c)
-	case req.Op == OpRequest:
+	case op == OpRequest:
 		res.Apps, err = b.Ask(ctx, c, req.Ask)
-	case req.Op == OpSee:
+	case op == OpSee:
 		res.View, err = b.See(ctx, c, req.See)
-	case req.Op == OpAct:
+	case op == OpAct:
 		res.Result, err = b.Act(ctx, c, req.Act)
-	case req.Op == OpStop:
+	case op == OpStop:
 		err = b.Stop(c)
-	case req.Op == OpResume:
+	case op == OpResume:
 		err = b.Resume(ctx, c)
-	case req.Op == OpRestrict:
+	case op == OpRestrict:
 		err = b.Restrict(c, req.Limit)
-	case req.Op == OpRunGrant:
+	case op == OpRunGrant:
 		res.Grant, err = b.runGrant(ctx, c, req.Grant)
-	case req.Op == OpHistory:
+	case op == OpHistory:
 		if b.History == nil {
 			err = Errorf(CodeInvalid, "this helper keeps no run history")
 		} else {
 			res.History = b.History(c)
 		}
-	case req.Op == OpRegister:
+	case op == OpRegister:
 		err = b.driver(c).RequestPermissions(ctx)
 		if b.OnRegister != nil {
 			b.OnRegister()
 		}
 	default:
-		err = Errorf(CodeInvalid, "unknown operation %q", req.Op)
+		err = Errorf(CodeInvalid, "unknown operation %q", op)
 	}
 	if err != nil {
 		var e *Error

@@ -19,9 +19,10 @@ release 1.8.0). monoagent installs nothing.
 
 ```bash
 monoagentcli desktop vm up --repo . --allow example.com   # --allow: only you, not an agent
+monoagentcli desktop vm request mousepad          # dialog on your screen
 monoagentcli desktop vm act open --app mousepad
-monoagentcli desktop vm see mousepad
-monoagentcli desktop vm act type --ref @640,400 --text hello
+monoagentcli desktop vm see mousepad               # prints observation and element ids
+monoagentcli desktop vm act type --observation o1-ab12cd --element e3 --text hello
 monoagentcli desktop vm watch          # view only
 monoagentcli desktop vm take           # you drive; agent actions are refused meanwhile
 monoagentcli desktop vm patch out.patch   # never applied for you
@@ -47,7 +48,15 @@ monoagentcli desktop vm down
   the others.
 - The proxy does not look inside TLS, so a listed domain that shares a CDN can
   front for another, and anything copied in can be sent to a listed domain.
-- `desktop vm` commands go straight to the VM: the desktop helper's risk levels
-  and approvals do not apply inside it.
+- `desktop vm apps|request|see|act` go through the desktop helper, so it has to be
+  installed (`desktop setup`, or `setup --dev`). The same rules, one-time
+  approvals, record, limits, lease and stop apply as on the real desktop. A rule
+  or an allowance for a VM app never applies to an app of this Mac, vault secrets
+  are not typed into the VM, and `--screenshot` (the whole VM screen) is refused
+  while a browser or an app you have not allowed is on it. The helper runs
+  `/usr/local/bin/container` only if it is a plain file that only root can change.
+- `up`, `down`, `copy-in`, `patch`, `watch` and `take` go to `container`
+  directly. A shell of yours can run `container exec` too: the helper's rules are
+  the route monoagent offers, not a wall around the VM.
 - None of this has been run against a real `container` yet, network isolation
   included.

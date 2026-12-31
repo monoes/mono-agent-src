@@ -93,6 +93,9 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 	if args.Action == ActOpen {
 		// The app need not be running; only its listed name is known.
 		p.app = App{Name: name}
+		if c.VM {
+			p.app = vmApp(name)
+		}
 		if running, err := b.findApp(ctx, c, name); err == nil {
 			p.app = running
 		}

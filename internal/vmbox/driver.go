@@ -155,7 +155,7 @@ func steps(a desktopctl.Action) ([]guestStep, error) {
 		}
 		return []guestStep{point("click", "--repeat", strconv.Itoa(min(max(a.Amount, 1), 50)), button)}, nil
 	case desktopctl.ActOpen:
-		program, ok := openable[a.App]
+		program, ok := openable[strings.ToLower(a.App)]
 		if !ok {
 			return nil, errors.New("the VM has no such application (mousepad, chromium, thunar)")
 		}

@@ -192,6 +192,14 @@ func (r *RunGrants) liveLocked() *runGrant {
 	return r.g
 }
 
+// live reports a grant given to a run that has started.
+func (r *RunGrants) live() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g := r.liveLocked()
+	return g != nil && g.bound
+}
+
 // Sweep ends a grant that no longer stands, so keep-awake ends with it.
 func (r *RunGrants) Sweep() {
 	r.mu.Lock()
