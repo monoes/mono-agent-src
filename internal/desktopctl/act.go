@@ -159,7 +159,7 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 // ready checks the lease, the limits, the screen and the user.
 func (b *Broker) ready(ctx context.Context, c Caller, s *session) error {
 	now := time.Now()
-	if err := b.Lease.Acquire(c.Session, actLease, now); err != nil {
+	if err := b.acquire(c, now); err != nil {
 		return err
 	}
 	limit := defaultPerMinute

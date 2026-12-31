@@ -662,6 +662,10 @@ export function GetDashboardStats() {
   return window['go']['main']['App']['GetDashboardStats']();
 }
 
+export function GetDesktopControl() {
+  return window['go']['main']['App']['GetDesktopControl']();
+}
+
 export function GetDesktopPermissions() {
   return window['go']['main']['App']['GetDesktopPermissions']();
 }
@@ -1182,6 +1186,10 @@ export function ListConnections(arg1) {
   return window['go']['main']['App']['ListConnections'](arg1);
 }
 
+export function ListDesktopApps() {
+  return window['go']['main']['App']['ListDesktopApps']();
+}
+
 export function ListExcludedDocuments() {
   return window['go']['main']['App']['ListExcludedDocuments']();
 }
@@ -1570,6 +1578,10 @@ export function ResumeApplicationFill(arg1) {
   return window['go']['main']['App']['ResumeApplicationFill'](arg1);
 }
 
+export function ResumeDesktopControl() {
+  return window['go']['main']['App']['ResumeDesktopControl']();
+}
+
 export function ResumeOrgAutonomy(arg1) {
   return window['go']['main']['App']['ResumeOrgAutonomy'](arg1);
 }
@@ -1742,6 +1754,10 @@ export function SetMissionChildren(arg1) {
   return window['go']['main']['App']['SetMissionChildren'](arg1);
 }
 
+export function SetMissionDesktopApps(arg1, arg2) {
+  return window['go']['main']['App']['SetMissionDesktopApps'](arg1, arg2);
+}
+
 export function SetOAuthCredentials(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetOAuthCredentials'](arg1, arg2, arg3);
 }
@@ -1828,6 +1844,10 @@ export function StopChatAgent(arg1, arg2, arg3) {
 
 export function StopChatTurn(arg1, arg2) {
   return window['go']['main']['App']['StopChatTurn'](arg1, arg2);
+}
+
+export function StopDesktopControl() {
+  return window['go']['main']['App']['StopDesktopControl']();
 }
 
 export function StopNodeRun(arg1) {

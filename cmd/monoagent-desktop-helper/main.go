@@ -79,6 +79,13 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if keys := stopKeys(); keys != nil {
+		watch := broker.StopKeyWatcher(keys)
+		ticker := time.NewTicker(desktopctl.StopKeyInterval)
+		defer ticker.Stop()
+		go watch(ctx, ticker.C)
+		broker.OnRegister = requestKeyAccess
+	}
 	go func() {
 		for {
 			desktopctl.SweepShots(paths.Shots, time.Now())

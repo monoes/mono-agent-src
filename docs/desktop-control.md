@@ -51,16 +51,36 @@ Rebuilding the helper drops both grants.
   the helper, not Human in Loop rows: a row in your own database could be
   written by any process of yours.
 
+## Missions
+
+A mission chat has no desktop unless you choose its apps: **Desktop apps** in
+the chat header, before the first message (`desktop_apps` in `coder sessions
+settings set --patch`). Afterwards apps can only be removed. At each turn the
+helper binds the turn's process and everything under it to that list and to one
+desktop lease: its workers share it, other missions and agents get `busy` until
+the mission's processes end. A process that detaches from its parent leaves the
+binding, and so does everything if the helper restarts mid-turn; the rules file
+and your dialogs still apply then.
+
 ## Stopping
 
-`monoagentcli desktop stop`, or quit the helper. `desktop resume` asks on
-screen. Actions wait while you use the keyboard or pointer and are refused on a
-locked screen. There is no global stop key yet: an Esc-twice hook needs an
-event tap, which this cgo-free helper does not have.
+`monoagentcli desktop stop`, the **Stop** button in the app's status bar, or
+quit the helper. `desktop resume` asks on screen. Actions wait while you use the
+keyboard or pointer and are refused on a locked screen.
+
+**Esc twice** (within 0.6 s) stops desktop control while agents are using it (a
+lease is held, or something was done in the last two minutes). It reads only
+whether Esc is held on the physical keyboard. It needs the helper to be allowed
+to read the keyboard: `monoagentcli desktop status` says
+`stop key (Esc twice): on` or why it is off. If off, add the helper under System
+Settings > Privacy & Security > Input Monitoring and restart it. Try it once
+before relying on it.
 
 ## Limits of this version
 
-- No check that the process answering the socket is the installed helper.
+- The client checks that the process on the socket runs the installed helper.
+  This does not stop a process that opens the socket and then turns itself into
+  the helper.
 - The record is a SHA-256 chain in a user-writable file: it shows edits, not a
   rewrite of the whole file.
 - Browser web content is always refused here, including on sites set to full

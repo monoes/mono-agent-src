@@ -14,7 +14,11 @@ const maxAncestors = 64
 // Chain lists this process and its parent chain, nearest first; ok is false when the chain
 // cannot be read to its end (pid 1 or the top). A variable so tests can stand in for a caller.
 var Chain = func() (pids []int, ok bool) {
-	pid := os.Getpid()
+	return ChainOf(os.Getpid())
+}
+
+// ChainOf is Chain for another process.
+func ChainOf(pid int) (pids []int, ok bool) {
 	for i := 0; i < maxAncestors && pid > 1; i++ {
 		pids = append(pids, pid)
 		p, readable := parentPID(pid)

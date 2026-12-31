@@ -26,6 +26,12 @@ type Broker struct {
 
 	Grants LiveGrants
 	Lease  Lease
+	// Procs reads process ancestry; nil reads the real process table.
+	Procs Procs
+	// StopKey says whether the stop key works here; nil means there is none.
+	StopKey func() string
+	// OnRegister asks the OS to list the helper for further grants.
+	OnRegister func()
 
 	// Tunables; zero means the default.
 	Settle, UserIdle, UserWait time.Duration
@@ -38,6 +44,7 @@ type Broker struct {
 	cancels  map[int]context.CancelFunc
 	next     int
 	actTimes []time.Time
+	bound    map[int]binding
 }
 
 type session struct {
@@ -167,6 +174,9 @@ func (b *Broker) access(c Caller, app App) (access, closed string) {
 	if only != nil && !listed(only, app) {
 		return AccessNone, "this session is limited to other apps"
 	}
+	if _, apps, bound := b.group(c); bound && !listed(apps, app) {
+		return AccessNone, "not one of the apps chosen for this mission"
+	}
 	if r, err := b.rules(); err == nil {
 		access = r.Access(app)
 	}
@@ -275,6 +285,11 @@ func (b *Broker) Status(ctx context.Context, c Caller) *Status {
 	} else {
 		st.Allowed = r.Apps
 	}
+	st.Holder = b.holder()
+	st.StopKey = "none"
+	if b.StopKey != nil {
+		st.StopKey = b.StopKey()
+	}
 	return st
 }
 
@@ -330,6 +345,9 @@ func (b *Broker) Ask(ctx context.Context, c Caller, args RequestArgs) ([]AppStat
 // Restrict narrows the session to apps and takes the lease. A second call can
 // only narrow further.
 func (b *Broker) Restrict(c Caller, args RestrictArgs) error {
+	if args.Group != "" {
+		return b.bind(c, args)
+	}
 	if len(args.Apps) == 0 {
 		return Errorf(CodeInvalid, "name at least one app")
 	}

@@ -217,6 +217,7 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 		"SetCoderSessionSettings": "filtered", // checkSettingsPatch: the pane's keys only; widening ones also need the native dialog
 		"SetAgentApproval":        "gated",    // operator gate + native dialog
 		"SetLeadSpendLimit":       "person",   // a typed amount (#1836): operator gate + the person's native dialog, no patch
+		"SetMissionDesktopApps":   "gated",    // only desktop_apps, from a typed list: operator gate + native dialog
 	}
 	scan := func(f srcFile) (writers []string, bad []string) {
 		for _, d := range f.file.Decls {
@@ -254,7 +255,7 @@ func TestEverySettingsWriterIsInTheInventoryWithItsShape(t *testing.T) {
 		}
 	}
 	sort.Strings(all)
-	if strings.Join(all, ",") != "SetAgentApproval,SetChatMissionToggle,SetChatMode,SetCoderSessionSettings,SetLeadSpendLimit" {
+	if strings.Join(all, ",") != "SetAgentApproval,SetChatMissionToggle,SetChatMode,SetCoderSessionSettings,SetLeadSpendLimit,SetMissionDesktopApps" {
 		t.Fatalf("settings writers: %v", all)
 	}
 	for _, f := range nonTestSources(t) {

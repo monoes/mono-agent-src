@@ -86,7 +86,7 @@ func NewClient(autostart bool) (Client, error) {
 	if err != nil {
 		return Client{}, err
 	}
-	c := Client{Socket: PathsUnder(home).Socket, Session: SessionID()}
+	c := Client{Socket: PathsUnder(home).Socket, Session: SessionID(), Verify: verifyInstalled(home)}
 	if autostart {
 		c.Start = StartHelper
 	}

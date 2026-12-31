@@ -99,6 +99,9 @@ func (b *Broker) Handle(ctx context.Context, c Caller, req Request) (res Respons
 		err = b.Restrict(c, req.Limit)
 	case req.Op == OpRegister:
 		err = b.driver(c).RequestPermissions(ctx)
+		if b.OnRegister != nil {
+			b.OnRegister()
+		}
 	default:
 		err = Errorf(CodeInvalid, "unknown operation %q", req.Op)
 	}

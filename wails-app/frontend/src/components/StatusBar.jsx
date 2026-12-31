@@ -7,6 +7,7 @@ import { GetVersion, CheckForUpdate, AppSelfUpdate, QuitApp } from '../wailsjs/g
 import { subscribeEvent } from '../services/api.js'
 import { toggleHistory } from './history/historyBus.js'
 import UpdateNotice from './UpdateNotice.jsx'
+import DesktopControlStatus from './DesktopControlStatus.jsx'
 import i18nOr from '../lib/i18nOr.js'
 
 // HealthDot: the latest System health verdict (the background check runs on
@@ -126,6 +127,7 @@ export default function StatusBar({ stats, dbConnected, hilOpen, hilCount = 0, o
 
       {/* Version + update indicator */}
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, fontSize: 10, position: 'relative' }}>
+        <DesktopControlStatus />
         <HealthDot onOpen={onOpenHealth} />
         {/* Update status popover */}
         {update && (

@@ -74,6 +74,10 @@ type RequestArgs struct {
 type RestrictArgs struct {
 	Apps         []string `json:"apps"`
 	LeaseSeconds int      `json:"lease_seconds,omitempty"`
+	// Group, when set, binds the calling process and all its descendants to
+	// Apps (see group.go). Members of a group share the desktop lease. With a
+	// Group, an empty Apps means no app at all.
+	Group string `json:"group,omitempty"`
 }
 
 // View is one observation. Its text comes from the screen: data, never
@@ -110,6 +114,9 @@ type Status struct {
 	DriverError     string    `json:"driver_error,omitempty"`
 	RulesError      string    `json:"rules_error,omitempty"`
 	Allowed         []AppRule `json:"allowed,omitempty"`
+	// Holder is who holds the desktop now; StopKey is "on" or why it is not.
+	Holder  string `json:"holder,omitempty"`
+	StopKey string `json:"stop_key,omitempty"`
 }
 
 // AppState is a running app and what a caller may do with it.

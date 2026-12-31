@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next'
 import { Minimize2, X, ChevronUp, ChevronDown } from 'lucide-react'
 import { api, notify } from '../../services/api.js'
+import { useMissionDesktop } from '../chat/MissionDesktopApps.jsx'
 import { CoderHeader, CoderBadge } from '../chat/CoderHeader.jsx'
 import { FolderSetupNotice } from '../chat/FolderSetupNotice.jsx'
 import { ChatModeChip } from '../chat/ChatModeSelector.jsx'
@@ -163,6 +164,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
   const bodyRef = useRef(null)
   const pressOnBackdrop = useRef(false)
   const chatModeRef = useRef(null)
+  const desktopRef = useRef(null)
 
   // create makes the conversation for a draft's first message, at the access
   // level, runtime, model and effort picked in its setup (ChatSetup). Above
@@ -183,6 +185,8 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
     // separate write, and no first message that can run before it.
     const chosenMode = chatModeRef.current?.pendingMode() || '' // '' is off, which is what a chat without a mode is
     const made = await chatAccessApi.create('general', runtime, setup.model, setup.effort || '', access, cwd, ...(chosenMode ? [chosenMode] : []))
+    // A mission's desktop apps are set before its first message, like its mode.
+    if (chosenMode === 'mission') await desktopRef.current?.apply(made.id)
     const bound = {
       id: made.id, cwd: made.cwd || cwd, model: made.model || setup.model, runtime: made.runtimeId || runtime,
       access: isAccess(made.access) ? made.access : access, verified: isAccess(made.access), effort: made.effort || setup.effort || '', orgMode: made.orgMode || '',
@@ -195,6 +199,8 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
   const access = bubble.conversationId ? (bubble.verified ? bubble.access : '') : (setup.access || '')
   const chatMode = useChatMode(bubble.conversationId, isCoderAccess(access), access, () => store.patchBubble(bubble.key, { orgMode: 'dynamic' }))
   chatModeRef.current = chatMode
+  const desktop = useMissionDesktop(bubble.conversationId, chatMode.state?.mode === 'mission')
+  desktopRef.current = desktop
   // What is typed here is steering, never a plain turn: in the chat of a run that is going (mode open, its boss open) it goes to
   // the boss behind the chat; in a boss's own conversation (opened from the orbit) it goes to the chat that boss stands behind.
   const bossPane = bubble.conversationId ? (orbitSessions || []).find(s => s?.boss === true && s.conversation_id === bubble.conversationId) : null
@@ -492,7 +498,7 @@ export function CoderChatOverlay({ bubble, store, originRect, onCollapse, onClos
           )}
         </div>
         )}
-        {!lite && (bubble.cwd || chatMode.state || chatMode.error) && <CoderHeader cwd={bubble.cwd} chatMode={chatMode} openEnded={{ runExists, unboundWarning: unbound.warning, unboundUnknown: unbound.unknown, conversationId: bubble.conversationId, onStopped: onRunStopped, onShowBoss: { navigate: onNavigate, before: collapse, show: !!activeBoss(orbitSessions) || !!openRun } }} />}
+        {!lite && (bubble.cwd || chatMode.state || chatMode.error) && <CoderHeader cwd={bubble.cwd} chatMode={chatMode} desktop={desktop} openEnded={{ runExists, unboundWarning: unbound.warning, unboundUnknown: unbound.unknown, conversationId: bubble.conversationId, onStopped: onRunStopped, onShowBoss: { navigate: onNavigate, before: collapse, show: !!activeBoss(orbitSessions) || !!openRun } }} />}
         {!lite && bubble.cwd && <FolderSetupNotice cwd={bubble.cwd} conversationId={bubble.conversationId || ''} />}
         {openRun?.firstTurnFailed && <OpenRunNotice reason={openRun.reason} onDismiss={() => setOpenRun(null)} navigate={onNavigate} beforeShowBoss={collapse} />}
         {!lite && view.task && <TaskHeaderCard key={view.task.taskId} task={view.task} onNavigate={onNavigate} />}
