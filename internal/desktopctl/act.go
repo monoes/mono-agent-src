@@ -28,6 +28,7 @@ type plan struct {
 	key    string // the action, for loops and uncertain delivery
 	digest string // the exact target, for approvals
 	target Target
+	unique bool // no other element has the target's structure
 }
 
 // Act carries out one action.
@@ -64,7 +65,8 @@ func (b *Broker) Act(ctx context.Context, c Caller, args ActArgs) (*ActResult, e
 		return nil, err
 	}
 	approved := false
-	if p.level >= LevelConseq && !b.preApproved(c, p.app) {
+	// A replayed send, payment or delete is asked even under a grant.
+	if p.level >= LevelConseq && (args.Match != nil || !b.preApproved(c, p.app)) {
 		if p, err = b.approve(ctx, c, s, args, p); err != nil {
 			return nil, err
 		}
@@ -78,7 +80,7 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 	p := plan{action: Action{Kind: args.Action, Text: args.Text, Key: args.Key, Direction: args.Direction, Amount: args.Amount}}
 	var v *view
 	name := args.App
-	if args.Action != ActOpen {
+	if args.Action != ActOpen && args.Match == nil {
 		b.mu.Lock()
 		v = s.views[args.Observation]
 		b.mu.Unlock()
@@ -96,7 +98,7 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 		}
 	} else if p.app, err = b.findApp(ctx, c, name); err != nil {
 		return p, err
-	} else if p.app.BundleID != v.app.BundleID || p.app.PID != v.app.PID {
+	} else if v != nil && (p.app.BundleID != v.app.BundleID || p.app.PID != v.app.PID) {
 		return p, Errorf(CodeStale, "the app was restarted or replaced: look again")
 	}
 	if access, closed := b.access(c, p.app); closed != "" {
@@ -106,17 +108,23 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 	}
 	p.action.App = p.app.Name
 	var target Target
+	var tree *Node
+	var site string
 	var fields []string
 	var markID string
-	if v != nil {
-		snap, err := b.driver(c).Snapshot(ctx, SnapshotRequest{App: p.app.Name, WindowID: v.window})
+	if args.Action != ActOpen && (v != nil || args.Match != nil) {
+		window := ""
+		if v != nil {
+			window = v.window
+		}
+		snap, err := b.driver(c).Snapshot(ctx, SnapshotRequest{App: p.app.Name, WindowID: window})
 		if err != nil {
 			return p, driverError(err)
 		}
-		if snap.WindowID != v.window {
+		if v != nil && snap.WindowID != v.window {
 			return p, Errorf(CodeStale, "the window changed: look again")
 		}
-		p.action.WindowID = snap.WindowID
+		p.action.WindowID, tree = snap.WindowID, snap.Tree
 		fields = append(fields, snap.WindowTitle)
 		walk(snap.Tree, nil, func(t Target) {
 			// What a press or a send would act on is part of the target.
@@ -124,7 +132,17 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 				fields = append(fields, markKey(t), t.Node.Value)
 			}
 		})
-		if args.Element != "" {
+		if args.Match != nil && args.Match.Role != "" {
+			if target, err = find(snap, *args.Match); err != nil {
+				return p, err
+			}
+			p.action.Ref, markID, p.unique = target.Node.Ref, markKey(target), true
+			p.label = strings.TrimSpace(target.Node.Role + " " + quote(target.label()))
+		} else if args.Match != nil {
+			if args.Action != ActPress {
+				return p, Errorf(CodeInvalid, "%s needs an element", args.Action)
+			}
+		} else if args.Element != "" {
 			m, ok := v.elements[args.Element]
 			if !ok {
 				return p, Errorf(CodeInvalid, "no element %q in that observation", args.Element)
@@ -133,15 +151,26 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 			if len(found) != m.count {
 				return p, Errorf(CodeStale, "%s is gone or no longer unique: look again", args.Element)
 			}
-			target = found[m.index]
+			target, p.unique = found[m.index], len(found) == 1 && snap.Complete
 			p.action.Ref, markID = target.Node.Ref, fmt.Sprintf("%s#%d/%d", m.key, m.index, m.count)
 			p.label = strings.TrimSpace(target.Node.Role + " " + quote(target.label()))
 		} else if args.Action != ActPress {
 			return p, Errorf(CodeInvalid, "%s needs an element", args.Action)
 		}
 	}
+	if tree != nil {
+		var readable map[*Node]bool
+		readable, site = b.readablePage(p.app, tree)
+		target.page = readable[target.Node]
+	}
 	p.target = target
 	p.level, p.why = Classify(p.action, target, p.app)
+	if b.Sites != nil && CategoryOf(p.app) == CategoryBrowser && tree != nil && typesAddress(p.action, target, tree) {
+		return p, Errorf(CodeForbidden, "agents do not type in the address bar: use the browser_* tools, under the browser permissions")
+	}
+	if args.Match != nil && args.Match.Confirm && p.level < LevelConseq {
+		p.level, p.why = LevelConseq, "a saved replay repeats a step that needed your yes"
+	}
 	if args.Secret != "" {
 		if err := b.releaseSecret(c, p.app, p.action, target); err != nil {
 			return p, err
@@ -152,7 +181,7 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 		return p, Errorf(CodeForbidden, "%s", p.why)
 	}
 	p.key = hashOf(p.app.BundleID, p.app.Name, args.Action, markID, args.Text, args.Secret, args.Key, args.Direction)
-	p.digest = hashOf(append([]string{p.key, p.action.WindowID, fmt.Sprint(p.app.PID)}, fields...)...)
+	p.digest = hashOf(append([]string{p.key, p.action.WindowID, fmt.Sprint(p.app.PID), site}, fields...)...)
 	return p, nil
 }
 
@@ -313,15 +342,8 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 		}
 		return nil, Errorf(CodeDriver, "not delivered, safe to retry after looking again: %v", err)
 	}
-	if b.OnAct != nil {
-		done := Performed{App: p.app.Name, BundleID: p.app.BundleID, Action: args.Action, Path: strings.Join(p.target.Path, "/"),
-			Text: args.Text, Key: args.Key, Direction: args.Direction, Amount: args.Amount, Level: p.level, Delivery: res.Delivery}
-		if n := p.target.Node; n != nil {
-			done.Role, done.Name = n.Role, n.Name
-		}
-		b.OnAct(c, done)
-	}
 	b.after(ctx, c, s, args, p, res, &step)
+	b.performed(c, args, p, res)
 	if why := s.detector.Observe(step); why != "" {
 		s.stuck[p.key] = why
 		res.Advice = strings.TrimSpace(res.Advice + " Stuck: " + why + ". " + NextRung)
@@ -357,8 +379,10 @@ func (b *Broker) after(ctx context.Context, c Caller, s *session, args ActArgs, 
 	res.View = b.keep(s, app, snap)
 	step.State = hashOf(snap.WindowTitle, res.View.Elements)
 	if args.Expect != "" || args.ExpectGone != "" {
-		browser := CategoryOf(p.app) == CategoryBrowser // page content stays unread
-		ok := (args.Expect == "" || contains(snap.Tree, args.Expect, browser)) && (args.ExpectGone == "" || !contains(snap.Tree, args.ExpectGone, browser))
+		browser := CategoryOf(p.app) == CategoryBrowser // other page content stays unread
+		readable, _ := b.readablePage(app, snap.Tree)
+		has := func(want string) bool { return contains(snap.Tree, want, browser, readable) }
+		ok := (args.Expect == "" || has(args.Expect)) && (args.ExpectGone == "" || !has(args.ExpectGone))
 		res.Verified = &ok
 		if !ok {
 			res.Advice = strings.TrimSpace(res.Advice + " The expected result is not there: do not assume it worked.")
@@ -366,10 +390,10 @@ func (b *Broker) after(ctx context.Context, c Caller, s *session, args ActArgs, 
 	}
 }
 
-func contains(tree *Node, want string, browser bool) bool {
+func contains(tree *Node, want string, browser bool, readable map[*Node]bool) bool {
 	found := false
 	walk(tree, nil, func(t Target) {
-		page := browser && (t.under("webarea") || t.Node.Role == "webarea")
+		page := browser && !readable[t.Node] && (t.under("webarea") || t.Node.Role == "webarea")
 		if !page && !secretTarget(t.Node) && strings.Contains(strings.ToLower(t.Node.Name+"\n"+t.Node.Value+"\n"+t.Node.Description), strings.ToLower(want)) {
 			found = true
 		}

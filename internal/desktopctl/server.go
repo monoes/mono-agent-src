@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -22,7 +23,8 @@ func Listen(path string) (net.Listener, error) {
 		c.Close()
 		return nil, errors.New("a helper is already running")
 	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
+	// Windows does not mark a socket file as one.
+	if fi, err := os.Lstat(path); err == nil && (fi.Mode()&os.ModeSocket != 0 || runtime.GOOS == "windows") {
 		if err := os.Remove(path); err != nil {
 			return nil, err
 		}
@@ -99,6 +101,12 @@ func (b *Broker) Handle(ctx context.Context, c Caller, req Request) (res Respons
 		err = b.Restrict(c, req.Limit)
 	case req.Op == OpRunGrant:
 		res.Grant, err = b.runGrant(ctx, c, req.Grant)
+	case req.Op == OpHistory:
+		if b.History == nil {
+			err = Errorf(CodeInvalid, "this helper keeps no run history")
+		} else {
+			res.History = b.History(c)
+		}
 	case req.Op == OpRegister:
 		err = b.driver(c).RequestPermissions(ctx)
 		if b.OnRegister != nil {

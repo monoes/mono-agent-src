@@ -22,8 +22,13 @@ type Broker struct {
 	Vault       Vault
 	Runs        *RunGrants // set by EnableRunGrants
 	OnAct       func(Caller, Performed)
-	Paths       Paths
-	Dev         bool
+	// Sites reports that page content of this URL may be read and operated
+	// (full access in the browser permissions). Unset: never.
+	Sites func(url string) bool
+	// History returns the caller's own performed actions (saved replays).
+	History func(Caller) []Performed
+	Paths   Paths
+	Dev     bool
 
 	Grants LiveGrants
 	Lease  Lease

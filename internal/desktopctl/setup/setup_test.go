@@ -65,3 +65,46 @@ func TestTheRulesItWritesAreValid(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestALinuxFolderHoldsTheHelperAndThePinnedDriver(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	tw.WriteHeader(&tar.Header{Name: "agent-desktop", Mode: 0o755, Size: 6, Typeflag: tar.TypeReg})
+	tw.Write([]byte("driver"))
+	tw.Close()
+	gz.Close()
+	dir := t.TempDir()
+	tarball, helper := filepath.Join(dir, "d.tar.gz"), filepath.Join(dir, "helper")
+	os.WriteFile(tarball, buf.Bytes(), 0o600)
+	os.WriteFile(helper, []byte("helper"), 0o700)
+	pin := agentdesktop.Pin{Tarball: sum(buf.Bytes()), Files: map[string]string{"agent-desktop": sum([]byte("driver"))}}
+	o := Options{Staging: filepath.Join(dir, "staging"), Platform: "linux/amd64", Tarball: tarball, HelperBinary: helper}
+	res, err := buildDir(t.Context(), o, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentdesktop.Verify(res.App, pin.Files); err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(res.Steps, "\n"); !strings.Contains(all, "-o root -g root") || !strings.Contains(all, "/etc/monoagent/desktop/rules.json") {
+		t.Fatal(all)
+	}
+	o.Platform = "windows/amd64"
+	if _, err := buildDir(t.Context(), o, pin); err == nil {
+		t.Fatal("a release install on Windows cannot be trusted yet")
+	}
+}
+
+func TestEveryPinnedPlatformHasFileDigests(t *testing.T) {
+	for platform, pin := range agentdesktop.Pins {
+		if len(pin.Tarball) != 64 || len(pin.Files) == 0 {
+			t.Errorf("%s: %+v", platform, pin)
+		}
+		for name, digest := range pin.Files {
+			if len(digest) != 64 {
+				t.Errorf("%s %s: %q", platform, name, digest)
+			}
+		}
+	}
+}

@@ -25,6 +25,8 @@ type Deps struct {
 	// `desktop vm` in tests.
 	VM    func() (vmbox.Runner, error)
 	VMDir string
+	// ReplayDir replaces the saved replays' directory in tests.
+	ReplayDir string
 }
 
 // refusal is a helper error with the CLI's exit code and JSON code.

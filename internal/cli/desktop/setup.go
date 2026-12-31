@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/monoes/mono-agent/internal/desktopctl"
+	"github.com/monoes/mono-agent/internal/desktopctl/agentdesktop"
 	"github.com/monoes/mono-agent/internal/desktopctl/setup"
 )
 
@@ -35,7 +36,8 @@ func writeStopMarker() error {
 func (d Deps) doctor() *cobra.Command {
 	return &cobra.Command{Use: "doctor", Short: "Check the helper install, its grants and the record", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report := map[string]any{"supported": runtime.GOOS == "darwin", "stop_key": false}
+			_, supported := agentdesktop.Pins[runtime.GOOS+"/"+runtime.GOARCH]
+			report := map[string]any{"supported": supported, "tested": runtime.GOOS == "darwin", "stop_key": false}
 			var lines []string
 			add := func(l string) { lines = append(lines, l) }
 			p, home, err := paths()
@@ -45,11 +47,14 @@ func (d Deps) doctor() *cobra.Command {
 			app, dev, ok := desktopctl.InstalledApp(home)
 			report["installed"], report["app"], report["dev"] = ok, app, dev
 			switch {
-			case runtime.GOOS != "darwin":
+			case !supported:
 				add(desktopctl.Unsupported)
 			case !ok:
 				add("helper: not installed. Run `monoagentcli desktop setup` (or `setup --dev` to try it)")
 			default:
+				if runtime.GOOS != "darwin" {
+					add("WARNING: desktop control on " + runtime.GOOS + " has never been run; it is only compile-checked.")
+				}
 				add("helper: " + app)
 				if dev {
 					add("WARNING: DEVELOPMENT INSTALL. It is writable by your own processes, so an agent with a shell can replace the helper or its rules. Use it to try things, then install the root-owned one.")
@@ -121,12 +126,16 @@ func (d Deps) setupCmd() *cobra.Command {
 				return err
 			}
 			if o.Dev {
-				dst := desktopctl.DevApp(home)
+				dst := desktopctl.DevHelperDir(home)
 				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 					return err
 				}
-				if out, err := exec.CommandContext(cmd.Context(), "/usr/bin/ditto", res.App, dst).CombinedOutput(); err != nil {
-					return cliError(desktopctl.Errorf(desktopctl.CodeUnavailable, "copying the app: %v: %s", err, out))
+				if runtime.GOOS == "darwin" {
+					if out, err := exec.CommandContext(cmd.Context(), "/usr/bin/ditto", res.App, dst).CombinedOutput(); err != nil {
+						return cliError(desktopctl.Errorf(desktopctl.CodeUnavailable, "copying the app: %v: %s", err, out))
+					}
+				} else if err := setup.CopyDir(res.App, dst); err != nil {
+					return err
 				}
 				res.App = dst
 				if _, err := os.Stat(p.DevRules); os.IsNotExist(err) {
@@ -139,7 +148,10 @@ func (d Deps) setupCmd() *cobra.Command {
 					}
 				}
 				res.Rules = p.DevRules
-				res.Steps = []string{"monoagentcli desktop doctor   # starts the helper", "grant both permissions to \"" + desktopctl.HelperName + " (dev)\" in System Settings"}
+				res.Steps = []string{"monoagentcli desktop doctor   # starts the helper"}
+				if runtime.GOOS == "darwin" {
+					res.Steps = append(res.Steps, "grant both permissions to \""+desktopctl.HelperName+" (dev)\" in System Settings")
+				}
 			}
 			return d.emit(cmd.OutOrStdout(), res, func() {
 				out := cmd.OutOrStdout()

@@ -14,12 +14,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/monoes/mono-agent/internal/desktopctl"
 	"github.com/monoes/mono-agent/internal/desktopctl/agentdesktop"
+	"github.com/monoes/mono-agent/internal/desktopctl/websites"
 )
 
 // mode is set at build time: "dev" builds the user-writable development
@@ -48,11 +48,11 @@ func run() error {
 	}
 	paths := desktopctl.PathsUnder(home)
 	dev := mode == "dev"
-	rulesPath, owner := desktopctl.SystemRules, 0
+	rulesPath, owner := desktopctl.SystemRulesPath(), 0
 	if dev {
 		rulesPath, owner = paths.DevRules, os.Getuid()
-	} else if !strings.HasPrefix(exe, desktopctl.SystemApp+"/") || !rootOwned(exe) {
-		return errors.New("this helper runs only from its root-owned install at " + desktopctl.SystemApp)
+	} else if exe != desktopctl.SystemHelper() || !rootOwned(exe) {
+		return errors.New("this helper runs only from its root-owned install at " + desktopctl.SystemHelper())
 	}
 	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
 		return err
@@ -69,7 +69,11 @@ func run() error {
 	}
 	_ = os.RemoveAll(paths.DriverState) // nothing from an earlier run is believed
 	pin := agentdesktop.Pins[runtime.GOOS+"/"+runtime.GOARCH]
-	driver, err := agentdesktop.New(filepath.Join(filepath.Dir(exe), "..", "Resources"), pin.Files, paths.DriverState, home)
+	driverDir := filepath.Dir(exe)
+	if runtime.GOOS == "darwin" {
+		driverDir = filepath.Join(driverDir, "..", "Resources")
+	}
+	driver, err := agentdesktop.New(driverDir, pin.Files, paths.DriverState, home)
 	if err != nil {
 		return err
 	}
@@ -85,6 +89,9 @@ func run() error {
 			grants.Sweep()
 		}
 	}()
+	runs := &desktopctl.RunLog{}
+	broker.OnAct, broker.History = runs.Add, runs.Of
+	broker.Sites = websites.Gate(filepath.Join(home, ".monoagent", "monoagent.db"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if keys := stopKeys(); keys != nil {

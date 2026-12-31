@@ -13,6 +13,7 @@ import "slices"
 var chatNoRunsReads = map[string]string{
 	"version": "", "task digest": "",
 	"desktop apps": "", "desktop doctor": "", "desktop see": "", "desktop status": "", "desktop stop": "", "desktop reclaim": "",
+	"desktop replay save": "", "desktop replay show": "",
 	"desktop vm apps": "", "desktop vm down": "", "desktop vm status": "",
 	"instructions get": "", "context show": "",
 	"ref": "", "ref account": "", "ref api": "", "ref browser": "", "ref commands": "", "ref connections": "",

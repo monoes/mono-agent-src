@@ -31,6 +31,8 @@ type Target struct {
 	Node *Node
 	// Path is the roles and names from the window down to the element's parent.
 	Path []string
+	// page marks web page content of a full-access site (see webpage.go).
+	page bool
 }
 
 func (t Target) under(role string) bool {
@@ -61,7 +63,7 @@ func Classify(a Action, t Target, app App) (Level, string) {
 		if secretTarget(t.Node) {
 			return LevelRefused, "password, one-time code or CAPTCHA field: the user handles it"
 		}
-		if browser && (t.under("webarea") || t.Node.Role == "webarea") {
+		if browser && !t.page && (t.under("webarea") || t.Node.Role == "webarea") {
 			return LevelRefused, "web page content: use the browser_* tools, under the browser permissions"
 		}
 	}
@@ -95,6 +97,10 @@ func Classify(a Action, t Target, app App) (Level, string) {
 		}
 		return LevelDraft, ""
 	case ActClick:
+		// A click in a page can submit or leave for another site.
+		if t.page && t.Node.Role != "textfield" && t.Node.Role != "combobox" {
+			return LevelConseq, "a click in a web page can submit or open another site"
+		}
 		label := t.label()
 		if dangerWords.MatchString(label) {
 			return LevelConseq, "the control's label says it may send, delete, buy, upload, confirm or grant"

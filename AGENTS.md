@@ -256,7 +256,7 @@ the full run list, use `monoagentcli --profile work --json workflow executions -
 
 ### Desktop control (macOS)
 
-`monoagentcli desktop status|apps|request|see|act|stop|resume|doctor|setup` and
+`monoagentcli desktop status|apps|request|see|act|replay|stop|resume|doctor|setup` and
 the `desktop_*` MCP tools drive native apps through a separate helper app. Only
 for what the browser and other tools technically cannot do, never around a
 refusal. `monoagentcli ref desktop` is the reference;
