@@ -98,6 +98,19 @@ func readRecord(path string) ([]Entry, error) {
 	return out, sc.Err()
 }
 
+// RecentRecord is the last n entries of the record, oldest first; none when
+// there is no record yet.
+func RecentRecord(path string, n int) ([]Entry, error) {
+	entries, err := readRecord(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if len(entries) > n {
+		entries = entries[len(entries)-n:]
+	}
+	return entries, err
+}
+
 // VerifyRecord walks the chain and returns how many entries are intact.
 func VerifyRecord(path string) (int, error) {
 	entries, err := readRecord(path)

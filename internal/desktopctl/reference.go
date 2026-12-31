@@ -41,6 +41,12 @@ looking again; anything uncertain must not be repeated.
 When stuck, move one rung: API or node, browser, desktop text, desktop
 screenshot, the user.
 
-Stopping: monoagentcli desktop stop, or quit the helper. There is no stop key.
+Stopping: monoagentcli desktop stop, the Stop button in the app, quit the
+helper, or Esc twice while agents are on the desktop. The stop key works only
+when desktop status says "stop key (Esc twice): on".
+
+A mission chat is held to the apps the user chose before its first message
+(its workers too); it has none unless chosen. One mission holds the desktop at
+a time; others get busy.
 Screenshots are deleted after 24 h. Typed text is not stored in the record.
 `
