@@ -252,6 +252,14 @@ desktop act
 desktop request
 desktop resume
 desktop setup
+desktop vm act
+desktop vm build
+desktop vm copy-in
+desktop vm patch
+desktop vm see
+desktop vm take
+desktop vm up
+desktop vm watch
 doctor
 doctor fix
 documents render

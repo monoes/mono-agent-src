@@ -1,0 +1,11 @@
+#!/bin/sh
+# Succeeds once the display and the accessibility bus answer (30 s at most).
+i=0
+while [ "$i" -lt 60 ]; do
+  if xdotool getdisplaygeometry >/dev/null 2>&1 && vm-a11y apps >/dev/null 2>&1; then
+    exit 0
+  fi
+  i=$((i + 1))
+  sleep 0.5
+done
+exit 1

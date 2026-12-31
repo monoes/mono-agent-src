@@ -1,0 +1,87 @@
+#!/usr/bin/python3
+# vm-a11y apps | vm-a11y tree [--window ID] -- APP : the desktop as JSON, from AT-SPI.
+# A ref is the element's centre, "@x,y".
+import json
+import sys
+
+import pyatspi
+
+LIMIT = 1500
+STATES = {pyatspi.STATE_FOCUSED: "focused", pyatspi.STATE_CHECKED: "checked",
+          pyatspi.STATE_SELECTED: "selected", pyatspi.STATE_EXPANDED: "expanded"}
+ROLES = {"push button": "button", "text": "textfield", "entry": "textfield",
+         "password text": "securetextfield", "frame": "window", "combo box": "combobox",
+         "check box": "checkbox", "document web": "webarea", "menu item": "menuitem"}
+
+
+def applications():
+    return [a for a in pyatspi.Registry.getDesktop(0) if a is not None]
+
+
+def node(acc, budget):
+    budget[0] -= 1
+    role = acc.getRoleName()
+    out = {"role": ROLES.get(role, role.replace(" ", "")), "name": acc.name or ""}
+    if acc.description:
+        out["description"] = acc.description
+    states = acc.getState()
+    got = [name for state, name in STATES.items() if states.contains(state)]
+    if not states.contains(pyatspi.STATE_ENABLED):
+        got.append("disabled")
+    if got:
+        out["states"] = got
+    if role != "password text":
+        try:
+            text = acc.queryText()
+            value = text.getText(0, min(text.characterCount, 2000))
+            if value:
+                out["value"] = value
+        except NotImplementedError:
+            pass
+    try:
+        box = acc.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        x, y = box.x + box.width // 2, box.y + box.height // 2
+        if box.width > 0 and box.height > 0 and x >= 0 and y >= 0 and states.contains(pyatspi.STATE_SHOWING):
+            out["ref_id"] = "@%d,%d" % (x, y)
+    except NotImplementedError:
+        pass
+    children = []
+    for child in acc:
+        if budget[0] <= 0:
+            break
+        if child is not None:
+            children.append(node(child, budget))
+    if children:
+        out["children"] = children
+    return out
+
+
+def main(args):
+    if args == ["apps"]:
+        print(json.dumps([{"name": a.name, "pid": a.get_process_id()} for a in applications() if a.name]))
+        return
+    if args[:1] != ["tree"] or "--" not in args:
+        sys.exit(2)
+    split = args.index("--")
+    options, name = args[1:split], args[split + 1]
+    wanted = options[1] if options[:1] == ["--window"] else ""
+    for app in applications():
+        if app.name != name:
+            continue
+        pid = app.get_process_id()
+        windows = [(i, w) for i, w in enumerate(app) if w is not None]
+        if wanted:
+            windows = [(i, w) for i, w in windows if "%d:%d" % (pid, i) == wanted]
+        else:
+            windows.sort(key=lambda p: not p[1].getState().contains(pyatspi.STATE_ACTIVE))
+        if windows:
+            index, window = windows[0]
+            budget = [LIMIT]
+            tree = node(window, budget)
+            print(json.dumps({"window_id": "%d:%d" % (pid, index), "title": window.name or "",
+                              "complete": budget[0] > 0, "tree": tree}))
+            return
+    sys.exit("no such window")
+
+
+main(sys.argv[1:])

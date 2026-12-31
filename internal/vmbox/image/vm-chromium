@@ -1,0 +1,4 @@
+#!/bin/sh
+# The VM is the sandbox: Chromium's own needs privileges the container dropped.
+exec chromium --no-sandbox --force-renderer-accessibility --no-first-run \
+  ${HTTP_PROXY:+--proxy-server="$HTTP_PROXY"} "$@"
