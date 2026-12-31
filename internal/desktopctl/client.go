@@ -16,6 +16,8 @@ type Client struct {
 	// Start launches the helper when nothing answers; nil never starts it.
 	Start   func() error
 	Session string
+	// Verify, when set, checks who is on the other end before anything is sent.
+	Verify func(net.Conn) error
 }
 
 // SessionID separates one agent's observations and lease from another's. It is
@@ -57,6 +59,11 @@ func (c Client) Call(ctx context.Context, req Request) (Response, error) {
 		return Response{}, Errorf(CodeUnavailable, "the desktop helper does not answer (run `monoagentcli desktop doctor`): %v", err)
 	}
 	defer conn.Close()
+	if c.Verify != nil {
+		if err := c.Verify(conn); err != nil {
+			return Response{}, Errorf(CodeUnavailable, "what answers on the helper socket is not the installed helper, so nothing was sent to it: %v", err)
+		}
+	}
 	// A dialog can stay open for two minutes.
 	deadline := time.Now().Add(3 * time.Minute)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
