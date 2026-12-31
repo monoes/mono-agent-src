@@ -262,6 +262,11 @@ for what the browser and other tools technically cannot do, never around a
 refusal. `monoagentcli ref desktop` is the reference;
 `docs/desktop-control.md` has install and limits.
 
+`doomsday run|start --desktop` gives an open-ended run full desktop control: one
+dialog with a typed phrase (the helper's, so only a person completes it), held
+in helper memory, bound to that run (`desktop lend|reclaim`, `desktop_lend`,
+`desktop_reclaim` for the boss). See `docs/desktop-control.md`.
+
 ### What the desktop app calls
 
 The desktop app does everything through these commands; they are equally usable from scripts. All support `--json`: snake_case keys, `[]` for empty lists, exit 2 for not found and exit 3 for invalid input.

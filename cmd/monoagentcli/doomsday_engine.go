@@ -108,6 +108,9 @@ func init() {
 			// The boss's typed operations (plan.approve, ask.answer, spend.grant) are enforced against the open run's
 			// charter, witnessed; the route is the mode off whenever no run is running.
 			w.InstallOps(st)
+			// The desktop grant of a run (--desktop): the host names its turns to the helper, and the grant ends with the host.
+			// Before the gate wraps the launcher.
+			startDesktopKeeper(h, db)
 			if err := g.Install(st, h); err != nil {
 				fmt.Fprintf(os.Stderr, "coder host: the open-ended mode's launcher hooks could not be installed (turns are ticketed around their start instead): %v\n", err)
 			}

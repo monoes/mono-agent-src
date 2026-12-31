@@ -13,6 +13,7 @@ import (
 	doomsdaycli "github.com/monoes/mono-agent/internal/cli/doomsday"
 	"github.com/monoes/mono-agent/internal/cli/integrations"
 	"github.com/monoes/mono-agent/internal/cli/opgate"
+	"github.com/monoes/mono-agent/internal/testmode"
 )
 
 // The engines and the strategy reader of the group's verbs own the database they opened. They register its close
@@ -118,6 +119,10 @@ func newDoomsdayCmd(cfg *globalConfig) *cobra.Command {
 	deps.PinChoices = func(ctx context.Context) ([]doomsdaycli.Pin, error) { return doomsdayPinChoices(ctx, cfg) }
 	deps.UnboundWarning = unboundWarningFor(cfg)
 	deps.BossMCPRegistered = integrations.MCPRegisteredFor
+	if !testmode.On { // a test never talks to the real user's helper
+		deps.Desktop = desktopLauncher(cfg)
+	}
+	deps.Profile = func() string { return cfg.ProfileID }
 	deps.ChatStart = func() doomsdaycli.ChatStarter {
 		return doomsdaycli.DBChatStart{
 			Open: func() (*sql.DB, func(), error) {
