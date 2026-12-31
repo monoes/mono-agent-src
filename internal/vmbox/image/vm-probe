@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+# vm-probe tcp HOST PORT | vm-probe dns NAME: prints "reachable" or "blocked".
+import socket
+import sys
+
+kind = sys.argv[1]
+if kind not in ("tcp", "dns"):
+    sys.exit(2)
+try:
+    if kind == "tcp":
+        socket.create_connection((sys.argv[2], int(sys.argv[3])), timeout=3).close()
+    else:
+        socket.getaddrinfo(sys.argv[2], 443)
+except OSError:
+    print("blocked")
+else:
+    print("reachable")

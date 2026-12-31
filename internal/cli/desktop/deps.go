@@ -11,6 +11,7 @@ import (
 
 	"github.com/monoes/mono-agent/internal/cli/clicore"
 	"github.com/monoes/mono-agent/internal/desktopctl"
+	"github.com/monoes/mono-agent/internal/vmbox"
 )
 
 // Deps is what the commands need from the CLI.
@@ -20,6 +21,10 @@ type Deps struct {
 	RequireOperator func(what string) error
 	// Client replaces the helper connection in tests.
 	Client func(autostart bool) (desktopctl.Client, error)
+	// VM and VMDir replace the `container` program and the state folder of
+	// `desktop vm` in tests.
+	VM    func() (vmbox.Runner, error)
+	VMDir string
 }
 
 // refusal is a helper error with the CLI's exit code and JSON code.
