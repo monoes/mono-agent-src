@@ -102,7 +102,7 @@ quit the helper. `desktop resume` asks on screen. Actions wait while you use the
 keyboard or pointer and are refused on a locked screen.
 
 **Esc twice** (within 0.6 s) stops desktop control while agents are using it (a
-lease is held, or something was done in the last two minutes). It reads only
+lease is held, a run holds a grant, or something was done in the last two minutes). It reads only
 whether Esc is held on the physical keyboard. It needs the helper to be allowed
 to read the keyboard: `monoagentcli desktop status` says
 `stop key (Esc twice): on` or why it is off. If off, add the helper under System
