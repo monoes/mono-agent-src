@@ -31,3 +31,12 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+func TestLinuxAndWindowsAppsAreClosedByName(t *testing.T) {
+	for name, want := range map[string]string{"cmd.exe": CategoryTerminal, "powershell": CategoryTerminal, "gnome-terminal-server": CategoryTerminal,
+		"consent.exe": CategorySecurity, "KeePass.exe": CategoryPassword, "msedge.exe": CategoryBrowser, "Google Chrome Canary": CategoryBrowser} {
+		if got := CategoryOf(App{Name: name}); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}

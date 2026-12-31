@@ -80,7 +80,7 @@ func clip(s string) string {
 func quote(s string) string { return "\"" + clip(s) + "\"" }
 
 // render writes the tree as an outline and gives each actionable element an id.
-func render(snap *Snapshot, app App) (string, map[string]mark) {
+func render(snap *Snapshot, app App, readable map[*Node]bool) (string, map[string]mark) {
 	var sb strings.Builder
 	elements := map[string]mark{}
 	counts := map[string]int{}
@@ -101,7 +101,7 @@ func render(snap *Snapshot, app App) (string, map[string]mark) {
 			index = seen[key]
 			seen[key]++
 		}
-		if browser && (t.under("webarea") || n.Role == "webarea") {
+		if browser && !readable[n] && (t.under("webarea") || n.Role == "webarea") {
 			if n.Role == "webarea" && !t.under("webarea") {
 				sb.WriteString(strings.Repeat(" ", len(t.Path)) + "(web page left out: use the browser_* tools)\n")
 			}
@@ -154,7 +154,8 @@ func hashOf(parts ...string) string {
 
 // keep stores a snapshot as a new observation of the session.
 func (b *Broker) keep(s *session, app App, snap *Snapshot) *View {
-	elements, marks := render(snap, app)
+	readable, _ := b.readablePage(app, snap.Tree)
+	elements, marks := render(snap, app, readable)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.seq++
@@ -195,7 +196,11 @@ func (b *Broker) See(ctx context.Context, c Caller, args SeeArgs) (*View, error)
 			return nil, err
 		}
 	}
-	if err := b.record(c, "see", map[string]string{"app": app.Name, "screenshot": fmt.Sprint(args.Screenshot)}); err != nil {
+	data := map[string]string{"app": app.Name, "screenshot": fmt.Sprint(args.Screenshot)}
+	if _, site := b.readablePage(app, snap.Tree); site != "" {
+		data["page_site"] = site
+	}
+	if err := b.record(c, "see", data); err != nil {
 		return nil, err
 	}
 	return v, nil

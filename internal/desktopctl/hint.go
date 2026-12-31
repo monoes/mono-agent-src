@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 )
 
 var helperInstalled = func() bool {
 	home, err := Home()
-	if err != nil || runtime.GOOS != "darwin" {
+	if err != nil {
 		return false
 	}
 	_, _, ok := InstalledApp(home)

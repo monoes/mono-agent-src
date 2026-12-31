@@ -3,7 +3,6 @@ package desktopctl
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -36,7 +35,7 @@ func DevApp(home string) string {
 }
 
 // Paths are the per-user runtime files.
-type Paths struct{ Dir, Socket, Record, Shots, StopFile, DriverState, DevRules string }
+type Paths struct{ Dir, Socket, Record, Shots, StopFile, DriverState, DevRules, Replays string }
 
 // PathsUnder lays the files out under home.
 func PathsUnder(home string) Paths {
@@ -45,26 +44,30 @@ func PathsUnder(home string) Paths {
 		Dir: d, Socket: filepath.Join(d, "helper.sock"), Record: filepath.Join(d, "record.jsonl"),
 		Shots: filepath.Join(d, "shots"), StopFile: filepath.Join(d, "stopped"),
 		DriverState: filepath.Join(d, "driver-state"), DevRules: filepath.Join(d, "rules.dev.json"),
+		Replays: filepath.Join(d, "replays"),
 	}
 }
 
-// InstalledApp is the helper bundle on this machine: the root-owned install,
-// else the development one. It is a file check only.
+// InstalledApp is the helper install on this machine: the root-owned one,
+// else the development one. It is a file check only. On macOS the path is the
+// app bundle, elsewhere the helper program.
 func InstalledApp(home string) (path string, dev, ok bool) {
-	for _, c := range []struct {
-		path string
-		dev  bool
-	}{{SystemApp, false}, {DevApp(home), true}} {
-		if fi, err := os.Stat(filepath.Join(c.path, "Contents", "MacOS", HelperExe)); err == nil && fi.Mode().IsRegular() {
+	for _, c := range helperCandidates(home) {
+		if fi, err := os.Stat(c.exe); err == nil && fi.Mode().IsRegular() {
 			return c.path, c.dev, true
 		}
 	}
 	return "", false, false
 }
 
-// StartHelper launches the installed helper through LaunchServices: macOS
-// applies an app's grants only when it is started that way, not when its
-// binary is run from a terminal.
+// helperInstall is one place the helper may be: path starts it, exe proves it
+// is there.
+type helperInstall struct {
+	path, exe string
+	dev       bool
+}
+
+// StartHelper launches the installed helper.
 func StartHelper() error {
 	home, err := Home()
 	if err != nil {
@@ -74,12 +77,14 @@ func StartHelper() error {
 	if !ok {
 		return errors.New("the desktop helper is not installed (run `monoagentcli desktop setup`)")
 	}
-	return exec.Command("/usr/bin/open", "-g", app).Run()
+	return startHelper(app)
 }
 
 // NewClient talks to this user's helper, starting it when autostart is set.
 func NewClient(autostart bool) (Client, error) {
-	if runtime.GOOS != "darwin" {
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+	default:
 		return Client{}, Errorf(CodeUnavailable, Unsupported)
 	}
 	home, err := Home()

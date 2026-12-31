@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !linux && !windows
 
 package desktopctl
 
@@ -18,7 +18,7 @@ func (noSystem) ScreenLocked(context.Context) (bool, error)     { return false, 
 
 type noAsker struct{}
 
-// NewAsker answers no everywhere but macOS.
+// NewAsker answers no on a platform without dialogs.
 func NewAsker() Asker { return noAsker{} }
 
 func (noAsker) Ask(context.Context, Prompt) (bool, error) { return false, errors.New(Unsupported) }

@@ -293,6 +293,7 @@ func allTools() []tool {
 	native = append(native, inboxKnowledgeTools()...)
 	native = append(native, hintDesktop(browserTools())...)
 	native = append(native, desktopTools()...)
+	native = append(native, desktopReplayTools()...)
 	return reportingIssues(scoped(append(native, apiConfigTools()...)))
 }
 

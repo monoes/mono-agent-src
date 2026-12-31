@@ -20,6 +20,8 @@ type Deps struct {
 	RequireOperator func(what string) error
 	// Client replaces the helper connection in tests.
 	Client func(autostart bool) (desktopctl.Client, error)
+	// ReplayDir replaces the saved replays' directory in tests.
+	ReplayDir string
 }
 
 // refusal is a helper error with the CLI's exit code and JSON code.

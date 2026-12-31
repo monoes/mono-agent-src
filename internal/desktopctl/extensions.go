@@ -17,10 +17,18 @@ type Vault interface {
 type Performed struct {
 	App, BundleID, Action string
 	Role, Name, Path      string
-	Text, Key, Direction  string
-	Amount                int
-	Level                 Level
-	Delivery              Delivery
+	Description           string
+	// Unique is false when only its position told the element from another.
+	Unique               bool
+	Text, Key, Direction string
+	// Secret is the vault entry typed, never its value.
+	Secret             string
+	Amount             int
+	Level              Level
+	Delivery           Delivery
+	Expect, ExpectGone string
+	// Verified is set when an expectation was given.
+	Verified *bool
 }
 
 // releaseSecret checks that a secret may be typed into this target.

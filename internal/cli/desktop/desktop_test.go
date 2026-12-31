@@ -40,6 +40,8 @@ func served(t *testing.T) Deps {
 		t.Skip(err)
 	}
 	t.Cleanup(func() { l.Close() })
+	runs := &desktopctl.RunLog{}
+	b.OnAct, b.History = runs.Add, runs.Of
 	go b.Serve(context.Background(), l)
 	return Deps{Client: func(bool) (desktopctl.Client, error) { return desktopctl.Client{Socket: sock, Session: "t"}, nil }}
 }
@@ -65,5 +67,27 @@ func TestSetupAndResumeAreTheUsers(t *testing.T) {
 		if _, err := run(t, Deps{}, verb); clicore.ExitCodeFor(err) != 3 {
 			t.Errorf("%s with no check wired: %v", verb, err)
 		}
+	}
+}
+
+func TestAReplayIsSavedFromTheSessionAndRun(t *testing.T) {
+	d := served(t)
+	d.ReplayDir = t.TempDir()
+	out, err := run(t, d, "see", "Notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation := strings.Fields(out)[1]
+	if out, err := run(t, d, "act", "click", "--observation", observation, "--element", "e1"); err != nil {
+		t.Fatal(out, err)
+	}
+	if out, err := run(t, d, "replay", "save", "new note"); err != nil {
+		t.Fatal(out, err)
+	}
+	if out, err := run(t, d, "replay", "run", "new note"); err != nil || !strings.Contains(out, "delivered_verified") {
+		t.Fatal(out, err)
+	}
+	if _, err := run(t, d, "replay", "run", "absent"); clicore.ExitCodeFor(err) != 2 {
+		t.Fatalf("exit %d: %v", clicore.ExitCodeFor(err), err)
 	}
 }

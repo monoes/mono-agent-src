@@ -16,6 +16,7 @@ const (
 	OpResume   = "resume"
 	OpRestrict = "restrict"
 	OpRegister = "register" // make macOS list the helper for the grants
+	OpHistory  = "history"  // the caller's own performed actions
 )
 
 // Request is what a client sends.
@@ -37,6 +38,8 @@ type Response struct {
 	Apps   []AppState `json:"apps,omitempty"`
 	View   *View      `json:"view,omitempty"`
 	Result *ActResult `json:"result,omitempty"`
+
+	History []Performed `json:"history,omitempty"`
 }
 
 // SeeArgs asks for an observation.
@@ -61,6 +64,21 @@ type ActArgs struct {
 	Amount     int    `json:"amount,omitempty"`
 	Expect     string `json:"expect,omitempty"`
 	ExpectGone string `json:"expect_gone,omitempty"`
+	// Match names the element by structure instead of Observation and
+	// Element (saved replays); App is then required. It only ever narrows:
+	// a level 2 step named this way is always put to the user.
+	Match *Match `json:"match,omitempty"`
+}
+
+// Match is an element by its structure. It must match exactly one element of
+// the app's front window; an empty Role means the window itself.
+type Match struct {
+	Role        string `json:"role,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Path        string `json:"path,omitempty"`
+	// Confirm asks the user whatever the level now looks like.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 // RequestArgs asks the user to allow an app.

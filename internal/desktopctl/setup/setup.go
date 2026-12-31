@@ -49,8 +49,11 @@ type Result struct {
 // Build assembles the signed bundle and the rules file under o.Staging.
 func Build(ctx context.Context, o Options) (*Result, error) {
 	pin, ok := agentdesktop.Pins[o.Platform]
-	if !ok || len(pin.Files) == 0 || !strings.HasPrefix(o.Platform, "darwin/") {
+	if !ok || len(pin.Files) == 0 {
 		return nil, errors.New(desktopctl.Unsupported)
+	}
+	if !strings.HasPrefix(o.Platform, "darwin/") {
+		return buildDir(ctx, o, pin)
 	}
 	name := desktopctl.HelperName + ".app"
 	if o.Dev {
@@ -66,14 +69,7 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	if err := helperBinary(ctx, o, filepath.Join(macos, desktopctl.HelperExe)); err != nil {
 		return nil, err
 	}
-	tarball := o.Tarball
-	if tarball == "" {
-		tarball = filepath.Join(o.Staging, "agent-desktop-"+pin.Target+".tar.gz")
-		if err := download(ctx, releaseBase+"agent-desktop-v"+agentdesktop.Version+"-"+pin.Target+".tar.gz", tarball); err != nil {
-			return nil, err
-		}
-	}
-	if err := Extract(tarball, pin, resources); err != nil {
+	if err := fetchDriver(ctx, o, pin, resources); err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(infoPlist(o.Dev)), 0o644); err != nil {
@@ -95,6 +91,18 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		res.Steps = InstallCommands(app, rules)
 	}
 	return res, nil
+}
+
+// fetchDriver puts the pinned driver files in dir.
+func fetchDriver(ctx context.Context, o Options, pin agentdesktop.Pin, dir string) error {
+	tarball := o.Tarball
+	if tarball == "" {
+		tarball = filepath.Join(o.Staging, "agent-desktop-"+pin.Target+".tar.gz")
+		if err := download(ctx, releaseBase+"agent-desktop-v"+agentdesktop.Version+"-"+pin.Target+".tar.gz", tarball); err != nil {
+			return err
+		}
+	}
+	return Extract(tarball, pin, dir)
 }
 
 // InstallCommands are what the user runs for the root-owned install.

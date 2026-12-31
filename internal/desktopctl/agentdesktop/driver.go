@@ -98,8 +98,8 @@ func (d *Driver) run(ctx context.Context, stdin string, args ...string) (json.Ra
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(d.dir, "agent-desktop"), args...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + d.home, "AGENT_DESKTOP_HOME=" + d.state}
+	cmd := exec.CommandContext(ctx, filepath.Join(d.dir, exeName), args...)
+	cmd.Env = driverEnv(ctx, d.home, d.state)
 	cmd.Dir = d.state
 	cmd.WaitDelay = 2 * time.Second
 	if stdin != "" {

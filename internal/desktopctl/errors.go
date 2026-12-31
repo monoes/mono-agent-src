@@ -36,7 +36,7 @@ func Errorf(code, format string, a ...any) *Error {
 }
 
 // Unsupported is the message for platforms without a helper yet.
-const Unsupported = "desktop control is only built for macOS so far"
+const Unsupported = "desktop control is not available on this platform"
 
 // ItemKindPrefix starts the node_config kind of any Human-in-Loop row desktop
 // control raises. Agent-reachable hil paths refuse to decide such a row.

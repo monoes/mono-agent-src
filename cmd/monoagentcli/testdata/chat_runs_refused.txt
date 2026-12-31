@@ -249,6 +249,7 @@ daemon uninstall
 db migrate
 db prune-backups
 desktop act
+desktop replay run
 desktop request
 desktop resume
 desktop setup
