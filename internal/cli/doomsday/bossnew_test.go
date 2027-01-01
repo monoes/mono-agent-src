@@ -451,3 +451,52 @@ func TestTheBossConversationRunsAsADynamicOrg(t *testing.T) {
 		t.Fatalf("the front-desk chat must stay as it was: %q %v", fc.OrgMode, err)
 	}
 }
+
+func TestMakeBossAutoArchivesEndedOpenEndedRuns(t *testing.T) {
+	r := newBossRig(t)
+	ts := tasks.NewStore(r.db.DB)
+	ctx := context.Background()
+
+	// Fill the profile to MaxOpenSessions with stopped previous open-ended boss trees (root + child).
+	for i := 0; i < tasks.MaxOpenSessions/2; i++ {
+		front := r.chat(t, ai.AccessFull)
+		boss, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{
+			Title: "Old Boss", Goal: "old", Kind: tasks.SessionKindMission,
+			ClientID: tasks.BossClientID(front.ID, 1),
+		}, bossActor)
+		if err != nil {
+			t.Fatalf("create old boss %d: %v", i, err)
+		}
+		child, err := ts.CreateSession(ctx, "p1", tasks.SessionInput{
+			Title: "Old Child", Goal: "child", Kind: tasks.SessionKindTask,
+			ParentSessionID: boss.ID,
+		}, bossActor)
+		if err != nil {
+			t.Fatalf("create old child %d: %v", i, err)
+		}
+		if _, err := r.db.DB.Exec(`UPDATE task_sessions SET doomsday_charter_id = ?, doomsday_generation = ? WHERE id = ?`, "dd-old", i+1, boss.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ts.StopSession(ctx, "p1", child.ID, bossActor); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ts.StopSession(ctx, "p1", boss.ID, bossActor); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Starting a new open-ended boss must auto-archive those ended trees instead of hitting MaxOpenSessions.
+	fresh := r.chat(t, ai.AccessFull)
+	ref := r.newBoss(t, fresh.ID)
+	if ref.SessionID == 0 {
+		t.Fatal("expected new boss session to be created after auto-archiving ended runs")
+	}
+
+	var unarchived int
+	if err := r.db.DB.QueryRow(`SELECT COUNT(*) FROM task_sessions WHERE profile_id = 'p1' AND archived_at = ''`).Scan(&unarchived); err != nil {
+		t.Fatal(err)
+	}
+	if unarchived != 1 {
+		t.Fatalf("unarchived sessions = %d, want 1 (only the new boss)", unarchived)
+	}
+}
