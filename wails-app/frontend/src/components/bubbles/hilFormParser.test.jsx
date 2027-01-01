@@ -183,6 +183,22 @@ describe('PausedAgentCard interactive HIL UI', () => {
     expect(screen.queryByRole('button', { name: /personItem\.rejectAll/i })).not.toBeInTheDocument()
     unmount()
 
+    // Fallback card with empty lastMessage hides bulk approve/reject even if pendingApprovals is populated.
+    const emptyMessageItem = {
+      ...noApprovalsItem,
+      id: 49025,
+      lastMessage: '   ',
+      pendingApprovals: [{ id: 'a0', title: 'Stale approval' }],
+    }
+    const { unmount: unmountEmpty } = render(
+      <PersonItemsProvider value={{ items: [emptyMessageItem], loaded: true, refresh: vi.fn(), answer: vi.fn(), review: vi.fn(), expand: vi.fn(), openAgent: vi.fn() }}>
+        <PersonItemsInbox onNavigate={vi.fn()} />
+      </PersonItemsProvider>
+    )
+    expect(screen.queryByRole('button', { name: /personItem\.approveAll/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /personItem\.rejectAll/i })).not.toBeInTheDocument()
+    unmountEmpty()
+
     const withApprovalsItem = {
       ...noApprovalsItem,
       id: 4903,
