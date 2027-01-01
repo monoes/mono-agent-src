@@ -36,7 +36,7 @@ func buildDir(ctx context.Context, o Options, pin agentdesktop.Pin) (*Result, er
 		return nil, err
 	}
 	rules := filepath.Join(o.Staging, "rules.json")
-	if err := writeRules(rules, o.Allow); err != nil {
+	if err := writeRules(rules, o.Allow, o.Full); err != nil {
 		return nil, err
 	}
 	res := &Result{App: dir, Rules: rules}

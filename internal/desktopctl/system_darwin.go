@@ -49,13 +49,24 @@ type osaAsker struct{}
 // The text is passed as arguments, never spliced into the script.
 func NewAsker() Asker { return osaAsker{} }
 
-const askScript = `on run argv
-tell me to activate
-set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Deny", item 3 of argv} default button "Deny" with icon caution giving up after 110
-if gave up of r then return "no"
-if button returned of r is "Deny" then return "no"
-return "yes"
-end run`
+// askScript is a floating alert: a plain "display dialog" from a background
+// helper opens behind the user's windows. Deny is first, so Return denies.
+const askScript = `function run(argv) {
+  ObjC.import("Cocoa")
+  const app = $.NSApplication.sharedApplication
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
+  const a = $.NSAlert.alloc.init
+  a.messageText = $(argv[1])
+  a.informativeText = $(argv[0])
+  a.addButtonWithTitle($("Deny"))
+  a.addButtonWithTitle($(argv[2]))
+  a.window.level = $.NSStatusWindowLevel
+  app.activateIgnoringOtherApps(true)
+  return a.runModal == $.NSAlertSecondButtonReturn ? "yes" : "no"
+}`
+
+// askFor is how long an unanswered question stays up.
+const askFor = 110 * time.Second
 
 const askPhraseScript = `on run argv
 tell me to activate
@@ -66,11 +77,13 @@ return "text:" & text returned of r
 end run`
 
 func (osaAsker) Ask(ctx context.Context, p Prompt) (bool, error) {
-	script, want := askScript, "yes"
+	lang, script, want := "JavaScript", askScript, "yes"
 	if p.Phrase != "" {
-		script, want = askPhraseScript, "text:"+p.Phrase
+		lang, script, want = "AppleScript", askPhraseScript, "text:"+p.Phrase
 	}
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script, p.Message, p.Title, p.Allow).Output()
+	ctx, cancel := context.WithTimeout(ctx, askFor)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", lang, "-e", script, p.Message, p.Title, p.Allow).Output()
 	if err != nil {
 		return false, err
 	}

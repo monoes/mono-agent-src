@@ -56,7 +56,7 @@ func TestInstallCommandsAreRootOwned(t *testing.T) {
 
 func TestTheRulesItWritesAreValid(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
-	if err := writeRules(path, []string{"Notes", " "}); err != nil {
+	if err := writeRules(path, []string{"Notes", " "}, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)

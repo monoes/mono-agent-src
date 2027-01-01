@@ -15,6 +15,9 @@ const (
 	AccessNone = ""
 	AccessLook = "look"
 	AccessUse  = "use"
+	// AccessFull is use without the one-time approvals. Only the rules file
+	// gives it.
+	AccessFull = "full"
 )
 
 // AppRule lets agents look at or use one app.
@@ -39,8 +42,18 @@ type Rules struct {
 	MaxActionsPerMinute int       `json:"max_actions_per_minute,omitempty"`
 }
 
-// Access of the first rule that matches.
+// Access of the first rule that matches; full counts as use.
 func (r Rules) Access(a App) string {
+	if got := r.listed(a); got != AccessFull {
+		return got
+	}
+	return AccessUse
+}
+
+// Full reports that the app is listed as never asking.
+func (r Rules) Full(a App) bool { return r.listed(a) == AccessFull }
+
+func (r Rules) listed(a App) string {
 	for _, rule := range r.Apps {
 		if rule.Matches(a) {
 			return rule.Access
@@ -88,7 +101,7 @@ func ParseRules(b []byte) (Rules, error) {
 		return Rules{}, fmt.Errorf("rules file: unsupported version %d", r.Version)
 	}
 	for _, a := range r.Apps {
-		if (a.Name == "" && a.BundleID == "") || (a.Access != AccessLook && a.Access != AccessUse) {
+		if (a.Name == "" && a.BundleID == "") || (a.Access != AccessLook && a.Access != AccessUse && a.Access != AccessFull) {
 			return Rules{}, fmt.Errorf("rules file: bad app entry %q (access %q)", a.Name, a.Access)
 		}
 	}

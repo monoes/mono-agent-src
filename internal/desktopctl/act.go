@@ -66,7 +66,7 @@ func (b *Broker) Act(ctx context.Context, c Caller, args ActArgs) (*ActResult, e
 	}
 	approved := false
 	// A replayed send, payment or delete is asked even under a grant.
-	if p.level >= LevelConseq && (args.Match != nil || !b.preApproved(c, p.app)) {
+	if p.level >= LevelConseq && (args.Match != nil || s.uncertain[p.key] || !b.preApproved(c, p.app)) {
 		if p, err = b.approve(ctx, c, s, args, p); err != nil {
 			return nil, err
 		}
@@ -212,11 +212,14 @@ func (b *Broker) ready(ctx context.Context, c Caller, s *session) error {
 
 // waitForUser pauses while the user is at the keyboard or pointer. Not knowing
 // refuses.
-func (b *Broker) waitForUser(ctx context.Context) error {
+func (b *Broker) waitForUser(ctx context.Context, atLeast ...time.Duration) error {
 	if locked, err := b.System.ScreenLocked(ctx); err != nil || locked {
 		return Errorf(CodeLocked, "the screen is locked or its state is unknown")
 	}
 	idle, wait := b.UserIdle, b.UserWait
+	for _, d := range atLeast {
+		wait = max(wait, d)
+	}
 	if idle == 0 {
 		idle = 1500 * time.Millisecond
 	}
@@ -242,6 +245,9 @@ func (b *Broker) waitForUser(ctx context.Context) error {
 		}
 	}
 }
+
+// afterDialog is how long to wait for the user to be idle once they answered.
+const afterDialog = 15 * time.Second
 
 // approve puts a level 2 action to the user, then looks again: the yes is for
 // that exact target and is used once.
@@ -274,7 +280,8 @@ func (b *Broker) approve(ctx context.Context, c Caller, s *session, args ActArgs
 		b.record(c, "denied", data)
 		return p, Errorf(CodeNotApproved, "the user did not approve it; nothing was done")
 	}
-	if err := b.waitForUser(ctx); err != nil {
+	// The click on the dialog was the user: give them time to let go.
+	if err := b.waitForUser(ctx, afterDialog); err != nil {
 		return p, err
 	}
 	again, err := b.plan(ctx, c, s, args)

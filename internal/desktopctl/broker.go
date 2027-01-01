@@ -209,6 +209,10 @@ func (b *Broker) opens(c Caller, app App, category string) bool {
 }
 
 func (b *Broker) preApproved(c Caller, app App) bool {
+	// A browser keeps its approvals: a page is not the user's choice of app.
+	if rules, err := b.rules(); err == nil && rules.Full(app) && CategoryOf(app) != CategoryBrowser {
+		return true
+	}
 	for _, a := range b.Authorities {
 		if a.PreApproved(c, app) {
 			return true

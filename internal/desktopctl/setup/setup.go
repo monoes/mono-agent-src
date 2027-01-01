@@ -35,7 +35,9 @@ type Options struct {
 	// digest is checked either way.
 	Tarball string
 	// Allow lists apps to put in a new rules file.
-	Allow    []string
+	Allow []string
+	// Full lists apps whose actions are never asked about.
+	Full     []string
 	Platform string // GOOS/GOARCH
 }
 
@@ -83,7 +85,7 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		return nil, fmt.Errorf("codesign: %w: %s", err, out)
 	}
 	rules := filepath.Join(o.Staging, "rules.json")
-	if err := writeRules(rules, o.Allow); err != nil {
+	if err := writeRules(rules, o.Allow, o.Full); err != nil {
 		return nil, err
 	}
 	res := &Result{App: app, Rules: rules}
@@ -119,11 +121,17 @@ func InstallCommands(app, rules string) []string {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-func writeRules(path string, allow []string) error {
+func writeRules(path string, allow, full []string) error {
 	r := desktopctl.Rules{Version: 1, Apps: []desktopctl.AppRule{}}
 	for _, a := range allow {
 		if a = strings.TrimSpace(a); a != "" {
 			r.Apps = append(r.Apps, desktopctl.AppRule{Name: a, Access: desktopctl.AccessUse})
+		}
+	}
+	for _, a := range full {
+		if a = strings.TrimSpace(a); a != "" {
+			// First, so it wins over a plain listing of the same app.
+			r.Apps = append([]desktopctl.AppRule{{Name: a, Access: desktopctl.AccessFull}}, r.Apps...)
 		}
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
