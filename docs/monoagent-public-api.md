@@ -190,8 +190,8 @@ the service.
 - `response_format: {"type":"json_object"}` works as a best-effort instruction.
 - Rejected with `400 unsupported_parameter`: `n` above 1, `logprobs`,
   `response_format` of type `json_schema`, the legacy `functions` and
-  `function_call`, the `function` role, and any non-text content part
-  (including `image_url`, audio and files).
+  `function_call`, the `function` role, and audio or file content parts
+  (pictures: see **Sending an image to a model**).
 - Body limit: 2 MiB (64 KiB for image requests).
 
 ## Tokens and cost
@@ -310,9 +310,13 @@ The quota error itself is only in agy's own logs on the node
 
 ## Sending an image to a model
 
-An `image_url` or base64 content part is **rejected** (`400
-unsupported_parameter`, "content parts of type image_url are not supported:
-text only"). This is the API's rule for every model.
+`claude/*`, `codex/*` and `antigravity/*` models take an `image_url` part with
+a `data:image/(png|jpeg|gif|webp);base64,…` URL in a user message: at most 4 of
+1.5 MiB each, nothing is downloaded. A claude model takes at most 8000 pixels a
+side and gains no file or tool access from the picture. A confined (read-only)
+antigravity model, other runtimes, `auto` and requests with tools answer `400`.
+The `image` capability in `/models` means image generation, not picture input.
+A node runs what is installed on it: this applies once it is updated.
 
 **Workaround, agy only:** put a **public image URL** in the text. agy downloads
 and reads it with its own tools (tested: it described a PNG correctly).

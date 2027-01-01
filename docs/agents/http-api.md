@@ -119,9 +119,17 @@ a key. It lives in `internal/openaiapi/`; the spec is
   `unsupported_parameter`: `n` above 1, `logprobs: true`, an `audio` object, a
   non-empty `functions`, a `function_call` other than `"none"` and `function`
   messages (declare functions with `tools`, see **Tool calling** below),
-  content parts that are not text (images, audio, files) and a
-  `response_format` other than `text` or `json_object`. Image input is not
-  available.
+  content parts that are neither text nor a picture (audio, files) and a
+  `response_format` other than `text` or `json_object`.
+- **Pictures in.** A user message may carry `image_url` parts with a
+  `data:image/(png|jpeg|gif|webp);base64,…` URL (or `image` parts with base64
+  `data` and `media_type`) for `claude/*`, `codex/*` and `antigravity/*`
+  models: at most 4 of 1.5 MiB each, nothing is downloaded, and the files are
+  removed with the turn. A claude turn gains no tool or file access from it
+  (the picture is part of the message), and takes at most 8000 pixels a side.
+  A confined (read-only) antigravity model, every other runtime, `auto` and a
+  request with tools answer 400. `GET /v1/models` does not list picture input:
+  the `image` capability means image generation.
 - **The `auto` model.** `"model": "auto"` lets [Jev](#decision-models-jev)
   pick, per request, among the models the listener serves (a `--context` key:
   among those its own cap allows). It is the `api_auto` Jev surface: off until

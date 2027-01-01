@@ -86,11 +86,12 @@ func leftovers(h *harness) (n int) {
 }
 
 func TestInlineImageReachesTheModelAndIsRemoved(t *testing.T) {
-	for _, model := range []string{"codex/gpt-6-astra", "antigravity/gemini-3.8-flash-high"} {
+	for _, model := range []string{"codex/gpt-6-astra", "antigravity/gemini-3.8-flash-high", "claude/default"} {
 		t.Run(model, func(t *testing.T) {
 			var seen seenTurn
+			pic := realPNG(t, 2, 2)
 			h, secret := imgHarness(t, &seen, nil)
-			rec := post(h, anyPolicy, secret, imgBody(model, dataURL("image/png", tinyPNG)))
+			rec := post(h, anyPolicy, secret, imgBody(model, dataURL("image/png", pic)))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d, body %s", rec.Code, rec.Body)
 			}
@@ -98,7 +99,7 @@ func TestInlineImageReachesTheModelAndIsRemoved(t *testing.T) {
 				t.Fatalf("attach: %v", seen.opts.Attach)
 			}
 			p := seen.opts.Attach[0]
-			if string(seen.files[p]) != string(tinyPNG) || seen.modes[p] != 0o600 {
+			if string(seen.files[p]) != string(pic) || seen.modes[p] != 0o600 {
 				t.Errorf("file during the turn: %d bytes, mode %v", len(seen.files[p]), seen.modes[p])
 			}
 			if !strings.HasPrefix(p, h.scratch) || !strings.HasPrefix(seen.opts.Cwd, h.scratch) || !strings.HasPrefix(p, seen.opts.Cwd) {
@@ -115,7 +116,7 @@ func TestInlineImageReachesTheModelAndIsRemoved(t *testing.T) {
 				t.Errorf("the file must be gone after the turn: %v", err)
 			}
 			for _, l := range h.logged() {
-				if strings.Contains(l, base64.StdEncoding.EncodeToString(tinyPNG)) {
+				if strings.Contains(l, base64.StdEncoding.EncodeToString(pic)) {
 					t.Errorf("image data was logged: %s", l)
 				}
 			}
@@ -151,7 +152,7 @@ func TestImagePartBase64AndImageOnlyMessage(t *testing.T) {
 
 func TestTextOnlyModelKeepsTheTextOnlyRefusal(t *testing.T) {
 	h, secret := imgHarness(t, nil, nil)
-	rec := post(h, anyPolicy, secret, imgBody("claude/default", dataURL("image/png", tinyPNG)))
+	rec := post(h, anyPolicy, secret, imgBody("hermes/default", dataURL("image/png", tinyPNG)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "are not supported: text only") {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body)
 	}
