@@ -40,6 +40,15 @@ echo "recorded local-tests on $sha"
 
 if [ -n "$release" ]; then
   gh pr view "$branch" >/dev/null 2>&1 || gh pr create --fill --base master --head "$branch"
+  # The one check the repository requires even of an admin (a ruleset on
+  # master); a few minutes. The others are not waited for.
+  until gh pr checks "$branch" --required >/dev/null 2>&1; do
+    if gh pr checks "$branch" --required 2>/dev/null | grep -qE "[[:space:]]fail[[:space:]]"; then
+      echo "the required check failed: not merged" >&2
+      exit 1
+    fi
+    sleep 20
+  done
   gh pr merge "$branch" --squash --admin
   echo "merged: the release workflow is publishing it"
 fi
