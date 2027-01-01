@@ -18,6 +18,8 @@ const (
 	// AccessFull is use without the one-time approvals. Only the rules file
 	// gives it.
 	AccessFull = "full"
+	// everyApp as a rule's name stands for all apps; only with full.
+	everyApp = "*"
 )
 
 // AppRule lets agents look at or use one app.
@@ -53,11 +55,25 @@ func (r Rules) Access(a App) string {
 // Full reports that the app is listed as never asking.
 func (r Rules) Full(a App) bool { return r.listed(a) == AccessFull }
 
+// Everything reports that the user listed every app as never asking.
+func (r Rules) Everything() bool {
+	for _, rule := range r.Apps {
+		if rule.Name == everyApp && rule.Access == AccessFull {
+			return true
+		}
+	}
+	return false
+}
+
+// listed prefers a rule naming the app, so that one can narrow "*".
 func (r Rules) listed(a App) string {
 	for _, rule := range r.Apps {
 		if rule.Matches(a) {
 			return rule.Access
 		}
+	}
+	if r.Everything() {
+		return AccessFull
 	}
 	return AccessNone
 }
@@ -101,6 +117,9 @@ func ParseRules(b []byte) (Rules, error) {
 		return Rules{}, fmt.Errorf("rules file: unsupported version %d", r.Version)
 	}
 	for _, a := range r.Apps {
+		if a.Name == everyApp && a.Access != AccessFull {
+			return Rules{}, fmt.Errorf("rules file: %q takes only %q access", everyApp, AccessFull)
+		}
 		if (a.Name == "" && a.BundleID == "") || (a.Access != AccessLook && a.Access != AccessUse && a.Access != AccessFull) {
 			return Rules{}, fmt.Errorf("rules file: bad app entry %q (access %q)", a.Name, a.Access)
 		}

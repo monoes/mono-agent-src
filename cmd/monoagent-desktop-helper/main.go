@@ -101,6 +101,7 @@ func run() error {
 	runs := &desktopctl.RunLog{}
 	broker.OnAct, broker.History = runs.Add, runs.Of
 	broker.Sites = websites.Gate(filepath.Join(home, ".monoagent", "monoagent.db"))
+	broker.Unblocked = websites.Unblocked(filepath.Join(home, ".monoagent", "monoagent.db"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if keys := stopKeys(); keys != nil {

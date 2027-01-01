@@ -24,7 +24,9 @@ type Broker struct {
 	OnAct       func(Caller, Performed)
 	// Sites reports that page content of this URL may be read and operated
 	// (full access in the browser permissions). Unset: never.
-	Sites func(url string) bool
+	// Unblocked is Sites without the full-level requirement, for "*".
+	Unblocked func(string) bool
+	Sites     func(url string) bool
 	// History returns the caller's own performed actions (saved replays).
 	History func(Caller) []Performed
 	Paths   Paths
@@ -199,7 +201,17 @@ func (b *Broker) access(c Caller, app App) (access, closed string) {
 	return access, ""
 }
 
+// everything reports the user's standing "every app, never ask".
+func (b *Broker) everything() bool {
+	r, err := b.rules()
+	return err == nil && r.Everything()
+}
+
 func (b *Broker) opens(c Caller, app App, category string) bool {
+	// Password managers, security settings and our own windows stay closed.
+	if category == CategoryTerminal && b.everything() {
+		return true
+	}
 	for _, a := range b.Authorities {
 		if a.Opens(c, app, category) {
 			return true
@@ -209,8 +221,9 @@ func (b *Broker) opens(c Caller, app App, category string) bool {
 }
 
 func (b *Broker) preApproved(c Caller, app App) bool {
-	// A browser keeps its approvals: a page is not the user's choice of app.
-	if rules, err := b.rules(); err == nil && rules.Full(app) && CategoryOf(app) != CategoryBrowser {
+	// A browser listed by name keeps its approvals: a page is not the user's
+	// choice of app. Only "*" gives that up.
+	if rules, err := b.rules(); err == nil && rules.Full(app) && (CategoryOf(app) != CategoryBrowser || rules.Everything()) {
 		return true
 	}
 	for _, a := range b.Authorities {

@@ -33,19 +33,25 @@ type stored struct {
 }
 
 // Gate answers for the database at path, read afresh each time.
-func Gate(path string) func(rawURL string) bool {
+func Gate(path string) func(rawURL string) bool { return gate(path, true) }
+
+// Unblocked opens any site no rule blocks, for a user who gave every app full
+// access. A blocked site is their refusal and stays closed.
+func Unblocked(path string) func(rawURL string) bool { return gate(path, false) }
+
+func gate(path string, needFull bool) func(rawURL string) bool {
 	return func(rawURL string) bool {
 		s, ok := load(path)
 		if !ok {
 			return false
 		}
 		for _, k := range kinds {
-			if l := s.Levels[k]; l != "full" && l != "full-no-approvals" {
+			if l := s.Levels[k]; needFull && l != "full" && l != "full-no-approvals" {
 				return false
 			}
 		}
 		// Rows from before schema 2 hold an old default for org.
-		if s.Schema < 2 {
+		if needFull && s.Schema < 2 {
 			return false
 		}
 		u, err := url.Parse(rawURL)

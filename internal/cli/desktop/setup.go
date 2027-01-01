@@ -174,7 +174,7 @@ func (d Deps) setupCmd() *cobra.Command {
 	f.StringVar(&o.Tarball, "driver-archive", "", "An agent-desktop release already downloaded (its SHA-256 is still checked)")
 	f.StringVar(&o.Staging, "staging", "", "Folder to assemble in (default ~/.monoagent/desktop/staging)")
 	f.StringSliceVar(&o.Allow, "allow", nil, "Apps to list in a new rules file (comma separated)")
-	f.StringSliceVar(&o.Full, "full", nil, "Apps agents may operate without ever asking, sends and deletes included")
+	f.StringSliceVar(&o.Full, "full", nil, "Apps agents may operate without ever asking, sends and deletes included; '*' is every app, terminals and browsers too")
 	return cmd
 }
 

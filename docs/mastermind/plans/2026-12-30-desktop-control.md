@@ -53,3 +53,13 @@ Same action and resulting state 3 times, or same error twice; a cycle of period 
 
 ## Rules for implementers
 CLAUDE.md and AGENTS.md apply: TDD with a fake driver (`go test ./...` needs no screen or permissions), files under 500 lines, gofmt and vet clean, CGO_ENABLED=0 for the CLI (CI cross-compiles), conventional commits with NO AI co-author or "Generated with" lines (repo rule, #1981). Never push. Do not open System Settings, change system settings, request permissions, run sudo, or install anything on this machine: leave those as written steps for the user. Never force-delete files (a hook blocks it). Report what you did not verify.
+
+## Added 2027-01-01: the user's own "never ask"
+
+Asked for by the user. A rules entry with access `full` means no one-time
+approvals for that app. The name `*` (full only) means every app: terminals
+and browsers included, any site no rule blocks, no approval for replayed sends,
+and the browser address field may be typed in. Still closed: password managers,
+system security windows and settings, monoagent's own windows, secure fields,
+blocked sites. Stop and the wait for an idle user still apply.
+`desktop setup --full '*'` writes it; setup refuses agents.

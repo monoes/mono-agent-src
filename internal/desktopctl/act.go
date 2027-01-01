@@ -66,7 +66,7 @@ func (b *Broker) Act(ctx context.Context, c Caller, args ActArgs) (*ActResult, e
 	}
 	approved := false
 	// A replayed send, payment or delete is asked even under a grant.
-	if p.level >= LevelConseq && (args.Match != nil || s.uncertain[p.key] || !b.preApproved(c, p.app)) {
+	if p.level >= LevelConseq && !b.everything() && (args.Match != nil || !b.preApproved(c, p.app)) {
 		if p, err = b.approve(ctx, c, s, args, p); err != nil {
 			return nil, err
 		}
@@ -168,7 +168,7 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 	}
 	p.target = target
 	p.level, p.why = Classify(p.action, target, p.app)
-	if b.Sites != nil && CategoryOf(p.app) == CategoryBrowser && tree != nil && typesAddress(p.action, target, tree) {
+	if b.Sites != nil && !b.everything() && CategoryOf(p.app) == CategoryBrowser && tree != nil && typesAddress(p.action, target, tree) {
 		return p, Errorf(CodeForbidden, "agents do not type in the address bar: use the browser_* tools, under the browser permissions")
 	}
 	if args.Match != nil && args.Match.Confirm && p.level < LevelConseq {

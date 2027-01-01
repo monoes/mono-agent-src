@@ -64,7 +64,7 @@ func (b *Broker) readablePage(app App, tree *Node) (map[*Node]bool, string) {
 		return nil, ""
 	}
 	site, ok := pageURL(bars[0].Value)
-	if !ok || !b.Sites(site) {
+	if !ok || !(b.Sites(site) || (b.Unblocked != nil && b.everything() && b.Unblocked(site))) {
 		return nil, ""
 	}
 	readable := map[*Node]bool{}
