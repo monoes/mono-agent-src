@@ -433,7 +433,8 @@ func (s *Store) dropBossPaused(profileID, conversationID string) {
 }
 
 // openRealBossPausedItems returns persisted ItemBossPaused items: the boss's session and its run still run, the boss
-// is not stopped, its count is at MaxBossIdleWakes and its newest turn is still the host's.
+// is not stopped, its count is at MaxBossIdleWakes, its newest turn is still the host's, and it does not already have
+// an open ItemFinishDecide item awaiting the person.
 func (s *Store) openRealBossPausedItems(profileID string) ([]PersonItem, error) {
 	rows, err := s.db.Query(`SELECT i.id, i.conversation_id, i.ref_id, i.created_at, c.checkin_snapshot FROM coder_session_person_items i
 		JOIN task_sessions t ON t.id = i.ref_id AND t.profile_id = i.profile_id
@@ -441,7 +442,8 @@ func (s *Store) openRealBossPausedItems(profileID string) ([]PersonItem, error) 
 		WHERE i.profile_id = ? AND i.kind = ? AND t.state = 'running' AND t.archived_at = '' AND t.conversation_id = i.conversation_id
 		AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = t.profile_id AND r.charter_id = t.doomsday_charter_id AND r.generation = t.doomsday_generation AND r.state = 'running')
 		AND NOT EXISTS (SELECT 1 FROM coder_session_commands cmd WHERE cmd.profile_id = i.profile_id AND cmd.conversation_id = i.conversation_id AND cmd.status IN ('pending', 'running'))
-		ORDER BY i.id LIMIT ?`, profileID, ItemBossPaused, listLimitMax)
+		AND NOT EXISTS (SELECT 1 FROM coder_session_person_items f WHERE f.profile_id = i.profile_id AND f.kind = ? AND f.ref_id = i.ref_id)
+		ORDER BY i.id LIMIT ?`, profileID, ItemBossPaused, ItemFinishDecide, listLimitMax)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +501,8 @@ func (s *Store) openBossPausedItems(profileID string) ([]PersonItem, error) {
 		WHERE t.profile_id = ? AND t.state = 'running' AND t.archived_at = '' AND c.state = 'idle'
 		AND EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = t.profile_id AND r.charter_id = t.doomsday_charter_id AND r.generation = t.doomsday_generation AND r.state = 'running')
 		AND NOT EXISTS (SELECT 1 FROM coder_session_commands cmd WHERE cmd.profile_id = t.profile_id AND cmd.conversation_id = c.conversation_id AND cmd.status IN ('pending', 'running'))
-		ORDER BY t.id LIMIT ?`, profileID, listLimitMax)
+		AND NOT EXISTS (SELECT 1 FROM coder_session_person_items f WHERE f.profile_id = t.profile_id AND f.kind = ? AND f.ref_id = t.id)
+		ORDER BY t.id LIMIT ?`, profileID, ItemFinishDecide, listLimitMax)
 	if err == nil {
 		defer idleRows.Close()
 		for idleRows.Next() {

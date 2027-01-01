@@ -130,7 +130,6 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
     const raw = item.pendingApprovals || item.pending_approvals
     return Array.isArray(raw) ? raw.filter(Boolean) : []
   }, [item.pendingApprovals, item.pending_approvals])
-  const hasPendingApprovals = canReply && pendingApprovals.length > 0
 
   // If the CLI's 2000-byte preview truncated the agent's message (cutting off
   // the trailing ```hil-form block), fetch the full latest assistant turn from
@@ -180,6 +179,7 @@ function PausedAgentCard({ item, onOpenAgent, onNavigate, onReplied, onDismiss }
   }, [item.conversationId, item.lastMessage])
 
   const effectiveMessage = fullMessage || item.lastMessage || ''
+  const hasPendingApprovals = canReply && pendingApprovals.length > 0 && Boolean(effectiveMessage.trim())
   const mentionsApps = /application|apply|cv|cover letter|employer/i.test(effectiveMessage)
 
   const parsed = useMemo(() => parseHilMessage(effectiveMessage), [effectiveMessage])

@@ -395,3 +395,56 @@ func TestSyntheticBossPausedClearsOnPersonReplyAndTreeProgress(t *testing.T) {
 		}
 	})
 }
+
+func TestBossPausedSuppressedWhenFinishDecideOpen(t *testing.T) {
+	hasKind := func(t *testing.T, r *bossRig, kind string) bool {
+		t.Helper()
+		items, err := r.st.OpenPersonItems("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if it.Kind == kind && it.RefID == r.boss.ID {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("suppresses synthetic boss_paused when finish_decide is open", func(t *testing.T) {
+		r := newBossRig(t, 1, 0)
+		r.wake(t, t0)
+		_, _ = idleWakes(t, r, t0, 3)
+		if !hasKind(t, r, ItemBossPaused) {
+			t.Fatal("setup: expected synthetic boss_paused at Idle=1")
+		}
+		if err := r.st.RaiseFinishDecide("p", "m", r.boss.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !hasKind(t, r, ItemFinishDecide) {
+			t.Fatal("expected finish_decide item to be open")
+		}
+		if hasKind(t, r, ItemBossPaused) {
+			t.Fatal("synthetic boss_paused should be suppressed while finish_decide is open")
+		}
+	})
+
+	t.Run("suppresses persisted boss_paused when finish_decide is open", func(t *testing.T) {
+		r := newBossRig(t, 1, 0)
+		r.wake(t, t0)
+		_, at := idleWakes(t, r, t0, MaxBossIdleWakes+2)
+		r.wake(t, at.Add(BossWakeInterval))
+		if !hasKind(t, r, ItemBossPaused) {
+			t.Fatal("setup: expected persisted boss_paused at MaxBossIdleWakes")
+		}
+		if err := r.st.RaiseFinishDecide("p", "m", r.boss.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !hasKind(t, r, ItemFinishDecide) {
+			t.Fatal("expected finish_decide item to be open")
+		}
+		if hasKind(t, r, ItemBossPaused) {
+			t.Fatal("persisted boss_paused should be suppressed while finish_decide is open")
+		}
+	})
+}
