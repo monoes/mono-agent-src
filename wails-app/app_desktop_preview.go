@@ -27,6 +27,7 @@ type previewDesktopHelper struct {
 func (*previewDesktopHelper) preview()                             {}
 func (*previewDesktopHelper) Installed() bool                      { return true }
 func (*previewDesktopHelper) Path() string                         { return "/Applications/MonoAgent Desktop Helper.app" }
+func (*previewDesktopHelper) Restart(context.Context) error        { return nil }
 func (*previewDesktopHelper) RevealInFinder(context.Context) error { return nil }
 
 func (p *previewDesktopHelper) OpenPane(_ context.Context, grant string) error {
@@ -45,7 +46,7 @@ func (p *previewDesktopHelper) Status(context.Context) (desktopStatus, error) {
 		at, ok := p.opened[g]
 		return ok && time.Since(at) >= desktopPreviewGrantAfter
 	}
-	return desktopStatus{ScreenLocked: p.locked, ScreenRecording: granted(desktopScreenRecording), Control: granted(desktopControl)}, nil
+	return desktopStatus{ScreenLocked: p.locked, ScreenRecording: granted(desktopScreenRecording), Control: granted(desktopControl), InputMonitoring: granted(desktopInputMonitoring)}, nil
 }
 
 func newDesktopHelper() desktopHelper {

@@ -14,7 +14,9 @@ import { Demo, Instructions, openLabel } from './DesktopGuide.jsx'
 import './DesktopControl.css'
 
 export const DESKTOP_POLL_MS = 2000
-const GRANTS = ['screenRecording', 'control']
+const REQUIRED = ['screenRecording', 'control']
+// Input Monitoring is for stopping with Esc twice: asked last, never blocking.
+const GRANTS = [...REQUIRED, 'inputMonitoring']
 
 export default function DesktopControl({ reload, setCanContinue }) {
   const { t } = useTranslation()
@@ -26,9 +28,12 @@ export default function DesktopControl({ reload, setCanContinue }) {
 
   const installed = !perms || perms.installed
   const locked = !!perms?.screenLocked
+  const ready = !!perms && REQUIRED.every((g) => perms[g] === 'granted')
   const allGranted = !!perms && GRANTS.every((g) => perms[g] === 'granted')
   // With no helper there is nothing to wait for.
-  useEffect(() => { setCanContinue(allGranted || !installed) }, [allGranted, installed, setCanContinue])
+  useEffect(() => { setCanContinue(ready || !installed) }, [ready, installed, setCanContinue])
+  // The step is recorded once the two it needs are there.
+  useEffect(() => { if (ready) reloadRef.current() }, [ready])
 
   // The next read is scheduled only after the previous answer.
   useEffect(() => {
@@ -40,10 +45,10 @@ export default function DesktopControl({ reload, setCanContinue }) {
       setReadErr(r.ok ? null : r)
       if (r.ok) {
         setPerms(r.value)
-        if (GRANTS.every((g) => r.value[g] === 'granted')) { reloadRef.current(); return }
+        if (GRANTS.every((g) => r.value[g] === 'granted')) return
         if (!r.value.installed) return
       } else {
-        setPerms((p) => p && { ...p, screenLocked: false, screenRecording: 'unknown', control: 'unknown', statusError: '' })
+        setPerms((p) => p && { ...p, screenLocked: false, screenRecording: 'unknown', control: 'unknown', inputMonitoring: 'unknown', statusError: '' })
         if (r.loginRequired) return
       }
       timer = setTimeout(read, DESKTOP_POLL_MS)
@@ -60,7 +65,38 @@ export default function DesktopControl({ reload, setCanContinue }) {
 
   const current = GRANTS.find((g) => perms?.[g] !== 'granted')
   const helper = perms?.helperName || t('onboarding.desktop.helper')
-  const grantName = (g) => (g === 'screenRecording' ? t('onboarding.desktop.grant.screenRecording') : t('onboarding.desktop.grant.control'))
+  const grantName = (g) => {
+    if (g === 'screenRecording') return t('onboarding.desktop.grant.screenRecording')
+    if (g === 'inputMonitoring') return t('onboarding.desktop.grant.inputMonitoring')
+    return t('onboarding.desktop.grant.control')
+  }
+
+  // Once the user has asked for it, the card and the pane follow the step from
+  // one permission to the next, and the card goes when there is none left.
+  const [guided, setGuided] = useState(false)
+  const showCard = async (grant) => {
+    setActionErr(null)
+    const override = grant === 'control' && perms?.controlPane === 'systemOverride'
+    let r = await callStep(() => onboarding.openDesktopPane(grant))
+    if (r.ok) {
+      r = await callStep(() => onboarding.showDesktopGuide(
+        t('onboarding.desktop.guide.title', { name: grantName(grant) }),
+        override ? t('onboarding.desktop.guide.override') : t('onboarding.desktop.guide.body'),
+        t('onboarding.desktop.guide.chip'),
+      ))
+    }
+    if (!r.ok) setActionErr(r)
+  }
+  const shown = useRef(null)
+  const following = guided && !locked ? current : undefined
+  useEffect(() => {
+    if (!guided) return
+    if (!following) { shown.current = null; callStep(() => onboarding.closeDesktopGuide()); return }
+    if (shown.current !== following) { shown.current = following; showCard(following) }
+  }, [guided, following])
+  const guidedRef = useRef(false)
+  guidedRef.current = guided
+  useEffect(() => () => { if (guidedRef.current) callStep(() => onboarding.closeDesktopGuide()) }, [])
   const stateName = (s) => {
     if (s === 'granted') return t('onboarding.desktop.state.granted')
     if (s === 'missing') return t('onboarding.desktop.state.missing')
@@ -102,11 +138,14 @@ export default function DesktopControl({ reload, setCanContinue }) {
             <section className="onb-desk-now" aria-label={grantName(current)}>
               <Instructions grant={current} pane={perms.controlPane} helper={helper} />
               <div className="onb-desk-actions">
-                <button type="button" className="onb-btn" onClick={() => act(() => onboarding.openDesktopPane(current))}>
+                <button type="button" className="onb-btn" onClick={() => { shown.current = current; setGuided(true); showCard(current) }}>
                   {openLabel(t, current, perms.controlPane)}
                 </button>
                 <button type="button" className="onb-btn ghost" onClick={() => act(() => onboarding.revealDesktopHelper())}>
                   {t('onboarding.desktop.reveal')}
+                </button>
+                <button type="button" className="onb-btn ghost" onClick={() => act(() => onboarding.restartDesktopHelper())}>
+                  {t('onboarding.desktop.restart')}
                 </button>
               </div>
               <p className="onb-desk-path">
@@ -118,6 +157,7 @@ export default function DesktopControl({ reload, setCanContinue }) {
               <p className="onb-desk-busy" role="status"><span className="onb-spinner" aria-hidden="true" />{t('onboarding.desktop.waiting', { name: grantName(current) })}</p>
             </section>
           )}
+          {ready && !allGranted && <p className="onb-desk-done" role="status">{t('onboarding.desktop.ready')}</p>}
           {allGranted && <p className="onb-desk-done" role="status">{t('onboarding.desktop.done')}</p>}
         </>
       )}

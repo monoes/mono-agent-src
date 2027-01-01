@@ -108,3 +108,9 @@ func TestEveryPinnedPlatformHasFileDigests(t *testing.T) {
 		}
 	}
 }
+
+func TestTheHelperHasAnIcon(t *testing.T) {
+	if !strings.Contains(infoPlist(true), "<key>CFBundleIconFile</key><string>AppIcon</string>") || !bytes.HasPrefix(appIcon, []byte("icns")) {
+		t.Fatal("no icon")
+	}
+}

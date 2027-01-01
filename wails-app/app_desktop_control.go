@@ -25,7 +25,7 @@ var (
 	desktopClient = func(autostart bool) (desktopControlClient, error) { return desktopctl.NewClient(autostart) }
 	// desktopInstalled reports the helper and where its record is.
 	desktopInstalled = func() (record string, ok bool) {
-		home, err := desktopctl.Home()
+		home, err := desktopHome()
 		if err != nil {
 			return "", false
 		}

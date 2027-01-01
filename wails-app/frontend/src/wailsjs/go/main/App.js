@@ -294,6 +294,10 @@ export function ClearProfileInfo(arg1) {
   return window['go']['main']['App']['ClearProfileInfo'](arg1);
 }
 
+export function CloseDesktopGuide() {
+  return window['go']['main']['App']['CloseDesktopGuide']();
+}
+
 export function CoderConfirmMission(arg1, arg2, arg3) {
   return window['go']['main']['App']['CoderConfirmMission'](arg1, arg2, arg3);
 }
@@ -1562,6 +1566,10 @@ export function ResolveOrgChat(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ResolveOrgChat'](arg1, arg2, arg3, arg4);
 }
 
+export function RestartDesktopHelper() {
+  return window['go']['main']['App']['RestartDesktopHelper']();
+}
+
 export function RestartOnboarding() {
   return window['go']['main']['App']['RestartOnboarding']();
 }
@@ -1796,6 +1804,10 @@ export function SetWorkflowActive(arg1, arg2) {
 
 export function ShowAutomation(arg1) {
   return window['go']['main']['App']['ShowAutomation'](arg1);
+}
+
+export function ShowDesktopGuide(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ShowDesktopGuide'](arg1, arg2, arg3);
 }
 
 export function ShowPlatform(arg1) {

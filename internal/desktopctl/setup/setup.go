@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,9 @@ type Result struct {
 	Steps []string `json:"steps"`
 }
 
+//go:embed AppIcon.icns
+var appIcon []byte
+
 // Build assembles the signed bundle and the rules file under o.Staging.
 func Build(ctx context.Context, o Options) (*Result, error) {
 	pin, ok := agentdesktop.Pins[o.Platform]
@@ -72,6 +76,10 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 		return nil, err
 	}
 	if err := fetchDriver(ctx, o, pin, resources); err != nil {
+		return nil, err
+	}
+	// The icon is what the user picks out, and drags, in the permission lists.
+	if err := os.WriteFile(filepath.Join(resources, "AppIcon.icns"), appIcon, 0o644); err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(infoPlist(o.Dev)), 0o644); err != nil {
@@ -246,6 +254,7 @@ func infoPlist(dev bool) string {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>Agents you allow can look at the windows of the apps you allow.</string>
 </dict></plist>

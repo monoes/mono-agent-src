@@ -12,6 +12,9 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   GetDesktopPermissions: vi.fn(),
   OpenDesktopPermissionPane: vi.fn(),
   RevealDesktopHelper: vi.fn(),
+  ShowDesktopGuide: vi.fn(),
+  CloseDesktopGuide: vi.fn(),
+  RestartDesktopHelper: vi.fn(),
 }))
 
 import * as Go from '../../wailsjs/go/main/App'
@@ -22,7 +25,7 @@ const HELPER = '/Applications/MonoAgent Desktop Helper.app'
 const perms = (o = {}) => ({
   installed: true, preview: false, helperName: 'MonoAgent Desktop Helper', helperPath: HELPER,
   macos: '27.3', controlPane: 'systemOverride', screenLocked: false,
-  screenRecording: 'missing', control: 'missing', statusError: '', ...o,
+  screenRecording: 'missing', control: 'missing', inputMonitoring: 'missing', statusError: '', ...o,
 })
 
 let props
@@ -33,6 +36,9 @@ beforeEach(async () => {
   Go.GetDesktopPermissions.mockResolvedValue(perms())
   Go.OpenDesktopPermissionPane.mockResolvedValue(undefined)
   Go.RevealDesktopHelper.mockResolvedValue(undefined)
+  Go.ShowDesktopGuide.mockResolvedValue(undefined)
+  Go.CloseDesktopGuide.mockResolvedValue(undefined)
+  Go.RestartDesktopHelper.mockResolvedValue(undefined)
   props = { reload: vi.fn(() => Promise.resolve({ ok: true })), setCanContinue: vi.fn() }
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); delete window.runtime })
@@ -69,12 +75,45 @@ describe('the desktop control step', () => {
     expect(props.reload).not.toHaveBeenCalled()
 
     await next({ screenRecording: 'granted', control: 'granted' })
-    expect(screen.getByText(/both permissions are granted/i)).toBeInTheDocument()
+    // The stop key is recommended: the step can be left, and it is asked next.
     expect(props.setCanContinue).toHaveBeenLastCalledWith(true)
+    expect(props.reload).toHaveBeenCalledTimes(1)
+    expect(row('inputMonitoring')).toHaveAttribute('aria-current', 'step')
+
+    await next({ screenRecording: 'granted', control: 'granted', inputMonitoring: 'granted' })
+    expect(screen.getByText(/all permissions are granted/i)).toBeInTheDocument()
     expect(props.reload).toHaveBeenCalledTimes(1)
     const reads = Go.GetDesktopPermissions.mock.calls.length
     await tick(DESKTOP_POLL_MS * 3)
     expect(Go.GetDesktopPermissions.mock.calls.length).toBe(reads)
+  })
+
+  it('shows the draggable card and takes it to each next pane by itself', async () => {
+    await show()
+    expect(Go.ShowDesktopGuide).not.toHaveBeenCalled()
+    await click('Open Screen Recording settings')
+    expect(Go.ShowDesktopGuide).toHaveBeenLastCalledWith('Allow Screen Recording', expect.stringContaining('Drag'), 'Drag me into the list')
+    await next({ screenRecording: 'granted' })
+    expect(Go.OpenDesktopPermissionPane).toHaveBeenLastCalledWith('control')
+    expect(Go.ShowDesktopGuide).toHaveBeenLastCalledWith('Allow Control of your Mac', expect.stringContaining('Override System Protections'), 'Drag me into the list')
+    await next({ screenRecording: 'granted', control: 'granted' })
+    expect(Go.OpenDesktopPermissionPane).toHaveBeenLastCalledWith('inputMonitoring')
+    Go.CloseDesktopGuide.mockClear()
+    await next({ screenRecording: 'granted', control: 'granted', inputMonitoring: 'granted' })
+    expect(Go.CloseDesktopGuide).toHaveBeenCalled()
+  })
+
+  it('takes the card away when it leaves the screen', async () => {
+    const r = await show()
+    await click('Open Screen Recording settings')
+    r.unmount()
+    expect(Go.CloseDesktopGuide).toHaveBeenCalled()
+  })
+
+  it('restarts the helper so a new permission takes effect', async () => {
+    await show()
+    await click('I added it: check again')
+    expect(Go.RestartDesktopHelper).toHaveBeenCalled()
   })
 
   it('on macOS 27.3 walks through the override pane and warns off Choose Apps', async () => {

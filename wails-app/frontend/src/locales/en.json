@@ -7101,7 +7101,7 @@
     },
     "desktop": {
       "title": "Let agents use your Mac",
-      "lead": "Desktop control needs two permissions. They go to a separate helper app, not to MonoAgent or your terminal.",
+      "lead": "Desktop control needs two permissions, and a third one for the stop key. They go to a separate helper app, not to MonoAgent or your terminal.",
       "power": "Together they give the helper full control of this Mac.",
       "powerDetail": "An agent using it can see everything on your screen, click and type as you, open any app, read your data and change settings. Grant them only if you want that. You can skip this and turn them off later in System Settings > Privacy & Security.",
       "helper": "the MonoAgent helper",
@@ -7112,7 +7112,8 @@
       "grants": "Permissions",
       "grant": {
         "screenRecording": "Screen Recording",
-        "control": "Control of your Mac"
+        "control": "Control of your Mac",
+        "inputMonitoring": "Stop key (Esc twice)"
       },
       "state": {
         "granted": "Granted",
@@ -7128,29 +7129,33 @@
         "accessibility": "Accessibility",
         "deviceControl": "Device Control and Data Access",
         "systemOverride": "System & App Protection Override",
-        "unknown": "Privacy & Security"
+        "unknown": "Privacy & Security",
+        "inputMonitoring": "Input Monitoring"
       },
       "open": {
         "screenRecording": "Open Screen Recording settings",
         "accessibility": "Open Accessibility settings",
         "deviceControl": "Open Device Control and Data Access settings",
         "systemOverride": "Open System & App Protection Override settings",
-        "unknown": "Open the control permission settings"
+        "unknown": "Open the control permission settings",
+        "inputMonitoring": "Open Input Monitoring settings"
       },
       "where": {
         "screenRecording": "In System Settings, go to Privacy & Security > Screen & System Audio Recording (older macOS calls it Screen Recording).",
         "accessibility": "In System Settings, go to Privacy & Security > Accessibility.",
         "deviceControl": "In System Settings, go to Privacy & Security > Device Control and Data Access.",
         "systemOverride": "In System Settings, go to Privacy & Security > System & App Protection Override. The pane called Accessibility is not the right one.",
-        "unknown": "In System Settings, go to Privacy & Security, then open the one your macOS has: Accessibility (macOS 26 and earlier), Device Control and Data Access (27.0 to 27.2), or System & App Protection Override (27.3 and later)."
+        "unknown": "In System Settings, go to Privacy & Security, then open the one your macOS has: Accessibility (macOS 26 and earlier), Device Control and Data Access (27.0 to 27.2), or System & App Protection Override (27.3 and later).",
+        "inputMonitoring": "In System Settings, go to Privacy & Security > Input Monitoring. It lets the helper notice Esc pressed twice, to stop agents at once."
       },
       "how": {
-        "add": "Click +, press Command+Shift+G, paste the path below, press Return, then choose Open. Or drag {{helper}} from Finder into the list.",
+        "add": "Drag the helper’s icon from the small card into the list. Or click +, press Command+Shift+G, paste the path below, press Return, then choose Open.",
         "switchOn": "Turn on the switch next to {{helper}}. macOS may ask for your password or Touch ID.",
         "override": "When macOS asks, click “Override System Protections”. macOS may ask for your password or Touch ID.",
         "notChooseApps": "Do not click “Choose Apps”: clicking and typing will not work.",
         "chooseAppsFix": "If you already did, remove {{helper}} from the list and add it again with +.",
-        "reopen": "If macOS offers to quit and reopen the helper, accept."
+        "reopen": "If macOS offers to quit and reopen the helper, accept.",
+        "stale": "Already in the list but still marked Needed? Remove {{helper}} with − and add it again."
       },
       "reveal": "Show the helper in Finder",
       "copyPath": "Copy path",
@@ -7161,7 +7166,15 @@
         "play": "Play animation"
       },
       "waiting": "Waiting for {{name}}. This moves on by itself.",
-      "done": "Both permissions are granted."
+      "done": "All permissions are granted.",
+      "guide": {
+        "title": "Allow {{name}}",
+        "body": "Drag the icon below into the list above, then switch it on. Already listed but still missing? Remove it with − first.",
+        "override": "Drag the icon below into the list above, then click “Override System Protections”, not “Choose Apps”.",
+        "chip": "Drag me into the list"
+      },
+      "restart": "I added it: check again",
+      "ready": "Desktop control is ready. Add the stop key too, so you can halt agents with Esc twice."
     },
     "firstRun": {
       "title": "Your first run",

@@ -28,7 +28,8 @@ type DesktopPermissions struct {
 	ScreenLocked    bool   `json:"screenLocked"`
 	ScreenRecording string `json:"screenRecording"`
 	Control         string `json:"control"`
-	StatusError     string `json:"statusError"` // why the helper's status could not be read
+	InputMonitoring string `json:"inputMonitoring"` // for Esc twice; recommended
+	StatusError     string `json:"statusError"`     // why the helper's status could not be read
 }
 
 // readMacOSVersion is the product version ("27.3"), "" off macOS or unread.
@@ -92,7 +93,7 @@ func (a *App) GetDesktopPermissions() (*DesktopPermissions, error) {
 		return nil, err
 	}
 	h := a.desktopHelperOf()
-	p := &DesktopPermissions{ScreenRecording: "unknown", Control: "unknown", ControlPane: "unknown"}
+	p := &DesktopPermissions{ScreenRecording: "unknown", Control: "unknown", InputMonitoring: "unknown", ControlPane: "unknown"}
 	if !h.Installed() {
 		return p, nil
 	}
@@ -112,6 +113,7 @@ func (a *App) GetDesktopPermissions() (*DesktopPermissions, error) {
 		p.ScreenLocked = true
 	default:
 		p.ScreenRecording, p.Control = grantWord(st.ScreenRecording), grantWord(st.Control)
+		p.InputMonitoring = grantWord(st.InputMonitoring)
 	}
 	return p, nil
 }

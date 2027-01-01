@@ -7101,7 +7101,7 @@
     },
     "desktop": {
       "title": "Deja que los agentes usen tu Mac",
-      "lead": "El control del escritorio necesita dos permisos. Se conceden a una app auxiliar aparte, no a MonoAgent ni a tu terminal.",
+      "lead": "El control del escritorio necesita dos permisos, y un tercero para la tecla de parada. Se conceden a una app auxiliar aparte, no a MonoAgent ni a tu terminal.",
       "power": "Juntos dan a la app auxiliar el control total de este Mac.",
       "powerDetail": "Un agente que la use puede ver todo lo que hay en la pantalla, hacer clic y escribir como tú, abrir cualquier app, leer tus datos y cambiar ajustes. Concédelos solo si es lo que quieres. Puedes saltar este paso y desactivarlos después en Ajustes del Sistema > Privacidad y seguridad.",
       "helper": "la app auxiliar de MonoAgent",
@@ -7112,7 +7112,8 @@
       "grants": "Permisos",
       "grant": {
         "screenRecording": "Grabación de pantalla",
-        "control": "Control de tu Mac"
+        "control": "Control de tu Mac",
+        "inputMonitoring": "Tecla de parada (Esc dos veces)"
       },
       "state": {
         "granted": "Concedido",
@@ -7128,29 +7129,33 @@
         "accessibility": "Accesibilidad",
         "deviceControl": "Control del dispositivo y acceso a datos",
         "systemOverride": "Anulación de las protecciones del sistema y las apps",
-        "unknown": "Privacidad y seguridad"
+        "unknown": "Privacidad y seguridad",
+        "inputMonitoring": "Monitorización de entrada"
       },
       "open": {
         "screenRecording": "Abrir los ajustes de Grabación de pantalla",
         "accessibility": "Abrir los ajustes de Accesibilidad",
         "deviceControl": "Abrir los ajustes de control del dispositivo",
         "systemOverride": "Abrir los ajustes de anulación de protecciones",
-        "unknown": "Abrir los ajustes del permiso de control"
+        "unknown": "Abrir los ajustes del permiso de control",
+        "inputMonitoring": "Abrir los ajustes de Monitorización de entrada"
       },
       "where": {
         "screenRecording": "En Ajustes del Sistema, ve a Privacidad y seguridad > Grabación de pantalla y del audio del sistema (en versiones anteriores de macOS, Grabación de pantalla).",
         "accessibility": "En Ajustes del Sistema, ve a Privacidad y seguridad > Accesibilidad.",
         "deviceControl": "En Ajustes del Sistema, ve a Privacidad y seguridad > Control del dispositivo y acceso a datos (Device Control and Data Access).",
         "systemOverride": "En Ajustes del Sistema, ve a Privacidad y seguridad > Anulación de las protecciones del sistema y las apps (System & App Protection Override). El apartado Accesibilidad no es el correcto.",
-        "unknown": "En Ajustes del Sistema, ve a Privacidad y seguridad y abre el apartado que tenga tu macOS: Accesibilidad (macOS 26 y anteriores), Control del dispositivo y acceso a datos (27.0 a 27.2) o Anulación de las protecciones del sistema y las apps (27.3 y posteriores)."
+        "unknown": "En Ajustes del Sistema, ve a Privacidad y seguridad y abre el apartado que tenga tu macOS: Accesibilidad (macOS 26 y anteriores), Control del dispositivo y acceso a datos (27.0 a 27.2) o Anulación de las protecciones del sistema y las apps (27.3 y posteriores).",
+        "inputMonitoring": "En Ajustes del Sistema, ve a Privacidad y seguridad > Monitorización de entrada. Permite que la app auxiliar note que pulsas Esc dos veces y detenga a los agentes al instante."
       },
       "how": {
-        "add": "Haz clic en +, pulsa Comando+Mayúsculas+G, pega la ruta de abajo, pulsa Retorno y elige Abrir. O arrastra {{helper}} desde el Finder a la lista.",
+        "add": "Arrastra el icono de la app auxiliar desde la tarjeta pequeña a la lista. O haz clic en +, pulsa Comando+Mayúsculas+G, pega la ruta de abajo, pulsa Retorno y elige Abrir.",
         "switchOn": "Activa el interruptor junto a {{helper}}. macOS puede pedirte la contraseña o Touch ID.",
         "override": "Cuando macOS pregunte, haz clic en «Anular protecciones del sistema». macOS puede pedirte la contraseña o Touch ID.",
         "notChooseApps": "No hagas clic en «Seleccionar apps»: hacer clic y escribir no funcionará.",
         "chooseAppsFix": "Si ya lo hiciste, quita {{helper}} de la lista y vuelve a añadirlo con +.",
-        "reopen": "Si macOS propone salir de la app auxiliar y volver a abrirla, acepta."
+        "reopen": "Si macOS propone salir de la app auxiliar y volver a abrirla, acepta.",
+        "stale": "¿Ya está en la lista pero sigue como Necesario? Quita {{helper}} con − y vuelve a añadirlo."
       },
       "reveal": "Mostrar la app auxiliar en el Finder",
       "copyPath": "Copiar ruta",
@@ -7161,7 +7166,15 @@
         "play": "Reproducir la animación"
       },
       "waiting": "Esperando {{name}}. El paso avanza solo.",
-      "done": "Los dos permisos están concedidos."
+      "done": "Todos los permisos están concedidos.",
+      "guide": {
+        "title": "Permitir {{name}}",
+        "body": "Arrastra el icono de abajo a la lista de arriba y actívalo. ¿Ya aparece pero sigue faltando? Quítalo antes con −.",
+        "override": "Arrastra el icono de abajo a la lista de arriba y haz clic en «Anular protecciones del sistema», no en «Seleccionar apps».",
+        "chip": "Arrástrame a la lista"
+      },
+      "restart": "Ya lo añadí: comprobar",
+      "ready": "El control del escritorio está listo. Añade también la tecla de parada para detener a los agentes pulsando Esc dos veces."
     },
     "firstRun": {
       "title": "Tu primera ejecución",

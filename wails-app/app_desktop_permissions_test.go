@@ -18,6 +18,7 @@ type fakeDesktopHelper struct {
 	opened    []string
 	revealed  int
 	asked     int
+	restarted int
 }
 
 func (f *fakeDesktopHelper) Installed() bool { return f.installed }
@@ -26,6 +27,7 @@ func (f *fakeDesktopHelper) Status(context.Context) (desktopStatus, error) {
 	f.asked++
 	return f.status, f.err
 }
+func (f *fakeDesktopHelper) Restart(context.Context) error        { f.restarted++; return nil }
 func (f *fakeDesktopHelper) RevealInFinder(context.Context) error { f.revealed++; return nil }
 func (f *fakeDesktopHelper) OpenPane(_ context.Context, grant string) error {
 	f.opened = append(f.opened, grant)
@@ -93,7 +95,7 @@ func TestDesktopPermissionsReportTheHelpersStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := DesktopPermissions{Installed: true, HelperName: "Fake Helper", HelperPath: "/Applications/Fake Helper.app",
-		MacOS: "27.3", ControlPane: "systemOverride", ScreenRecording: "granted", Control: "missing"}
+		MacOS: "27.3", ControlPane: "systemOverride", ScreenRecording: "granted", Control: "missing", InputMonitoring: "missing"}
 	if *p != want {
 		t.Fatalf("got %+v, want %+v", *p, want)
 	}

@@ -8,14 +8,20 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 
 	"github.com/monoes/mono-agent/internal/desktopctl"
 )
 
 type realDesktopHelper struct{}
 
+// desktopHome is where the helper is looked for; tests point it away from
+// this machine's install.
+var desktopHome = desktopctl.Home
+
 func (realDesktopHelper) app() (string, bool) {
-	home, err := desktopctl.Home()
+	home, err := desktopHome()
 	if err != nil {
 		return "", false
 	}
@@ -47,7 +53,21 @@ func (h realDesktopHelper) Status(ctx context.Context) (desktopStatus, error) {
 	if s.DriverError != "" {
 		return desktopStatus{}, errors.New(s.DriverError)
 	}
-	return desktopStatus{ScreenRecording: s.ScreenRecording == "granted", Control: s.Control == "granted", ScreenLocked: s.ScreenLocked}, nil
+	return desktopStatus{ScreenRecording: s.ScreenRecording == "granted", Control: s.Control == "granted", InputMonitoring: s.StopKey == desktopctl.StopKeyOn, ScreenLocked: s.ScreenLocked}, nil
+}
+
+func (h realDesktopHelper) Restart(ctx context.Context) error {
+	p, ok := h.app()
+	if !ok {
+		return errNoDesktopHelper
+	}
+	exe := filepath.Join(p, "Contents", "MacOS", desktopctl.HelperExe)
+	err := exec.CommandContext(ctx, "/usr/bin/pkill", "-f", regexp.QuoteMeta(exe)).Run()
+	var gone *exec.ExitError
+	if errors.As(err, &gone) && gone.ExitCode() == 1 {
+		return nil // it was not running
+	}
+	return err
 }
 
 func (h realDesktopHelper) RevealInFinder(ctx context.Context) error {

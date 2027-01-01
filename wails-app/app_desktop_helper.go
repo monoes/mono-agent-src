@@ -11,10 +11,11 @@ import (
 	"fmt"
 )
 
-// The two grants the helper needs.
+// The grants the helper needs; Input Monitoring only for the stop key.
 const (
 	desktopScreenRecording = "screenRecording"
 	desktopControl         = "control"
+	desktopInputMonitoring = "inputMonitoring"
 )
 
 // desktopStatus is what the helper reports about itself. With the screen
@@ -22,6 +23,7 @@ const (
 type desktopStatus struct {
 	ScreenRecording bool
 	Control         bool
+	InputMonitoring bool
 	ScreenLocked    bool
 }
 
@@ -35,6 +37,9 @@ type desktopHelper interface {
 	// Status asks the running helper (starting it if need be) for its own
 	// permissions. It returns by ctx's deadline.
 	Status(ctx context.Context) (desktopStatus, error)
+	// Restart quits the helper, so that a new grant takes effect; the next
+	// Status starts it again.
+	Restart(ctx context.Context) error
 	// RevealInFinder selects the helper app in a Finder window.
 	RevealInFinder(ctx context.Context) error
 	// OpenPane has the helper register for the grant if macOS needs that,
@@ -55,6 +60,7 @@ func (noDesktopHelper) Path() string    { return "" }
 func (noDesktopHelper) Status(context.Context) (desktopStatus, error) {
 	return desktopStatus{}, errNoDesktopHelper
 }
+func (noDesktopHelper) Restart(context.Context) error          { return errNoDesktopHelper }
 func (noDesktopHelper) RevealInFinder(context.Context) error   { return errNoDesktopHelper }
 func (noDesktopHelper) OpenPane(context.Context, string) error { return errNoDesktopHelper }
 
@@ -69,6 +75,8 @@ func desktopPaneURL(grant string) (string, error) {
 		return base + "Privacy_ScreenCapture", nil
 	case desktopControl:
 		return base + "Privacy_Accessibility", nil
+	case desktopInputMonitoring:
+		return base + "Privacy_ListenEvent", nil
 	}
 	return "", fmt.Errorf("unknown desktop permission %q", grant)
 }

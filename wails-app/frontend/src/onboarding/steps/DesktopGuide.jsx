@@ -7,9 +7,10 @@ import { useTranslation } from 'react-i18next'
 import { prefersReducedMotion } from '../scene/motion.js'
 
 // The pane's name as System Settings shows it. grant is 'screenRecording' or
-// 'control'; pane is the backend's controlPane.
+// 'control' or 'inputMonitoring'; pane is the backend's controlPane.
 export function paneName(t, grant, pane) {
   if (grant === 'screenRecording') return t('onboarding.desktop.pane.screenRecording')
+  if (grant === 'inputMonitoring') return t('onboarding.desktop.pane.inputMonitoring')
   switch (pane) {
     case 'accessibility': return t('onboarding.desktop.pane.accessibility')
     case 'deviceControl': return t('onboarding.desktop.pane.deviceControl')
@@ -20,6 +21,7 @@ export function paneName(t, grant, pane) {
 
 export function openLabel(t, grant, pane) {
   if (grant === 'screenRecording') return t('onboarding.desktop.open.screenRecording')
+  if (grant === 'inputMonitoring') return t('onboarding.desktop.open.inputMonitoring')
   switch (pane) {
     case 'accessibility': return t('onboarding.desktop.open.accessibility')
     case 'deviceControl': return t('onboarding.desktop.open.deviceControl')
@@ -30,6 +32,7 @@ export function openLabel(t, grant, pane) {
 
 function whereText(t, grant, pane) {
   if (grant === 'screenRecording') return t('onboarding.desktop.where.screenRecording')
+  if (grant === 'inputMonitoring') return t('onboarding.desktop.where.inputMonitoring')
   switch (pane) {
     case 'accessibility': return t('onboarding.desktop.where.accessibility')
     case 'deviceControl': return t('onboarding.desktop.where.deviceControl')
@@ -53,6 +56,7 @@ export function Instructions({ grant, pane, helper }) {
           <b>{t('onboarding.desktop.how.notChooseApps')}</b> {t('onboarding.desktop.how.chooseAppsFix', { helper })}
         </p>
       )}
+      <p className="onb-hint">{t('onboarding.desktop.how.stale', { helper })}</p>
       {grant === 'screenRecording' && <p className="onb-hint">{t('onboarding.desktop.how.reopen')}</p>}
     </>
   )

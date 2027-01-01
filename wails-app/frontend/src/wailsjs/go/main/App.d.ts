@@ -151,6 +151,8 @@ export function ClearLogs():Promise<void>;
 
 export function ClearProfileInfo(arg1:string):Promise<void>;
 
+export function CloseDesktopGuide():Promise<void>;
+
 export function CoderConfirmMission(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function CoderDisable():Promise<string>;
@@ -785,6 +787,8 @@ export function ResolveChatPath(arg1:string,arg2:string):Promise<main.ChatPathIn
 
 export function ResolveOrgChat(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<string>;
 
+export function RestartDesktopHelper():Promise<void>;
+
 export function RestartOnboarding():Promise<void>;
 
 export function RestoreAutomation(arg1:string):Promise<string>;
@@ -902,6 +906,8 @@ export function SetVaultAgentAccess(arg1:string):Promise<Record<string, any>>;
 export function SetWorkflowActive(arg1:string,arg2:boolean):Promise<void>;
 
 export function ShowAutomation(arg1:string):Promise<string>;
+
+export function ShowDesktopGuide(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function ShowPlatform(arg1:string):Promise<string>;
 
