@@ -152,8 +152,8 @@ func TestConfinedAntigravityRefusesPictures(t *testing.T) {
 	}
 }
 
-// No runtime passes an OpenRouter model a picture yet: such a model refuses it.
-func TestOpenRouterModelsStillRefusePictures(t *testing.T) {
+// hermes still gets a picture from monomind as a path only: it refuses it.
+func TestHermesStillRefusesPictures(t *testing.T) {
 	var seen seenTurn
 	h, secret := imgHarness(t, &seen, nil, func(d *Deps, _ *Config) {
 		d.Catalog.Models = func(_ context.Context, runtime, _ string) ([]monomind.RuntimeModel, error) {

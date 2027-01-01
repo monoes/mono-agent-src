@@ -124,11 +124,15 @@ a key. It lives in `internal/openaiapi/`; the spec is
 - **Pictures in.** A user message may carry `image_url` parts with a
   `data:image/(png|jpeg|gif|webp);base64,…` URL (or `image` parts with base64
   `data` and `media_type`) for `claude/*`, `codex/*` and `antigravity/*`
-  models: at most 4 of 1.5 MiB each, nothing is downloaded, and the files are
+  models, and for the `pi/openrouter/*`, `pi-rpc/openrouter/*` and
+  `opencode/openrouter/*` models: at most 4 of 1.5 MiB each, nothing is downloaded, and the files are
   removed with the turn. A claude turn gains no tool or file access from it
   (the picture is part of the message), and takes at most 8000 pixels a side.
-  A confined (read-only) antigravity model, every other runtime, `auto` and a
-  request with tools answer 400. `GET /v1/models` does not list picture input:
+  The OpenRouter ones need a monomind with `agent-exec-attach-images`, which
+  puts the picture in the message and adds no tool or access; a model without
+  image input answers 400.
+  A confined (read-only) antigravity model, every other runtime or model, `auto`
+  and a request with tools answer 400. `GET /v1/models` does not list picture input:
   the `image` capability means image generation.
 - **The `auto` model.** `"model": "auto"` lets [Jev](#decision-models-jev)
   pick, per request, among the models the listener serves (a `--context` key:

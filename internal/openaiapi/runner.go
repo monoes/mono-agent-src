@@ -271,7 +271,7 @@ func (g *Gateway) execTurn(ctx context.Context, t turn, answer func(*monomind.Tu
 
 	var attach []string
 	if len(t.Images) > 0 {
-		if !g.caps(ctx).Has(monomind.CapAgentExecAttachments) {
+		if !g.caps(ctx).Has(attachCapability(t.Runtime)) {
 			return nil, errNoAttachments
 		}
 		inDir := filepath.Join(dir, inputImagesDir)

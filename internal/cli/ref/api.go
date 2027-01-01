@@ -154,7 +154,9 @@ OPENAI-COMPATIBLE API (/v1)
   (declare functions with tools), content parts that are neither text nor a
   picture, and a response_format other than text or json_object. Pictures go in
   as data: URLs in a user message, for claude, codex and antigravity models
-  (not a confined antigravity one).
+  (not a confined antigravity one), and for the openrouter/* models of pi,
+  pi-rpc and opencode (monomind with agent-exec-attach-images; a model without
+  image input answers 400).
 
   Tool calling: tools, tool_choice, tool_calls and tool messages work on
   POST /v1/chat/completions, streaming and not, on the runtimes of

@@ -125,7 +125,7 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 					return
 				}
 			}
-			if !g.caps(r.Context()).Has(monomind.CapAgentExecAttachments) {
+			if !g.caps(r.Context()).Has(attachCapability(m.Runtime)) {
 				fail(errUnsupported("messages", errNoAttachments.Error()))
 				return
 			}
