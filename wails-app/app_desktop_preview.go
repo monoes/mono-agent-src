@@ -25,6 +25,8 @@ type previewDesktopHelper struct {
 }
 
 func (*previewDesktopHelper) preview()                             {}
+func (*previewDesktopHelper) Bundled() string                      { return "" }
+func (*previewDesktopHelper) Install(context.Context, bool) error  { return nil }
 func (*previewDesktopHelper) Installed() bool                      { return true }
 func (*previewDesktopHelper) Path() string                         { return "/Applications/MonoAgent Desktop Helper.app" }
 func (*previewDesktopHelper) Restart(context.Context) error        { return nil }

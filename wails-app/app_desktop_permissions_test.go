@@ -19,6 +19,14 @@ type fakeDesktopHelper struct {
 	revealed  int
 	asked     int
 	restarted int
+	bundled   string
+	installs  []bool
+}
+
+func (f *fakeDesktopHelper) Bundled() string { return f.bundled }
+func (f *fakeDesktopHelper) Install(_ context.Context, everything bool) error {
+	f.installs = append(f.installs, everything)
+	return nil
 }
 
 func (f *fakeDesktopHelper) Installed() bool { return f.installed }

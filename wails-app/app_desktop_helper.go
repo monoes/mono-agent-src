@@ -32,6 +32,11 @@ type desktopHelper interface {
 	// Installed reports whether the helper is on this Mac. It is asked on
 	// every onboarding state read: a file check, nothing slower.
 	Installed() bool
+	// Bundled is the helper app shipped inside this app, "" when there is none.
+	Bundled() string
+	// Install puts the bundled helper in place; macOS asks for an
+	// administrator's password. everything: no approval prompts at all.
+	Install(ctx context.Context, everything bool) error
 	// Path is the helper app bundle's absolute path.
 	Path() string
 	// Status asks the running helper (starting it if need be) for its own
@@ -56,7 +61,11 @@ var errNoDesktopHelper = errors.New("the desktop control helper is not installed
 type noDesktopHelper struct{}
 
 func (noDesktopHelper) Installed() bool { return false }
-func (noDesktopHelper) Path() string    { return "" }
+func (noDesktopHelper) Bundled() string { return "" }
+func (noDesktopHelper) Install(context.Context, bool) error {
+	return errNoDesktopHelper
+}
+func (noDesktopHelper) Path() string { return "" }
 func (noDesktopHelper) Status(context.Context) (desktopStatus, error) {
 	return desktopStatus{}, errNoDesktopHelper
 }

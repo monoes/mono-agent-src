@@ -7174,7 +7174,15 @@
         "chip": "Arrástrame a la lista"
       },
       "restart": "Ya lo añadí: comprobar",
-      "ready": "El control del escritorio está listo. Añade también la tecla de parada para detener a los agentes pulsando Esc dos veces."
+      "ready": "El control del escritorio está listo. Añade también la tecla de parada para detener a los agentes pulsando Esc dos veces.",
+      "install": {
+        "title": "Instalar la app auxiliar de escritorio",
+        "body": "Viene dentro de MonoAgent. macOS pedirá la contraseña de un administrador, para que los agentes no puedan cambiar la app auxiliar ni sus reglas.",
+        "everything": "Dejar que los agentes hagan todo en la pantalla sin preguntarme",
+        "everythingWarn": "Los agentes enviarán, borrarán, ejecutarán órdenes de terminal y usarán tu navegador con sesión iniciada sin preguntar. Un texto en una web o en un correo podría engañarlos.",
+        "button": "Instalar la app auxiliar",
+        "busy": "Instalando…"
+      }
     },
     "firstRun": {
       "title": "Tu primera ejecución",

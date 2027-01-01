@@ -63,3 +63,9 @@ and the browser address field may be typed in. Still closed: password managers,
 system security windows and settings, monoagent's own windows, secure fields,
 blocked sites. Stop and the wait for an idle user still apply.
 `desktop setup --full '*'` writes it; setup refuses agents.
+
+The release puts a prebuilt helper in `MonoAgent.app/Contents/Helpers`
+(`scripts/packhelper`). The onboarding step installs it root-owned through
+macOS's administrator dialog; rules already on the machine are kept unless the
+user ticks "without asking". The bundle in the app is writable by the user's
+processes until it is copied: with no Developer ID, that is the accepted wall.

@@ -531,6 +531,8 @@ export function InstallAutomation(arg1:string,arg2:string):Promise<string>;
 
 export function InstallAutomationDryRun(arg1:string):Promise<string>;
 
+export function InstallDesktopHelper(arg1:boolean):Promise<void>;
+
 export function InstallExtension():Promise<main.ExtensionInfo>;
 
 export function IsDBConnected():Promise<boolean>;

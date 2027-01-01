@@ -23,6 +23,10 @@ export default function DesktopControl({ reload, setCanContinue }) {
   const [perms, setPerms] = useState(null)
   const [readErr, setReadErr] = useState(null)
   const [actionErr, setActionErr] = useState(null)
+  const [everything, setEverything] = useState(false)
+  const [installing, setInstalling] = useState(false)
+  // Bumped after an install, to start reading the new helper.
+  const [round, setRound] = useState(0)
   const reloadRef = useRef(reload)
   reloadRef.current = reload
 
@@ -55,12 +59,20 @@ export default function DesktopControl({ reload, setCanContinue }) {
     }
     read()
     return () => { live = false; clearTimeout(timer) }
-  }, [])
+  }, [round])
 
   const act = async (call) => {
     setActionErr(null)
     const r = await callStep(call)
     if (!r.ok) setActionErr(r)
+  }
+
+  const install = async () => {
+    setInstalling(true)
+    setActionErr(null)
+    const r = await callStep(() => onboarding.installDesktopHelper(everything))
+    setInstalling(false)
+    if (r.ok) { setPerms(null); setRound((n) => n + 1) } else setActionErr(r)
   }
 
   const current = GRANTS.find((g) => perms?.[g] !== 'granted')
@@ -112,7 +124,24 @@ export default function DesktopControl({ reload, setCanContinue }) {
       {!perms && !readErr && (
         <p className="onb-desk-busy" role="status"><span className="onb-spinner" aria-hidden="true" />{t('onboarding.desktop.checking')}</p>
       )}
-      {!installed && <p role="status">{t('onboarding.desktop.notInstalled')}</p>}
+      {!installed && !perms.bundled && <p role="status">{t('onboarding.desktop.notInstalled')}</p>}
+      {!installed && perms.bundled && (
+        <section className="onb-card">
+          <h2 className="onb-h2">{t('onboarding.desktop.install.title')}</h2>
+          <p>{t('onboarding.desktop.install.body')}</p>
+          <label className="onb-desk-every">
+            <input type="checkbox" checked={everything} onChange={(e) => setEverything(e.target.checked)} />
+            <span>{t('onboarding.desktop.install.everything')}</span>
+          </label>
+          {everything && <p className="onb-desk-warn" role="alert">{t('onboarding.desktop.install.everythingWarn')}</p>}
+          <div className="onb-desk-actions">
+            <button type="button" className="onb-btn" disabled={installing} onClick={install}>
+              {installing ? t('onboarding.desktop.install.busy') : t('onboarding.desktop.install.button')}
+            </button>
+          </div>
+          <Problem r={actionErr} />
+        </section>
+      )}
 
       {perms && installed && locked && (
         <div className="onb-card onb-desk-locked" role="status">

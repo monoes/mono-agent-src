@@ -357,6 +357,12 @@ jobs:
           cp NOTICE "${APP}/Contents/Resources/NOTICE"
           # Sign inside out: the app signature seals the bundled CLI.
           codesign --force --options runtime --sign - "${APP}/Contents/MacOS/monoagentcli"
+          # The desktop control helper, signed by packhelper, which onboarding
+          # installs from here (root-owned, after macOS asks for a password).
+          HELPER="$(go run ./scripts/packhelper -out "${RUNNER_TEMP}/helper")"
+          mkdir -p "${APP}/Contents/Helpers"
+          ditto "${HELPER}" "${APP}/Contents/Helpers/$(basename "${HELPER}")"
+          codesign --verify --strict "${APP}/Contents/Helpers/$(basename "${HELPER}")"
           codesign --force --options runtime --sign - "${APP}"
           codesign --verify --strict --deep "${APP}"
           # The app's main executable: the one Info.plist names. A bundle without it (no key, or a
@@ -408,7 +414,7 @@ jobs:
             echo "::notice::SIP is not enforced on this runner, so DYLD stripping cannot be observed; the hardened runtime flag was verified statically only"
           fi
           mkdir -p dist
-          (cd wails-app/build/bin && zip -r "../../../dist/MonoAgent-darwin-arm64.zip" "MonoAgent.app")
+          (cd wails-app/build/bin && zip -ry "../../../dist/MonoAgent-darwin-arm64.zip" "MonoAgent.app")
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

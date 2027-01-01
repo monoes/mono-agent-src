@@ -1530,6 +1530,7 @@ export namespace main {
 	
 	export class DesktopPermissions {
 	    installed: boolean;
+	    bundled: boolean;
 	    preview: boolean;
 	    helperName: string;
 	    helperPath: string;
@@ -1548,6 +1549,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.installed = source["installed"];
+	        this.bundled = source["bundled"];
 	        this.preview = source["preview"];
 	        this.helperName = source["helperName"];
 	        this.helperPath = source["helperPath"];

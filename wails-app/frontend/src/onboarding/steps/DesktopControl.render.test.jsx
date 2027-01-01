@@ -15,6 +15,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   ShowDesktopGuide: vi.fn(),
   CloseDesktopGuide: vi.fn(),
   RestartDesktopHelper: vi.fn(),
+  InstallDesktopHelper: vi.fn(),
 }))
 
 import * as Go from '../../wailsjs/go/main/App'
@@ -108,6 +109,28 @@ describe('the desktop control step', () => {
     await click('Open Screen Recording settings')
     r.unmount()
     expect(Go.CloseDesktopGuide).toHaveBeenCalled()
+  })
+
+  it('installs the bundled helper, asking by default, then reads it', async () => {
+    Go.GetDesktopPermissions.mockResolvedValue(perms({ installed: false, bundled: true }))
+    Go.InstallDesktopHelper.mockResolvedValue(undefined)
+    await show()
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    Go.GetDesktopPermissions.mockResolvedValue(perms())
+    await click('Install the helper')
+    expect(Go.InstallDesktopHelper).toHaveBeenCalledWith(false)
+    expect(row('screenRecording')).toHaveAttribute('aria-current', 'step')
+  })
+
+  it('warns before installing with no approval prompts', async () => {
+    Go.GetDesktopPermissions.mockResolvedValue(perms({ installed: false, bundled: true }))
+    Go.InstallDesktopHelper.mockRejectedValue('cancelled')
+    await show()
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getByRole('alert')).toHaveTextContent('without asking')
+    await click('Install the helper')
+    expect(Go.InstallDesktopHelper).toHaveBeenCalledWith(true)
+    expect(document.body.textContent).toContain('cancelled')
   })
 
   it('restarts the helper so a new permission takes effect', async () => {

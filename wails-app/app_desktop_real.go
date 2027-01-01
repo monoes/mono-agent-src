@@ -7,11 +7,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strings"
 
 	"github.com/monoes/mono-agent/internal/desktopctl"
+	"github.com/monoes/mono-agent/internal/desktopctl/setup"
 )
 
 type realDesktopHelper struct{}
@@ -19,6 +24,55 @@ type realDesktopHelper struct{}
 // desktopHome is where the helper is looked for; tests point it away from
 // this machine's install.
 var desktopHome = desktopctl.Home
+
+// Variables for tests.
+var (
+	desktopExecutable = os.Executable
+	runAsAdmin        = osascriptAsAdmin
+)
+
+// Bundled is Contents/Helpers of the app bundle this program runs in (macOS).
+func (realDesktopHelper) Bundled() string {
+	exe, err := desktopExecutable()
+	if err != nil || runtime.GOOS != "darwin" {
+		return ""
+	}
+	app := filepath.Join(filepath.Dir(exe), "..", "Helpers", desktopctl.HelperName+".app")
+	if fi, err := os.Stat(filepath.Join(app, "Contents", "MacOS", desktopctl.HelperExe)); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return app
+}
+
+func (h realDesktopHelper) Install(ctx context.Context, everything bool) error {
+	tmp, err := os.MkdirTemp("", "monoagent-helper-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	command, err := setup.PackagedInstall(h.Bundled(), tmp, everything)
+	if err != nil {
+		return err
+	}
+	if err := runAsAdmin(ctx, command); err != nil {
+		return err
+	}
+	// A helper that was running is the old one.
+	_ = exec.CommandContext(ctx, "/usr/bin/pkill", "-f", desktopctl.HelperExe).Run()
+	return nil
+}
+
+// osascriptAsAdmin runs command as root after macOS's own password dialog. The
+// command is an argument of the script, never part of its text.
+func osascriptAsAdmin(ctx context.Context, command string) error {
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `on run argv
+do shell script (item 1 of argv) with prompt "MonoAgent wants to install its desktop control helper." with administrator privileges
+end run`, command).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("the helper was not installed: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 func (realDesktopHelper) app() (string, bool) {
 	home, err := desktopHome()

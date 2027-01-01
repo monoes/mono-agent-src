@@ -52,6 +52,11 @@ type Result struct {
 //go:embed AppIcon.icns
 var appIcon []byte
 
+// The driver the helper carries is Apache-2.0: its license travels with it.
+//
+//go:embed LICENSE-agent-desktop
+var driverLicense []byte
+
 // Build assembles the signed bundle and the rules file under o.Staging.
 func Build(ctx context.Context, o Options) (*Result, error) {
 	pin, ok := agentdesktop.Pins[o.Platform]
@@ -82,6 +87,9 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	if err := os.WriteFile(filepath.Join(resources, "AppIcon.icns"), appIcon, 0o644); err != nil {
 		return nil, err
 	}
+	if err := os.WriteFile(filepath.Join(resources, "LICENSE-agent-desktop"), driverLicense, 0o644); err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(infoPlist(o.Dev)), 0o644); err != nil {
 		return nil, err
 	}
@@ -89,7 +97,12 @@ func Build(ctx context.Context, o Options) (*Result, error) {
 	if o.Dev {
 		id += ".dev"
 	}
-	if out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--force", "--sign", "-", "--identifier", id, app).CombinedOutput(); err != nil {
+	args := []string{"--force", "--sign", "-", "--identifier", id}
+	if !o.Dev {
+		// No DYLD_ injection into the app that holds the permissions.
+		args = append(args, "--options", "runtime")
+	}
+	if out, err := exec.CommandContext(ctx, "/usr/bin/codesign", append(args, app)...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("codesign: %w: %s", err, out)
 	}
 	rules := filepath.Join(o.Staging, "rules.json")
@@ -171,6 +184,9 @@ func helperBinary(ctx context.Context, o Options, dst string) error {
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w -X main.mode="+mode, "-o", dst, "./cmd/monoagent-desktop-helper")
 	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if goos, goarch, ok := strings.Cut(o.Platform, "/"); ok {
+		cmd.Env = append(cmd.Env, "GOOS="+goos, "GOARCH="+goarch)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("building the helper: %w: %s", err, out)
 	}

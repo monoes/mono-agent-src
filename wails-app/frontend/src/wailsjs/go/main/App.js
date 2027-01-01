@@ -1054,6 +1054,10 @@ export function InstallAutomationDryRun(arg1) {
   return window['go']['main']['App']['InstallAutomationDryRun'](arg1);
 }
 
+export function InstallDesktopHelper(arg1) {
+  return window['go']['main']['App']['InstallDesktopHelper'](arg1);
+}
+
 export function InstallExtension() {
   return window['go']['main']['App']['InstallExtension']();
 }

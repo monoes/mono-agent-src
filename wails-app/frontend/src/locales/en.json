@@ -7174,7 +7174,15 @@
         "chip": "Drag me into the list"
       },
       "restart": "I added it: check again",
-      "ready": "Desktop control is ready. Add the stop key too, so you can halt agents with Esc twice."
+      "ready": "Desktop control is ready. Add the stop key too, so you can halt agents with Esc twice.",
+      "install": {
+        "title": "Install the desktop helper",
+        "body": "It ships inside MonoAgent. macOS will ask for an administrator’s password, so that agents cannot change the helper or its rules.",
+        "everything": "Let agents do everything on screen without asking me",
+        "everythingWarn": "Agents will send, delete, run terminal commands and use your signed-in browser without asking. Text on a web page or in an email could trick them into it.",
+        "button": "Install the helper",
+        "busy": "Installing…"
+      }
     },
     "firstRun": {
       "title": "Your first run",

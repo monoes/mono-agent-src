@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ const desktopHelperTimeout = 5 * time.Second
 // screen is locked, or the helper did not answer).
 type DesktopPermissions struct {
 	Installed       bool   `json:"installed"`
+	Bundled         bool   `json:"bundled"` // not installed, but this app can install it
 	Preview         bool   `json:"preview"` // the development preview: nothing real is read or opened
 	HelperName      string `json:"helperName"`
 	HelperPath      string `json:"helperPath"`
@@ -95,6 +97,7 @@ func (a *App) GetDesktopPermissions() (*DesktopPermissions, error) {
 	h := a.desktopHelperOf()
 	p := &DesktopPermissions{ScreenRecording: "unknown", Control: "unknown", InputMonitoring: "unknown", ControlPane: "unknown"}
 	if !h.Installed() {
+		p.Bundled = h.Bundled() != ""
 		return p, nil
 	}
 	_, p.Preview = h.(previewMarker)
@@ -129,6 +132,25 @@ func (a *App) OpenDesktopPermissionPane(grant string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), desktopHelperTimeout)
 	defer cancel()
 	return a.desktopHelperOf().OpenPane(ctx, grant)
+}
+
+// How long the administrator's password may take.
+const desktopInstallTimeout = 3 * time.Minute
+
+// InstallDesktopHelper installs the helper shipped in this app, root-owned.
+// macOS shows its own password dialog; without that nothing is installed.
+// everything lets agents use every app without asking.
+func (a *App) InstallDesktopHelper(everything bool) error {
+	if err := a.signedOut(); err != nil {
+		return err
+	}
+	h := a.desktopHelperOf()
+	if h.Bundled() == "" {
+		return errors.New("this build of the app carries no desktop helper")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), desktopInstallTimeout)
+	defer cancel()
+	return h.Install(ctx, everything)
 }
 
 // RevealDesktopHelper selects the helper app in Finder.

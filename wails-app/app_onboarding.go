@@ -135,7 +135,7 @@ func (a *App) gatherOnboardingFacts(full bool) (onboardingFacts, bool) {
 	// The desktop helper is the machine's, not a profile's. Only the full
 	// read asks it for its permissions.
 	helper := a.desktopHelperOf()
-	f.DesktopHelper = helper.Installed()
+	f.DesktopHelper = helper.Installed() || helper.Bundled() != ""
 	var desktopCh chan bool
 	if full && f.DesktopHelper {
 		desktopCh = make(chan bool, 1)
