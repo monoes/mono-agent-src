@@ -43,7 +43,7 @@ func (b *Broker) Active() bool {
 
 // StopKeyWatcher arms Esc twice as a stop: it sets b.StopKey and returns the
 // loop, which reads keys once per tick until ctx ends. Call it before serving.
-func (b *Broker) StopKeyWatcher(keys Keys) func(ctx context.Context, ticks <-chan time.Time) {
+func (b *Broker) StopKeyWatcher(keys Keys, logf ...func(string, ...any)) func(ctx context.Context, ticks <-chan time.Time) {
 	var allowed atomic.Bool
 	allowed.Store(keys.Allowed())
 	b.StopKey = func() string {
@@ -70,6 +70,10 @@ func (b *Broker) StopKeyWatcher(keys Keys) func(ctx context.Context, ticks <-cha
 				was := down
 				if down = keys.EscDown(); !down || was {
 					continue
+				}
+				// Only Esc is ever logged, never another key.
+				for _, f := range logf {
+					f("esc down: since previous %v, active %v, stopped %v", now.Sub(first).Round(time.Millisecond), b.Active(), b.Stopped())
 				}
 				if first.IsZero() || now.Sub(first) > escWithin {
 					first = now

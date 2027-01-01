@@ -91,3 +91,19 @@ func TestPinsAreDigests(t *testing.T) {
 		t.Error("the spec's arm64 pin changed")
 	}
 }
+
+func TestAPressToABackgroundWindowFocusesItAndRetriesOnce(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "calls")
+	d, _ := fakeBinary(t, `echo "$1" >> `+log+`
+if [ "$1" = press ] && ! grep -q focus-window `+log+`; then
+  echo '{"ok":false,"error":{"code":"ACTION_FAILED","message":"The named window does not hold keyboard focus; no key was sent","disposition":{"delivery":"not_delivered","retry":"safe"}}}'; exit 1
+fi
+echo '{"ok":true,"data":{"disposition":{"delivery":"delivered_unverified","retry":"unsafe"}}}'`)
+	if _, err := d.Act(context.Background(), desktopctl.Action{Kind: desktopctl.ActPress, Key: "cmd+s", WindowID: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil || string(got) != "press\nfocus-window\npress\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+}

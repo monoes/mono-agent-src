@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -103,7 +104,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if keys := stopKeys(); keys != nil {
-		watch := broker.StopKeyWatcher(keys)
+		watch := broker.StopKeyWatcher(keys, stopKeyLog(filepath.Join(home, ".monoagent", "desktop", "stopkey.log")))
 		ticker := time.NewTicker(desktopctl.StopKeyInterval)
 		defer ticker.Stop()
 		go watch(ctx, ticker.C)
@@ -117,4 +118,16 @@ func run() error {
 	}()
 	go func() { <-ctx.Done(); l.Close() }()
 	return broker.Serve(ctx, l)
+}
+
+// stopKeyLog appends one line per Esc the stop key saw.
+func stopKeyLog(path string) func(string, ...any) {
+	return func(format string, args ...any) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		fmt.Fprintf(f, time.Now().Format(time.RFC3339Nano)+" "+format+"\n", args...)
+	}
 }

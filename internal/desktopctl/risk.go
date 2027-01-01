@@ -19,6 +19,7 @@ const (
 var (
 	dangerWords = regexp.MustCompile(`(?i)\b(send|delete|remove|erase|trash|buy|purchase|pay|order|checkout|subscribe|unsubscribe|upload|attach|share|publish|post|submit|allow|grant|authori[sz]e|permission|accept|agree|confirm|install|uninstall|transfer|sign|reset|discard|don'?t save|replace|overwrite|quit|log ?out|sign ?out|block|report|reply|forward|invite|deploy|merge|empty|format|enable|disable|ok|yes|continue|done)\b`)
 	secretWords = regexp.MustCompile(`(?i)(password|passcode|passphrase|verification code|security code|one[- ]time code|2fa|two[- ]factor|\botp\b|\bcvv\b|\bcvc\b|captcha|not a robot|verify you are human)`)
+	harmless    = regexp.MustCompile(`(?i)^(cancel|close|back)$`)
 	codeWords   = regexp.MustCompile(`(?i)(verification code|security code|one[- ]time code|2fa|two[- ]factor|\botp\b|captcha|not a robot|verify you are human)`)
 	// keys that only move about; everything else can act.
 	safeKeys = map[string]bool{"tab": true, "shift+tab": true, "escape": true, "up": true, "down": true, "left": true,
@@ -72,7 +73,7 @@ func Classify(a Action, t Target, app App) (Level, string) {
 		return LevelDraft, ""
 	case ActPress:
 		key := strings.ToLower(strings.ReplaceAll(a.Key, " ", ""))
-		if safeKeys[key] && !browser {
+		if (safeKeys[key] || key == "cmd+s") && !browser {
 			return LevelDraft, ""
 		}
 		return LevelConseq, "the key " + key + " can send, delete or confirm"
@@ -113,7 +114,7 @@ func Classify(a Action, t Target, app App) (Level, string) {
 				return LevelConseq, "a control with no name"
 			}
 			if t.under("alert") || t.under("sheet") || t.under("dialog") {
-				if !regexp.MustCompile(`(?i)^(cancel|close|back)$`).MatchString(t.Node.Name) {
+				if !harmless.MatchString(t.Node.Name) && !(!browser && strings.EqualFold(t.Node.Name, "save")) {
 					return LevelConseq, "a button in a dialog"
 				}
 			}

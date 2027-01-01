@@ -229,6 +229,12 @@ func Args(a desktopctl.Action) (args []string, stdin string, err error) {
 	return nil, "", fmt.Errorf("unknown action %q", a.Kind)
 }
 
+// needsFocus says the driver refused a key because the window is in the background.
+func needsFocus(err error) bool {
+	var de *desktopctl.DriverError
+	return errors.As(err, &de) && de.Delivery.State == "not_delivered" && strings.Contains(de.Message, "does not hold keyboard focus")
+}
+
 // Act implements desktopctl.Driver.
 func (d *Driver) Act(ctx context.Context, a desktopctl.Action) (desktopctl.Delivery, error) {
 	args, stdin, err := Args(a)
@@ -236,6 +242,12 @@ func (d *Driver) Act(ctx context.Context, a desktopctl.Action) (desktopctl.Deliv
 		return desktopctl.Delivery{State: "not_delivered", Retry: "safe"}, err
 	}
 	data, err := d.run(ctx, stdin, args...)
+	if a.Kind == desktopctl.ActPress && a.WindowID != "" && needsFocus(err) {
+		// Nothing was sent, so bringing the window forward and pressing again is safe.
+		if _, ferr := d.run(ctx, "", "focus-window", "--window-id="+a.WindowID); ferr == nil {
+			data, err = d.run(ctx, stdin, args...)
+		}
+	}
 	if err != nil {
 		var de *desktopctl.DriverError
 		if errors.As(err, &de) {
