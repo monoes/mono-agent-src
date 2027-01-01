@@ -294,6 +294,10 @@ export function ClearProfileInfo(arg1) {
   return window['go']['main']['App']['ClearProfileInfo'](arg1);
 }
 
+export function CloseDesktopGuide() {
+  return window['go']['main']['App']['CloseDesktopGuide']();
+}
+
 export function CoderConfirmMission(arg1, arg2, arg3) {
   return window['go']['main']['App']['CoderConfirmMission'](arg1, arg2, arg3);
 }
@@ -660,6 +664,14 @@ export function GetDaemonStatus() {
 
 export function GetDashboardStats() {
   return window['go']['main']['App']['GetDashboardStats']();
+}
+
+export function GetDesktopControl() {
+  return window['go']['main']['App']['GetDesktopControl']();
+}
+
+export function GetDesktopPermissions() {
+  return window['go']['main']['App']['GetDesktopPermissions']();
 }
 
 export function GetDraftPersonMessages() {
@@ -1042,6 +1054,10 @@ export function InstallAutomationDryRun(arg1) {
   return window['go']['main']['App']['InstallAutomationDryRun'](arg1);
 }
 
+export function InstallDesktopHelper(arg1) {
+  return window['go']['main']['App']['InstallDesktopHelper'](arg1);
+}
+
 export function InstallExtension() {
   return window['go']['main']['App']['InstallExtension']();
 }
@@ -1178,6 +1194,10 @@ export function ListConnections(arg1) {
   return window['go']['main']['App']['ListConnections'](arg1);
 }
 
+export function ListDesktopApps() {
+  return window['go']['main']['App']['ListDesktopApps']();
+}
+
 export function ListExcludedDocuments() {
   return window['go']['main']['App']['ListExcludedDocuments']();
 }
@@ -1308,6 +1328,10 @@ export function OpenAnyFilesPicker(arg1) {
 
 export function OpenChromiumBrowser(arg1) {
   return window['go']['main']['App']['OpenChromiumBrowser'](arg1);
+}
+
+export function OpenDesktopPermissionPane(arg1) {
+  return window['go']['main']['App']['OpenDesktopPermissionPane'](arg1);
 }
 
 export function OpenFolderFilesPicker(arg1) {
@@ -1546,6 +1570,10 @@ export function ResolveOrgChat(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ResolveOrgChat'](arg1, arg2, arg3, arg4);
 }
 
+export function RestartDesktopHelper() {
+  return window['go']['main']['App']['RestartDesktopHelper']();
+}
+
 export function RestartOnboarding() {
   return window['go']['main']['App']['RestartOnboarding']();
 }
@@ -1562,12 +1590,20 @@ export function ResumeApplicationFill(arg1) {
   return window['go']['main']['App']['ResumeApplicationFill'](arg1);
 }
 
+export function ResumeDesktopControl() {
+  return window['go']['main']['App']['ResumeDesktopControl']();
+}
+
 export function ResumeOrgAutonomy(arg1) {
   return window['go']['main']['App']['ResumeOrgAutonomy'](arg1);
 }
 
 export function RevealChatPath(arg1, arg2) {
   return window['go']['main']['App']['RevealChatPath'](arg1, arg2);
+}
+
+export function RevealDesktopHelper() {
+  return window['go']['main']['App']['RevealDesktopHelper']();
 }
 
 export function RevealProfileFolder(arg1) {
@@ -1730,6 +1766,10 @@ export function SetMissionChildren(arg1) {
   return window['go']['main']['App']['SetMissionChildren'](arg1);
 }
 
+export function SetMissionDesktopApps(arg1, arg2) {
+  return window['go']['main']['App']['SetMissionDesktopApps'](arg1, arg2);
+}
+
 export function SetOAuthCredentials(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetOAuthCredentials'](arg1, arg2, arg3);
 }
@@ -1768,6 +1808,10 @@ export function SetWorkflowActive(arg1, arg2) {
 
 export function ShowAutomation(arg1) {
   return window['go']['main']['App']['ShowAutomation'](arg1);
+}
+
+export function ShowDesktopGuide(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ShowDesktopGuide'](arg1, arg2, arg3);
 }
 
 export function ShowPlatform(arg1) {
@@ -1816,6 +1860,10 @@ export function StopChatAgent(arg1, arg2, arg3) {
 
 export function StopChatTurn(arg1, arg2) {
   return window['go']['main']['App']['StopChatTurn'](arg1, arg2);
+}
+
+export function StopDesktopControl() {
+  return window['go']['main']['App']['StopDesktopControl']();
 }
 
 export function StopNodeRun(arg1) {

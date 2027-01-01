@@ -33,6 +33,8 @@ var classes = map[string]string{
 	"version": ClassGlobal, "update": ClassGlobal, "release": ClassGlobal,
 	"help": ClassGlobal, "completion": ClassGlobal, "ref": ClassGlobal, "init": ClassGlobal,
 	"nodejs": ClassGlobal, "integration": ClassGlobal, "action": ClassGlobal,
+	// The desktop helper is one per machine.
+	"desktop": ClassGlobal,
 	"account": ClassGlobal, "agent": ClassGlobal, "config": ClassGlobal,
 	"message-template": ClassGlobal, "db": ClassGlobal,
 

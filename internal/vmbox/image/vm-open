@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts one of the image's applications, detached.
+case "${1:-}" in
+  mousepad | thunar | vm-chromium) setsid -f "$1" >/dev/null 2>&1 </dev/null ;;
+  *) exit 2 ;;
+esac

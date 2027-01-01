@@ -1528,6 +1528,40 @@ export namespace main {
 		}
 	}
 	
+	export class DesktopPermissions {
+	    installed: boolean;
+	    bundled: boolean;
+	    preview: boolean;
+	    helperName: string;
+	    helperPath: string;
+	    macos: string;
+	    controlPane: string;
+	    screenLocked: boolean;
+	    screenRecording: string;
+	    control: string;
+	    inputMonitoring: string;
+	    statusError: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DesktopPermissions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.installed = source["installed"];
+	        this.bundled = source["bundled"];
+	        this.preview = source["preview"];
+	        this.helperName = source["helperName"];
+	        this.helperPath = source["helperPath"];
+	        this.macos = source["macos"];
+	        this.controlPane = source["controlPane"];
+	        this.screenLocked = source["screenLocked"];
+	        this.screenRecording = source["screenRecording"];
+	        this.control = source["control"];
+	        this.inputMonitoring = source["inputMonitoring"];
+	        this.statusError = source["statusError"];
+	    }
+	}
 	export class ExcludedDocument {
 	    path: string;
 	    relative_path: string;

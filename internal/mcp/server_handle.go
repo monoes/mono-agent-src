@@ -132,20 +132,27 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	var result string
 	var structured json.RawMessage
 	var err error
+	var images *imageSink
 	if s.opts.Grant != "" {
 		// A grant's tools run automations: a cancellation does not cut one off.
 		grantCtx, done := uncancelled(ctx)
 		defer done()
 		result, err = s.callGrantTool(withMeta(grantCtx, params.Meta), params.Name, params.Arguments)
 	} else {
-		result, structured, err = callToolResult(withProgress(ctx, params.Meta), s, params.Name, params.Arguments)
+		var callCtx context.Context
+		callCtx, images = withImageSink(withProgress(ctx, params.Meta))
+		result, structured, err = callToolResult(callCtx, s, params.Name, params.Arguments)
 	}
 	text := result
 	if err != nil {
 		text, structured = err.Error(), nil
 	}
+	content := []toolContent{{Type: "text", Text: text}}
+	if images != nil && err == nil {
+		content = append(content, images.blocks...)
+	}
 	return s.result(req.ID, toolResult{
-		Content:           []toolContent{{Type: "text", Text: text}},
+		Content:           content,
 		StructuredContent: structured,
 		IsError:           err != nil,
 	})

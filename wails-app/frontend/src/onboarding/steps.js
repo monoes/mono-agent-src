@@ -1,4 +1,5 @@
-// The onboarding's ten steps, in order (the Go side's ids, wails-app/onboarding_derive.go).
+// The onboarding's ten steps, in order (the Go side's ids, wails-app/onboarding_derive.go),
+// plus the optional desktop step.
 // welcome, profile and finish cannot be skipped. The titles and the rail's short
 // names go through stepTitle / railLabel so every key is written out in full.
 
@@ -17,13 +18,23 @@ export const STEPS = [
 
 export const STEP_IDS = STEPS.map(s => s.id)
 
+// Shown after permissions only when the state lists it, which it does only
+// when the desktop control helper is installed.
+export const DESKTOP_STEP = { id: 'desktop', titleKey: 'onboarding.desktop.title', skippable: true }
+
+const hasDesktop = (state) => Array.isArray(state?.steps) && state.steps.some(s => s?.id === DESKTOP_STEP.id)
+
 // The steps a later profile goes through (mode 'profile'): each of them is the
 // selected profile's own.
 export const PROFILE_STEPS = ['about', 'monomind', 'browser']
 
 // The steps a mode shows, in order. In mode 'profile' every one is skippable.
-export function stepsFor(mode) {
-  if (mode !== 'profile') return STEPS
+export function stepsFor(mode, state) {
+  if (mode !== 'profile') {
+    if (!hasDesktop(state)) return STEPS
+    const at = STEPS.findIndex(s => s.id === 'permissions') + 1
+    return [...STEPS.slice(0, at), DESKTOP_STEP, ...STEPS.slice(at)]
+  }
   return STEPS.filter(s => PROFILE_STEPS.includes(s.id)).map(s => ({ ...s, skippable: true }))
 }
 
@@ -31,6 +42,7 @@ export function stepsFor(mode) {
 export function statusesOf(state) {
   const out = {}
   for (const id of STEP_IDS) out[id] = 'todo'
+  if (hasDesktop(state)) out[DESKTOP_STEP.id] = 'todo'
   for (const s of (state && Array.isArray(state.steps) ? state.steps : [])) {
     if (s && out[s.id] !== undefined && (s.status === 'done' || s.status === 'skipped')) out[s.id] = s.status
   }
@@ -48,6 +60,7 @@ export function stepTitle(t, id) {
     case 'agents': return t('onboarding.agents.title')
     case 'browser': return t('onboarding.browser.title')
     case 'permissions': return t('onboarding.permissions.title')
+    case 'desktop': return t('onboarding.desktop.title')
     case 'firstRun': return t('onboarding.firstRun.title')
     case 'finish': return t('onboarding.finish.title')
     default: return ''
@@ -65,6 +78,7 @@ export function railLabel(t, id) {
     case 'agents': return t('onboarding.shell.rail.agents')
     case 'browser': return t('onboarding.shell.rail.browser')
     case 'permissions': return t('onboarding.shell.rail.permissions')
+    case 'desktop': return t('onboarding.shell.rail.desktop')
     case 'firstRun': return t('onboarding.shell.rail.firstRun')
     case 'finish': return t('onboarding.shell.rail.finish')
     default: return ''

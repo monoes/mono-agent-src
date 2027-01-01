@@ -42,6 +42,7 @@ var directClients = map[string]struct {
 	"internal/cli/update/transport.go":         {2, "public GitHub release metadata and downloads; no credential, only timeouts and size caps"},
 	"internal/crawlsite/crawl.go":              {1, "crawls public pages; its checkRedirect keeps to the crawl's hosts and public addresses"},
 	"internal/credhttp/credhttp.go":            {1, "credhttp.Client itself: the policy every credentialed client gets"},
+	"internal/desktopctl/setup/setup.go":       {1, "downloads the public agent-desktop release, checked against a pinned SHA-256; no credential"},
 	"internal/discovery/robots.go":             {1, "reads a public robots.txt; no credential"},
 	"internal/extension/proof.go":              {1, "bridge is a loopback, token-proof-verified peer, no redirects: newBridgeClient"},
 	"internal/nodemgr/nodemgr.go":              {1, "downloads Node.js releases; no credential"},

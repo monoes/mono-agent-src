@@ -28,7 +28,7 @@ const (
 
 var (
 	pinnedAPIMapped = []string{"aitask", "aitask cancel", "aitask complete", "aitask fail", "aitask kinds", "aitask result", "aitask status"}
-	pinnedLocalSafe = []string{"help", "ref", "ref account", "ref api", "ref browser", "ref commands", "ref connections", "ref crawling",
+	pinnedLocalSafe = []string{"help", "ref", "ref account", "ref api", "ref browser", "ref commands", "ref connections", "ref crawling", "ref desktop",
 		"ref examples", "ref expressions", "ref node", "ref nodes", "ref org", "ref publication", "ref tasks", "ref templates", "ref workflow", "version"}
 )
 

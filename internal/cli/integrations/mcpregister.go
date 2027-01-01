@@ -125,6 +125,7 @@ func mcpRuntimes() []mcpRuntime {
 		{id: "codex", label: "Codex", state: codexMCPState, register: registerCodexMCP},
 		{id: "gemini", label: "Gemini CLI", state: geminiMCPState, register: registerGeminiMCP},
 		{id: "opencode", label: "opencode", state: opencodeMCPState, register: registerOpencodeMCP},
+		{id: "antigravity", label: "Antigravity CLI", state: agyMCPState, register: registerAgyMCP},
 	}
 }
 
@@ -211,6 +212,11 @@ func RegisterAgentsMCP(ctx context.Context, progress func(string)) error {
 		st := rt.state(home)
 		st.ID, st.Label = rt.id, rt.label
 		if !st.Installed || st.Current {
+			if st.Current && rt.id == "codex" {
+				if err := forwardCodexSessionToken(home, st.Entry); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", rt.label, err))
+				}
+			}
 			continue
 		}
 		did = true

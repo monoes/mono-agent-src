@@ -21,7 +21,7 @@ import (
 type onboardingMarks struct {
 	Completed bool                              `json:"completed"`
 	Seen      map[string]bool                   `json:"seen,omitempty"`     // machine-wide marks: welcome, system, permissions, firstRun
-	Skipped   []string                          `json:"skipped,omitempty"`  // machine-wide skipped step ids: system, agents, permissions, firstRun
+	Skipped   []string                          `json:"skipped,omitempty"`  // machine-wide skipped step ids: system, agents, permissions, desktop, firstRun
 	Profiles  map[string]onboardingProfileMarks `json:"profiles,omitempty"` // keyed by profile id
 }
 

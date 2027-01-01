@@ -16,6 +16,15 @@ export const onboarding = {
   skip: (id) => GoApp.SkipOnboardingStep(id),
   complete: () => GoApp.CompleteOnboarding(),
   restart: () => GoApp.RestartOnboarding(),
+  // the desktop control helper's permissions (app_desktop_permissions.go)
+  desktopPermissions: () => GoApp.GetDesktopPermissions(),
+  openDesktopPane: (grant) => GoApp.OpenDesktopPermissionPane(grant),
+  revealDesktopHelper: () => GoApp.RevealDesktopHelper(),
+  // the card with the helper's icon to drag (app_desktop_guide.go)
+  showDesktopGuide: (title, body, chip) => GoApp.ShowDesktopGuide(title, body, chip),
+  closeDesktopGuide: () => GoApp.CloseDesktopGuide(),
+  installDesktopHelper: (everything) => GoApp.InstallDesktopHelper(everything),
+  restartDesktopHelper: () => GoApp.RestartDesktopHelper(),
   // [{ id, name, installed, extensionsUrl, devModeSide }]; rejects with the Go
   // error (the sign-in refusal when signed out), which callStep reads
   detectBrowsers: () => GoApp.DetectChromiumBrowsers(),

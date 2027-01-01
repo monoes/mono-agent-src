@@ -48,7 +48,8 @@ type HostSetting struct {
 
 // NeverLiftableSettings is the list of host setting keys no charter can enable (spec 4.2). It is checked before
 // anything else. The authoritative list belongs to the host; this default is the floor and is only ever extended.
-var NeverLiftableSettings = []string{"operator_gate", "agent_access", "vault_grant", "doomsday", "approval_policy", "charter"}
+var NeverLiftableSettings = []string{"operator_gate", "agent_access", "vault_grant", "doomsday", "approval_policy", "charter",
+	"desktop", "desktop_control", "desktop_grant", "desktop_rules"}
 
 // VaultUse enables vault.use. Every number is a plain integer within published bounds (note 13.4 section 5A).
 type VaultUse struct {

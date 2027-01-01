@@ -22,8 +22,7 @@ import (
 // bundled workflow templates, the machine-wide message templates, the API
 // server's saved settings and the daemon behind them).
 var globalToolsExpected = []string{
-	"api_config_apply", "api_config_get", "api_config_set", "docs", "node_list", "node_schema",
-	"template_list", "workflow_template_list", "workflow_template_show",
+	"api_config_apply", "api_config_get", "api_config_set", "desktop_act", "desktop_apps", "desktop_lend", "desktop_reclaim", "desktop_replay_run", "desktop_replay_save", "desktop_request", "desktop_see", "desktop_status", "desktop_stop", "docs", "node_list", "node_schema", "template_list", "workflow_template_list", "workflow_template_show",
 }
 
 const (

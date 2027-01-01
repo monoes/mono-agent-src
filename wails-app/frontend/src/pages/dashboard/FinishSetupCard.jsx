@@ -14,10 +14,10 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Circle, RefreshCw, Rocket, X } from 'lucide-react'
 import { OnboardingContext } from '../../onboarding/onboardingContext.js'
-import { STEPS, statusesOf, railLabel } from '../../onboarding/steps.js'
+import { stepsFor, statusesOf, railLabel } from '../../onboarding/steps.js'
 import { setupSnapshot, readSetupState, onSetupStale } from './setupSession.js'
 
-const SETUP_STEPS = STEPS.filter(s => s.id !== 'welcome' && s.id !== 'finish').map(s => s.id)
+const setupSteps = (state) => stepsFor('full', state).filter(s => s.id !== 'welcome' && s.id !== 'finish').map(s => s.id)
 
 export default function FinishSetupCard({ isActive = true, hidden = false, onDismiss }) {
   const { t } = useTranslation()
@@ -46,7 +46,8 @@ export default function FinishSetupCard({ isActive = true, hidden = false, onDis
   const state = snap.state
   if (hidden || !state) return null
   const statuses = statusesOf(state)
-  const left = SETUP_STEPS.filter(id => statuses[id] !== 'done')
+  const setup = setupSteps(state)
+  const left = setup.filter(id => statuses[id] !== 'done')
   if (left.length === 0) return null
 
   const open = async (id) => {
@@ -67,7 +68,7 @@ export default function FinishSetupCard({ isActive = true, hidden = false, onDis
       <div className="section-header">
         <div className="section-title"><Rocket size={12} /> {t('onboarding.finishCard.title')}</div>
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-muted)', marginLeft: 'auto', marginRight: 6 }}>
-          {t('onboarding.finishCard.progress', { done: SETUP_STEPS.length - left.length, total: SETUP_STEPS.length })}
+          {t('onboarding.finishCard.progress', { done: setup.length - left.length, total: setup.length })}
         </span>
         <button className="btn btn-ghost btn-icon" onClick={refresh} disabled={refreshing}
           aria-label={t('onboarding.finishCard.refresh')} title={t('onboarding.finishCard.refresh')}>

@@ -1,0 +1,15 @@
+#!/bin/sh
+# The VM's main process: starts the desktop and ends after $1 seconds.
+set -eu
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+i=0
+until xdotool getdisplaygeometry >/dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -lt 100 ] || exit 1
+  sleep 0.1
+done
+/usr/libexec/at-spi-bus-launcher --launch-immediately >/tmp/atspi.log 2>&1 &
+openbox >/tmp/openbox.log 2>&1 &
+exec sleep "${1:-3600}"

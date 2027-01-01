@@ -6793,6 +6793,7 @@
         "agents": "Your agents",
         "browser": "Browser",
         "permissions": "Permissions",
+        "desktop": "Desktop control",
         "firstRun": "First run",
         "finish": "You're set"
       },
@@ -7098,6 +7099,91 @@
       },
       "widens": "Today most agents are limited to local and dev pages. This choice lets them open any site; submits still wait for you."
     },
+    "desktop": {
+      "title": "Let agents use your Mac",
+      "lead": "Desktop control needs two permissions, and a third one for the stop key. They go to a separate helper app, not to MonoAgent or your terminal.",
+      "power": "Together they give the helper full control of this Mac.",
+      "powerDetail": "An agent using it can see everything on your screen, click and type as you, open any app, read your data and change settings. Grant them only if you want that. You can skip this and turn them off later in System Settings > Privacy & Security.",
+      "helper": "the MonoAgent helper",
+      "preview": "Development preview: there is no real helper, and nothing is opened or granted.",
+      "checking": "Asking the helper…",
+      "notInstalled": "The desktop control helper is not installed, so there is nothing to grant.",
+      "noAnswer": "Could not ask the helper what it may do: {{error}}",
+      "grants": "Permissions",
+      "grant": {
+        "screenRecording": "Screen Recording",
+        "control": "Control of your Mac",
+        "inputMonitoring": "Stop key (Esc twice)"
+      },
+      "state": {
+        "granted": "Granted",
+        "missing": "Needed",
+        "unknown": "Can’t check"
+      },
+      "locked": {
+        "title": "Your screen is locked",
+        "body": "Permissions can’t be checked, and desktop control can’t work, while the screen is locked. Unlock your Mac and this step carries on by itself."
+      },
+      "pane": {
+        "screenRecording": "Screen & System Audio Recording",
+        "accessibility": "Accessibility",
+        "deviceControl": "Device Control and Data Access",
+        "systemOverride": "System & App Protection Override",
+        "unknown": "Privacy & Security",
+        "inputMonitoring": "Input Monitoring"
+      },
+      "open": {
+        "screenRecording": "Open Screen Recording settings",
+        "accessibility": "Open Accessibility settings",
+        "deviceControl": "Open Device Control and Data Access settings",
+        "systemOverride": "Open System & App Protection Override settings",
+        "unknown": "Open the control permission settings",
+        "inputMonitoring": "Open Input Monitoring settings"
+      },
+      "where": {
+        "screenRecording": "In System Settings, go to Privacy & Security > Screen & System Audio Recording (older macOS calls it Screen Recording).",
+        "accessibility": "In System Settings, go to Privacy & Security > Accessibility.",
+        "deviceControl": "In System Settings, go to Privacy & Security > Device Control and Data Access.",
+        "systemOverride": "In System Settings, go to Privacy & Security > System & App Protection Override. The pane called Accessibility is not the right one.",
+        "unknown": "In System Settings, go to Privacy & Security, then open the one your macOS has: Accessibility (macOS 26 and earlier), Device Control and Data Access (27.0 to 27.2), or System & App Protection Override (27.3 and later).",
+        "inputMonitoring": "In System Settings, go to Privacy & Security > Input Monitoring. It lets the helper notice Esc pressed twice, to stop agents at once."
+      },
+      "how": {
+        "add": "Drag the helper’s icon from the small card into the list. Or click +, press Command+Shift+G, paste the path below, press Return, then choose Open.",
+        "switchOn": "Turn on the switch next to {{helper}}. macOS may ask for your password or Touch ID.",
+        "override": "When macOS asks, click “Override System Protections”. macOS may ask for your password or Touch ID.",
+        "notChooseApps": "Do not click “Choose Apps”: clicking and typing will not work.",
+        "chooseAppsFix": "If you already did, remove {{helper}} from the list and add it again with +.",
+        "reopen": "If macOS offers to quit and reopen the helper, accept.",
+        "stale": "Already in the list but still marked Needed? Remove {{helper}} with − and add it again."
+      },
+      "reveal": "Show the helper in Finder",
+      "copyPath": "Copy path",
+      "demo": {
+        "override": "Override System Protections",
+        "chooseApps": "Choose Apps",
+        "pause": "Pause animation",
+        "play": "Play animation"
+      },
+      "waiting": "Waiting for {{name}}. This moves on by itself.",
+      "done": "All permissions are granted.",
+      "guide": {
+        "title": "Allow {{name}}",
+        "body": "Drag the icon below into the list above, then switch it on. Already listed but still missing? Remove it with − first.",
+        "override": "Drag the icon below into the list above, then click “Override System Protections”, not “Choose Apps”.",
+        "chip": "Drag me into the list"
+      },
+      "restart": "I added it: check again",
+      "ready": "Desktop control is ready. Add the stop key too, so you can halt agents with Esc twice.",
+      "install": {
+        "title": "Install the desktop helper",
+        "body": "It ships inside MonoAgent. macOS will ask for an administrator’s password, so that agents cannot change the helper or its rules.",
+        "everything": "Let agents do everything on screen without asking me",
+        "everythingWarn": "Agents will send, delete, run terminal commands and use your signed-in browser without asking. Text on a web page or in an email could trick them into it.",
+        "button": "Install the helper",
+        "busy": "Installing…"
+      }
+    },
     "firstRun": {
       "title": "Your first run",
       "lead": "Pick one to see MonoAgent work.",
@@ -7239,5 +7325,29 @@
       "hint": "Walk through the onboarding again. What is already done stays done.",
       "action": "Rerun onboarding"
     }
+  },
+  "desktopControl": {
+    "label": "Desktop",
+    "idle": "idle",
+    "off": "helper not running",
+    "inUse": "in use",
+    "stopped": "stopped",
+    "stop": "Stop desktop control",
+    "stopShort": "Stop",
+    "resume": "Resume",
+    "activity": "Desktop activity",
+    "none": "No activity yet",
+    "stopKeyOn": "Esc twice also stops",
+    "stopKeyOff": "No stop key: {{why}}",
+    "failed": "Desktop control: {{error}}"
+  },
+  "missionDesktop": {
+    "button": "Desktop apps ({{n}})",
+    "title": "Apps this mission may use",
+    "hint": "Chosen before the first message. Nothing chosen means no desktop control.",
+    "lockedHint": "The mission has started: apps can only be removed.",
+    "none": "No running apps",
+    "refused": "Not allowed: {{list}}",
+    "failed": "Desktop apps: {{error}}"
   }
 }

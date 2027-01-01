@@ -81,6 +81,7 @@ Subcommands:
 		refTasksCmd(),
 		refAccountCmd(),
 		refBrowserCmd(),
+		refDesktopCmd(),
 	)
 	return root
 }

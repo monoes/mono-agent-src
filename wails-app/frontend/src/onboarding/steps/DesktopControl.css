@@ -1,0 +1,47 @@
+/* Step "Let agents use your Mac" (DesktopControl.jsx, DesktopGuide.jsx). The
+   picture's base look is its finished state; it moves only without reduced
+   motion (the loop runs on one 8 s clock). */
+.onb-root .onb-desk-warn{padding:12px 14px;border-radius:12px;background:var(--onb-accent-soft);border:1px solid oklch(0.83 0.15 72 / .4);font-size:13.5px;color:var(--onb-ink-2)}
+.onb-root .onb-desk-warn b{color:var(--onb-ink)}
+.onb-root .onb-desk-grants{list-style:none;margin:0 0 14px;padding:0}
+.onb-root .onb-desk-steps{margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:8px}
+.onb-root .onb-desk-actions{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 10px}
+.onb-root .onb-desk-path{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.onb-root .onb-desk-path code{overflow-wrap:anywhere}
+.onb-root .onb-desk-busy{display:flex;align-items:center;gap:10px;color:var(--onb-ink-2);margin-top:12px}
+.onb-root .onb-desk-done{color:var(--onb-ok);font-weight:650}
+
+.onb-root .onb-desk-figure{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:6px}
+.onb-root .onb-desk-demo{width:100%;max-width:340px;border-radius:14px;border:1px solid var(--onb-line-2);background:oklch(0.11 0.035 288 / .7);overflow:hidden;font-size:12px;color:var(--onb-ink-2)}
+.onb-desk-demo .bar{display:flex;align-items:center;gap:5px;padding:7px 10px;border-bottom:1px solid var(--onb-line)}
+.onb-desk-demo .bar i{width:8px;height:8px;border-radius:50%;background:var(--onb-line-2)}
+.onb-desk-demo .bar span{margin-left:6px;font-weight:650}
+.onb-desk-demo .row{display:flex;align-items:center;gap:8px;margin:10px;padding:7px 9px;border-radius:9px;background:oklch(0.97 0.01 290 / .06)}
+.onb-desk-demo .app{width:18px;height:18px;border-radius:5px;background:var(--onb-accent)}
+.onb-desk-demo .name{flex:1;min-width:0}
+.onb-desk-demo .switch{width:30px;height:17px;border-radius:999px;background:var(--onb-ok);position:relative}
+.onb-desk-demo .switch i{position:absolute;top:2px;left:15px;width:13px;height:13px;border-radius:50%;background:var(--onb-ink)}
+.onb-desk-demo .tools{display:flex;align-items:center;gap:10px;margin:0 10px 10px}
+.onb-desk-demo .plus{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;border:1px solid var(--onb-accent);color:var(--onb-accent);font-size:15px}
+.onb-desk-demo .keys{font-family:var(--onb-mono);padding:2px 8px;border-radius:6px;border:1px solid var(--onb-line-2)}
+.onb-desk-demo .choice{display:flex;flex-wrap:wrap;gap:8px;margin:0 10px 12px}
+.onb-desk-demo .choice span{padding:5px 10px;border-radius:999px;border:1px solid var(--onb-line-2)}
+.onb-desk-demo .choice .yes{background:var(--onb-accent);border-color:var(--onb-accent);color:var(--onb-accent-ink);font-weight:650}
+.onb-desk-demo .choice .no{text-decoration:line-through;color:var(--onb-ink-3)}
+
+@media (prefers-reduced-motion: no-preference){
+  .onb-desk-demo .plus{animation:onb-desk-plus 8s ease-in-out infinite}
+  .onb-desk-demo .keys{animation:onb-desk-keys 8s ease-in-out infinite}
+  .onb-desk-demo .row{animation:onb-desk-row 8s ease-in-out infinite}
+  .onb-desk-demo .switch{animation:onb-desk-switch 8s ease-in-out infinite}
+  .onb-desk-demo .switch i{animation:onb-desk-knob 8s ease-in-out infinite}
+  .onb-desk-demo .choice .yes{animation:onb-desk-yes 8s ease-in-out infinite}
+  .onb-desk-demo.paused *{animation-play-state:paused !important}
+}
+@keyframes onb-desk-plus{0%,20%,100%{transform:none}8%,14%{transform:scale(1.35)}}
+@keyframes onb-desk-keys{0%,18%{opacity:.25}28%,50%{opacity:1;transform:scale(1.12)}60%,100%{opacity:1;transform:none}}
+@keyframes onb-desk-row{0%,45%{opacity:0;transform:translateY(8px)}58%,95%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes onb-desk-switch{0%,68%{background:var(--onb-line-2)}78%,100%{background:var(--onb-ok)}}
+@keyframes onb-desk-knob{0%,68%{left:2px}78%,100%{left:15px}}
+@keyframes onb-desk-yes{0%,62%{opacity:.35;transform:none}72%{opacity:1;transform:scale(1.08)}80%,100%{opacity:1;transform:none}}
+.onb-root .onb-desk-every{display:flex;gap:10px;align-items:flex-start;margin:12px 0}

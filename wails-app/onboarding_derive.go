@@ -21,11 +21,15 @@ var onboardingStepIDs = []string{
 	"welcome", "system", "profile", "about", "monomind", "agents", "browser", "permissions", "firstRun", "finish",
 }
 
+// onboardingDesktopStep is shown, after permissions, only when the desktop
+// control helper is installed.
+const onboardingDesktopStep = "desktop"
+
 // Which steps can be marked or skipped, and where the mark lives: in the
 // machine-wide marks or in the selected profile's.
 var (
 	onboardingMachineMarks = []string{"welcome", "system", "permissions", "firstRun"}
-	onboardingMachineSkips = []string{"system", "agents", "permissions", "firstRun"}
+	onboardingMachineSkips = []string{"system", "agents", "permissions", onboardingDesktopStep, "firstRun"}
 	onboardingProfileSkips = []string{"about", "monomind", "browser"}
 )
 
@@ -40,7 +44,7 @@ type OnboardingState struct {
 	Completed   bool             `json:"completed"`
 	CurrentStep string           `json:"currentStep"` // first step that is todo; "finish" when none
 	ProfileID   string           `json:"profileId"`   // "" before the first profile
-	Steps       []OnboardingStep `json:"steps"`       // always the 10 ids, in order
+	Steps       []OnboardingStep `json:"steps"`       // the 10 ids in order, plus desktop with a helper
 }
 
 // onboardingFacts is the real state the statuses are read from. A fact that
@@ -51,6 +55,8 @@ type onboardingFacts struct {
 	MonomindOn      bool // IsMonomindInitialized for ProfileID
 	AgentUsable     bool // the agent roster has at least one entry that passed validation
 	BrowserAssigned bool // extension paired and a browser assigned to ProfileID
+	DesktopHelper   bool // the desktop control helper is installed
+	DesktopGranted  bool // the helper reports both permissions
 }
 
 // legacyOnboardingMarks are the marks of an install that predates the
@@ -95,6 +101,13 @@ func deriveOnboarding(m *onboardingMarks, f onboardingFacts) OnboardingState {
 		"permissions": m.Seen["permissions"],
 		"firstRun":    m.Seen["firstRun"],
 		"finish":      completed,
+
+		onboardingDesktopStep: f.DesktopGranted,
+	}
+	ids := onboardingStepIDs
+	if f.DesktopHelper {
+		at := slices.Index(ids, "permissions") + 1
+		ids = slices.Insert(slices.Clone(ids), at, onboardingDesktopStep)
 	}
 	skipped := func(id string) bool {
 		if slices.Contains(onboardingProfileSkips, id) {
@@ -102,8 +115,8 @@ func deriveOnboarding(m *onboardingMarks, f onboardingFacts) OnboardingState {
 		}
 		return slices.Contains(onboardingMachineSkips, id) && slices.Contains(m.Skipped, id)
 	}
-	s := OnboardingState{Completed: completed, ProfileID: f.ProfileID, Steps: make([]OnboardingStep, 0, len(onboardingStepIDs))}
-	for _, id := range onboardingStepIDs {
+	s := OnboardingState{Completed: completed, ProfileID: f.ProfileID, Steps: make([]OnboardingStep, 0, len(ids))}
+	for _, id := range ids {
 		status := onboardingTodo
 		switch {
 		case done[id]:

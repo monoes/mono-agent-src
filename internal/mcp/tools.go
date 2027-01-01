@@ -267,7 +267,7 @@ func allTools() []tool {
 		{
 			name:        "docs",
 			global:      true, // reads no profile data
-			description: "Built-in reference docs (same facts as the `monoagentcli ref` command). Topics: browser, commands, nodes, expressions, workflow, templates, connections, org, publication, api-tools. Omit topic for the index. Also served as resources monoagent://ref/<topic>.",
+			description: "Built-in reference docs (same facts as the `monoagentcli ref` command). Topics: browser, desktop, commands, nodes, expressions, workflow, templates, connections, org, publication, api-tools. Omit topic for the index. Also served as resources monoagent://ref/<topic>.",
 			schema: objSchema(map[string]interface{}{
 				"topic": strParam("Topic name (optional)"),
 			}),
@@ -291,7 +291,9 @@ func allTools() []tool {
 	native = append(native, publicationTools()...)
 	native = append(native, generateTools()...)
 	native = append(native, inboxKnowledgeTools()...)
-	native = append(native, browserTools()...)
+	native = append(native, hintDesktop(browserTools())...)
+	native = append(native, desktopTools()...)
+	native = append(native, desktopReplayTools()...)
 	return reportingIssues(scoped(append(native, apiConfigTools()...)))
 }
 

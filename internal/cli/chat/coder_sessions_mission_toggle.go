@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/monoes/mono-agent/internal/ai"
@@ -119,6 +120,11 @@ func setSettingsAsOperator(cfg *Deps, cs *coderhost.Store, profileID, conversati
 			var err error
 			if next, k, err = cur.Apply([]byte(patch)); err != nil {
 				return cur, clicore.InvalidInput("%v", err)
+			}
+		}
+		if slices.Contains(k, "desktop_apps") {
+			if err := guardDesktopApps(ctx, tx, profileID, conversationID, cur.DesktopApps, next.DesktopApps); err != nil {
+				return cur, err
 			}
 		}
 		if mission != "" { // the old spelling of chat_mode mission / off
