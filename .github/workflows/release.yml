@@ -60,6 +60,19 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           passed=false
+          # Tests run on the owner's machine (scripts/release-local.sh) are recorded as the
+          # commit status "local-tests" on the commit that was tested: this commit, the merged
+          # branch head, or the head of its pull request. It counts only when that commit has
+          # exactly this commit's tree, and then the whole job's tests are skipped.
+          tree=$(git rev-parse "$SHA^{tree}")
+          for c in "$SHA" $(git rev-parse -q --verify "$SHA^2" || true) $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[].head.sha' || true); do
+            [ "$(gh api "repos/$REPO/git/commits/$c" --jq .tree.sha || true)" = "$tree" ] || continue
+            if [ "$(gh api "repos/$REPO/commits/$c/status" --jq '[.statuses[]|select(.context=="local-tests" and .state=="success")]|length' || echo 0)" != 0 ]; then
+              echo "tests passed locally on $c, which has this commit's tree"
+              echo "passed=true" >> "$GITHUB_OUTPUT"; echo "local=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
           runs() { gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$1&$2&per_page=50" --jq "$3" || true; }
           if [ -n "$(runs "$SHA" 'event=push&status=success' '.workflow_runs[].id')" ]; then
             echo "CI passed on $SHA"; passed=true
@@ -104,6 +117,7 @@ jobs:
           echo "passed=$passed" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.ci.outputs.local != 'true'
         with:
           go-version-file: go.mod
 
@@ -117,18 +131,21 @@ jobs:
           go test -timeout 45m ./...
 
       - name: Install Linux system dependencies (needed to compile the Wails Go module)
+        if: steps.ci.outputs.local != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-dev libwebkit2gtk-4.1-dev gcc pkg-config
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.ci.outputs.local != 'true'
         with:
           node-version-file: .node-version
           cache: 'npm'
           cache-dependency-path: wails-app/frontend/package-lock.json
 
       - name: Install frontend dependencies
+        if: steps.ci.outputs.local != 'true'
         # npm/cli#7622 (npm ci hard-failing with EBADPLATFORM on optional
         # deps like esbuild's platform binaries) was fixed by npm/cli#9262,
         # shipped in npm 12.0.0 (2026-07-08). node-version above is 22
@@ -140,6 +157,7 @@ jobs:
         working-directory: wails-app/frontend
 
       - name: Test and build frontend
+        if: steps.ci.outputs.local != 'true'
         working-directory: wails-app/frontend
         run: |
           npm test -- --run
@@ -149,6 +167,7 @@ jobs:
       # which requires that directory to exist (with content) at compile time — go
       # vet/build fail outright otherwise, not just at runtime.
       - name: Vet, test and build Wails GUI backend (separate go.mod)
+        if: steps.ci.outputs.local != 'true'
         working-directory: wails-app
         run: |
           go vet -tags webkit2_41 ./...
