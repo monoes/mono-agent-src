@@ -601,8 +601,8 @@ jobs:
   # The tag trusts a development signing key and points the account gate at a fake monoes.me
   # (spec D11, D24), so a binary built with it must never be published. This reads the build
   # settings of every Go binary in every artifact (`go version -m`, scripts/check-release-tags.sh),
-  # the archives of the desktop apps included. Eleven ship: five CLI assets, the Windows app and its
-  # bundled CLI, the Linux tarball's app and CLI, the macOS bundle's app and CLI.
+  # the archives of the desktop apps included. Twelve ship: five CLI assets, the Windows app and its
+  # bundled CLI, the Linux tarball's app and CLI, the macOS bundle's app, CLI and desktop helper.
   release-guard:
     needs: [build-cli, build-cli-macos, build-macos-arm64, build-windows, build-linux]
     runs-on: ubuntu-latest
@@ -618,7 +618,9 @@ jobs:
         with:
           path: artifacts/
       - name: No shipped Go binary carries the devaccount tag
-        run: bash scripts/check-release-tags.sh --min 11 artifacts/
+        # agent-desktop and its helper are the third-party driver in the desktop helper app, not Go;
+        # their contents are pinned by hash (internal/desktopctl/agentdesktop/pins.go).
+        run: bash scripts/check-release-tags.sh --min 12 --allow-non-go agent-desktop --allow-non-go agent-desktop-macos-helper artifacts/
       # The enforcement date and the production-key proof are the owner's (plan B5a Tasks 1-2): a date in
       # the source ships only with the repository variable ACCOUNT_ENFORCEMENT_RELEASE=true, and then
       # only when it is ACCOUNT_ENFORCEMENT_MIN_DAYS (default 21) days ahead and the production-token fixture exists.
