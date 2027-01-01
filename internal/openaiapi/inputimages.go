@@ -18,7 +18,19 @@ const (
 )
 
 // defaultImageInputRuntimes show a model the images of a request. Read only.
-var defaultImageInputRuntimes = []string{"antigravity", "claude", "codex"}
+var defaultImageInputRuntimes = []string{"antigravity", "claude", "codex", "opencode", "pi", "pi-rpc"}
+
+// imagePartRuntimes are shown pictures for their OpenRouter models only, and
+// only by a monomind that sends them as image parts.
+var imagePartRuntimes = []string{"opencode", "pi", "pi-rpc"}
+
+// attachCapability is what monomind needs to show a model of runtime a picture.
+func attachCapability(runtime string) string {
+	if slices.Contains(imagePartRuntimes, runtime) {
+		return monomind.CapAgentExecAttachImages
+	}
+	return monomind.CapAgentExecAttachments
+}
 
 // ImageInputRuntimeList is the runtimes whose models see inline images: the
 // configured ones, or the defaults when none were configured.
@@ -35,6 +47,9 @@ func (c Config) ImageInputRuntimeList() []string {
 // cannot open them.
 func (c Config) CanReadImages(m ModelInfo) bool {
 	if m.Runtime == "antigravity" && m.SandboxMode == monomind.SandboxReadOnly {
+		return false
+	}
+	if slices.Contains(imagePartRuntimes, m.Runtime) && !strings.HasPrefix(m.Model, "openrouter/") {
 		return false
 	}
 	return slices.Contains(c.ImageInputRuntimeList(), m.Runtime)

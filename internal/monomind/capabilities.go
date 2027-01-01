@@ -48,6 +48,10 @@ const (
 	// (claude as image/document blocks, codex as -i, other runtimes as paths
 	// in the prompt).
 	CapAgentExecAttachments = "agent-exec-attachments"
+	// pi, pi-rpc and opencode are shown an attached picture as an image part
+	// (an older monomind lists its path), and a model without image input
+	// errors "unsupported" (protocol rev 39).
+	CapAgentExecAttachImages = "agent-exec-attach-images"
 
 	// `agent exec`'s cost_usd covers this turn only, also on a resumed claude
 	// session, which before reported the session's running total (protocol rev

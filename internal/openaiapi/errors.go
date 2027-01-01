@@ -169,6 +169,13 @@ func turnError(res *monomind.TurnResult, execErr error) *apiError {
 	}
 	if pe := res.Err; pe != nil {
 		switch pe.Code {
+		case monomind.ErrUnsupported:
+			// monomind's words for a picture sent to a model without image input.
+			if strings.Contains(pe.Message, "cannot take image input") {
+				e := errUnsupported("messages", "This model cannot take pictures: send text only, or choose a model with image input.")
+				e.detail = pe.Message
+				return e
+			}
 		case monomind.ErrCancelled:
 			return nil
 		case monomind.ErrRateLimited:

@@ -310,11 +310,14 @@ The quota error itself is only in agy's own logs on the node
 
 ## Sending an image to a model
 
-`claude/*`, `codex/*` and `antigravity/*` models take an `image_url` part with
-a `data:image/(png|jpeg|gif|webp);base64,…` URL in a user message: at most 4 of
-1.5 MiB each, nothing is downloaded. A claude model takes at most 8000 pixels a
+`claude/*`, `codex/*` and `antigravity/*` models, and the `pi/openrouter/*`,
+`pi-rpc/openrouter/*` and `opencode/openrouter/*` ones, take an `image_url` part
+with a `data:image/(png|jpeg|gif|webp);base64,…` URL in a user message: at most
+4 of 1.5 MiB each, nothing is downloaded. A claude model takes at most 8000 pixels a
 side and gains no file or tool access from the picture. A confined (read-only)
-antigravity model, other runtimes, `auto` and requests with tools answer `400`.
+antigravity model, other runtimes and models, `auto` and requests with tools
+answer `400`. The OpenRouter ones need a monomind with
+`agent-exec-attach-images`; one without image input answers `400`.
 The `image` capability in `/models` means image generation, not picture input.
 A node runs what is installed on it: this applies once it is updated.
 
