@@ -138,7 +138,9 @@ func (d Deps) setupCmd() *cobra.Command {
 					return err
 				}
 				res.App = dst
-				if _, err := os.Stat(p.DevRules); os.IsNotExist(err) {
+				// Apps named on the command line replace the file; otherwise
+				// an existing one is the user's and stays.
+				if _, err := os.Stat(p.DevRules); os.IsNotExist(err) || len(o.Allow)+len(o.Full) > 0 {
 					b, err := os.ReadFile(res.Rules)
 					if err != nil {
 						return err
@@ -173,7 +175,7 @@ func (d Deps) setupCmd() *cobra.Command {
 	f.StringVar(&o.HelperBinary, "helper-binary", "", "Prebuilt helper binary instead of building one")
 	f.StringVar(&o.Tarball, "driver-archive", "", "An agent-desktop release already downloaded (its SHA-256 is still checked)")
 	f.StringVar(&o.Staging, "staging", "", "Folder to assemble in (default ~/.monoagent/desktop/staging)")
-	f.StringSliceVar(&o.Allow, "allow", nil, "Apps to list in a new rules file (comma separated)")
+	f.StringSliceVar(&o.Allow, "allow", nil, "Apps to list in the rules file (comma separated)")
 	f.StringSliceVar(&o.Full, "full", nil, "Apps agents may operate without ever asking, sends and deletes included; '*' is every app, terminals and browsers too")
 	return cmd
 }
