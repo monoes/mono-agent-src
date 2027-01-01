@@ -10,26 +10,34 @@ import (
 )
 
 type fakeKeys struct {
-	allowed, down bool
-	reads         int
+	allowed bool
+	script  string // Esc at each read: 'x' is down
+	reads   int
 }
 
 func (k *fakeKeys) Allowed() bool { return k.allowed }
-func (k *fakeKeys) EscDown() bool { k.reads++; return k.down }
+
+// EscDown is called by the watcher only, so the script needs no lock.
+func (k *fakeKeys) EscDown() bool {
+	down := k.reads < len(k.script) && k.script[k.reads] == 'x'
+	k.reads++
+	return down
+}
 
 // press runs the watcher over Esc states, one per 25 ms.
 func press(t *testing.T, b *Broker, keys *fakeKeys, states string) {
 	t.Helper()
+	// Each state lasts two reads, 50 ms.
+	for _, s := range states {
+		keys.script += string(s) + string(s)
+	}
 	watch := b.StopKeyWatcher(keys)
 	ctx, cancel := context.WithCancel(context.Background())
 	ticks, done := make(chan time.Time), make(chan struct{})
 	go func() { watch(ctx, ticks); close(done) }()
 	now := time.Now()
-	for _, s := range states {
-		keys.down = s == 'x'
+	for range keys.script {
 		ticks <- now
-		now = now.Add(StopKeyInterval)
-		ticks <- now // the same state again: also tells the last read is done
 		now = now.Add(StopKeyInterval)
 	}
 	cancel()
