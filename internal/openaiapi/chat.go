@@ -111,13 +111,19 @@ func (g *Gateway) handleChat(p Policy) func(http.ResponseWriter, *http.Request, 
 				fail(errUnsupported("messages", "images are not supported with the auto model or with tools: choose a model that reads images and send no tools"))
 				return
 			case !g.cfg.CanReadImages(m):
-				fail(errNoImageInput(&req)) // the text-only answer of a model without image input
+				fail(errNoImageInput(&req, m))
 				return
 			}
 			var e *apiError
 			if images, e = g.cfg.decodeInputImages(&req); e != nil {
 				fail(e)
 				return
+			}
+			if m.Runtime == "claude" {
+				if e := claudeImageRefusal(&req, images); e != nil {
+					fail(e)
+					return
+				}
 			}
 			if !g.caps(r.Context()).Has(monomind.CapAgentExecAttachments) {
 				fail(errUnsupported("messages", errNoAttachments.Error()))

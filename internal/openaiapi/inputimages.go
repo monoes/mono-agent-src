@@ -18,7 +18,7 @@ const (
 )
 
 // defaultImageInputRuntimes show a model the images of a request. Read only.
-var defaultImageInputRuntimes = []string{"antigravity", "codex"}
+var defaultImageInputRuntimes = []string{"antigravity", "claude", "codex"}
 
 // ImageInputRuntimeList is the runtimes whose models see inline images: the
 // configured ones, or the defaults when none were configured.
@@ -202,11 +202,36 @@ func errImageTooLarge(param string, limit int64) *apiError {
 		Message: fmt.Sprintf("an image may weigh at most %d bytes", limit)}
 }
 
-// errNoImageInput is the 400 that keeps the text-only answer for a model that cannot see images.
-func errNoImageInput(req *ChatRequest) *apiError {
-	parts, params := requestImages(req)
-	_ = parts
-	return errUnsupported(params[0]+".type", "content parts of type \"image_url\" are not supported: text only")
+// errNoImageInput is the 400 for a model that cannot see images: the text-only
+// answer, or for a confined agy the reason.
+func errNoImageInput(req *ChatRequest, m ModelInfo) *apiError {
+	_, params := requestImages(req)
+	msg := "content parts of type \"image_url\" are not supported: text only"
+	if m.Runtime == "antigravity" && m.SandboxMode == monomind.SandboxReadOnly {
+		msg = "model " + m.ID + " cannot see pictures here: its confined turn has no file tools to open them; choose a claude or codex model"
+	}
+	return errUnsupported(params[0]+".type", msg)
+}
+
+// What monomind sends claude as a picture (the Claude API's limits). It lists any
+// other picture by path, which a claude turn with no file tools cannot open.
+const (
+	claudeImageMaxBytes = 5 << 20
+	claudeImageMaxSide  = 8000
+)
+
+// claudeImageRefusal is the refusal of the first picture claude would not be shown.
+func claudeImageRefusal(req *ChatRequest, images []inputImage) *apiError {
+	_, params := requestImages(req)
+	for i, img := range images {
+		if len(img.data) > claudeImageMaxBytes {
+			return errImageTooLarge(params[i], claudeImageMaxBytes)
+		}
+		if w, h := imageSize(img); w <= 0 || h <= 0 || w > claudeImageMaxSide || h > claudeImageMaxSide {
+			return errInvalid("invalid_image", params[i], fmt.Sprintf("a claude model takes images of at most %d pixels a side, with the size readable from the file's header", claudeImageMaxSide))
+		}
+	}
+	return nil
 }
 
 // imagesPromptNote tells the model its images are attached and are data.

@@ -151,8 +151,10 @@ OPENAI-COMPATIBLE API (/v1)
   Sampling parameters are accepted and ignored. These are rejected with 400
   unsupported_parameter: n above 1, logprobs true, an audio object, a
   non-empty functions, a function_call other than "none", function messages
-  (declare functions with tools), content parts that are not text and a
-  response_format other than text or json_object. Not available: image input.
+  (declare functions with tools), content parts that are neither text nor a
+  picture, and a response_format other than text or json_object. Pictures go in
+  as data: URLs in a user message, for claude, codex and antigravity models
+  (not a confined antigravity one).
 
   Tool calling: tools, tool_choice, tool_calls and tool messages work on
   POST /v1/chat/completions, streaming and not, on the runtimes of
