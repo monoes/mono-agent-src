@@ -39,7 +39,7 @@ func desktopTools() []tool {
 			}, "app"),
 			handler: desktopHandler(desktopctl.OpRequest)},
 		{name: "desktop_act", global: true, mutating: true, annotations: map[string]bool{"readOnlyHint": false, "destructiveHint": true},
-			description: "One action in an allowed app: click, type, set-value, select, scroll, press or open. Sending, deleting, buying, uploading and unknown controls wait for the user's one-time yes. " +
+			description: "One action in an allowed app: click, type, set-value, select, scroll, press or open. Sending, deleting, buying, uploading and unknown controls wait for the user's one-time yes, unless the user gave the app full access. " +
 				"Returns the delivery and a new observation. If delivery is uncertain, never repeat it: look. " + desktopWhen,
 			schema: objSchema(map[string]interface{}{
 				"action":      strParam("click, type, set-value, select, scroll, press or open"),
