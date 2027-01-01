@@ -159,3 +159,11 @@ a manifest declaring its node types, external calls, required credential
 kinds, and an explicit license (MIT recommended for broad reuse); templates
 using `core.code`, `system.execute_command`, `http.ssh`, or any `db.*` node
 get a mandatory security review of the exact code before publication.
+
+## Releasing without waiting for GitHub's tests
+
+`scripts/release-local.sh` runs the release's test gate on your machine and
+records the result on the tested commit; `release.yml` then skips its tests.
+With `--release` it also merges the pull request, which publishes. The tests run
+on your operating system only, so problems that appear only on Linux or under
+the race detector are no longer caught before a release.
