@@ -88,3 +88,10 @@ func TestEveryAppDoesNotAskForAReplayedSend(t *testing.T) {
 		t.Fatalf("%v asked %d", err, len(user.Asked))
 	}
 }
+
+func TestResumeAsksNothingWhenNothingWasStopped(t *testing.T) {
+	b, _, user := desktoptest.Broker(t)
+	if err := b.Resume(context.Background(), agent); err != nil || len(user.Asked) != 0 {
+		t.Fatalf("%v asked %d", err, len(user.Asked))
+	}
+}

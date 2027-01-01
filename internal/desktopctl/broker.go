@@ -119,6 +119,9 @@ func (b *Broker) Stop(c Caller) error {
 
 // Resume asks the user on screen; only their click lifts the stop.
 func (b *Broker) Resume(ctx context.Context, c Caller) error {
+	if !b.Stopped() {
+		return nil
+	}
 	if !b.busy.TryLock() {
 		return Errorf(CodeBusy, "another action or question is in progress")
 	}
