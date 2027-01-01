@@ -141,6 +141,9 @@ func makeBoss(ctx context.Context, db *sql.DB, profile, front, goal string) (Bos
 	if goal = strings.TrimSpace(goal); goal == "" {
 		goal = "Boss of the open-ended run that chat " + front + " started: pursue the charter's goal inside its limits."
 	}
+	// Auto-archive finished/stopped previous open-ended boss trees (cascading to their finished children via
+	// ArchiveSession) so starting a new round never hits MaxOpenSessions because of leftover ended runs.
+	archiveEndedOpenEndedBosses(ctx, db, profile)
 	beforeBossCreate()
 	se, err := tasks.NewStore(db).CreateSession(ctx, profile, tasks.SessionInput{
 		Title: "Boss", Goal: goal + "\n\n" + goalOrigin + "\n\n" + steeringStatement, ConversationID: bc.ID, Kind: tasks.SessionKindMission, ClientID: tasks.BossClientID(front, next),
@@ -239,6 +242,37 @@ func otherLiveBoss(ctx context.Context, db *sql.DB, profile, front string) (int6
 		}
 	}
 	return 0, rows.Err()
+}
+
+// archiveEndedOpenEndedBosses archives top-level task sessions from previous ended open-ended runs (stopped, done, or
+// failed, whose run is no longer running). ArchiveSession cascades to finished child sessions and skips any tree that
+// still has an open child. Best-effort: archiving errors never block creating the new boss unless the profile is still
+// over MaxOpenSessions.
+func archiveEndedOpenEndedBosses(ctx context.Context, db *sql.DB, profile string) {
+	rows, err := db.QueryContext(ctx, `SELECT s.id FROM task_sessions s
+		WHERE s.profile_id = ? AND COALESCE(s.parent_session_id, 0) = 0 AND s.archived_at = ''
+		AND COALESCE(s.doomsday_charter_id, '') <> '' AND s.state IN (?, ?, ?)
+		AND NOT EXISTS (SELECT 1 FROM doomsday_runs r WHERE r.profile = s.profile_id AND r.charter_id = s.doomsday_charter_id AND r.generation = s.doomsday_generation AND r.state = 'running')
+		ORDER BY s.id`,
+		profile, string(tasks.SessionStopped), string(tasks.SessionDone), string(tasks.SessionFailed))
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	if len(ids) == 0 {
+		return
+	}
+	ts := tasks.NewStore(db)
+	for _, id := range ids {
+		_, _ = ts.ArchiveSession(ctx, profile, id, bossActor)
+	}
 }
 
 // OperatorGate is the gate of every verb of the group that acts (operatorGate): the shared turn-aware refusal, then the
