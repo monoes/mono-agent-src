@@ -7182,6 +7182,12 @@
         "everythingWarn": "Agents will send, delete, run terminal commands and use your signed-in browser without asking. Text on a web page or in an email could trick them into it.",
         "button": "Install the helper",
         "busy": "Installing…"
+      },
+      "update": {
+        "title": "A newer desktop helper is available",
+        "body": "The helper in this app differs from the installed one. macOS will ask for an administrator’s password; your rules are kept. Afterwards macOS asks for the helper’s permissions again.",
+        "button": "Update the helper",
+        "busy": "Updating…"
       }
     },
     "firstRun": {

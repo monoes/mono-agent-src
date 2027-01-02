@@ -21,8 +21,9 @@ const desktopHelperTimeout = 5 * time.Second
 // screen is locked, or the helper did not answer).
 type DesktopPermissions struct {
 	Installed       bool   `json:"installed"`
-	Bundled         bool   `json:"bundled"` // not installed, but this app can install it
-	Preview         bool   `json:"preview"` // the development preview: nothing real is read or opened
+	Bundled         bool   `json:"bundled"`  // not installed, but this app can install it
+	Outdated        bool   `json:"outdated"` // installed, and not the helper this app carries
+	Preview         bool   `json:"preview"`  // the development preview: nothing real is read or opened
 	HelperName      string `json:"helperName"`
 	HelperPath      string `json:"helperPath"`
 	MacOS           string `json:"macos"`
@@ -102,6 +103,9 @@ func (a *App) GetDesktopPermissions() (*DesktopPermissions, error) {
 	}
 	_, p.Preview = h.(previewMarker)
 	p.Installed = true
+	if u, ok := h.(helperUpdater); ok {
+		p.Outdated = u.Outdated()
+	}
 	p.HelperPath = h.Path()
 	p.HelperName = strings.TrimSuffix(filepath.Base(p.HelperPath), ".app")
 	p.MacOS = readMacOSVersion()

@@ -177,11 +177,13 @@ func helperBinary(ctx context.Context, o Options, dst string) error {
 	if _, err := os.Stat(filepath.Join(src, "cmd", "monoagent-desktop-helper")); err != nil {
 		return errors.New("the helper is built from the mono-agent source: run this in a checkout, or pass --source <dir> or --helper-binary <file>")
 	}
+	// No version control stamp: the same sources must give the same bytes, or
+	// every release would look like a new helper and drop the grants.
 	mode := "release"
 	if o.Dev {
 		mode = "dev"
 	}
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w -X main.mode="+mode, "-o", dst, "./cmd/monoagent-desktop-helper")
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -X main.mode="+mode, "-o", dst, "./cmd/monoagent-desktop-helper")
 	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if goos, goarch, ok := strings.Cut(o.Platform, "/"); ok {
