@@ -192,20 +192,26 @@ func TestARetirementBetweenTheFollowUpCheckAndTheRunStopsTheRun(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { afterFollowupCheck = nil })
+	// The conductor's mission watcher looks for retirements on its own. When it sees this one before the
+	// follow-up takes the conductor's lock, the follow-up is refused at once; otherwise it is queued and the
+	// run, finding the worker retired, ends with that error. Either way the worker does not run.
 	if _, err := r.c.Message(tbg, "w1", "one more thing"); err != nil {
-		t.Fatalf("the follow-up passed its check and is queued: %v", err)
-	}
-	eventually(t, "the queued follow-up to end", func() bool {
+		if !strings.Contains(err.Error(), "retired") {
+			t.Fatalf("the follow-up was refused for another reason: %v", err)
+		}
+	} else {
+		eventually(t, "the queued follow-up to end", func() bool {
+			r.c.mu.Lock()
+			defer r.c.mu.Unlock()
+			w := r.c.workers["w1"]
+			return !running(w.status) && w.errText != ""
+		})
 		r.c.mu.Lock()
-		defer r.c.mu.Unlock()
-		w := r.c.workers["w1"]
-		return !running(w.status) && w.errText != ""
-	})
-	r.c.mu.Lock()
-	errText := r.c.workers["w1"].errText
-	r.c.mu.Unlock()
-	if !strings.Contains(errText, "retired") {
-		t.Fatalf("the worker's error = %q, want it to say it was retired", errText)
+		errText := r.c.workers["w1"].errText
+		r.c.mu.Unlock()
+		if !strings.Contains(errText, "retired") {
+			t.Fatalf("the worker's error = %q, want it to say it was retired", errText)
+		}
 	}
 	if got := r.ex.runCount(a.ID); got != runs {
 		t.Fatalf("a retired worker ran again: %d runs, was %d", got, runs)
