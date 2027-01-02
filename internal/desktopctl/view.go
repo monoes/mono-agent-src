@@ -25,6 +25,7 @@ type view struct {
 	app      App
 	window   string
 	elements map[string]mark
+	shot     *picture
 }
 
 // mark is how an element is found again in a fresh snapshot.
@@ -190,13 +191,15 @@ func (b *Broker) See(ctx context.Context, c Caller, args SeeArgs) (*View, error)
 	if err != nil {
 		return nil, driverError(err)
 	}
-	v := b.keep(b.session(c.Session), app, snap)
-	if args.Screenshot {
-		if v.Screenshot, err = b.screenshot(ctx, c, app, snap.WindowID); err != nil {
+	s := b.session(c.Session)
+	v := b.keep(s, app, snap)
+	pictured := args.Screenshot || args.OCR
+	if pictured {
+		if err := b.look(ctx, c, s, app, snap, v, args.OCR); err != nil {
 			return nil, err
 		}
 	}
-	data := map[string]string{"app": app.Name, "screenshot": fmt.Sprint(args.Screenshot)}
+	data := map[string]string{"app": app.Name, "screenshot": fmt.Sprint(pictured), "ocr": fmt.Sprint(args.OCR)}
 	if _, site := b.readablePage(app, snap.Tree); site != "" {
 		data["page_site"] = site
 	}

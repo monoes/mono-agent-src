@@ -20,8 +20,10 @@ type Broker struct {
 	// Authorities are consulted besides the rules file and the live grants.
 	Authorities []Authority
 	Vault       Vault
-	Runs        *RunGrants // set by EnableRunGrants
-	OnAct       func(Caller, Performed)
+	// OCR reads the text of a screenshot; nil is the platform's reader.
+	OCR   func(ctx context.Context, path string) ([]TextLine, error)
+	Runs  *RunGrants // set by EnableRunGrants
+	OnAct func(Caller, Performed)
 	// Sites reports that page content of this URL may be read and operated
 	// (full access in the browser permissions). Unset: never.
 	// Unblocked is Sites without the full-level requirement, for "*".

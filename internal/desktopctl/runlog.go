@@ -31,7 +31,8 @@ func (b *Broker) performed(c Caller, args ActArgs, p plan, res *ActResult) {
 	}
 	done := Performed{App: p.app.Name, BundleID: p.app.BundleID, Action: args.Action, Path: strings.Join(p.target.Path, "/"),
 		Text: args.Text, Key: args.Key, Direction: args.Direction, Amount: args.Amount, Secret: args.Secret,
-		Level: p.level, Delivery: res.Delivery, Expect: args.Expect, ExpectGone: args.ExpectGone, Verified: res.Verified}
+		ByPoint: args.atPoint(),
+		Level:   p.level, Delivery: res.Delivery, Expect: args.Expect, ExpectGone: args.ExpectGone, Verified: res.Verified}
 	if n := p.target.Node; n != nil {
 		done.Role, done.Name, done.Description, done.Unique = n.Role, n.Name, n.Description, p.unique
 	}

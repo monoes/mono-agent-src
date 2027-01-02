@@ -49,6 +49,8 @@ type SeeArgs struct {
 	App        string `json:"app"`
 	Window     string `json:"window,omitempty"`
 	Screenshot bool   `json:"screenshot,omitempty"`
+	// OCR also reads the text in the screenshot, which it implies.
+	OCR bool `json:"ocr,omitempty"`
 }
 
 // ActArgs asks for one action. Observation and Element come from a View; App
@@ -66,6 +68,10 @@ type ActArgs struct {
 	Amount     int    `json:"amount,omitempty"`
 	Expect     string `json:"expect,omitempty"`
 	ExpectGone string `json:"expect_gone,omitempty"`
+	// Point ("x,y", click) and Path (strokes "x,y x,y", draw) are pixels of
+	// the observation's screenshot.
+	Point string   `json:"point,omitempty"`
+	Path  []string `json:"path,omitempty"`
 	// Match names the element by structure instead of Observation and
 	// Element (saved replays); App is then required. It only ever narrows:
 	// a level 2 step named this way is always put to the user.
@@ -110,7 +116,11 @@ type View struct {
 	Complete    bool   `json:"complete"`
 	Elements    string `json:"elements"`
 	Screenshot  string `json:"screenshot,omitempty"`
-	Note        string `json:"note"`
+	// Width and Height are the screenshot's pixels; Text is its OCR.
+	Width  int        `json:"image_width,omitempty"`
+	Height int        `json:"image_height,omitempty"`
+	Text   []TextLine `json:"ocr,omitempty"`
+	Note   string     `json:"note"`
 }
 
 // ActResult is the outcome of an action.

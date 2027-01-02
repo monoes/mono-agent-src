@@ -16,7 +16,7 @@ const (
 	actLease         = 30 * time.Second
 )
 
-var validActions = map[string]bool{ActClick: true, ActType: true, ActSetValue: true, ActSelect: true, ActScroll: true, ActPress: true, ActOpen: true}
+var validActions = map[string]bool{ActClick: true, ActType: true, ActSetValue: true, ActSelect: true, ActScroll: true, ActPress: true, ActOpen: true, ActDraw: true}
 
 // plan is one action resolved against a fresh snapshot.
 type plan struct {
@@ -29,6 +29,9 @@ type plan struct {
 	digest string // the exact target, for approvals
 	target Target
 	unique bool // no other element has the target's structure
+	// Of a drawing: its strokes on screen, and the window they are in.
+	strokes [][]Point
+	frame   Rect
 }
 
 // Act carries out one action.
@@ -110,6 +113,9 @@ func (b *Broker) plan(ctx context.Context, c Caller, s *session, args ActArgs) (
 		return p, Errorf(CodeNotAllowed, "%s is not an app agents may operate: ask the user with desktop request", p.app.Name)
 	}
 	p.action.App = p.app.Name
+	if args.atPoint() {
+		return b.planPoint(ctx, c, args, v, p)
+	}
 	var target Target
 	var tree *Node
 	var site string
@@ -304,6 +310,7 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 	if args.Text != "" {
 		data["text_len"], data["text_hash"] = fmt.Sprint(len(args.Text)), hashOf(args.Text)
 	}
+	pointRecord(args, data)
 	if err := b.record(c, "act", data); err != nil {
 		return nil, Errorf(CodeUnavailable, "the record cannot be written, so nothing is done: %v", err)
 	}
@@ -320,7 +327,7 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 		}
 		action.Text = value
 	}
-	delivery, err := b.driver(c).Act(ctx, action)
+	delivery, note, err := b.deliver(ctx, c, p, action)
 	if err != nil && args.Secret != "" {
 		// A driver message could quote what it was typing.
 		var de *DriverError
@@ -331,7 +338,7 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 		}
 	}
 	res := &ActResult{Delivery: delivery, Level: p.level, Approved: approved}
-	step := Step{Action: p.key, Mutation: args.Action != ActScroll}
+	step := Step{Action: p.key, Mutation: args.Action != ActScroll && !args.atPoint()}
 	if err != nil {
 		var de *DriverError
 		if errors.As(err, &de) {
@@ -343,7 +350,7 @@ func (b *Broker) dispatch(ctx context.Context, c Caller, s *session, args ActArg
 	uncertain := (err != nil && !res.Delivery.MayRepeat()) || res.Delivery.State == "delivery_uncertain" || res.Delivery.State == "unknown"
 	if uncertain {
 		s.uncertain[p.key] = true
-		res.Advice = "It may or may not have happened. Do not repeat it: look and check."
+		res.Advice = strings.TrimSpace(note + " It may or may not have happened. Do not repeat it: look and check.")
 	}
 	b.record(c, "delivery", map[string]string{"state": res.Delivery.State, "retry": res.Delivery.Retry, "error": step.Error})
 	if err != nil && !uncertain {

@@ -20,6 +20,7 @@ type Node struct {
 	Description string   `json:"description,omitempty"`
 	States      []string `json:"states,omitempty"`
 	Children    []*Node  `json:"children,omitempty"`
+	Bounds      *Rect    `json:"bounds,omitempty"`
 }
 
 // HasState reports whether the driver gave the node this state token.
@@ -39,6 +40,8 @@ type Snapshot struct {
 	WindowTitle string
 	Complete    bool
 	Tree        *Node
+	// Bounds is the window's frame on screen; nil when unknown.
+	Bounds *Rect
 }
 
 // SnapshotRequest names what to observe; an empty WindowID means the app's
@@ -61,6 +64,7 @@ const (
 	ActScroll   = "scroll"
 	ActPress    = "press"
 	ActOpen     = "open"
+	ActDraw     = "draw"
 )
 
 // Action is one mutation handed to the driver. Ref is a driver ref from the
@@ -68,6 +72,11 @@ const (
 type Action struct {
 	Kind, Ref, Text, Key, Direction, App, WindowID string
 	Amount                                         int
+	// AtPoint makes a click one at Point, relative to the window. A draw is
+	// one segment from Point to To on screen; Focus brings the window
+	// forward first.
+	AtPoint, Focus bool
+	Point, To      Point
 }
 
 // Delivery is the driver's disposition. State is not_delivered,
