@@ -11,7 +11,7 @@ import (
 func TestDesktopDoorsAreGated(t *testing.T) {
 	root := newProbeRootCmd()
 	applyClassification(root)
-	for _, args := range []string{"desktop apps", "desktop see x", "desktop act click", "desktop request x", "desktop setup",
+	for _, args := range []string{"desktop apps", "desktop see x", "desktop watch x", "desktop act click", "desktop request x", "desktop setup",
 		"desktop lend c", "desktop replay run x", "desktop vm up", "desktop vm watch", "desktop vm take", "desktop vm act click", "mcp"} {
 		if got := invocationClass(root, strings.Fields(args)); got == classOpen {
 			t.Errorf("%q is open to a locked account", args)

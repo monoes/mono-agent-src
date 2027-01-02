@@ -176,17 +176,22 @@ func (d *Driver) Snapshot(ctx context.Context, r desktopctl.SnapshotRequest) (*d
 		Complete bool             `json:"complete"`
 		Tree     *desktopctl.Node `json:"tree"`
 		Window   struct {
-			ID    string `json:"id"`
-			Title string `json:"title"`
+			ID     string           `json:"id"`
+			Title  string           `json:"title"`
+			Bounds *desktopctl.Rect `json:"bounds"`
 		} `json:"window"`
 	}
-	if err := d.into(ctx, &out, append([]string{"snapshot", "--max-depth=40"}, target(r)...)...); err != nil {
+	if err := d.into(ctx, &out, append([]string{"snapshot", "--max-depth=40", "--include-bounds"}, target(r)...)...); err != nil {
 		return nil, err
 	}
 	if out.Tree == nil {
 		return nil, errors.New("the driver returned no tree")
 	}
-	return &desktopctl.Snapshot{App: out.App, WindowID: out.Window.ID, WindowTitle: out.Window.Title, Complete: out.Complete, Tree: out.Tree}, nil
+	bounds := out.Window.Bounds
+	if bounds == nil {
+		bounds = out.Tree.Bounds // the window is the root
+	}
+	return &desktopctl.Snapshot{App: out.App, WindowID: out.Window.ID, WindowTitle: out.Window.Title, Complete: out.Complete, Tree: out.Tree, Bounds: bounds}, nil
 }
 
 // Screenshot implements desktopctl.Driver.
@@ -196,8 +201,11 @@ func (d *Driver) Screenshot(ctx context.Context, r desktopctl.SnapshotRequest, p
 }
 
 // Args is the driver command line of an action, and what goes on stdin: typed
-// text never appears in the process list. --headed is never passed.
+// text never appears in the process list. Only a drawing is --headed.
 func Args(a desktopctl.Action) (args []string, stdin string, err error) {
+	if args, ok := pointArgs(a); ok {
+		return args, "", nil
+	}
 	switch a.Kind {
 	case desktopctl.ActClick:
 		return []string{"click", a.Ref}, "", nil
@@ -240,6 +248,14 @@ func (d *Driver) Act(ctx context.Context, a desktopctl.Action) (desktopctl.Deliv
 	args, stdin, err := Args(a)
 	if err != nil {
 		return desktopctl.Delivery{State: "not_delivered", Retry: "safe"}, err
+	}
+	if a.Kind == desktopctl.ActDraw && a.Focus {
+		// A drag goes to whatever is on top, so the window must be.
+		if _, err := d.run(ctx, "", "focus-window", "--window-id="+a.WindowID); err != nil {
+			return desktopctl.Delivery{State: "not_delivered", Retry: "safe"},
+				&desktopctl.DriverError{Code: "NOT_FRONT", Message: "the window could not be brought forward: " + err.Error(),
+					Delivery: desktopctl.Delivery{State: "not_delivered", Retry: "safe"}}
+		}
 	}
 	data, err := d.run(ctx, stdin, args...)
 	if a.Kind == desktopctl.ActPress && a.WindowID != "" && needsFocus(err) {

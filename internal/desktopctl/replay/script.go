@@ -101,6 +101,9 @@ func FromRun(name string, run []desktopctl.Performed, o Options) (*Script, error
 		if p.Verified != nil && !*p.Verified {
 			return fail("its expected result did not appear")
 		}
+		if p.ByPoint {
+			return fail("it was done at a point of a screenshot, which a replay cannot find again")
+		}
 		st := Step{App: p.App, BundleID: p.BundleID, Action: p.Action, Key: p.Key, Direction: p.Direction,
 			Amount: p.Amount, Level: p.Level, Secret: p.Secret}
 		if p.Role != "" {

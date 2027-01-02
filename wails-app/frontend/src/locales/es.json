@@ -7182,6 +7182,12 @@
         "everythingWarn": "Los agentes enviarán, borrarán, ejecutarán órdenes de terminal y usarán tu navegador con sesión iniciada sin preguntar. Un texto en una web o en un correo podría engañarlos.",
         "button": "Instalar la app auxiliar",
         "busy": "Instalando…"
+      },
+      "update": {
+        "title": "Hay un ayudante de escritorio más reciente",
+        "body": "El ayudante de esta aplicación es distinto del instalado. macOS pedirá la contraseña de un administrador; tus reglas se conservan. Después, macOS volverá a pedir los permisos del ayudante.",
+        "button": "Actualizar el ayudante",
+        "busy": "Actualizando…"
       }
     },
     "firstRun": {

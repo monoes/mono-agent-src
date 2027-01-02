@@ -70,7 +70,8 @@ export default function DesktopControl({ reload, setCanContinue }) {
   const install = async () => {
     setInstalling(true)
     setActionErr(null)
-    const r = await callStep(() => onboarding.installDesktopHelper(everything))
+    // An update never widens the rules: everything is only for a first install.
+    const r = await callStep(() => onboarding.installDesktopHelper(!perms.installed && everything))
     setInstalling(false)
     if (r.ok) { setPerms(null); setRound((n) => n + 1) } else setActionErr(r)
   }
@@ -137,6 +138,19 @@ export default function DesktopControl({ reload, setCanContinue }) {
           <div className="onb-desk-actions">
             <button type="button" className="onb-btn" disabled={installing} onClick={install}>
               {installing ? t('onboarding.desktop.install.busy') : t('onboarding.desktop.install.button')}
+            </button>
+          </div>
+          <Problem r={actionErr} />
+        </section>
+      )}
+
+      {perms && installed && perms.outdated && (
+        <section className="onb-card">
+          <h2 className="onb-h2">{t('onboarding.desktop.update.title')}</h2>
+          <p>{t('onboarding.desktop.update.body')}</p>
+          <div className="onb-desk-actions">
+            <button type="button" className="onb-btn" disabled={installing} onClick={install}>
+              {installing ? t('onboarding.desktop.update.busy') : t('onboarding.desktop.update.button')}
             </button>
           </div>
           <Problem r={actionErr} />

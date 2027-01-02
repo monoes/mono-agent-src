@@ -23,7 +23,9 @@ type Performed struct {
 	Role, Name, Path      string
 	Description           string
 	// Unique is false when only its position told the element from another.
-	Unique               bool
+	Unique bool
+	// ByPoint was aimed at pixels of a screenshot, which no replay finds again.
+	ByPoint              bool
 	Text, Key, Direction string
 	// Secret is the vault entry typed, never its value.
 	Secret             string
