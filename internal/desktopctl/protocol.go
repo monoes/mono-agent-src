@@ -29,6 +29,7 @@ type Request struct {
 	Ask     RequestArgs  `json:"request,omitempty"`
 	Limit   RestrictArgs `json:"restrict,omitempty"`
 	Grant   GrantArgs    `json:"grant,omitempty"`
+	Watch   WatchArgs    `json:"watch,omitempty"`
 }
 
 // Response is what the helper answers.
@@ -41,7 +42,8 @@ type Response struct {
 	Result *ActResult `json:"result,omitempty"`
 	Grant  *GrantInfo `json:"grant,omitempty"`
 
-	History []Performed `json:"history,omitempty"`
+	History []Performed  `json:"history,omitempty"`
+	Watched *WatchResult `json:"watched,omitempty"`
 }
 
 // SeeArgs asks for an observation.

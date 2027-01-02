@@ -37,5 +37,5 @@ func WithHint(err error) error {
 	if err == nil || !technical(err) || !helperInstalled() {
 		return err
 	}
-	return fmt.Errorf("%w. If a native dialog is blocking the browser, desktop control can look at it (`monoagentcli ref desktop`); do not repeat an action that may have gone through", err)
+	return fmt.Errorf("%w. If a native dialog is blocking the browser, desktop control can look at it (`monoagentcli ref desktop`); do not repeat an action that may have gone through. %s", err, Ladder)
 }
