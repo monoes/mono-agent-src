@@ -24,7 +24,7 @@ func desktopTools() []tool {
 			description: "Running apps and whether you may look at or use each (use, look, ask, closed).",
 			handler:     desktopHandler(desktopctl.OpApps)},
 		{name: "desktop_see", global: true, annotations: read,
-			description: "Read an allowed app's window: {observation, elements}. Elements with an id (e3) can be acted on with desktop_act. screenshot adds the picture; prefer the text. " + desktopWhen,
+			description: "Read an allowed app's window: {observation, elements}. Elements with an id (e3) can be acted on with desktop_act. screenshot adds the picture; prefer the text. " + desktopctl.Ladder + " " + desktopWhen,
 			schema: objSchema(map[string]interface{}{
 				"app":        strParam("App name or bundle id"),
 				"window":     strParam("Optional window id"),

@@ -92,6 +92,8 @@ func (b *Broker) Handle(ctx context.Context, c Caller, req Request) (res Respons
 		res.Apps, err = b.Ask(ctx, c, req.Ask)
 	case op == OpSee:
 		res.View, err = b.See(ctx, c, req.See)
+	case op == OpWatch:
+		res.Watched, err = b.Watch(ctx, c, req.Watch)
 	case op == OpAct:
 		res.Result, err = b.Act(ctx, c, req.Act)
 	case op == OpStop:

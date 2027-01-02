@@ -123,7 +123,7 @@ def node_items(run, node_type=None):
 MCP_GLOBAL_TOOLS = frozenset([
     "api_config_apply", "api_config_get", "api_config_set", "docs", "node_list", "node_schema",
     "template_list", "workflow_template_list", "workflow_template_show",
-    "desktop_act", "desktop_apps", "desktop_lend", "desktop_reclaim", "desktop_replay_run", "desktop_replay_save", "desktop_request", "desktop_see", "desktop_status", "desktop_stop",
+    "desktop_act", "desktop_apps", "desktop_lend", "desktop_reclaim", "desktop_replay_run", "desktop_replay_save", "desktop_request", "desktop_see", "desktop_status", "desktop_stop", "desktop_watch",
 ])
 
 

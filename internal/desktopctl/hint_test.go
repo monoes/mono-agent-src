@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -20,5 +21,8 @@ func TestOnlyTechnicalErrorsAreHinted(t *testing.T) {
 	e := fmt.Errorf("a11y: %w", context.DeadlineExceeded)
 	if got := WithHint(e); got == e || !errors.Is(got, context.DeadlineExceeded) {
 		t.Fatal(got)
+	}
+	if got := WithHint(e); !strings.Contains(got.Error(), Ladder) {
+		t.Fatal("the hint does not say the ladder:", got)
 	}
 }

@@ -222,3 +222,22 @@ describe('the desktop control step', () => {
     expect(Go.GetDesktopPermissions.mock.calls.length).toBe(reads)
   })
 })
+
+describe('updating the helper', () => {
+  beforeEach(() => { Go.InstallDesktopHelper.mockResolvedValue(undefined) })
+
+  it('is not offered when the installed helper is the shipped one', async () => {
+    await show()
+    expect(screen.queryByRole('button', { name: 'Update the helper' })).not.toBeInTheDocument()
+  })
+
+  it('is offered for another one, keeps the rules and warns about the permissions', async () => {
+    Go.GetDesktopPermissions.mockResolvedValue(perms({ outdated: true, screenRecording: 'granted', control: 'granted', inputMonitoring: 'granted' }))
+    await show()
+    expect(screen.getByText(/asks for the helper’s permissions again/)).toBeInTheDocument()
+    Go.GetDesktopPermissions.mockResolvedValue(perms())
+    await click('Update the helper')
+    expect(Go.InstallDesktopHelper).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('button', { name: 'Update the helper' })).not.toBeInTheDocument()
+  })
+})
